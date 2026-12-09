@@ -51,7 +51,7 @@ Tanpa if let (panjang):             Dengan if let + else:
 ```
 Bab 1  → if let Asas
 Bab 2  → if let dengan else & else if
-Bab 3  → if let Chains (Rust 1.64+)
+Bab 3  → if let Chains (Rust 1.88+, edition 2024)
 Bab 4  → while let
 Bab 5  → let else — Early Return Pattern
 Bab 6  → if let dengan Enums
@@ -345,8 +345,8 @@ fn main() {
 
     // ↑ Boleh digantikan dengan if let chain (Bab 3)
     // atau with match yang lebih jelas
-    match (&pengguna.emel, &pengguna.umur) {
-        (Some(emel), Some(&umur)) if umur >= 18 => {
+    match (&pengguna.emel, pengguna.umur) { // umur: Option<u8> ialah Copy — tak perlu &
+        (Some(emel), Some(umur)) if umur >= 18 => {
             println!("Cara match: {} boleh daftar", emel);
         }
         (Some(_), Some(_)) => println!("Terlalu muda"),
@@ -397,7 +397,18 @@ fn main() {
 
 ---
 
-# BAB 3: if let Chains — Rust 1.64+ ⛓️
+# BAB 3: if let Chains — Rust 1.88+ (edition 2024) ⛓️
+
+> ⚠️ **Syarat:** `if let` chain (`if let ... && let ...`) hanya stabil sejak **Rust 1.88** (Jun 2025) dan **hanya untuk edition 2024**.
+> Semak `Cargo.toml` projek anda:
+>
+> ```toml
+> [package]
+> edition = "2024"   # ← wajib untuk if let chain
+> ```
+>
+> Kalau projek masih `edition = "2021"`, compiler akan beri error `let chains are only allowed in Rust 2024 or later`.
+> Pilihan: naikkan edition (`cargo fix --edition`), atau guna nested `if let` / `match` pada tuple seperti contoh "lama" di bawah.
 
 ## Masalah: Nested if let = Kod Teruk
 
@@ -846,7 +857,7 @@ fn main() {
 
 Apakah masalah kod ini, dan bagaimana betulkan?
 
-```rust
+```rust,compile_fail
 fn ambil_port(config: &str) -> u16 {
     let Some(nilai) = config.split_once('=').map(|(_, v)| v) else {
         println!("Tiada '=' dalam config");
@@ -1350,7 +1361,7 @@ impl LogEntry {
         let baris = baris.trim();
 
         // Skip komen dan baris kosong
-        let true = !baris.is_empty() && !baris.starts_with('#') else {
+        let true = (!baris.is_empty() && !baris.starts_with('#')) else { // && dalam let-else mesti dalam ()
             return None;
         };
 
@@ -1464,12 +1475,12 @@ impl LogAnalyzer {
             *kira.entry(e.tahap_str().to_string()).or_insert(0) += 1;
         }
 
-        println!("\n{'─'*40}");
+        println!("\n{}", "─".repeat(40));
         println!("Statistik Log:");
         for (tahap, bil) in &kira {
             println!("  {:<8}: {}", tahap, bil);
         }
-        println!("  {'─'*20}");
+        println!("  {}", "─".repeat(20));
         println!("  Jumlah: {}", self.entries.len());
     }
 }
@@ -1558,7 +1569,7 @@ if let PATTERN = NILAI { .. }
 if let PATTERN = NILAI { .. } else { .. }
 if let PATTERN = NILAI { .. } else if SYARAT { .. } else { .. }
 
-// if let chain (Rust 1.64+)
+// if let chain (Rust 1.88+, edition 2024 sahaja)
 if let P1 = v1 && let P2 = v2 && SYARAT { .. }
 
 // while let

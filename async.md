@@ -3,6 +3,8 @@
 > Panduan lengkap async/await: dari konsep asas hingga concurrent patterns lanjutan.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
+> 🧭 **Pasangan bab:** Bab ini = **praktikal Tokio** (spawn, join!, select!, channels, Mutex). Untuk *model mental* (apa itu Future, polling, executor, perangkap blocking), baca [Async Rust Guide](async_rust_guide.md). Pemula: baca [Multithreading](multithreading.md) dulu, kemudian bab ini.
+
 ---
 
 ## Apa Itu Async Programming?
@@ -1351,7 +1353,7 @@ async fn main() {
 tokio   = { version = "1", features = ["full"] }
 reqwest = { version = "0.11", features = ["json"] }
 serde   = { version = "1", features = ["derive"] }
-thiserror = "1"
+thiserror = "2"
 ```
 
 ```rust
@@ -1515,9 +1517,9 @@ impl Scraper {
         let stat = self.statistik.lock().await;
         let cache = self.cache.lock().await;
 
-        println!("\n{'═'*50}");
+        println!("\n{}", "═".repeat(50));
         println!("{:^50}", "LAPORAN SCRAPER");
-        println!("{'═'*50}");
+        println!("{}", "═".repeat(50));
         println!("Berjaya:     {}", stat.berjaya);
         println!("Gagal:       {}", stat.gagal);
         println!("Cache hit:   {} users dalam cache", cache.len());
@@ -1533,7 +1535,7 @@ impl Scraper {
 #[tokio::main]
 async fn main() {
     println!("🕷️  Async Web Scraper");
-    println!("{'─'*40}");
+    println!("{}", "─".repeat(40));
 
     let scraper = Scraper::baru(5); // maks 5 concurrent requests
     let mula    = Instant::now();
@@ -1544,7 +1546,7 @@ async fn main() {
 
     let semua_hasil = scraper.scrape_banyak(post_ids).await;
 
-    println!("\n{'─'*40}");
+    println!("\n{}", "─".repeat(40));
     println!("Keputusan:");
 
     let mut berjaya = vec![];
@@ -1619,7 +1621,7 @@ Arc<T>                 — shared ownership merentasi tasks
 tokio      = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
 reqwest    = { version = "0.11", features = ["json"] }
-thiserror  = "1"
+thiserror  = "2"
 ```
 
 ## Peraturan Penting

@@ -4,6 +4,8 @@
 > caching pattern, dan session management.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
+> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+
 ---
 
 ## Kenapa Redis?
@@ -72,14 +74,14 @@ redis-cli info server
 ```toml
 [dependencies]
 # Sync + Async Redis client
-redis = { version = "0.25", features = [
+redis = { version = "1", features = [
     "tokio-comp",     # Tokio async support
     "connection-manager", # Auto-reconnect
     "json",           # JSON support
 ] }
 
 # Connection pooling
-deadpool-redis = "0.15"
+deadpool-redis = "0.23"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
@@ -89,9 +91,25 @@ serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 
 # Error handling
-thiserror = "1"
+thiserror = "2"
 anyhow    = "1"
 ```
+
+> ⚠️ **Penting (redis 1.x + Rust 1.100+):** Bila anda panggil arahan Redis tapi **abaikan** nilai pulangannya, compiler tidak tahu jenis apa yang perlu dipulangkan dan beri error pelik:
+>
+> ```text
+> error[E0277]: the trait bound `!: FromRedisValue` is not satisfied
+> ```
+>
+> Penyelesaian: beritahu jenisnya — `()` bermaksud "saya tak perlukan nilai ini":
+>
+> ```rust,ignore
+> conn.set("kunci", "nilai")?;               // ❌ error pada Rust 1.100+
+> let _: () = conn.set("kunci", "nilai")?;   // ✔ betul
+> let n: i64 = conn.incr("kiraan", 1)?;      // ✔ betul — nilai digunakan, jenis jelas
+> ```
+>
+> Perubahan API lain dari redis 0.2x: `get_async_connection()` → `get_multiplexed_async_connection()`, pub/sub → `client.get_async_pubsub()`, `cmd(..).execute()` → `.exec()`, `getdel` → `get_del`, `expireat` → `expire_at`, `incrby`/`decrby` → `incr`/`decr`.
 
 ---
 
@@ -110,7 +128,7 @@ fn main() -> RedisResult<()> {
     println!("Sambungan berjaya!");
 
     // SET dan GET asas
-    sambungan.set("kunci", "nilai")?;
+    let _: () = sambungan.set("kunci", "nilai")?;
     let nilai: String = sambungan.get("kunci")?;
     println!("Dapat: {}", nilai);
 
@@ -180,9 +198,9 @@ fn demo_string(conn: &mut redis::Connection) -> RedisResult<()> {
     // ── SET dan GET ───────────────────────────────────────────
 
     // SET — simpan nilai
-    conn.set("nama", "Ali Ahmad")?;
-    conn.set("umur", 25i32)?;
-    conn.set("gaji", 4500.50f64)?;
+    let _: () = conn.set("nama", "Ali Ahmad")?;
+    let _: () = conn.set("umur", 25i32)?;
+    let _: () = conn.set("gaji", 4500.50f64)?;
 
     // GET — ambil nilai
     let nama: String = conn.get("nama")?;
@@ -197,10 +215,10 @@ fn demo_string(conn: &mut redis::Connection) -> RedisResult<()> {
     // ── SET dengan Expiry ─────────────────────────────────────
 
     // EX = dalam saat
-    conn.set_ex("token", "abc123", 3600)?;  // tamat dalam 1 jam
+    let _: () = conn.set_ex("token", "abc123", 3600)?;  // tamat dalam 1 jam
 
     // PX = dalam milisaat
-    conn.pset_ex("cache", "data", 30000)?;  // tamat dalam 30 saat
+    let _: () = conn.pset_ex("cache", "data", 30000)?;  // tamat dalam 30 saat
 
     // ── Atomic Operations ──────────────────────────────────────
 
@@ -219,28 +237,28 @@ fn demo_string(conn: &mut redis::Connection) -> RedisResult<()> {
     println!("Lama: {:?}", lama);    // Some("Ali Ahmad")
 
     // GETDEL — get dan padam
-    let diambil: Option<String> = conn.getdel("sekali")?;
+    let diambil: Option<String> = conn.get_del("sekali")?;
     println!("Diambil: {:?}", diambil); // Some("pertama")
     let tiada2: Option<String> = conn.get("sekali")?;
     println!("Selepas getdel: {:?}", tiada2); // None
 
     // ── Numeric Operations ────────────────────────────────────
 
-    conn.set("kiraan", 0i64)?;
-    conn.incr("kiraan", 1i64)?;     // +1
-    conn.incr("kiraan", 1i64)?;     // +1
-    conn.incr("kiraan", 5i64)?;     // +5
+    let _: () = conn.set("kiraan", 0i64)?;
+    let _: () = conn.incr("kiraan", 1i64)?;     // +1
+    let _: () = conn.incr("kiraan", 1i64)?;     // +1
+    let _: () = conn.incr("kiraan", 5i64)?;     // +5
     let k: i64 = conn.get("kiraan")?;
     println!("Kiraan: {}", k);       // 7
 
-    conn.decr("kiraan", 3i64)?;     // -3
+    let _: () = conn.decr("kiraan", 3i64)?;     // -3
     let k2: i64 = conn.get("kiraan")?;
     println!("Selepas decr: {}", k2); // 4
 
     // ── String Operations ─────────────────────────────────────
 
-    conn.set("mesej", "Hello")?;
-    conn.append("mesej", ", World!")?;  // tambah di hujung
+    let _: () = conn.set("mesej", "Hello")?;
+    let _: () = conn.append("mesej", ", World!")?;  // tambah di hujung
     let mesej: String = conn.get("mesej")?;
     println!("{}", mesej);               // Hello, World!
 
@@ -248,10 +266,10 @@ fn demo_string(conn: &mut redis::Connection) -> RedisResult<()> {
     println!("Panjang: {}", panjang);    // 13
 
     // Bersihkan
-    conn.del("nama")?;
-    conn.del("token")?;
-    conn.del("mesej")?;
-    conn.del("kiraan")?;
+    let _: () = conn.del("nama")?;
+    let _: () = conn.del("token")?;
+    let _: () = conn.del("mesej")?;
+    let _: () = conn.del("kiraan")?;
 
     Ok(())
 }
@@ -278,12 +296,12 @@ fn demo_hash(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     // Sesuai untuk store object (pekerja, produk, dll)
 
     // ── HSET — set satu atau banyak field ─────────────────────
-    conn.hset("pekerja:1", "nama",     "Ali Ahmad")?;
-    conn.hset("pekerja:1", "bahagian", "ICT")?;
-    conn.hset("pekerja:1", "gaji",     "4500.00")?;
+    let _: () = conn.hset("pekerja:1", "nama",     "Ali Ahmad")?;
+    let _: () = conn.hset("pekerja:1", "bahagian", "ICT")?;
+    let _: () = conn.hset("pekerja:1", "gaji",     "4500.00")?;
 
     // Set banyak field sekaligus
-    conn.hset_multiple("pekerja:2", &[
+    let _: () = conn.hset_multiple("pekerja:2", &[
         ("nama",     "Siti Hawa"),
         ("bahagian", "HR"),
         ("gaji",     "3800.00"),
@@ -295,7 +313,7 @@ fn demo_hash(conn: &mut redis::Connection) -> redis::RedisResult<()> {
 
     // ── HMGET — ambil banyak field ────────────────────────────
     let (n, b, g): (String, String, String) =
-        conn.hget("pekerja:1", &["nama", "bahagian", "gaji"])?;
+        conn.hmget("pekerja:1", &["nama", "bahagian", "gaji"])?; // banyak medan → HMGET
     println!("{} / {} / RM{}", n, b, g);
 
     // ── HGETALL — ambil semua field ───────────────────────────
@@ -310,7 +328,7 @@ fn demo_hash(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     println!("Ada 'nama': {}", ada); // true
 
     // ── HDEL — padam field ────────────────────────────────────
-    conn.hdel("pekerja:1", "gaji")?;
+    let _: () = conn.hdel("pekerja:1", "gaji")?;
 
     // ── HKEYS, HVALS, HLEN ────────────────────────────────────
     let kunci: Vec<String> = conn.hkeys("pekerja:1")?;
@@ -321,16 +339,16 @@ fn demo_hash(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     println!("Len:  {}", bilangan);
 
     // ── HINCRBY — tambah nilai numeric field ──────────────────
-    conn.hset("kiraan:hari", "login", 0i64)?;
-    conn.hincr("kiraan:hari", "login", 1i64)?;
-    conn.hincr("kiraan:hari", "login", 1i64)?;
+    let _: () = conn.hset("kiraan:hari", "login", 0i64)?;
+    let _: () = conn.hincr("kiraan:hari", "login", 1i64)?;
+    let _: () = conn.hincr("kiraan:hari", "login", 1i64)?;
     let login: i64 = conn.hget("kiraan:hari", "login")?;
     println!("Login hari ini: {}", login); // 2
 
     // Bersihkan
-    conn.del("pekerja:1")?;
-    conn.del("pekerja:2")?;
-    conn.del("kiraan:hari")?;
+    let _: () = conn.del("pekerja:1")?;
+    let _: () = conn.del("pekerja:2")?;
+    let _: () = conn.del("kiraan:hari")?;
 
     Ok(())
 }
@@ -348,10 +366,10 @@ fn demo_list_set(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     // Guna: queue, history, log
 
     // LPUSH/RPUSH — push ke kiri/kanan
-    conn.rpush("barisan", "pertama")?;
-    conn.rpush("barisan", "kedua")?;
-    conn.rpush("barisan", "ketiga")?;
-    conn.lpush("barisan", "sebelum_pertama")?;
+    let _: () = conn.rpush("barisan", "pertama")?;
+    let _: () = conn.rpush("barisan", "kedua")?;
+    let _: () = conn.rpush("barisan", "ketiga")?;
+    let _: () = conn.lpush("barisan", "sebelum_pertama")?;
 
     // LRANGE — ambil range
     let senarai: Vec<String> = conn.lrange("barisan", 0, -1)?;
@@ -372,9 +390,9 @@ fn demo_list_set(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     // ── SET — tiada order, tiada duplikat ─────────────────────
     // Guna: unique values, tag, membership
 
-    conn.sadd("tag:artikel1", "rust")?;
-    conn.sadd("tag:artikel1", "programming")?;
-    conn.sadd("tag:artikel1", "rust")?; // duplikat — diabaikan!
+    let _: () = conn.sadd("tag:artikel1", "rust")?;
+    let _: () = conn.sadd("tag:artikel1", "programming")?;
+    let _: () = conn.sadd("tag:artikel1", "rust")?; // duplikat — diabaikan!
 
     let ahli: Vec<String> = conn.smembers("tag:artikel1")?;
     println!("Tags: {:?}", ahli); // ["rust", "programming"] (random order)
@@ -383,8 +401,8 @@ fn demo_list_set(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     println!("Ada 'rust': {}", ada); // true
 
     // Set operations
-    conn.sadd("tag:artikel2", "rust")?;
-    conn.sadd("tag:artikel2", "async")?;
+    let _: () = conn.sadd("tag:artikel2", "rust")?;
+    let _: () = conn.sadd("tag:artikel2", "async")?;
 
     let intersection: Vec<String> = conn.sinter(&["tag:artikel1", "tag:artikel2"])?;
     let union_set: Vec<String>    = conn.sunion(&["tag:artikel1", "tag:artikel2"])?;
@@ -396,10 +414,10 @@ fn demo_list_set(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     // ── SORTED SET — dengan skor ──────────────────────────────
     // Guna: leaderboard, ranking, priority queue
 
-    conn.zadd("papan_kedudukan", "Ali",  85.5)?;
-    conn.zadd("papan_kedudukan", "Siti", 92.0)?;
-    conn.zadd("papan_kedudukan", "Amin", 78.3)?;
-    conn.zadd("papan_kedudukan", "Zara", 95.1)?;
+    let _: () = conn.zadd("papan_kedudukan", "Ali",  85.5)?;
+    let _: () = conn.zadd("papan_kedudukan", "Siti", 92.0)?;
+    let _: () = conn.zadd("papan_kedudukan", "Amin", 78.3)?;
+    let _: () = conn.zadd("papan_kedudukan", "Zara", 95.1)?;
 
     // ZRANGE — ascending (skor rendah dulu)
     let bawah: Vec<String> = conn.zrange("papan_kedudukan", 0, -1)?;
@@ -421,10 +439,10 @@ fn demo_list_set(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     println!("Ranking Siti (dari atas): {}", ranking + 1); // 2
 
     // Bersihkan
-    conn.del("barisan")?;
-    conn.del("tag:artikel1")?;
-    conn.del("tag:artikel2")?;
-    conn.del("papan_kedudukan")?;
+    let _: () = conn.del("barisan")?;
+    let _: () = conn.del("tag:artikel1")?;
+    let _: () = conn.del("tag:artikel2")?;
+    let _: () = conn.del("papan_kedudukan")?;
 
     Ok(())
 }
@@ -443,8 +461,8 @@ use std::thread;
 
 fn demo_ttl(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     // ── Set TTL semasa buat ───────────────────────────────────
-    conn.set_ex("token_akses", "abc123", 3600)?; // 1 jam
-    conn.pset_ex("otp", "123456", 300_000)?;     // 5 minit (ms)
+    let _: () = conn.set_ex("token_akses", "abc123", 3600)?; // 1 jam
+    let _: () = conn.pset_ex("otp", "123456", 300_000)?;     // 5 minit (ms)
 
     // ── Semak TTL ─────────────────────────────────────────────
     let ttl: i64 = conn.ttl("token_akses")?;
@@ -457,25 +475,25 @@ fn demo_ttl(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     // TTL = -2 → kunci tidak wujud
 
     // ── Tambah TTL kepada kunci yang sedia ada ────────────────
-    conn.set("tanpa_ttl", "nilai")?;         // tiada TTL
+    let _: () = conn.set("tanpa_ttl", "nilai")?;         // tiada TTL
     let ttl_before: i64 = conn.ttl("tanpa_ttl")?;
     println!("TTL sebelum: {}", ttl_before); // -1 (tiada expiry)
 
-    conn.expire("tanpa_ttl", 60)?;           // set 60 saat
+    let _: () = conn.expire("tanpa_ttl", 60)?;           // set 60 saat
     let ttl_after: i64 = conn.ttl("tanpa_ttl")?;
     println!("TTL selepas: {}", ttl_after);  // ~60
 
     // EXPIREAT — tamat pada timestamp tertentu
     let unix_masa = chrono::Utc::now().timestamp() + 3600;
-    conn.expireat("tanpa_ttl", unix_masa as u64)?;
+    let _: () = conn.expire_at("tanpa_ttl", unix_masa as i64)?;
 
     // ── Padam TTL (buat kekal) ────────────────────────────────
-    conn.persist("tanpa_ttl")?;
+    let _: () = conn.persist("tanpa_ttl")?;
     let ttl_kekal: i64 = conn.ttl("tanpa_ttl")?;
     println!("TTL kekal: {}", ttl_kekal); // -1 (tiada expiry)
 
     // ── Demo: OTP yang tamat ──────────────────────────────────
-    conn.set_ex("otp_demo", "654321", 2)?; // tamat dalam 2 saat
+    let _: () = conn.set_ex("otp_demo", "654321", 2)?; // tamat dalam 2 saat
     let otp: String = conn.get("otp_demo")?;
     println!("OTP sekarang: {}", otp);
 
@@ -485,8 +503,8 @@ fn demo_ttl(conn: &mut redis::Connection) -> redis::RedisResult<()> {
     println!("OTP selepas 3 saat: {:?}", otp_tamat); // None (sudah tamat!)
 
     // Bersihkan
-    conn.del("token_akses")?;
-    conn.del("tanpa_ttl")?;
+    let _: () = conn.del("token_akses")?;
+    let _: () = conn.del("tanpa_ttl")?;
 
     Ok(())
 }
@@ -533,7 +551,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut conn: Connection = pool.get().await?;
 
     // Guna sambungan seperti biasa
-    redis::cmd("SET").arg("hello").arg("world").execute_async(&mut conn).await?;
+    redis::cmd("SET").arg("hello").arg("world").exec_async(&mut conn).await?;
     let nilai: String = redis::cmd("GET").arg("hello").query_async(&mut conn).await?;
     println!("Nilai: {}", nilai);
 
@@ -548,7 +566,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tugasan.push(tokio::spawn(async move {
             let mut c = p.get().await.unwrap();
             let kunci = format!("kiraan:{}", i);
-            redis::cmd("INCR").arg(&kunci).execute_async(&mut c).await.unwrap();
+            redis::cmd("INCR").arg(&kunci).exec_async(&mut c).await.unwrap();
             let nilai: i64 = redis::cmd("GET").arg(&kunci).query_async(&mut c).await.unwrap();
             println!("Thread {}: {}", i, nilai);
         }));
@@ -559,9 +577,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Bersihkan
     let mut conn = pool.get().await?;
     for i in 0..10 {
-        redis::cmd("DEL").arg(format!("kiraan:{}", i)).execute_async(&mut conn).await?;
+        redis::cmd("DEL").arg(format!("kiraan:{}", i)).exec_async(&mut conn).await?;
     }
-    redis::cmd("DEL").arg("hello").execute_async(&mut conn).await?;
+    redis::cmd("DEL").arg("hello").exec_async(&mut conn).await?;
 
     Ok(())
 }
@@ -638,35 +656,39 @@ async fn main() -> redis::RedisResult<()> {
     let mut conn = pool.get().await.unwrap();
 
     // AsyncCommands — sama seperti Commands tapi async
-    conn.set("kunci", "nilai").await?;
+    let _: () = conn.set("kunci", "nilai").await?;
     let nilai: String = conn.get("kunci").await?;
     println!("{}", nilai);
 
     // SET dengan EX
-    conn.set_ex("token", "abc", 3600u64).await?;
+    let _: () = conn.set_ex("token", "abc", 3600u64).await?;
 
     // Hash
-    conn.hset("user:1", "nama", "Ali").await?;
-    conn.hset("user:1", "umur", 25i32).await?;
+    let _: () = conn.hset("user:1", "nama", "Ali").await?;
+    let _: () = conn.hset("user:1", "umur", 25i32).await?;
     let nama: String = conn.hget("user:1", "nama").await?;
     println!("Nama: {}", nama);
 
     // Increment
-    conn.incr("kiraan", 1i64).await?;
+    let _: () = conn.incr("kiraan", 1i64).await?;
 
-    // Serentak!
+    // Serentak! Setiap future perlu sambungan SENDIRI dari pool —
+    // satu `conn` tidak boleh dipinjam `&mut` oleh 3 future serentak (error E0499).
+    let mut c1 = pool.get().await.unwrap();
+    let mut c2 = pool.get().await.unwrap();
+    let mut c3 = pool.get().await.unwrap();
     let (r1, r2, r3): (String, i64, String) = tokio::join!(
-        async { conn.get("kunci").await.unwrap_or_default() },
-        async { conn.incr("kiraan", 1i64).await.unwrap_or(0) },
-        async { conn.hget("user:1", "nama").await.unwrap_or_default() },
+        async { c1.get("kunci").await.unwrap_or_default() },
+        async { c2.incr("kiraan", 1i64).await.unwrap_or(0) },
+        async { c3.hget("user:1", "nama").await.unwrap_or_default() },
     );
     println!("Serentak: {}, {}, {}", r1, r2, r3);
 
     // Bersihkan
-    conn.del("kunci").await?;
-    conn.del("token").await?;
-    conn.del("user:1").await?;
-    conn.del("kiraan").await?;
+    let _: () = conn.del("kunci").await?;
+    let _: () = conn.del("token").await?;
+    let _: () = conn.del("user:1").await?;
+    let _: () = conn.del("kiraan").await?;
 
     Ok(())
 }
@@ -714,12 +736,12 @@ fn demo_pubsub() {
 
     let mut pub_conn = klien.get_connection().unwrap();
 
-    pub_conn.publish("berita", "Rust 2.0 dilancarkan!").unwrap();
-    pub_conn.publish("notifikasi", "5 pekerja baru berdaftar").unwrap();
-    pub_conn.publish("berita", "Redis 8.0 kini tersedia").unwrap();
+    let _: () = pub_conn.publish("berita", "Rust 2.0 dilancarkan!").unwrap();
+    let _: () = pub_conn.publish("notifikasi", "5 pekerja baru berdaftar").unwrap();
+    let _: () = pub_conn.publish("berita", "Redis 8.0 kini tersedia").unwrap();
 
     thread::sleep(Duration::from_millis(100));
-    pub_conn.publish("berita", "HENTI").unwrap();
+    let _: () = pub_conn.publish("berita", "HENTI").unwrap();
 
     subscriber.join().unwrap();
 }
@@ -744,8 +766,8 @@ async fn main() -> redis::RedisResult<()> {
 
     // Subscriber async
     let subscriber = tokio::spawn(async move {
-        let conn = klien.get_async_connection().await.unwrap();
-        let mut pubsub: PubSub = conn.into_pubsub();
+        // redis 1.x: sambungan khas pub/sub (dulu: get_async_connection().into_pubsub())
+        let mut pubsub: PubSub = klien.get_async_pubsub().await.unwrap();
 
         pubsub.subscribe("siaran").await.unwrap();
         pubsub.psubscribe("pela:*").await.unwrap(); // pattern subscribe
@@ -764,12 +786,13 @@ async fn main() -> redis::RedisResult<()> {
     tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
 
     let klien2 = redis::Client::open("redis://127.0.0.1:6379")?;
-    let mut pub_conn = klien2.get_async_connection().await?;
+    // redis 1.x: get_async_connection() sudah dibuang → guna multiplexed connection
+    let mut pub_conn = klien2.get_multiplexed_async_connection().await?;
 
-    pub_conn.publish("siaran", "Hello semua!").await?;
-    pub_conn.publish("pela:ICT", "Mesej untuk ICT").await?;
-    pub_conn.publish("pela:HR", "Mesej untuk HR").await?;
-    pub_conn.publish("siaran", "SELESAI").await?;
+    let _: () = pub_conn.publish("siaran", "Hello semua!").await?;
+    let _: () = pub_conn.publish("pela:ICT", "Mesej untuk ICT").await?;
+    let _: () = pub_conn.publish("pela:HR", "Mesej untuk HR").await?;
+    let _: () = pub_conn.publish("siaran", "SELESAI").await?;
 
     subscriber.await.unwrap();
 
@@ -862,7 +885,7 @@ fn demo_pipeline() -> redis::RedisResult<()> {
     println!("Nilai: {}", nilai);
 
     // Bersihkan
-    conn.del(&["a", "b", "x", "temp"])?;
+    let _: () = conn.del(&["a", "b", "x", "temp"])?;
 
     Ok(())
 }
@@ -886,8 +909,8 @@ fn demo_transaction() -> redis::RedisResult<()> {
             }
 
             // Dalam transaction
-            pipe.decrby("akaun:bakti", 100)
-                .incrby("akaun:penerima", 100)
+            pipe.decr("akaun:bakti", 100) // DECRBY
+                .incr("akaun:penerima", 100) // INCRBY
                 .get("akaun:bakti")
                 .query(conn)
         }
@@ -896,7 +919,7 @@ fn demo_transaction() -> redis::RedisResult<()> {
     println!("Transaction result: {:?}", hasil);
 
     // Bersihkan
-    conn.del(&["akaun:bakti", "akaun:penerima"])?;
+    let _: () = conn.del(&["akaun:bakti", "akaun:penerima"])?;
 
     Ok(())
 }
@@ -910,18 +933,18 @@ fn transfer_wang(
 ) -> redis::RedisResult<bool> {
     loop {
         // WATCH — pantau kunci ini
-        redis::cmd("WATCH").arg(dari).execute(conn);
+        redis::cmd("WATCH").arg(dari).exec(conn)?;
 
         let baki: i64 = conn.get(dari).unwrap_or(0);
 
         if baki < jumlah {
-            redis::cmd("UNWATCH").execute(conn);
+            redis::cmd("UNWATCH").exec(conn)?;
             return Ok(false); // baki tidak cukup
         }
 
         let hasil: Result<Vec<i64>, _> = redis::transaction(conn, &[dari], |conn, pipe| {
-            pipe.decrby(dari, jumlah)
-                .incrby(ke, jumlah)
+            pipe.decr(dari, jumlah) // DECRBY
+                .incr(ke, jumlah) // INCRBY
                 .query(conn)
         });
 
@@ -939,8 +962,8 @@ fn main() -> redis::RedisResult<()> {
     let klien = Client::open("redis://127.0.0.1:6379")?;
     let mut conn = klien.get_connection()?;
 
-    conn.set("akaun:ali", 500i64)?;
-    conn.set("akaun:siti", 100i64)?;
+    let _: () = conn.set("akaun:ali", 500i64)?;
+    let _: () = conn.set("akaun:siti", 100i64)?;
 
     let berjaya = transfer_wang(&mut conn, "akaun:ali", "akaun:siti", 200)?;
     println!("Transfer: {}", if berjaya { "berjaya" } else { "gagal" });
@@ -949,7 +972,7 @@ fn main() -> redis::RedisResult<()> {
     let bakti_siti: i64 = conn.get("akaun:siti")?;
     println!("Ali: RM{}, Siti: RM{}", bakti_ali, bakti_siti);
 
-    conn.del(&["akaun:ali", "akaun:siti"])?;
+    let _: () = conn.del(&["akaun:ali", "akaun:siti"])?;
 
     Ok(())
 }
@@ -1005,7 +1028,7 @@ async fn dapatkan_pekerja(
 
     // 3. Simpan dalam cache (TTL 5 minit = 300 saat)
     let data_json = serde_json::to_string(&pekerja)?;
-    conn.set_ex(&kunci_cache, &data_json, 300u64).await?;
+    let _: () = conn.set_ex(&kunci_cache, &data_json, 300u64).await?;
     println!("✅ Cache disimpan untuk {} saat", 300);
 
     Ok(pekerja)
@@ -1024,7 +1047,7 @@ async fn kemaskini_pekerja(
     println!("💾 Kemaskini DB...");
 
     // Padam cache (invalidate)
-    conn.del(&kunci_cache).await?;
+    let _: () = conn.del(&kunci_cache).await?;
     println!("🗑️ Cache dipadamkan untuk pekerja {}", id);
 
     Ok(())
@@ -1057,7 +1080,7 @@ async fn buat_sesi(
     let kunci = format!("sesi:{}", id_sesi);
 
     let json = serde_json::to_string(&data).unwrap();
-    conn.set_ex(&kunci, json, ttl_saat).await?;
+    let _: () = conn.set_ex(&kunci, json, ttl_saat).await?;
 
     println!("Sesi dibuat: {}", id_sesi);
     Ok(id_sesi)
@@ -1073,7 +1096,7 @@ async fn dapatkan_sesi(
     match json {
         Some(j) => {
             // Refresh TTL setiap kali diakses (sliding window)
-            conn.expire(&kunci, 1800i64).await?; // refresh 30 min
+            let _: () = conn.expire(&kunci, 1800i64).await?; // refresh 30 min
             Ok(serde_json::from_str(&j).ok())
         }
         None => Ok(None),
@@ -1085,7 +1108,7 @@ async fn hapus_sesi(
     id_sesi: &str,
 ) -> redis::RedisResult<()> {
     let kunci = format!("sesi:{}", id_sesi);
-    conn.del(&kunci).await?;
+    let _: () = conn.del(&kunci).await?;
     println!("Sesi dipadamkan: {}", id_sesi);
     Ok(())
 }
@@ -1116,7 +1139,7 @@ async fn semak_had_kadar(
 
     if kiraan == 1 {
         // Baru pertama kali dalam tetingkap ini
-        conn.expire(&kunci, tetingkap as i64).await?;
+        let _: () = conn.expire(&kunci, tetingkap as i64).await?;
     }
 
     let ttl: i64 = conn.ttl(&kunci).await?;
@@ -1185,13 +1208,13 @@ async fn token_bucket(
 ```toml
 [dependencies]
 tokio         = { version = "1", features = ["full"] }
-redis         = { version = "0.25", features = ["tokio-comp"] }
-deadpool-redis = "0.15"
-axum          = "0.7"
+redis         = { version = "1", features = ["tokio-comp"] }
+deadpool-redis = "0.23"
+axum          = "0.8"
 serde         = { version = "1", features = ["derive"] }
 serde_json    = "1"
 uuid          = { version = "1", features = ["v4"] }
-thiserror     = "1"
+thiserror     = "2"
 ```
 
 ```rust
@@ -1290,7 +1313,7 @@ async fn cache_set<T: Serialize>(
     ttl: u64,
 ) -> Result<(), AppError> {
     let json = serde_json::to_string(data)?;
-    conn.set_ex(kunci, json, ttl).await?;
+    let _: () = conn.set_ex(kunci, json, ttl).await?;
     Ok(())
 }
 
@@ -1322,7 +1345,7 @@ async fn had_kadar_middleware(
     let kiraan: i64 = conn.incr(&kunci, 1).await?;
 
     if kiraan == 1 {
-        conn.expire(&kunci, 60i64).await?; // reset setiap minit
+        let _: () = conn.expire(&kunci, 60i64).await?; // reset setiap minit
     }
 
     if kiraan > 100 { // max 100 request per minit
@@ -1370,7 +1393,7 @@ async fn dapatkan_pekerja(
     };
 
     cache_set(&mut conn, &kunci, &pekerja, 300).await?;
-    conn.sadd("senarai:pekerja", &id).await?;
+    let _: () = conn.sadd("senarai:pekerja", &id).await?;
 
     Ok((StatusCode::OK, Json(pekerja)))
 }
@@ -1390,7 +1413,7 @@ async fn buat_pekerja(
 
     let kunci = format!("pekerja:{}", pekerja.id);
     cache_set(&mut conn, &kunci, &pekerja, 300).await?;
-    conn.sadd("senarai:pekerja", &pekerja.id).await?;
+    let _: () = conn.sadd("senarai:pekerja", &pekerja.id).await?;
 
     println!("✅ Pekerja baru: {}", pekerja.id);
     Ok((StatusCode::CREATED, Json(pekerja)))
@@ -1408,7 +1431,7 @@ async fn padam_pekerja(
         return Err(AppError::TidakJumpai);
     }
 
-    conn.srem("senarai:pekerja", &id).await?;
+    let _: () = conn.srem("senarai:pekerja", &id).await?;
     println!("🗑️ Pekerja dipadamkan: {}", id);
 
     Ok((StatusCode::OK, Json(serde_json::json!({"mesej": "Berjaya dipadam"}))))
@@ -1454,23 +1477,23 @@ async fn main() {
         .route("/sihat",          get(sihat))
         .route("/stat",           get(stat_cache))
         .route("/pekerja",        post(buat_pekerja))
-        .route("/pekerja/:id",    get(dapatkan_pekerja).delete(padam_pekerja))
+        .route("/pekerja/{id}",    get(dapatkan_pekerja).delete(padam_pekerja))
         .layer(middleware::from_fn_with_state(state.clone(), had_kadar_middleware))
         .with_state(state);
 
     let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
 
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  KADA Caching Layer");
     println!("  http://localhost:3000");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  Endpoints:");
     println!("  GET  /sihat");
     println!("  GET  /stat");
     println!("  POST /pekerja");
-    println!("  GET  /pekerja/:id");
+    println!("  GET  /pekerja/{{id}}");
     println!("  DEL  /pekerja/:id");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
 
     axum::serve(pendengar, app).await.unwrap();
 }
@@ -1495,10 +1518,11 @@ GENERIC:   DEL, EXISTS, TYPE, TTL, PTTL, EXPIRE, PERSIST, KEYS
 
 ```rust
 // SET → simpan
-conn.set("kunci", "string")?;      // String
-conn.set("kunci", 42i64)?;         // Integer
-conn.set("kunci", 3.14f64)?;       // Float
-conn.set_ex("kunci", "val", 60)?;  // Dengan TTL
+// `let _: () =` wajib bila nilai pulangan diabaikan (Rust 1.100+, lihat nota di atas)
+let _: () = conn.set("kunci", "string")?;      // String
+let _: () = conn.set("kunci", 42i64)?;         // Integer
+let _: () = conn.set("kunci", 3.14f64)?;       // Float
+let _: () = conn.set_ex("kunci", "val", 60)?;  // Dengan TTL
 
 // GET → ambil
 let s: String       = conn.get("kunci")?;

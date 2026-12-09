@@ -54,10 +54,11 @@ Bab 10 → Mini Project: Error Handling yang Betul
 // Result<T, E> = "berjaya dengan nilai, atau gagal dengan ralat"
 
 // ── Option<T> ─────────────────────────────────────────────────
-enum Option<T> {
-    Some(T),  // Ada nilai
-    None,     // Tiada nilai
-}
+// Sudah ditakrif dalam std (auto-import) — JANGAN takrif semula. Rupanya:
+// enum Option<T> {
+//     Some(T),  // Ada nilai
+//     None,     // Tiada nilai
+// }
 
 // Contoh guna Option
 fn cari_pekerja(id: u32) -> Option<String> {
@@ -69,10 +70,11 @@ fn cari_pekerja(id: u32) -> Option<String> {
 }
 
 // ── Result<T, E> ──────────────────────────────────────────────
-enum Result<T, E> {
-    Ok(T),   // Berjaya, ada nilai T
-    Err(E),  // Gagal, ada ralat E
-}
+// Juga sudah ada dalam std. Rupanya:
+// enum Result<T, E> {
+//     Ok(T),   // Berjaya, ada nilai T
+//     Err(E),  // Gagal, ada ralat E
+// }
 
 // Contoh guna Result
 fn bahagi(a: f64, b: f64) -> Result<f64, String> {
@@ -125,10 +127,12 @@ fn main() {
     let v = opt.unwrap_or_default(); // guna Default::default()
 
     // 5. ? — propagate None sebagai None (dalam fungsi yang return Option)
-    fn dari_option() -> Option<i32> {
+    //    (fn dalam fn tak boleh guna variable luar — hantar sebagai parameter)
+    fn dari_option(opt: Option<i32>) -> Option<i32> {
         let v = opt?; // kalau None, return None dari fungsi
         Some(v * 2)
     }
+    println!("{:?}", dari_option(opt)); // Some(84)
 
     // ── 5 cara handle Result ──────────────────────────────────
 
@@ -152,10 +156,11 @@ fn main() {
     let v = res.unwrap_or_default();
 
     // 5. ? — propagate Err
-    fn dari_result() -> Result<i32, &'static str> {
+    fn dari_result(res: Result<i32, &'static str>) -> Result<i32, &'static str> {
         let v = res?; // kalau Err, return Err dari fungsi
         Ok(v * 2)
     }
+    println!("{:?}", dari_result(res)); // Ok(84)
 }
 
 fn kira_nilai_default() -> i32 { 99 }
@@ -563,7 +568,7 @@ fn main() {
 ```rust
 fn main() {
     let opt: Option<i32>         = Some(42);
-    let res: Result<i32, String> = Ok(42);
+    let res: Result<i32, &str>   = Ok(42);  // &str (Copy) — supaya res boleh diguna berulang kali
 
     // ── Transformations ───────────────────────────────────────
 
@@ -573,7 +578,7 @@ fn main() {
 
     // .map_err() — transform ralat kalau Err
     let r = res.map_err(|e| e.len());      // Ok(42) — err tidak berubah
-    let r: Result<i32, usize> = Err("gagal".into());
+    let r: Result<i32, String> = Err("gagal".into());
     let r2 = r.map_err(|e: String| e.len()); // Err(5)
 
     // .and_then() / .flat_map() — chain yang mungkin fail
@@ -595,7 +600,7 @@ fn main() {
 
     // Result → Option (buang error)
     let o: Option<i32> = res.ok();         // Some(42) — buang Err
-    let o: Option<String> = res.err();     // None — buang Ok
+    let o: Option<&str> = res.err();       // None — buang Ok
 
     // ── Debugging ────────────────────────────────────────────
 

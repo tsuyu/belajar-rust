@@ -54,10 +54,10 @@ Bahagian 10 → Mini Project: KADA REST API
 
 ```toml
 [dependencies]
-axum         = "0.7"
+axum         = "0.8"
 tokio        = { version = "1", features = ["full"] }
-tower        = "0.4"
-tower-http   = { version = "0.5", features = [
+tower        = "0.5"
+tower-http   = { version = "0.6", features = [
     "cors",
     "trace",
     "timeout",
@@ -69,6 +69,16 @@ serde_json   = "1"
 tracing      = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ```
+
+> 📌 **Versi:** Panduan ini ditulis untuk **axum 0.8**. Kalau projek anda masih **axum 0.7**, ada 2 perbezaan utama:
+>
+> | Perkara | axum 0.7 | axum 0.8 |
+> |---|---|---|
+> | Path parameter | `"/pekerja/:id"` | `"/pekerja/{id}"` |
+> | Wildcard | `"/static/*laluan"` | `"/static/{*laluan}"` |
+> | Custom extractor (`FromRequestParts`) | perlu `#[async_trait]` | **tanpa** `#[async_trait]` (async fn dalam trait — Rust 1.75+) |
+>
+> Kalau tersilap guna syntax `:id` dalam 0.8, router akan **panic semasa startup** dengan mesej tentang `{capture}` — bukan error compile. Jadi semak route bila naik taraf.
 
 ## Hello World Minimum
 
@@ -158,15 +168,15 @@ async fn main() {
     let app = Router::new()
         // ── Path biasa ──────────────────────────────────────
         .route("/pekerja",           get(senarai))
-        .route("/pekerja/:id",       get(dapatkan))
+        .route("/pekerja/{id}",      get(dapatkan))
 
         // ── Wildcard (*) — match semua ──────────────────────
-        .route("/static/*laluan",    get(wildcard))
+        .route("/static/{*laluan}",  get(wildcard))
 
         // ── Nested routes ───────────────────────────────────
         .nest("/api/v1", Router::new()
             .route("/pekerja",    get(senarai))
-            .route("/pekerja/:id", get(dapatkan))
+            .route("/pekerja/{id}", get(dapatkan))
         )
         .nest("/api/v2", Router::new()
             .route("/pekerja", get(versi_dua))
@@ -197,7 +207,7 @@ use axum::{Router, routing::{get, post, put, delete}, extract::Path};
 pub fn router() -> Router {
     Router::new()
         .route("/",    get(senarai).post(buat))
-        .route("/:id", get(dapatkan).put(kemaskini).delete(padam))
+        .route("/{id}", get(dapatkan).put(kemaskini).delete(padam))
 }
 
 async fn senarai()                     -> String { "Senarai pekerja".into() }
@@ -352,13 +362,12 @@ async fn optional_query(
 use axum::{
     extract::{FromRequestParts, FromRequest},
     http::{request::Parts, StatusCode, HeaderMap},
-    async_trait,
 };
+// axum 0.8: TIDAK perlu `async_trait` lagi — trait guna async fn native
 
 // ── Extract Bearer Token ──────────────────────────────────────
 struct BearerToken(String);
 
-#[async_trait]
 impl<S> FromRequestParts<S> for BearerToken
 where
     S: Send + Sync,
@@ -392,7 +401,6 @@ struct ClaimsUser {
     peranan:   Vec<String>,
 }
 
-#[async_trait]
 impl<S> FromRequestParts<S> for ClaimsUser
 where
     S: Send + Sync,
@@ -975,7 +983,7 @@ use crate::{state::AppState, error::AppResult};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/",    get(senarai).post(buat))
-        .route("/:id", get(dapatkan).put(kemaskini).delete(padam))
+        .route("/{id}", get(dapatkan).put(kemaskini).delete(padam))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1086,8 +1094,9 @@ async fn kendalikan_ws(mut soket: WebSocket, _state: AppState) {
             Ok(Message::Text(teks)) => {
                 tracing::info!("WS terima: {}", teks);
                 // Echo balik
+                // axum 0.8: Message::Text simpan `Utf8Bytes`, bukan String → guna .into()
                 if soket.send(Message::Text(
-                    format!("Echo: {}", teks)
+                    format!("Echo: {}", teks).into()
                 )).await.is_err() {
                     break; // klien putus
                 }
@@ -1125,7 +1134,7 @@ async fn bilik_chat(soket: WebSocket, state: Arc<ChatState>) {
     // Task: broadcast → klien
     let mut send_task = tokio::spawn(async move {
         while let Ok(mesej) = rx.recv().await {
-            if pengirim.send(Message::Text(mesej)).await.is_err() {
+            if pengirim.send(Message::Text(mesej.into())).await.is_err() {
                 break;
             }
         }
@@ -1135,7 +1144,7 @@ async fn bilik_chat(soket: WebSocket, state: Arc<ChatState>) {
     let tx = state.tx.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(Message::Text(teks))) = penerima.next().await {
-            tx.send(teks).ok();
+            tx.send(teks.to_string()).ok(); // Utf8Bytes → String
         }
     });
 
@@ -1184,13 +1193,13 @@ async fn sse_handler() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
 
 ```rust
 // Cargo.toml
-// axum = "0.7"
+// axum = "0.8"
 // tokio = { version = "1", features = ["full"] }
 // serde = { version = "1", features = ["derive"] }
 // serde_json = "1"
 // tower-http = { version = "0.5", features = ["cors", "trace"] }
 // tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-// thiserror = "1"
+// thiserror = "2"
 // uuid = { version = "1", features = ["v4"] }
 
 use axum::{
@@ -1459,7 +1468,7 @@ async fn main() {
     let app = Router::new()
         .route("/sihat",           get(sihat))
         .route("/api/v1/pekerja",  get(senarai_pekerja).post(buat_pekerja))
-        .route("/api/v1/pekerja/:id",
+        .route("/api/v1/pekerja/{id}",
                get(dapatkan_pekerja)
                .put(kemaskini_pekerja)
                .delete(padam_pekerja))
@@ -1470,17 +1479,17 @@ async fn main() {
     let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000")
         .await.unwrap();
 
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  KADA API Server");
     println!("  http://localhost:3000");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  GET  /sihat");
     println!("  GET  /api/v1/pekerja?bahagian=ICT&aktif=true");
     println!("  POST /api/v1/pekerja");
     println!("  GET  /api/v1/pekerja/:id");
     println!("  PUT  /api/v1/pekerja/:id");
     println!("  DEL  /api/v1/pekerja/:id");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
 
     axum::serve(pendengar, app).await.unwrap();
 }
@@ -1495,8 +1504,8 @@ async fn main() {
 ```rust
 Router::new()
     .route("/path",     get(h).post(h).put(h).delete(h))
-    .route("/:id",      get(h))              // path param
-    .route("/*laluan",  get(h))              // wildcard
+    .route("/{id}",     get(h))              // path param (axum 0.7: "/:id")
+    .route("/{*laluan}", get(h))              // wildcard   (axum 0.7: "/*laluan")
     .nest("/api", inner_router)              // prefix + strip
     .merge(other_router)                     // merge tanpa prefix
     .fallback(handler_404)                   // 404 handler

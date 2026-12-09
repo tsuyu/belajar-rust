@@ -4,6 +4,8 @@
 > Panduan untuk REST API, Web App, CLI, dan Workspace.
 > Termasuk Cargo.toml, konvensyen, dan anti-patterns.
 
+> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+
 ---
 
 ## Prinsip Asas Struktur Rust
@@ -98,7 +100,7 @@ kada-api/
 [package]
 name    = "kada-api"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [[bin]]
 name = "kada-api"
@@ -113,13 +115,13 @@ path = "src/bin/migrate.rs"
 tokio    = { version = "1", features = ["full"] }
 
 # Web framework
-axum           = "0.7"
-tower          = "0.4"
-tower-http     = { version = "0.5", features = ["cors", "trace", "timeout"] }
+axum           = "0.8"
+tower          = "0.5"
+tower-http     = { version = "0.6", features = ["cors", "trace", "timeout"] }
 
 # Database
-sqlx = { version = "0.7", features = [
-    "runtime-tokio-rustls",
+sqlx = { version = "0.9", features = [
+    "runtime-tokio", "tls-rustls",
     "mysql",           # atau "postgres"
     "macros",          # query! macro
     "chrono",          # DateTime support
@@ -127,8 +129,8 @@ sqlx = { version = "0.7", features = [
 ] }
 
 # Cache
-redis         = { version = "0.25", features = ["tokio-comp"] }
-deadpool-redis = "0.15"
+redis         = { version = "1", features = ["tokio-comp"] }
+deadpool-redis = "0.23"
 
 # Serialization
 serde      = { version = "1", features = ["derive"] }
@@ -142,7 +144,7 @@ bcrypt       = "0.15"
 validator = { version = "0.18", features = ["derive"] }
 
 # Error handling
-thiserror = "1"
+thiserror = "2"
 anyhow    = "1"
 
 # Config
@@ -159,8 +161,8 @@ chrono  = { version = "0.4", features = ["serde"] }
 
 [dev-dependencies]
 tokio-test  = "0.4"
-axum-test   = "0.1"
-sqlx        = { version = "0.7", features = ["test"] }
+axum-test   = "21"       # versi 21.x serasi axum 0.8
+sqlx        = { version = "0.9", features = ["migrate"] }  # untuk #[sqlx::test]
 ```
 
 ---
@@ -519,7 +521,7 @@ pub fn bina_router(state: AppState) -> Router {
     let laluan_api = Router::new()
         .route("/pekerja",      get(handlers::pekerja::senarai)
                                 .post(handlers::pekerja::buat))
-        .route("/pekerja/:id",  get(handlers::pekerja::dapatkan)
+        .route("/pekerja/{id}",  get(handlers::pekerja::dapatkan)
                                 .put(handlers::pekerja::kemaskini)
                                 .delete(handlers::pekerja::padam))
         .route("/kehadiran",    get(handlers::kehadiran::senarai)
@@ -682,7 +684,7 @@ kada-cli/
 [package]
 name    = "kada-cli"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [[bin]]
 name = "kada"
@@ -709,7 +711,7 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
 
 # Error handling
-thiserror = "1"
+thiserror = "2"
 anyhow    = "1"
 
 # Config
@@ -879,22 +881,22 @@ resolver = "2"
 tokio     = { version = "1", features = ["full"] }
 serde     = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror  = "1"
+thiserror  = "2"
 anyhow     = "1"
 tracing    = "0.1"
 
 # Database
-sqlx = { version = "0.7", features = [
-    "runtime-tokio-rustls", "mysql", "macros", "chrono", "uuid"
+sqlx = { version = "0.9", features = [
+    "runtime-tokio", "tls-rustls", "mysql", "macros", "chrono", "uuid"
 ] }
 
 # Web
-axum       = "0.7"
-tower-http = { version = "0.5", features = ["cors", "trace"] }
+axum       = "0.8"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
 
 # Cache
-redis         = { version = "0.25", features = ["tokio-comp"] }
-deadpool-redis = "0.15"
+redis         = { version = "1", features = ["tokio-comp"] }
+deadpool-redis = "0.23"
 
 # Common utilities
 uuid    = { version = "1", features = ["v4", "serde"] }
@@ -960,7 +962,7 @@ pub use kehadiran::Kehadiran;
 
 ## Error Handling Pattern
 
-```rust
+```rust,ignore
 // ✔ Guna thiserror untuk library/crate
 #[derive(Debug, thiserror::Error)]
 pub enum AppError { ... }
@@ -1074,7 +1076,7 @@ cargo add tracing tracing-subscriber --features env-filter
 
 # 5. Untuk web API:
 cargo add axum
-cargo add sqlx --features "runtime-tokio-rustls mysql macros"
+cargo add sqlx --features "runtime-tokio tls-rustls mysql macros"
 cargo add tower-http --features "cors trace"
 
 # 6. Buat struktur folder

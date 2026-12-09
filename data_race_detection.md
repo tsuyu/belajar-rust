@@ -271,7 +271,7 @@ fn main() {
     t2.join().unwrap();
 
     // ── Lifetime elak dangling reference ─────────────────────
-    let teks;
+    let teks: &String; // jenis perlu ditulis sebab baris yang memberi nilai dikomen
     {
         let s = String::from("sementara");
         // teks = &s; // ERROR! `s` tidak hidup cukup lama
@@ -685,12 +685,18 @@ RUSTFLAGS="-Z sanitizer=thread" cargo +nightly run
 ```rust
 // Contoh: TSan akan detect ini walaupun compile OK!
 
+use std::cell::UnsafeCell;
 use std::sync::Arc;
 use std::thread;
 
+// Arc<UnsafeCell<i32>> sahaja TIDAK compile — UnsafeCell bukan `Sync`, jadi
+// compiler tetap halang. Untuk "menipu", seseorang perlu tulis `unsafe impl Sync`:
+struct Kongsi(UnsafeCell<i32>);
+unsafe impl Sync for Kongsi {} // ❌ janji palsu — compiler percaya, tak boleh semak
+
 fn main() {
-    // Kod ini menggunakan unsafe — compiler tidak tangkap!
-    let data = Arc::new(std::cell::UnsafeCell::new(0i32));
+    // Selepas janji palsu di atas, compiler tidak tangkap race ini!
+    let data = Arc::new(Kongsi(UnsafeCell::new(0)));
 
     let d1 = Arc::clone(&data);
     let d2 = Arc::clone(&data);
@@ -698,14 +704,14 @@ fn main() {
     let t1 = thread::spawn(move || {
         unsafe {
             // Tulis tanpa synchronization!
-            *d1.get() = 1;
+            *d1.0.get() = 1;
         }
     });
 
     let t2 = thread::spawn(move || {
         unsafe {
             // Tulis serentak — DATA RACE!
-            *d2.get() = 2;
+            *d2.0.get() = 2;
         }
     });
 
@@ -1048,9 +1054,9 @@ mod selepas {
 // ─── Checklist dan Panduan ─────────────────────────────────────
 
 fn papar_checklist() {
-    println!("\n{'═'*60}");
+    println!("\n{}", "═".repeat(60));
     println!("{:^60}", "CHECKLIST AUDIT DATA RACE");
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
 
     let senarai = [
         ("COMPILER CHECKS", vec![
@@ -1085,7 +1091,7 @@ fn papar_checklist() {
         }
     }
 
-    println!("\n{'═'*60}");
+    println!("\n{}", "═".repeat(60));
 }
 
 fn main() {

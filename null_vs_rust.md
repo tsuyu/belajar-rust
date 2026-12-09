@@ -137,7 +137,7 @@ const nama = pengguna?.profil?.nama; // Returns undefined kalau tidak ada
 
 Bahasa mana yang akan crash dan bahasa mana yang selamat?
 
-```rust
+```rust,compile_fail
 // Rust
 fn cari_pekerja(id: u32) -> Option<String> {
     if id == 1 { Some("Ali".into()) } else { None }
@@ -330,13 +330,14 @@ fn main() {
     // ══════════════════════════════════════════════════════════
     // CARA 4: ? operator — propagate None
     // ══════════════════════════════════════════════════════════
-    fn proses() -> Option<i32> {
+    // Nota: fn dalam fn TIDAK boleh guna variable luar (bukan closure) — hantar sebagai parameter
+    fn proses(opt: Option<i32>, tiada: Option<i32>) -> Option<i32> {
         let a = opt?;      // kalau None, return None
         let b = tiada?;    // ini akan return None dari proses()
         Some(a + b)
     }
 
-    println!("{:?}", proses()); // None
+    println!("{:?}", proses(opt, tiada)); // None
 
     // ══════════════════════════════════════════════════════════
     // CARA 5: let else — early return kalau None (Rust 1.65+)
@@ -826,11 +827,12 @@ fn kemas_atau_tetap(
 }
 
 // ── Pattern 6: Flatten nested Option ─────────────────────────
-fn cari_berganda(
+// 'a: hasil dipinjam dari map2 — compiler perlu tahu (dua input rujukan)
+fn cari_berganda<'a>(
     map1: &HashMap<u32, u32>,
-    map2: &HashMap<u32, String>,
+    map2: &'a HashMap<u32, String>,
     kunci1: u32,
-) -> Option<&String> {
+) -> Option<&'a String> {
     let kunci2 = map1.get(&kunci1)?;  // Option<&u32>
     map2.get(kunci2)                   // Option<&String>
 }
@@ -1047,9 +1049,9 @@ impl Sistem {
 }
 
 fn main() {
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
     println!("{:^60}", "Sistem Pekerja — Rust vs Null");
-    println!("{'═'*60}\n");
+    println!("{}\n", "═".repeat(60));
 
     let mut sistem = Sistem::baru();
 
@@ -1114,10 +1116,10 @@ fn main() {
         }
     }
 
-    println!("\n{'═'*60}");
+    println!("\n{}", "═".repeat(60));
     println!("  Tiada satu pun NullPointerException!");
     println!("  Semua kes None dihandle — dipaksa oleh compiler.");
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
 }
 ```
 

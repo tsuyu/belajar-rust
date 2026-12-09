@@ -3,6 +3,8 @@
 > Versi Rust bagi tutorial: [CRUD with MySQLi Prepared Statement using PHP](https://phppot.com/php/crud-with-mysqli-prepared-statement-using-php/)
 > Stack: **Axum** (web) + **SQLx** (database) + **Askama** (template engine)
 
+> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+
 ---
 
 ## Perbandingan Konsep PHP → Rust
@@ -58,19 +60,18 @@ crud-employee/
 [package]
 name = "crud-employee"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
-axum = { version = "0.7", features = ["form"] }
-sqlx = { version = "0.7", features = ["mysql", "runtime-tokio", "macros"] }
+axum = { version = "0.8", features = ["form"] }
+sqlx = { version = "0.9", features = ["mysql", "runtime-tokio", "macros"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
-thiserror = "1"
+thiserror = "2"
 dotenvy = "0.15"
 tracing = "0.1"
 tracing-subscriber = "0.3"
-askama = { version = "0.12", features = ["with-axum"] }  # ← BARU
-askama_axum = "0.4"                                       # ← BARU: IntoResponse untuk Axum
+askama = "0.16"                                           # ← BARU (render guna Html(t.render()?))
 ```
 
 ---
@@ -429,9 +430,9 @@ pub async fn connect(database_url: &str) -> Result<MySqlPool, sqlx::Error> {
 ```rust
 use axum::{
     extract::{Form, Path, State},
-    response::Redirect,
+    response::{Html, IntoResponse, Redirect},
 };
-use askama_axum::IntoResponse;
+use askama::Template; // perlu untuk panggil .render()
 use sqlx::MySqlPool;
 use crate::{
     error::{AppError, Result},
@@ -456,16 +457,17 @@ pub async fn list_employees(
     .await?;
 
     // PHP: extract($data); include 'index.php';
-    // Rust: bina template struct, Askama render jadi HTML
-    Ok(ListTemplate { employees })
+    // Rust: bina template struct → .render() jadi String HTML → Html() set Content-Type
+    //       `?` tukar askama::Error → AppError::Template secara automatik (#[from])
+    Ok(Html(ListTemplate { employees }.render()?))
 }
 
 // ─────────────────────────────────────────────────
 // CREATE (GET) — Papar borang tambah kosong
 // PHP: add.php (tanpa $_POST)
 // ─────────────────────────────────────────────────
-pub async fn show_create_form() -> impl IntoResponse {
-    CreateTemplate { error_message: None }
+pub async fn show_create_form() -> Result<impl IntoResponse> {
+    Ok(Html(CreateTemplate { error_message: None }.render()?))
 }
 
 // ─────────────────────────────────────────────────
@@ -482,9 +484,10 @@ pub async fn create_employee(
     if payload.name.trim().is_empty() {
         // PHP: $error_message = "Problem in Adding New Record";
         // Rust: re-render form dengan error message
-        return Ok(CreateTemplate {
+        // .into_response() supaya semua cabang pulangkan jenis sama (Response)
+        return Ok(Html(CreateTemplate {
             error_message: Some("Nama tidak boleh kosong".into()),
-        }.into_response());
+        }.render()?).into_response());
     }
 
     sqlx::query!(
@@ -521,10 +524,10 @@ pub async fn show_edit_form(
     .ok_or(AppError::NotFound(id))?;
 
     // PHP: extract($row); include 'edit.php';
-    Ok(EditTemplate {
+    Ok(Html(EditTemplate {
         employee,
         success_message: None,
-    })
+    }.render()?))
 }
 
 // ─────────────────────────────────────────────────
@@ -565,10 +568,10 @@ pub async fn update_employee(
     .fetch_one(&pool)
     .await?;
 
-    Ok(EditTemplate {
+    Ok(Html(EditTemplate {
         employee,
         success_message: Some("Kemaskini berjaya!".into()),
-    }.into_response())
+    }.render()?))
 }
 
 // ─────────────────────────────────────────────────
@@ -631,15 +634,15 @@ async fn main() {
     // Route mapping (PHP: setiap fail .php = satu route)
     //   index.php  → GET  /
     //   add.php    → GET  /add  +  POST /add
-    //   edit.php   → GET  /edit/:id  +  POST /edit/:id
-    //   delete.php → GET  /delete/:id
+    //   edit.php   → GET  /edit/{id}  +  POST /edit/{id}
+    //   delete.php → GET  /delete/{id}
     let app = Router::new()
         .route("/",           get(handlers::list_employees))
         .route("/add",        get(handlers::show_create_form))
         .route("/add",        post(handlers::create_employee))
-        .route("/edit/:id",   get(handlers::show_edit_form))
-        .route("/edit/:id",   post(handlers::update_employee))
-        .route("/delete/:id", get(handlers::delete_employee))
+        .route("/edit/{id}",   get(handlers::show_edit_form))
+        .route("/edit/{id}",   post(handlers::update_employee))  // axum 0.7: "/edit/:id"
+        .route("/delete/{id}", get(handlers::delete_employee))
         .with_state(pool);
 
     let listener = tokio::net::TcpListener::bind(&server_addr)

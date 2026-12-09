@@ -927,7 +927,7 @@ impl Produk {
     }
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq)] // Clone: diperlukan untuk self.amaran_stok.clone()
 struct ProdukStokRendah {
     stok:    u32,
     id:      u32,
@@ -1078,9 +1078,9 @@ impl Inventori {
     }
 
     fn laporan_keseluruhan(&self) {
-        println!("\n{'═'*50}");
+        println!("\n{}", "═".repeat(50));
         println!("{:^50}", "LAPORAN INVENTORI");
-        println!("{'═'*50}");
+        println!("{}", "═".repeat(50));
         println!("Jumlah produk:    {}", self.produk.len());
         println!("Produk kehabisan: {}", self.kehabisan.len());
 

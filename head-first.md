@@ -17,14 +17,15 @@ Buku ni bukan untuk dibaca sambil tido. Ia untuk:
 ## 🗺️ Peta Perjalanan
 
 ```
-Bab 1 → Variables & Types
-Bab 2 → Functions & Control Flow
-Bab 3 → Ownership (Boss Level!)
-Bab 4 → Structs & Enums
-Bab 5 → Error Handling
-Bab 6 → Collections
-Bab 7 → Traits
-Bab 8 → Mini Project: CLI Todo App
+Bab 1 → Hello, Rust! (setup & program pertama)
+Bab 2 → Variables & Types
+Bab 3 → Functions & Control Flow
+Bab 4 → Ownership (Boss Level!)
+Bab 5 → Structs & Enums
+Bab 6 → Error Handling
+Bab 7 → Collections
+Bab 8 → Traits
+Bab 9 → Mini Project: CLI Todo App
 ```
 
 ---
@@ -41,16 +42,29 @@ Bab 8 → Mini Project: CLI Todo App
 | Garbage collector | Ownership system |
 | Web-centric | Anywhere — web, CLI, embedded |
 
-> 🔥 **Fun Fact:** Rust telah jadi bahasa paling "loved" di Stack Overflow survey 9 tahun berturut-turut!
+> 🔥 **Fun Fact:** Rust berturut-turut menjadi bahasa paling "loved"/"admired" dalam Stack Overflow Developer Survey sejak 2016.
 
 ---
 
 ## Setup Dalam 3 Minit
 
-```bash
-# Install Rust
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+**Linux / macOS:**
 
+```bash
+# Install Rust (rustup = pengurus versi Rust)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**Windows:**
+
+1. Pasang **Visual Studio Build Tools** dahulu — pilih workload **"Desktop development with C++"** (Rust perlukan linker MSVC). Tanpa ini, `cargo build` gagal dengan error `link.exe not found`.
+2. Muat turun dan jalankan **`rustup-init.exe`** dari <https://rustup.rs>, tekan Enter untuk pilihan default.
+   - Atau guna winget: `winget install Rustlang.Rustup`
+3. **Tutup dan buka semula terminal** supaya `PATH` dikemas kini.
+
+**Semua OS — semak & projek pertama:**
+
+```bash
 # Semak installation
 rustc --version
 cargo --version
@@ -60,6 +74,8 @@ cargo new hello_rust
 cd hello_rust
 cargo run
 ```
+
+> 🛠️ **Editor:** Guna VS Code + extension **rust-analyzer** — ia tunjuk jenis (type) setiap variable dan error terus semasa menaip. Lihat [Tooling](tooling.md) untuk setup penuh.
 
 ---
 
@@ -189,7 +205,7 @@ fn main() {
 
 Kod ni akan compile atau error?
 
-```rust
+```rust,compile_fail
 fn main() {
     let x = 5;
     x = 10;
@@ -360,7 +376,7 @@ fn main() {
 
 Kenapa kod ni error?
 
-```rust
+```rust,compile_fail
 fn main() {
     let mut s = String::from("hello");
     let r1 = &mut s;
@@ -597,7 +613,7 @@ fn main() {
 ## Traits — Interface Dalam Rust
 
 ```rust
-trait Boleh Sapa {
+trait BolehSapa {
     fn sapa(&self) -> String;
     fn nama(&self) -> &str;  // required method
 }
@@ -655,7 +671,7 @@ todo-app/
 [package]
 name = "todo-app"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 ```
@@ -812,6 +828,7 @@ Cuba bina salah satu daripada ini:
 
 ## 📚 Sumber Lanjut
 
+- Bab seterusnya dalam buku ini: [String vs &str](strings.md), [Closures & Iterators](closures_iterators.md), [Generics](generics.md), [Glosari](glosari.md)
 - [The Rust Book](https://doc.rust-lang.org/book/) — buku rasmi, percuma online
 - [Rustlings](https://github.com/rust-lang/rustlings) — latihan interaktif
 - [Rust By Example](https://doc.rust-lang.org/rust-by-example/) — belajar dari contoh

@@ -595,13 +595,14 @@ trait IteratorExt: Iterator {
     fn kira_dan_jumlah(self) -> (usize, Self::Item)
     where
         Self: Sized,
-        Self::Item: std::iter::Sum + Copy,
+        // Sum: untuk dapat nilai "sifar" permulaan; Add: supaya boleh `sum + item`
+        Self::Item: std::iter::Sum + std::ops::Add<Output = Self::Item> + Copy,
     {
         let mut count = 0;
-        let mut sum = std::iter::empty::<Self::Item>().sum();
+        let mut sum: Self::Item = std::iter::empty::<Self::Item>().sum(); // sifar
         for item in self {
             count += 1;
-            sum = sum + item; // simplified — not truly correct but illustrative
+            sum = sum + item;
         }
         (count, sum)
     }

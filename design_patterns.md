@@ -1281,9 +1281,9 @@ impl<'a> PipelinePlugin<'a> {
 // ─── Demo ──────────────────────────────────────────────────
 
 fn main() {
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
     println!("{:^55}", "KADA Plugin System");
-    println!("{'═'*55}\n");
+    println!("{}\n", "═".repeat(55));
 
     let mut registry = RegistriPlugin::baru();
 

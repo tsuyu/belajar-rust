@@ -8,3 +8,6 @@ src = "."
 [output.html]
 git-repository-url = "https://github.com/tsuyu/belajar-rust"
 edit-url-template = "https://github.com/tsuyu/belajar-rust/edit/main/{path}"
+
+[rust]
+edition = "2024"   # contoh kod (butang ▶ Run / mdbook test) guna edition 2024; default mdBook ialah 2015

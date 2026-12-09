@@ -945,7 +945,7 @@ impl<T: std::fmt::Debug> AntrianKadar<T> {
 
 fn main() {
     // 5 requests per saat, burst sehingga 10
-    let mut antrian = AntrianKadar::new(100, 5.0, 10);
+    let mut antrian = AntrianKadar::baru(100, 5.0, 10);
 
     // Masukkan banyak request
     for i in 0..15 {
@@ -1184,9 +1184,9 @@ fn rand_bool() -> bool {
 
 #[tokio::main]
 async fn main() {
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
     println!("{:^55}", "KADA Job Queue System");
-    println!("{'═'*55}\n");
+    println!("{}\n", "═".repeat(55));
 
     // Mulakan queue dengan 3 worker serentak
     let (queue, _handle) = QueueEngine::baru(3);
@@ -1229,9 +1229,9 @@ async fn main() {
     tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
 
     // Laporan status
-    println!("\n{'─'*55}");
+    println!("\n{}", "─".repeat(55));
     println!("{:^55}", "Status Akhir");
-    println!("{'─'*55}");
+    println!("{}", "─".repeat(55));
 
     let semua = queue.senarai().await;
     let mut selesai = 0;
@@ -1252,7 +1252,7 @@ async fn main() {
 
     println!("\nRingkasan: {} selesai, {} gagal, {} masih proses",
         selesai, gagal, proses);
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
 }
 ```
 

@@ -4,6 +4,8 @@
 > Panduan lengkap: kenapa clone mengasyikkan, kenapa ia merbahaya, dan
 > bagaimana refactor dengan betul — di sinilah Rust benar-benar "clicks".
 
+> 🧭 **Pasangan bab:** Bab lanjutan. Kalau belum, baca [Clone vs Alternatives](clone_vs_alternatives.md) dahulu.
+
 ---
 
 ## Cerita Biasa Programmer Baru Rust
@@ -387,7 +389,7 @@ fn proses_baik(nama_list: &[String]) -> Vec<String> {
 
 ## Senjata Refactor #1: & dan &str
 
-```rust
+```rust,ignore
 // SEBELUM — clone mana-mana
 fn format_nama(nama: String) -> String {
     format!("En. {}", nama)
@@ -471,7 +473,7 @@ fn main() {
 
 ## Senjata Refactor #3: Slice &[T] daripada Vec\<T\>
 
-```rust
+```rust,ignore
 // ❌ SEBELUM — parameter Vec = ambil ownership atau clone
 fn jumlah_buruk(data: Vec<i32>) -> i32 {
     data.iter().sum()
@@ -583,7 +585,7 @@ use std::sync::Arc;
 // Kongsi data TANPA clone data itu sendiri!
 // Hanya pointer (8 bytes) yang diklon, bukan data.
 
-#[derive(Debug)]
+#[derive(Debug, Clone)] // Clone perlu untuk versi "buruk" di bawah
 struct KonfigBesar {
     data:   Vec<String>,   // mungkin besar
     rules:  Vec<String>,   // banyak rules
@@ -627,6 +629,11 @@ fn main_baik() {
     println!("{}", r1);
     println!("{}", r2);
     // Data KonfigBesar hanya ada SATU salinan dalam memori!
+}
+
+fn main() {
+    main_buruk();
+    main_baik();
 }
 ```
 
@@ -826,7 +833,8 @@ impl SistemV1 {
     }
 
     fn ikut_bahagian(&self) -> HashMap<String, Vec<String>> {
-        let mut map = HashMap::new();
+        // Jenis perlu ditulis: or_default() perlu tahu jenis nilai sebelum .push()
+        let mut map: HashMap<String, Vec<String>> = HashMap::new();
         for p in &self.pelajar {
             map.entry(p.bahagian.clone())     // ← clone key
                .or_default()
@@ -1046,6 +1054,7 @@ fn jumlah_item(senarai: &Vec<Inventori>) -> HashMap<String, usize> {
 
 ```rust
 // Versi refactor — tiada clone yang sia-sia
+use std::collections::HashMap;
 
 struct Inventori {
     nama:  String,

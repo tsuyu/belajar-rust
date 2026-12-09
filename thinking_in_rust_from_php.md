@@ -151,7 +151,7 @@ println!("{}", x); // 15
 
 PHP developer menulis ini dalam Rust. Apa masalahnya?
 
-```rust
+```rust,compile_fail
 fn main() {
     let senarai = vec![1, 2, 3, 4, 5];
     let jumlah = kira_jumlah(senarai);
@@ -414,11 +414,25 @@ echo $p?->getNama(); // OK, return null kalau $p null
 ## Rust Option — Compiler Paksa Handle
 
 ```rust
-struct Pekerja { nama: String }
+struct Bahagian { nama: String }
+impl Bahagian {
+    fn nama(&self) -> &str { &self.nama }
+}
+
+struct Pekerja {
+    nama: String,
+    bahagian: Option<Bahagian>, // pekerja mungkin belum ada bahagian
+}
+impl Pekerja {
+    fn bahagian(self) -> Option<Bahagian> { self.bahagian }
+}
 
 fn cari_pekerja(id: u32) -> Option<Pekerja> {
     if id == 1 {
-        Some(Pekerja { nama: "Ali".into() })
+        Some(Pekerja {
+            nama: "Ali".into(),
+            bahagian: Some(Bahagian { nama: "ICT".into() }),
+        })
     } else {
         None
     }
@@ -444,6 +458,7 @@ fn main() {
     let nama = cari_pekerja(1)
         .map(|p| p.nama)
         .unwrap_or_else(|| "Pekerja tidak diketahui".into());
+    println!("{}", nama);
 
     // PHP nullsafe ?-> dalam Rust = and_then
     // PHP: $p?->getBahagian()?->getNama()
@@ -451,6 +466,7 @@ fn main() {
     let nama_bahagian = cari_pekerja(1)
         .and_then(|p| p.bahagian())   // Option<Bahagian>
         .map(|b| b.nama().to_string()); // Option<String>
+    println!("{:?}", nama_bahagian); // Some("ICT")
 }
 ```
 
@@ -713,7 +729,7 @@ fn gandakan(nilai: &mut i32) {
     *nilai *= 2; // dereference dengan *
 }
 
-fn main() {
+fn demo_gandakan() {
     let mut n = 5;
     gandakan(&mut n); // explicit &mut
     println!("{}", n); // 10
@@ -734,6 +750,8 @@ fn reset_nama_klon(p: &Pekerja) -> Pekerja { // immutable borrow + return baru
 // ── Peraturan Borrow yang PHP Developer Selalu Lupa ──────────
 
 fn main() {
+    demo_gandakan();
+
     let mut p = Pekerja { nama: "Ali".into() };
 
     let nama_ref = &p.nama;           // immutable borrow

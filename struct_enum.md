@@ -160,7 +160,7 @@ fn main() {
 
 Apa yang akan berlaku bila kod ini dijalankan?
 
-```rust
+```rust,compile_fail
 struct Buku {
     tajuk:   String,
     halaman: u32,
@@ -1633,9 +1633,9 @@ impl SistemStaf {
     }
 
     fn laporan(&self) {
-        println!("\n{'═'*65}");
+        println!("\n{}", "═".repeat(65));
         println!("{:^65}", "LAPORAN SISTEM PENGURUSAN STAF KADA");
-        println!("{'═'*65}");
+        println!("{}", "═".repeat(65));
 
         let mengikut_bahagian = self.senarai_mengikut_bahagian();
         let mut bahagian: Vec<&&str> = mengikut_bahagian.keys().collect();
@@ -1662,11 +1662,11 @@ impl SistemStaf {
             }
         }
 
-        println!("\n{'─'*65}");
+        println!("\n{}", "─".repeat(65));
         println!("  Jumlah staf aktif: {}",
             self.staf.values().filter(|s| s.adalah_aktif()).count());
         println!("  Jumlah gaji bulanan: RM{:.2}", self.jumlah_gaji_bulanan());
-        println!("{'═'*65}");
+        println!("{}", "═".repeat(65));
     }
 }
 

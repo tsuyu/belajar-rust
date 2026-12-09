@@ -693,8 +693,9 @@ fn main() {
 
 ```rust
 macro_rules! tanda {
-    // Lebih dari satu
-    ($($item:expr),+ yang $sifat:ident) => {
+    // Lebih dari satu. Nota: fragment `expr` hanya boleh diikuti `=>`, `,` atau `;`
+    // — sebab itu ada `;` sebelum kata `yang`.
+    ($($item:expr),+ ; yang $sifat:ident) => {
         {
             let mut v = Vec::new();
             $(
@@ -744,6 +745,9 @@ fn main() {
 
     let t = Status::Pending;
     println!("{}", t);       // Sedang Diproses...
+
+    let positif = tanda!(3i32, -1i32, 7i32 ; yang is_positive);
+    println!("{:?}", positif); // [3, 7]
 }
 ```
 
@@ -1262,7 +1266,7 @@ fn main() {
 
 Tulis macro `impl_from!` yang auto-implement `From` trait untuk wrapper types.
 
-```rust
+```rust,ignore
 // Guna selepas define:
 struct Meter(f64);
 struct Kilogram(f64);
@@ -1428,9 +1432,9 @@ macro_rules! kes_ujian {
 macro_rules! jalankan_ujian {
     ($($ujian:ident),+ $(,)?) => {
         {
-            println!("\n{'═'*50}");
+            println!("\n{}", "═".repeat(50));
             println!("  SUITE UJIAN");
-            println!("{'═'*50}");
+            println!("{}", "═".repeat(50));
 
             let mut jumlah_lulus = 0usize;
             let mut jumlah_gagal = 0usize;
@@ -1446,14 +1450,14 @@ macro_rules! jalankan_ujian {
                 }
             )+
 
-            println!("{'─'*50}");
+            println!("{}", "─".repeat(50));
             println!("  Jumlah: {} lulus, {} gagal", jumlah_lulus, jumlah_gagal);
             if jumlah_gagal == 0 {
                 println!("  🎉 Semua ujian lulus!");
             } else {
                 println!("  ⚠ Ada {} ujian gagal!", jumlah_gagal);
             }
-            println!("{'═'*50}");
+            println!("{}", "═".repeat(50));
 
             jumlah_gagal == 0
         }

@@ -1423,9 +1423,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         KADA004,19,22,2.0\n\
         KADA005,22,22,0.0";
 
-    println!("{'═'*70}");
+    println!("{}", "═".repeat(70));
     println!("{:^70}", "SISTEM LAPORAN GAJI KADA — JAN 2024");
-    println!("{'═'*70}");
+    println!("{}", "═".repeat(70));
 
     // ── 1. Baca kedua-dua CSV ──────────────────────────────────
     let mut r_master = ReaderBuilder::new().trim(Trim::All)
@@ -1520,7 +1520,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _ = std::fs::remove_file("laporan_gaji_jan2024.csv");
     let _ = std::fs::remove_file("ringkasan_bahagian.csv");
 
-    println!("{'═'*70}");
+    println!("{}", "═".repeat(70));
     Ok(())
 }
 ```

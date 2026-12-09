@@ -4,6 +4,8 @@
 > Panduan pragmatik: bila clone adalah jawapan yang tepat,
 > bila ia adalah masalah, dan apa alternatifnya.
 
+> 🧭 **Pasangan bab:** Baca bab ini **dahulu** — ia terangkan bila `clone()` OK dan alternatif asas (`&`, `&str`, `Rc`). Kemudian [Clone Bottleneck Refactor](clone_bottleneck_refactor.md) untuk kes prestasi & teknik refactor lanjutan.
+
 ---
 
 ## Premis Utama
@@ -283,7 +285,7 @@ fn main() {
 
 ## Paling Biasa: Guna &str Bukan String
 
-```rust
+```rust,ignore
 // ❌ Clone tidak perlu — parameter ambil ownership
 fn hitung_vokal(s: String) -> usize {
     s.chars().filter(|c| "aeiou".contains(*c)).count()
@@ -323,7 +325,7 @@ fn main() {
 
 ## &[T] Bukan Vec\<T\>
 
-```rust
+```rust,ignore
 // ❌ Vec parameter — paksa caller clone atau move
 fn jumlah(v: Vec<i32>) -> i32 { v.iter().sum() }
 
@@ -354,7 +356,7 @@ fn main() {
 
 ## Borrow dalam Struct
 
-```rust
+```rust,ignore
 // ❌ Struct simpan String — setiap penggunaan perlu clone
 struct LaporanBuruk {
     tajuk:    String,
@@ -579,7 +581,7 @@ fn bersihkan(input: &str) -> Cow<str> {
     }
 }
 
-fn main() {
+fn demo_teks() {
     let s1 = "hello world";        // tiada double space
     let s2 = "hello  world";       // ada double space
 
@@ -607,7 +609,7 @@ fn tambah_kalau_perlu(data: &[i32], tambah: i32) -> Cow<[i32]> {
     }
 }
 
-fn main() {
+fn demo_vec() {
     let data = vec![1, 2, 3, 4, 5];
 
     let r1 = tambah_kalau_perlu(&data, 3); // Borrowed — 3 sudah ada
@@ -615,6 +617,11 @@ fn main() {
 
     println!("{:?}", r1); // [1, 2, 3, 4, 5]
     println!("{:?}", r2); // [1, 2, 3, 4, 5, 6]
+}
+
+fn main() {
+    demo_teks();
+    demo_vec();
 }
 ```
 
@@ -775,7 +782,7 @@ fn main() {
 
 ## Move Ownership Daripada Clone
 
-```rust
+```rust,ignore
 // ❌ Clone untuk "bagi" data ke fungsi
 fn proses(data: Vec<u8>) {
     println!("Data: {} bytes", data.len());
@@ -950,7 +957,8 @@ impl SistemV1 {
     }
 
     fn ikut_bahagian(&self) -> HashMap<String, Vec<String>> {
-        let mut peta = HashMap::new();
+        // Jenis perlu ditulis: or_default() perlu tahu jenis nilai sebelum .push()
+        let mut peta: HashMap<String, Vec<String>> = HashMap::new();
         for p in &self.pekerja {
             peta.entry(p.bahagian.clone())     // ← clone key
                 .or_default()

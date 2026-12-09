@@ -685,10 +685,11 @@ fn statistik(data: &[f64]) -> Option<(f64, f64, f64)> {
         [] => None,
         [satu] => Some((*satu, *satu, *satu)),
         [a, b] => {
-            let min = a.min(b);
-            let max = a.max(b);
+            // a, b ialah &f64 (corak pada slice beri rujukan) → *b untuk dapat f64
+            let min = a.min(*b);
+            let max = a.max(*b);
             let purata = (a + b) / 2.0;
-            Some((*min, *max, purata))
+            Some((min, max, purata))
         }
         [pertama, baki @ ..] => {
             let mut min = *pertama;
@@ -1417,13 +1418,13 @@ impl Config {
     fn papar(&self) {
         let mut kunci: Vec<&String> = self.data.keys().collect();
         kunci.sort();
-        println!("\n{'═'*40}");
+        println!("\n{}", "═".repeat(40));
         println!("{:^40}", "KONFIGURASI");
-        println!("{'═'*40}");
+        println!("{}", "═".repeat(40));
         for k in kunci {
             println!("  {:<20} = {}", k, self.data[k]);
         }
-        println!("{'═'*40}");
+        println!("{}", "═".repeat(40));
     }
 }
 

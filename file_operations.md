@@ -1433,9 +1433,9 @@ fn bersih_fail_lama(direktori: &Path, hari: u64) -> io::Result<(usize, u64)> {
 fn main() -> io::Result<()> {
     let direktori = Path::new(".");
 
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
     println!("{:^60}", "SISTEM PENGURUSAN FAIL KADA");
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
 
     // Jana laporan
     println!("\n📊 Jana laporan untuk: {}\n", direktori.display());
@@ -1498,7 +1498,7 @@ fn main() -> io::Result<()> {
     // Bersihkan
     fs::remove_file("laporan_fail.json")?;
 
-    println!("\n{'═'*60}");
+    println!("\n{}", "═".repeat(60));
     println!("Selesai!");
 
     Ok(())

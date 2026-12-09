@@ -68,7 +68,7 @@ Bab 10 → Mini Project: Type-Safe Builder & Plugin System
 use std::fmt;
 
 // ── Trait dengan default method ───────────────────────────────
-trait Boleh Papar {
+trait BolehPapar {
     // Method yang MESTI diimplementasi
     fn nama(&self) -> &str;
 
@@ -505,10 +505,10 @@ trait Entiti: fmt::Debug + fmt::Display + Clone {
 // Mana-mana Entiti boleh di-print dengan format khas
 trait EntitíCetak: Entiti {
     fn cetak_kad(&self) {
-        println!("┌{'─'*30}┐");
+        println!("┌{}┐", "─".repeat(30));
         println!("│ ID:   {:>24} │", self.id());
         println!("│ Nama: {:>24} │", self.nama());
-        println!("└{'─'*30}┘");
+        println!("└{}┘", "─".repeat(30));
     }
 }
 
@@ -548,7 +548,7 @@ fn main() {
 
 Kenapa kod ini tidak compile, dan bagaimana betulkan?
 
-```rust
+```rust,compile_fail
 trait A {
     fn kaedah(&self) -> String;
 }
@@ -576,7 +576,7 @@ fn main() {
 <details>
 <summary>👀 Jawapan</summary>
 
-```rust
+```rust,ignore
 // ERROR: multiple applicable items in scope
 // Rust tidak tahu nak guna A::kaedah atau B::kaedah!
 

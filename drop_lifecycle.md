@@ -523,11 +523,12 @@ fn main() {
     use std::sync::Mutex;
     let m = Mutex::new(0i32);
 
-    // ❌ DEADLOCK! _ drop segera, tapi guard baru cuba lock sebelum...
-    // Sebenarnya _ lock selesai SEBELUM baris seterusnya!
-    let _ = m.lock().unwrap();   // lock dan TERUS DROP
-    // Guard sudah dilepas, lock bebas
-    let _ = m.lock().unwrap();   // ini TIDAK deadlock!
+    // `let _ = m.lock().unwrap();` → guard TERUS drop, lock tak melindungi apa-apa.
+    // Sebab ini hampir pasti bug, compiler kini TOLAK (lint let_underscore_lock):
+    //   error: non-binding let on a synchronization lock
+    // Kalau memang mahu lock & lepas serta-merta, tulis dengan jelas:
+    drop(m.lock().unwrap());     // lock, kemudian lepas segera
+    drop(m.lock().unwrap());     // TIDAK deadlock — lock sebelum ini sudah dilepas
 
     // ❌ DEADLOCK dengan _nama:
     // let _g1 = m.lock().unwrap();  // lock, masih hidup
@@ -1331,9 +1332,9 @@ fn chrono_mudah() -> String {
 // ─── Demo ─────────────────────────────────────────────────────
 
 fn main() {
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  Resource Manager Demo");
-    println!("{'═'*50}\n");
+    println!("{}\n", "═".repeat(50));
 
     {
         let mut pengurus = PengursSumber::baru();
@@ -1367,9 +1368,9 @@ fn main() {
         //   → bersih semua sumber
         //   → drop semua sumber (Drop trait)
 
-    println!("\n{'═'*50}");
+    println!("\n{}", "═".repeat(50));
     println!("  Semua resource PASTI dilepaskan!");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
 }
 ```
 

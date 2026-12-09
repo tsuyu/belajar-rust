@@ -40,7 +40,7 @@ actix-session = { version = "0.9", features = ["cookie-session"] }
 actix-web-httpauth = "0.8"    # JWT/Basic auth helpers
 
 # Optional (guna dengan SQLx)
-sqlx          = { version = "0.7", features = ["mysql", "runtime-tokio-rustls"] }
+sqlx          = { version = "0.9", features = ["mysql", "runtime-tokio", "tls-rustls"] }
 ```
 
 ---
@@ -565,7 +565,12 @@ async fn main() -> std::io::Result<()> {
         App::new()
             .app_data(state.clone())  // inject state
             .route("/sihat", web::get().to(sihat))
-            .route("/pekerja", web::get().to(senarai).post(buat))
+            // Satu path, dua method → guna web::resource (Route tiada .post())
+            .service(
+                web::resource("/pekerja")
+                    .route(web::get().to(senarai))
+                    .route(web::post().to(buat)),
+            )
             .route("/pekerja/{id}", web::get().to(dapatkan))
     })
     .bind("0.0.0.0:8080")?
@@ -627,7 +632,7 @@ fn bina_app() -> App<
     impl actix_web::dev::ServiceFactory<
         actix_web::dev::ServiceRequest,
         Config = (),
-        Response = actix_web::dev::ServiceResponse,
+        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>, // body berubah bila .wrap()
         Error = actix_web::Error,
         InitError = (),
     >,
@@ -694,13 +699,13 @@ where
     }
 }
 
-// ── Middleware mudah dengan wrap_fn ───────────────────────────
-// Cara lebih mudah untuk middleware simple!
+// ── Middleware mudah dengan from_fn (actix-web 4.9+) ──────────
+// Cara lebih mudah untuk middleware simple! Daftar: .wrap(from_fn(nama_fungsi))
 use actix_web::dev::forward_ready;
 
 async fn tambah_header_keselamatan(
     req: ServiceRequest,
-    next: actix_web::dev::Next<impl actix_web::body::MessageBody + 'static>,
+    next: actix_web::middleware::Next<impl actix_web::body::MessageBody>,
 ) -> Result<ServiceResponse<impl actix_web::body::MessageBody>, Error> {
     // Proses sebelum handler
     let mut resp = next.call(req).await?;
@@ -714,13 +719,16 @@ async fn tambah_header_keselamatan(
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    std::env::set_var("RUST_LOG", "actix_web=info");
+    // Edition 2024: set_var ialah `unsafe` (tidak thread-safe). Selamat di sini sebab
+    // dipanggil di awal main sebelum thread lain wujud. Lebih baik: set RUST_LOG dalam .env/shell.
+    unsafe { std::env::set_var("RUST_LOG", "actix_web=info"); }
     env_logger::init();
 
     HttpServer::new(|| {
         App::new()
             .wrap(Logger::default())         // log semua request
             .wrap(MiddlewareMasa)             // ukur masa
+            .wrap(actix_web::middleware::from_fn(tambah_header_keselamatan))
             .wrap_fn(|req, srv| {
                 // Middleware ringkas inline
                 println!("Request: {}", req.path());
@@ -1366,14 +1374,14 @@ async fn padam_pekerja(
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    std::env::set_var("RUST_LOG", "actix_web=info,info");
+    unsafe { std::env::set_var("RUST_LOG", "actix_web=info,info"); } // edition 2024: unsafe
     env_logger::init();
 
     let state = web::Data::new(AppState::baru());
 
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
     println!("{:^55}", "KADA REST API — Actix-web");
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
     println!("  http://localhost:8080");
     println!();
     println!("  GET    /sihat");
@@ -1382,7 +1390,7 @@ async fn main() -> std::io::Result<()> {
     println!("  GET    /api/v1/pekerja/:id");
     println!("  PUT    /api/v1/pekerja/:id");
     println!("  DELETE /api/v1/pekerja/:id");
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
 
     HttpServer::new(move || {
         let cors = actix_cors::Cors::default()

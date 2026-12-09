@@ -2,6 +2,8 @@
 > Rujukan pantas Rust.
 > Cari topik, salin syntax, teruskan kerja.
 
+> 🧭 **Dua cheat sheet:** Halaman ini = **sintaks Rust tulen** ikut topik. Datang dari PHP? Lihat juga [PHP → Rust Cheat Sheet](cheat-sheet.md).
+
 ---
 
 ## 📑 Kandungan
@@ -1674,12 +1676,12 @@ cargo tree                     # dependency tree
 [package]
 name    = "nama-projek"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
-axum  = "0.7"
+axum  = "0.8"
 
 [dev-dependencies]
 mockall = "0.12"

@@ -3,6 +3,8 @@
 > Dari mindset async hingga production systems.
 > Faham bukan sekadar syntax — faham *mengapa* dan *bagaimana*.
 
+> 🧭 **Pasangan bab:** Bab ini = **konsep & seni bina** async (kenapa, bagaimana ia berfungsi, perangkap production). Untuk latihan langkah demi langkah dengan Tokio, mula di [Async/Await](async.md).
+
 ---
 
 ## Kandungan
@@ -1302,10 +1304,15 @@ async fn fungsi_yang_sepatutnya_pantas() -> i32 { 1 }
 
 ## Mock dan Dependency Injection
 
+> 💡 Sejak **Rust 1.75**, `async fn` boleh ditulis terus dalam trait **tanpa** crate `async_trait`.
+> Tetapi trait itu belum boleh digunakan sebagai `dyn Trait` (contoh `Box<dyn HttpClient>` di bawah).
+> Untuk `dyn`, crate `async_trait` masih diperlukan. Kalau guna generic (`Servis<C: HttpClient>`), tak perlu.
+
 ```rust
 use async_trait::async_trait;
 
 // Guna trait untuk dependency injection dalam async
+// #[async_trait] diperlukan di sini kerana kita guna Box<dyn HttpClient>
 #[async_trait]
 pub trait HttpClient: Send + Sync {
     async fn get(&self, url: &str) -> Result<String, String>;

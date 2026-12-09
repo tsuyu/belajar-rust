@@ -4,6 +4,8 @@
 > input validation, dan security headers.
 > Defense-in-depth: setiap lapisan melindungi lapisan lain.
 
+> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+
 ---
 
 ## Kenapa Security dalam Rust Lebih Baik?
@@ -61,17 +63,17 @@ Bahagian 10 → Mini Project: Secure KADA API
 jsonwebtoken = "9"
 
 # Password hashing
-argon2     = "0.5"     # lebih baik dari bcrypt untuk password
+argon2     = { version = "0.5", features = ["std"] } # lebih baik dari bcrypt; "std" → OsRng
 bcrypt     = "0.15"    # alternatif (lebih mudah digunakan)
 
 # Cryptography
-rand       = "0.8"     # RNG yang selamat
+rand       = "0.10"     # RNG yang selamat
 sha2       = "0.10"    # SHA-256/512
 hmac       = "0.12"    # HMAC
 hex        = "0.4"     # encode ke hex
 
 # Session
-tower-sessions = "0.12"
+tower-sessions = "0.15"
 
 # Validation
 validator = { version = "0.18", features = ["derive"] }
@@ -80,7 +82,7 @@ validator = { version = "0.18", features = ["derive"] }
 governor = "0.6"
 
 # Security headers
-tower-http = { version = "0.5", features = ["set-header"] }
+tower-http = { version = "0.6", features = ["set-header"] }
 
 # UUID
 uuid = { version = "1", features = ["v4"] }
@@ -209,7 +211,7 @@ pub async fn semak_jwt(
 // Extractor untuk guna dalam handlers
 pub struct Auth(pub Claims);
 
-#[axum::async_trait]
+// axum 0.8: tiada #[async_trait] (axum 0.7 perlukan #[axum::async_trait])
 impl<S> axum::extract::FromRequestParts<S> for Auth
 where
     S: Send + Sync,
@@ -335,9 +337,10 @@ Saiz kunci minimum:
 // src/auth/password.rs
 use argon2::{
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-    password_hash::{SaltString, Error as ArgonError},
+    password_hash::{SaltString, Error as ArgonError, rand_core::OsRng},
 };
-use rand::rngs::OsRng;
+// OsRng dari argon2 sendiri (rand_core 0.6) — OsRng crate `rand` 0.10 tidak serasi
+// dengan argon2 0.5. Perlu: argon2 = { version = "0.5", features = ["std"] }
 
 // Argon2id adalah winner PHC (Password Hashing Competition)
 // Lebih baik dari bcrypt, scrypt, PBKDF2
@@ -601,18 +604,19 @@ pub async fn semak_pemilik_rekod(
 use validator::{Validate, ValidationError};
 use serde::Deserialize;
 use regex::Regex;
+use std::sync::LazyLock;
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct DaftarPengguna {
     #[validate(
         length(min = 6, max = 20, message = "No pekerja 6-20 aksara"),
-        regex(path = "REGEX_NO_PEKERJA", message = "Format: KADA + 3 digit")
+        regex(path = *REGEX_NO_PEKERJA, message = "Format: KADA + 3 digit")
     )]
     pub no_pekerja: String,
 
     #[validate(
         length(min = 2, max = 100),
-        custom = "sahkan_nama"
+        custom(function = "sahkan_nama")
     )]
     pub nama: String,
 
@@ -624,7 +628,7 @@ pub struct DaftarPengguna {
 
     #[validate(
         length(min = 12, message = "Kata laluan min 12 aksara"),
-        custom = "sahkan_kata_laluan"
+        custom(function = "sahkan_kata_laluan")
     )]
     pub kata_laluan: String,
 
@@ -635,14 +639,13 @@ pub struct DaftarPengguna {
     pub umur: u8,
 }
 
-// Regex patterns
-lazy_static::lazy_static! {
-    static ref REGEX_NO_PEKERJA: Regex =
-        Regex::new(r"^KADA\d{3}$").unwrap();
+// Regex patterns — std::sync::LazyLock (Rust 1.80+) ganti lazy_static!
+// Regex dikompil SEKALI semasa pertama kali digunakan.
+static REGEX_NO_PEKERJA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^KADA\d{3}$").unwrap());
 
-    static ref REGEX_NAMA: Regex =
-        Regex::new(r"^[a-zA-Z\s'-]{2,100}$").unwrap();
-}
+static REGEX_NAMA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-zA-Z\s'-]{2,100}$").unwrap());
 
 // Custom validator
 fn sahkan_nama(nama: &str) -> Result<(), ValidationError> {
@@ -819,7 +822,9 @@ pub async fn cari_pekerja_berbahaya(
     // SQL INJECTION VULNERABILITY!
     let query = format!("SELECT * FROM pekerja WHERE nama = '{}'", nama);
     // Input: "'; DROP TABLE pekerja; --" → BENCANA!
-    sqlx::query(&query).execute(db).await?;
+    // Nota: sqlx 0.9+ TOLAK baris ini semasa compile ("dynamic SQL strings should be
+    // audited") — kecuali dibalut sqlx::AssertSqlSafe(query). Jangan balut untuk "lepas"!
+    sqlx::query(sqlx::AssertSqlSafe(query)).execute(db).await?;
     Ok(())
 }
 ```
@@ -894,13 +899,14 @@ pub fn csp_header() -> &'static str {
 
 ```rust
 // src/security/csrf.rs
-use rand::{RngCore, rngs::OsRng};
+use rand::Rng; // rand 0.10: trait asas (dulu RngCore) — beri fill_bytes()
 use hex;
 
 // Jana token CSRF yang selamat
 pub fn jana_csrf_token() -> String {
     let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    // rand::rng() = ThreadRng, CSPRNG yang di-seed dari OS — selamat untuk token
+    rand::rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
 
@@ -1245,7 +1251,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let laluan_lindung = Router::new()
         .route("/pekerja",      get(handlers::pekerja::senarai)
                                 .post(handlers::pekerja::buat))
-        .route("/pekerja/:id",  get(handlers::pekerja::dapatkan)
+        .route("/pekerja/{id}",  get(handlers::pekerja::dapatkan)
                                 .put(handlers::pekerja::kemaskini)
                                 .delete(handlers::pekerja::padam))
         .route("/kehadiran",    get(handlers::kehadiran::senarai)

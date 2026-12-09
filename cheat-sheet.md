@@ -3,6 +3,8 @@
 > Berdasarkan topik dari: https://websitesetup.org/php-cheat-sheet/
 > Setiap construct PHP ditukar kepada Rust idiomatic.
 
+> 🧭 **Dua cheat sheet:** Halaman ini = **terjemahan PHP → Rust** (fungsi PHP mana, setara Rust apa). Untuk rujukan sintaks Rust tulen ikut topik, lihat [Rust Quick Reference](rust_quick_reference.md).
+
 ---
 
 ## 1. Basic Syntax
@@ -227,11 +229,11 @@ println!("{}", f64::floor(4.7));        // floor
 println!("{}", f64::round(4.5));        // round
 println!("{}", f64::sqrt(16.0));        // sqrt
 println!("{}", i32::pow(2, 8));         // pow
-println!("{}", [1,2,3].iter().max());   // max
-println!("{}", [1,2,3].iter().min());   // min
+println!("{:?}", [1,2,3].iter().max()); // Some(3) — max() pulangkan Option, guna {:?}
+println!("{:?}", [1,2,3].iter().min()); // Some(1) — tatasusunan kosong → None
 
-use rand::Rng;
-let n = rand::thread_rng().gen_range(1..=100); // rand (crate: rand)
+use rand::RngExt; // rand 0.10 (crate: rand)
+let n = rand::rng().random_range(1..=100);
 
 println!("{}", 7 / 2);                 // intdiv = 3 (integer division)
 println!("{}", 7.5f64 % 2.0);         // fmod
@@ -1190,7 +1192,7 @@ chrono = { version = "0.4", features = ["serde"] }
 | `M_E` | `std::f64::consts::E` |
 | `intdiv($a,$b)` | `a / b` (integer division) |
 | `fmod($a,$b)` | `a % b` |
-| `rand($min,$max)` | `rng.gen_range(min..=max)` (crate: rand) |
+| `rand($min,$max)` | `rand::rng().random_range(min..=max)` (crate: rand 0.10, `use rand::RngExt`) |
 | `mt_rand()` | `rand::random::<u32>()` |
 | `number_format($n,$dec)` | `format!("{:.dec$}", n)` |
 | `is_nan($x)` | `x.is_nan()` |
@@ -1496,17 +1498,17 @@ target/              ← compiled output (gitignore)
 [package]
 name    = "my-app"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 tokio       = { version = "1", features = ["full"] }
-sqlx        = { version = "0.7", features = ["mysql", "runtime-tokio-rustls"] }
+sqlx        = { version = "0.9", features = ["mysql", "runtime-tokio", "tls-rustls"] }
 chrono      = "0.4"
 regex       = "1"
-thiserror   = "1"
-rand        = "0.8"
+thiserror   = "2"
+rand        = "0.10"
 ```
 
 ```bash

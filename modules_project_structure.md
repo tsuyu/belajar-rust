@@ -163,7 +163,7 @@ Path relatif: sistem::pengguna::Pengguna  (dari root)
 
 Apa yang akan berlaku bila kod ini dicompile?
 
-```rust
+```rust,compile_fail
 mod peti {
     struct Rahsia(i32);  // tiada pub!
 
@@ -411,7 +411,7 @@ fn main() {
 
 ## Nested use Paths
 
-```rust
+```rust,ignore
 // Lama (bertele-tele)
 use std::io::Read;
 use std::io::Write;
@@ -934,7 +934,7 @@ my-project/
 [package]
 name    = "my-project"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [[bin]]
 name = "my-project"  # binary utama (src/main.rs)
@@ -1096,7 +1096,7 @@ members = [
 [workspace.dependencies]
 tokio    = { version = "1", features = ["full"] }
 serde    = { version = "1", features = ["derive"] }
-thiserror = "1"
+thiserror = "2"
 ```
 
 **crates/kada-core/Cargo.toml:**
@@ -1104,7 +1104,7 @@ thiserror = "1"
 [package]
 name    = "kada-core"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 serde     = { workspace = true }  # guna versi dari workspace
@@ -1116,7 +1116,7 @@ thiserror = { workspace = true }
 [package]
 name    = "kada-api"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 kada-core = { path = "../kada-core" }  # depend on sibling crate!
@@ -1154,7 +1154,7 @@ cargo test -p kada-core
 [package]
 name        = "kada-mobile-api"
 version     = "0.1.0"
-edition     = "2021"
+edition     = "2024"
 authors     = ["Ali Ahmad <ali@kada.gov.my>"]
 description = "KADA Mobile App Backend API"
 license     = "MIT"
@@ -1185,7 +1185,7 @@ database  = ["sqlx"]
 cache     = ["redis"]
 
 [dependencies.sqlx]
-version  = "0.7"
+version  = "0.9"
 optional = true
 features = ["mysql", "runtime-tokio"]
 
@@ -1326,10 +1326,10 @@ kada-api/
 [package]
 name    = "kada-api"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
-thiserror = "1"
+thiserror = "2"
 chrono    = { version = "0.4", features = ["serde"] }
 ```
 
@@ -1524,7 +1524,7 @@ use crate::error::{AppError, Result};
 use crate::models::Pekerja;
 
 // Simulasi database — dalam production guna sqlx/diesel
-static mut SIMPANAN: Vec<Pekerja> = Vec::new();
+// (Jangan guna `static mut` untuk simpanan global — guna Mutex/RwLock dalam AppState)
 
 pub fn cari_semua() -> Vec<Pekerja> {
     // Simulasi

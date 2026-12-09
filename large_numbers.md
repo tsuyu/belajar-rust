@@ -835,9 +835,9 @@ fn statistik_desimal(data: &[Decimal]) -> Option<(Decimal, Decimal, Decimal)> {
 // ─── Demo ─────────────────────────────────────────────────────
 
 fn main() {
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
     println!("{:^60}", "KALKULATOR PRESISI TINGGI");
-    println!("{'═'*60}");
+    println!("{}", "═".repeat(60));
 
     // ── Matematik ─────────────────────────────────────────────
     println!("\n📐 MATEMATIK BESAR\n");
@@ -930,7 +930,7 @@ fn main() {
         println!("Gaji purata:  RM{:.2}", purata.round_dp(2));
     }
 
-    println!("\n{'═'*60}");
+    println!("\n{}", "═".repeat(60));
     println!("Selesai!");
 }
 ```

@@ -720,7 +720,7 @@ fn main() {
     println!("D: {:?}", d);
 
     // E
-    let e = r2.or(Ok(99));
+    let e: Result<i32, &str> = r2.or(Ok(99)); // jenis Err baru perlu dinyatakan
     println!("E: {:?}", e);
 }
 ```
@@ -998,11 +998,11 @@ impl SistemMarkah {
     }
 
     fn laporan(&self) {
-        println!("\n{'═'*50}");
+        println!("\n{}", "═".repeat(50));
         println!("{:^50}", "LAPORAN MARKAH PELAJAR");
-        println!("{'═'*50}");
+        println!("{}", "═".repeat(50));
         println!("{:<20} {:>8} {:>8} {:>6}", "Nama", "Purata", "Tertinggi", "Gred");
-        println!("{'─'*50}");
+        println!("{}", "─".repeat(50));
 
         let mut nama_senarai: Vec<&String> = self.pelajar.keys().collect();
         nama_senarai.sort();
@@ -1022,7 +1022,7 @@ impl SistemMarkah {
 
             println!("{:<20} {:>8} {:>8} {:>6}", nama, purata, tertinggi, gred);
         }
-        println!("{'═'*50}");
+        println!("{}", "═".repeat(50));
     }
 }
 

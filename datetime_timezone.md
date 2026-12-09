@@ -1042,9 +1042,9 @@ impl SistemJadual {
             Weekday::Sun => "Ahad",
         };
 
-        println!("\n{'─'*50}");
+        println!("\n{}", "─".repeat(50));
         println!("  {} — {}", nama_hari, tarikh.format("%d %B %Y"));
-        println!("{'─'*50}");
+        println!("{}", "─".repeat(50));
 
         let senarai = self.slot_hari(tarikh);
         if senarai.is_empty() {

@@ -299,7 +299,7 @@ fn main() {
 use std::mem;
 
 // 1. Interop dengan C code (FFI)
-extern "C" {
+unsafe extern "C" { // edition 2024: extern block mesti ditanda `unsafe`
     fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8;
 }
 
@@ -456,7 +456,7 @@ fn main() {
 Apabila kita dereference `*result`, kita membaca memori yang sudah bebas. Ini adalah **use-after-free** — satu daripada bug paling berbahaya dalam C/C++.
 
 **Di sinilah safe Rust membantu:** Versi safe Rust ini tidak akan compile:
-```rust
+```rust,compile_fail
 fn main() {
     let result;
     {
@@ -485,7 +485,7 @@ static MAX_SAMBUNGAN: u32 = 100;
 
 // Static mutable — BERBAHAYA, data race jika multi-thread!
 static mut KIRAAN_GLOBAL: u32 = 0;
-static mut LOG_BUFFER: Vec<String> = Vec::new(); // error: cannot have drop type
+static mut LOG_BUFFER: Vec<String> = Vec::new(); // dibenarkan, tapi sama bahaya
 
 // Akses static mutable — PERLU unsafe
 fn tambah_kiraan() {
@@ -501,6 +501,12 @@ fn baca_kiraan() -> u32 {
 // MASALAH dengan static mut:
 // Dalam multi-threaded program → DATA RACE!
 // Dua thread boleh akses serentak → undefined behavior
+//
+// ⚠️ Edition 2024: buat REFERENCE ke static mut (&KIRAAN_GLOBAL, &mut, atau
+// println!("{}", KIRAAN_GLOBAL) yang pinjam secara tersirat) kini ERROR:
+//   error: creating a shared reference to mutable static  [static_mut_refs]
+// Salin nilai dulu (`let v = unsafe { KIRAAN_GLOBAL };`) atau — lebih baik —
+// jangan guna static mut langsung. Guna Atomic / Mutex / OnceLock / LazyLock.
 
 // PENYELESAIAN LEBIH BAIK: Atomic types atau Mutex
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -541,11 +547,7 @@ fn main() {
 
 ## Lazy Static — Cara Praktik
 
-```toml
-# Cargo.toml
-[dependencies]
-once_cell = "1"  # atau guna std::sync::OnceLock (Rust 1.70+)
-```
+> 💡 Sejak Rust 1.70 (`OnceLock`) dan 1.80 (`LazyLock`), **tidak perlu lagi** crate `once_cell` atau `lazy_static` — kedua-duanya ada dalam `std`.
 
 ```rust
 use std::sync::OnceLock;
@@ -564,10 +566,11 @@ fn dapatkan_lookup() -> &'static HashMap<&'static str, i32> {
     })
 }
 
-// Atau dengan once_cell (lebih ergonomic)
-use once_cell::sync::Lazy;
+// Atau dengan std::sync::LazyLock (Rust 1.80+) — lebih ringkas, tiada crate tambahan
+// (dulu: once_cell::sync::Lazy / lazy_static!)
+use std::sync::LazyLock;
 
-static REGEX_EMEL: Lazy<regex::Regex> = Lazy::new(|| {
+static REGEX_EMEL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
         .expect("Regex tidak valid")
 });
@@ -647,7 +650,9 @@ fn main() {
 ```rust
 // Link dengan C library
 // Cara 1: extern "C" block
-extern "C" {
+// Edition 2024: tulis `unsafe extern "C"` — anda berjanji tandatangan fungsi di bawah
+// sepadan dengan library C sebenar (compiler tak boleh semak).
+unsafe extern "C" {
     fn strlen(s: *const std::os::raw::c_char) -> usize;
     fn abs(x: std::os::raw::c_int) -> std::os::raw::c_int;
     fn malloc(size: usize) -> *mut std::os::raw::c_void;
@@ -704,13 +709,15 @@ fn main() {
 // Buat fungsi Rust yang boleh dipanggil dari C
 
 // no_mangle = jangan ubah nama fungsi (untuk C linking)
+// Edition 2024: atribut ini dianggap "unsafe attribute" → tulis #[unsafe(no_mangle)]
+// (edition 2021 dan sebelumnya: #[no_mangle])
 // extern "C" = guna C calling convention
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tambah_dari_c(a: i32, b: i32) -> i32 {
     a + b
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn salam_dari_rust(nama: *const std::os::raw::c_char) {
     if nama.is_null() {
         return;
@@ -730,7 +737,7 @@ struct KoordinatC {
     lon: f64,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn kira_jarak(a: KoordinatC, b: KoordinatC) -> f64 {
     let dlat = (b.lat - a.lat).to_radians();
     let dlon = (b.lon - a.lon).to_radians();

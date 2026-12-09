@@ -834,7 +834,7 @@ fn main() {
 
 ```toml
 [dependencies]
-thiserror = "1"
+thiserror = "2"
 ```
 
 ```rust

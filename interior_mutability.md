@@ -297,7 +297,7 @@ fn main() {
 
 ## Pattern yang Berguna
 
-```rust
+```rust,ignore
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -728,7 +728,9 @@ fn main() {
     // Untuk recover dari poisoning:
     let m3 = Arc::new(Mutex::new(0i32));
     // ... selepas panic ...
-    let _ = m3.lock().unwrap_or_else(|e| e.into_inner());
+    let guard = m3.lock().unwrap_or_else(|e| e.into_inner());
+    println!("Nilai m3: {}", *guard);
+    // Nota: `let _ = m3.lock()...` ditolak compiler (let_underscore_lock) — guard mesti diikat ke nama
 }
 ```
 

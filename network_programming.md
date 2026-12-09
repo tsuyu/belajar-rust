@@ -3,6 +3,8 @@
 > Dari TCP socket asas hingga HTTP server async yang production-ready.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
+> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+
 ---
 
 ## Kenapa Rust untuk Network Programming?
@@ -57,7 +59,7 @@ Bahagian 10 → Mini Project: KADA API Server
 [package]
 name = "tcp-asas"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 ```
 
 ```rust
@@ -681,11 +683,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```toml
 [dependencies]
 tokio  = { version = "1", features = ["full"] }
-axum   = "0.7"
+axum   = "0.8"
 serde  = { version = "1", features = ["derive"] }
 serde_json = "1"
-tower  = "0.4"
-tower-http = { version = "0.5", features = ["cors", "trace"] }
+tower  = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
 ```
 
 ## Server Asas
@@ -809,7 +811,7 @@ async fn main() {
     let app = Router::new()
         .route("/",              get(halaman_utama))
         .route("/pekerja",       get(senarai_pekerja).post(buat_pekerja))
-        .route("/pekerja/:id",   get(dapatkan_pekerja).delete(padam_pekerja))
+        .route("/pekerja/{id}",   get(dapatkan_pekerja).delete(padam_pekerja))
         .with_state(db);
 
     let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
@@ -872,7 +874,7 @@ fn bina_app(db: Db) -> Router {
 
     let laluan_lindung = Router::new()
         .route("/pekerja", get(senarai_pekerja).post(buat_pekerja))
-        .route("/pekerja/:id", get(dapatkan_pekerja).delete(padam_pekerja))
+        .route("/pekerja/{id}", get(dapatkan_pekerja).delete(padam_pekerja))
         .layer(middleware::from_fn(semak_auth));
 
     Router::new()
@@ -892,7 +894,7 @@ fn bina_app(db: Db) -> Router {
 ```toml
 [dependencies]
 tokio      = { version = "1", features = ["full"] }
-axum       = { version = "0.7", features = ["ws"] }
+axum       = { version = "0.8", features = ["ws"] }
 futures    = "0.3"
 ```
 
@@ -923,7 +925,7 @@ async fn kendalikan_ws(mut soket: WebSocket) {
             Ok(Message::Text(teks)) => {
                 println!("WS terima: {}", teks);
                 let balas = format!("Echo: {}", teks);
-                if soket.send(Message::Text(balas)).await.is_err() {
+                if soket.send(Message::Text(balas.into())).await.is_err() { // axum 0.8: String → Utf8Bytes
                     break; // klien putus
                 }
             }
@@ -962,7 +964,7 @@ async fn kendalikan_siaran(soket: WebSocket, state: Arc<AppState>) {
     // Task: terima broadcast dan hantar ke klien
     let mut hantar_task = tokio::spawn(async move {
         while let Ok(mesej) = rx.recv().await {
-            if pengirim.send(Message::Text(mesej)).await.is_err() {
+            if pengirim.send(Message::Text(mesej.into())).await.is_err() {
                 break;
             }
         }
@@ -972,7 +974,7 @@ async fn kendalikan_siaran(soket: WebSocket, state: Arc<AppState>) {
     let tx = state.tx.clone();
     let mut terima_task = tokio::spawn(async move {
         while let Some(Ok(Message::Text(teks))) = penerima.next().await {
-            tx.send(teks).ok();
+            tx.send(teks.to_string()).ok(); // Utf8Bytes → String
         }
     });
 
@@ -1068,7 +1070,7 @@ tokio       = { version = "1", features = ["full"] }
 tokio-rustls = "0.24"
 rustls      = "0.21"
 reqwest     = { version = "0.11", features = ["json", "rustls-tls"] }
-axum        = "0.7"
+axum        = "0.8"
 axum-server = { version = "0.5", features = ["tls-rustls"] }
 ```
 
@@ -1239,15 +1241,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```toml
 [dependencies]
 tokio       = { version = "1", features = ["full"] }
-axum        = "0.7"
+axum        = "0.8"
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
-tower-http  = { version = "0.5", features = ["cors", "trace"] }
+tower-http  = { version = "0.6", features = ["cors", "trace"] }
 reqwest     = { version = "0.11", features = ["json"] }
 uuid        = { version = "1", features = ["v4"] }
 chrono      = { version = "0.4", features = ["serde"] }
 tokio-rustls = "0.24"
-thiserror   = "1"
+thiserror   = "2"
 ```
 
 ```rust
@@ -1498,7 +1500,7 @@ async fn main() {
         .route("/",             get(sihat))
         .route("/sihat",        get(sihat))
         .route("/pekerja",      get(senarai_pekerja).post(buat_pekerja))
-        .route("/pekerja/:id",  get(dapatkan_pekerja))
+        .route("/pekerja/{id}",  get(dapatkan_pekerja))
         .route("/kehadiran",    get(senarai_kehadiran).post(daftar_masuk))
         .layer(middleware::from_fn(log_permintaan))
         .layer(CorsLayer::permissive())
@@ -1506,18 +1508,18 @@ async fn main() {
 
     let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
 
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  KADA Mobile API Server");
     println!("  http://localhost:3000");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
     println!("  Endpoint:");
     println!("  GET  /sihat");
     println!("  GET  /pekerja");
     println!("  POST /pekerja");
-    println!("  GET  /pekerja/:id");
+    println!("  GET  /pekerja/{{id}}");
     println!("  GET  /kehadiran");
     println!("  POST /kehadiran");
-    println!("{'═'*50}");
+    println!("{}", "═".repeat(50));
 
     axum::serve(pendengar, app).await.unwrap();
 }
@@ -1537,11 +1539,11 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.11", features = ["json"] }
 
 # HTTP Server
-axum = "0.7"
-tower-http = { version = "0.5", features = ["cors", "trace"] }
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
 
 # WebSocket
-axum = { version = "0.7", features = ["ws"] }
+axum = { version = "0.8", features = ["ws"] }
 
 # gRPC
 tonic = "0.10"
@@ -1595,7 +1597,7 @@ klien.get(url)
 // Route
 Router::new()
     .route("/", get(handler))
-    .route("/:id", get(get_one).put(update).delete(remove))
+    .route("/{id}", get(get_one).put(update).delete(remove))
 
 // Handler
 async fn handler(

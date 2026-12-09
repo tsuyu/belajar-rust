@@ -10,7 +10,7 @@ $mysqli = new mysqli('hostname', 'username', 'password', 'database');
 ### Rust (sqlx)
 ```rust
 // Cargo.toml
-// sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "mysql", "macros"] }
+// sqlx = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "mysql", "macros"] }
 // tokio = { version = "1", features = ["full"] }
 
 use sqlx::MySqlPool;
@@ -226,7 +226,10 @@ let placeholders = ids
 
 let sql = format!("SELECT name, email FROM users WHERE id IN ({})", placeholders);
 
-let mut query = sqlx::query_as::<_, User>(&sql);
+// sqlx 0.9+: SQL yang dibina pada runtime (String) mesti dibalut AssertSqlSafe(...)
+// — tanda anda SEDAR ia dinamik. Selamat di sini: kita hanya sambung "?" placeholder,
+// nilai sebenar tetap melalui .bind(). (sqlx 0.7/0.8: terus query_as(&sql))
+let mut query = sqlx::query_as::<_, User>(sqlx::AssertSqlSafe(sql));
 for id in &ids {
     query = query.bind(id);
 }
@@ -578,8 +581,8 @@ struct Product {
 ### Cargo.toml dengan Chrono & JSON
 
 ```toml
-sqlx = { version = "0.7", features = [
-    "runtime-tokio-rustls",
+sqlx = { version = "0.9", features = [
+    "runtime-tokio", "tls-rustls",
     "mysql",
     "macros",
     "chrono",        # untuk Date/Time
@@ -594,8 +597,8 @@ chrono = { version = "0.4", features = ["serde"] }
 
 ```toml
 [dependencies]
-sqlx   = { version = "0.7", features = ["runtime-tokio-rustls", "mysql", "macros"] }
+sqlx   = { version = "0.9", features = ["runtime-tokio", "tls-rustls", "mysql", "macros"] }
 tokio  = { version = "1", features = ["full"] }
-thiserror = "1"
+thiserror = "2"
 futures = "0.3"   # untuk TryStreamExt (streaming rows)
 ```

@@ -832,7 +832,7 @@ fn main() {
     println!("Fibonacci: {:?}", FIBONACCI);
     println!("Pi: 3.{}{}{}{}{}{}{}{}{}", 
         PI_DIGIT[1], PI_DIGIT[2], PI_DIGIT[3], PI_DIGIT[4],
-        PI_DIGIT[5], PI_DIGIT[6], PI_DIGIT[7], PI_DIGIT[8]);
+        PI_DIGIT[5], PI_DIGIT[6], PI_DIGIT[7], PI_DIGIT[8], PI_DIGIT[9]); // 3.141592653
 }
 ```
 
@@ -854,7 +854,7 @@ static LOOKUP_TABLE: [u32; 256] = {
     // Guna const block untuk isi table
     let mut t = [0u32; 256];
     // Nota: loop dalam const context mempunyai had
-    // Untuk complex init, guna lazy_static atau once_cell
+    // Untuk complex init, guna std::sync::LazyLock (Rust 1.80+)
     t
 };
 

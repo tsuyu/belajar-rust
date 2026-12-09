@@ -170,7 +170,7 @@ Ini macam:
 
 Mengapa kod ini tidak compile?
 
-```rust
+```rust,compile_fail
 fn main() {
     let mut s = String::from("hello");
 
@@ -414,7 +414,7 @@ fn main() {
 
 Kenapa fungsi ini tidak compile, dan bagaimana betulkan?
 
-```rust
+```rust,compile_fail
 fn pertama_perkataan(s: &String) -> &str {
     let perkataan = s.split_whitespace().next().unwrap_or("");
     perkataan
@@ -438,7 +438,7 @@ fn main() {
 Walaupun fungsi `pertama_perkataan` adalah OK, masalahnya adalah dalam `main`: kita cuba guna `hasil` (yang tunjuk ke dalam `teks`) selepas `teks` keluar scope.
 
 **Penyelesaian 1:** Extend lifetime `teks` ke scope yang sama dengan `hasil`:
-```rust
+```rust,ignore
 fn main() {
     let teks = String::from("hello world");
     let hasil = pertama_perkataan(&teks);
@@ -553,7 +553,7 @@ Bukan bermaksud s1 dan s2 mesti ada lifetime yang SAMA.
 Bermaksud return value tidak boleh hidup LEBIH LAMA dari mana-mana input.
 ```
 
-```rust
+```rust,compile_fail
 fn main() {
     let s1 = String::from("lama");  // lifetime: 'seluruh main'
 
@@ -564,8 +564,10 @@ fn main() {
         // hasil mesti tidak hidup lebih dari s2
     };
     // 'a berakhir di sini (s2 drop), jadi hasil pun tidak valid
-
-    // println!("{}", hasil); // ERROR! hasil tidak hidup cukup lama
+    //
+    // ❌ Kod ini TIDAK compile — walaupun `hasil` belum digunakan:
+    //    error[E0597]: `s2` does not live long enough
+    // Rujukan yang mungkin tunjuk ke s2 cuba "keluar" dari blok tempat s2 mati.
 }
 
 fn terpanjang<'a>(s1: &'a str, s2: &'a str) -> &'a str {
@@ -756,19 +758,23 @@ impl<'a, 'b> Teks<'a, 'b> {
 fn main() {
     let s1 = String::from("Hello");
 
-    let teks;
+    let kepala_sahaja: &str;
     {
         let s2 = String::from("World");
-        teks = Teks {
+        let teks = Teks {
             kepala: &s1,   // lifetime 'a = lifetime s1
             ekor:   &s2,   // lifetime 'b = lifetime s2
         };
         println!("{}", teks.gabung()); // ✔ kedua-dua s1, s2 masih hidup
-    } // s2 drop — teks tidak boleh guna 'ekor' lagi
 
-    // Hanya boleh guna kepala (s1 masih hidup)
-    // println!("{}", teks.ekor); // ERROR!
-    println!("{}", teks.kepala);  // ✔ s1 masih hidup
+        // Salin rujukan `kepala` keluar — ia hanya terikat pada 'a (s1)
+        kepala_sahaja = teks.kepala;
+    } // s2 drop — `teks` sendiri TIDAK boleh digunakan selepas ini
+
+    // println!("{}", teks.kepala); // ❌ teks masih pegang &s2 — keseluruhan struct tak sah
+    println!("{}", kepala_sahaja);  // ✔ s1 masih hidup
+    // Faedah dua lifetime: kalau struct guna SATU 'a untuk kedua-dua medan,
+    // `kepala_sahaja` akan terikat pada s2 juga — dan baris di atas akan error.
 }
 ```
 
@@ -1171,9 +1177,9 @@ impl<'a> Analyser<'a> {
     }
 
     fn laporan_ringkas(&self) {
-        println!("\n{'═'*55}");
+        println!("\n{}", "═".repeat(55));
         println!("{:^55}", "LAPORAN ANALISIS TEKS");
-        println!("{'═'*55}");
+        println!("{}", "═".repeat(55));
         println!("Jumlah dokumen: {}", self.dokumen.len());
 
         let jumlah_kata: usize = self.dokumen.iter()
@@ -1197,7 +1203,10 @@ impl<'a> Analyser<'a> {
     }
 
     fn top_perkataan(&self, n: usize) {
-        let mut freq: Vec<(&&str, &usize)> = self.frekuensi_perkataan()
+        // Simpan HashMap dalam variable dulu — kalau tidak, ia "temporary" yang
+        // dibuang di hujung statement sedangkan `freq` masih meminjamnya (E0716)
+        let peta = self.frekuensi_perkataan();
+        let mut freq: Vec<(&&str, &usize)> = peta
             .iter()
             .collect::<Vec<_>>()
             .into_iter()
@@ -1306,7 +1315,7 @@ fn main() {
         }
     }
 
-    println!("\n{'═'*55}");
+    println!("\n{}", "═".repeat(55));
     println!("Analisis selesai!");
 }
 ```

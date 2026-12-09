@@ -280,7 +280,7 @@ fn main() {
     // String conversions
     let s1 = String::from("hello");    // &str → String
     let s2 = String::from('A');         // char → String
-    let s3 = String::from(vec!['a', 'b']); // Vec<char> → String (tidak ada, guna collect)
+    let s3: String = vec!['a', 'b'].into_iter().collect(); // Vec<char> → String (tiada From — guna collect)
 
     // Number → String
     // (tiada From<i32> for String, guna .to_string())
@@ -408,17 +408,18 @@ fn main() {
     let neg: Result<u8, _> = u8::try_from(-1i32);
 
     println!("{:?}", ok);  // Ok(200)
-    println!("{:?}", err); // Err(TryFromIntError(()))
-    println!("{:?}", neg); // Err(TryFromIntError(()))
+    println!("{:?}", err); // Err(TryFromIntError(PosOverflow))
+    println!("{:?}", neg); // Err(TryFromIntError(NegOverflow))
 
     // TryInto (auto dari TryFrom)
     let hasil: Result<u8, _> = 100i32.try_into();
     println!("{:?}", hasil); // Ok(100)
 
     // Dengan proper error handling
-    match 300i32.try_into() {
+    let cuba: Result<u8, _> = 300i32.try_into(); // jenis sasaran (u8) mesti dinyatakan
+    match cuba {
         Ok(n)  => println!("OK: u8 = {}", n),
-        Err(e) => println!("Err: {}", e), // out of range integral type conversion
+        Err(e) => println!("Err: {}", e), // number too large to fit in target type
     }
 
     // Guna dalam fungsi
@@ -1122,7 +1123,7 @@ fn main() {
 
 ## Type Aliases vs Newtypes
 
-```rust
+```rust,ignore
 // Type alias — SAMA type, cuma nama berbeza
 type Meter = f64;         // Meter IS f64
 type Kilometer = f64;     // Kilometer IS f64
@@ -1297,20 +1298,27 @@ macro_rules! buat_unit_panjang {
             type Output = Self;
             fn div(self, rhs: f64) -> Self { $nama(self.0 / rhs) }
         }
+    };
+}
 
-        // Tukar ke Meter (base unit)
-        impl From<$nama> for Meter {
-            fn from(val: $nama) -> Meter {
-                Meter(val.0 * $ke_meter)
+// Tukaran ke/dari Meter (unit asas) — dalam macro BERASINGAN, sebab Meter sendiri
+// TIDAK boleh dapat `impl From<Meter> for Meter`: std sudah ada `impl<T> From<T> for T`
+// (error E0119: conflicting implementations).
+macro_rules! tukar_melalui_meter {
+    ($($nama:ident => $ke_meter:expr),+ $(,)?) => {
+        $(
+            impl From<$nama> for Meter {
+                fn from(val: $nama) -> Meter {
+                    Meter(val.0 * $ke_meter)
+                }
             }
-        }
 
-        // Tukar dari Meter
-        impl From<Meter> for $nama {
-            fn from(m: Meter) -> Self {
-                $nama(m.0 / $ke_meter)
+            impl From<Meter> for $nama {
+                fn from(m: Meter) -> Self {
+                    $nama(m.0 / $ke_meter)
+                }
             }
-        }
+        )+
     };
 }
 
@@ -1322,6 +1330,15 @@ buat_unit_panjang!(Kilometer,  "km",  1000.0);
 buat_unit_panjang!(Kaki,       "ft",  0.3048);
 buat_unit_panjang!(Inci,       "in",  0.0254);
 buat_unit_panjang!(Batu,       "mi",  1609.344);
+
+tukar_melalui_meter!(
+    Milimeter  => 0.001,
+    Sentimeter => 0.01,
+    Kilometer  => 1000.0,
+    Kaki       => 0.3048,
+    Inci       => 0.0254,
+    Batu       => 1609.344,
+);
 
 // ─── Suhu ─────────────────────────────────────────────────────
 
@@ -1371,10 +1388,9 @@ impl From<Celsius> for Kelvin {
     fn from(c: Celsius) -> Self { Kelvin(c.0 + 273.15) }
 }
 
-impl From<Kelvin> for Celsius {
-    fn from(k: Kelvin) -> Self { Celsius(k.0 - 273.15) }
-}
-
+// Nota: TIADA `impl From<Kelvin> for Celsius` — kalau ada From, std beri TryFrom
+// secara automatik dan TryFrom di bawah akan bercanggah (E0119).
+// Kelvin → Celsius perlu semakan (tak boleh < 0K), jadi guna TryFrom sahaja.
 impl TryFrom<Kelvin> for Celsius {
     type Error = SuhuError;
     fn try_from(k: Kelvin) -> Result<Self, Self::Error> {

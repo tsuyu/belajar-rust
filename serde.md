@@ -38,7 +38,7 @@ Tanpa Serde:                 Dengan Serde:
 Format yang disokong:
   serde_json   → JSON  (API, config)
   toml         → TOML  (Cargo.toml, config)
-  serde_yaml   → YAML  (Kubernetes, config)
+  serde_yaml   → YAML  (Kubernetes, config) — ⚠️ deprecated sejak 2024, lihat nota di bawah
   bincode      → Binary (fast, compact)
   csv          → CSV   (spreadsheet, data)
   postcard     → no_std binary
@@ -80,6 +80,8 @@ serde_json = "1"
 # csv        = "1"
 # bincode    = "1"
 ```
+
+> ⚠️ **serde_yaml sudah deprecated** (pemilik arkibkan repo pada 2024; versi terakhir `0.9.34+deprecated`). Ia masih berfungsi untuk projek lama, tapi untuk projek baru pilih crate pengganti yang aktif (contoh `serde-saphyr`) — semak status terkini di crates.io sebelum pilih. Contoh `serde_yaml` dalam bab ini dikekalkan sebab API-nya (`from_str` / `to_string`) hampir sama dengan pengganti.
 
 ---
 
@@ -1610,7 +1612,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"          # JSON
 toml       = "0.8"        # TOML
-serde_yaml = "0.9"        # YAML
+serde_yaml = "0.9"        # YAML (deprecated — lihat nota di atas)
 csv        = "1"          # CSV
 bincode    = "1"          # Binary
 ```

@@ -57,7 +57,7 @@ use std::thread;
 
 // ─── Masalah tanpa synchronization ───────────────────────────
 
-static mut KIRAAN: u64 = 0; // TIDAK selamat untuk multi-thread!
+static mut KIRAAN: u64 = 0; // TIDAK selamat untuk multi-thread! (contoh buruk — jangan tiru)
 
 fn demo_masalah() {
     // Data race — undefined behavior!
@@ -70,7 +70,9 @@ fn demo_masalah() {
         .collect();
 
     for h in handles { h.join().unwrap(); }
-    unsafe { println!("Tidak selamat: {}", KIRAAN); }
+    // Salin nilai dulu — edition 2024 tolak reference ke static mut (static_mut_refs)
+    let hasil = unsafe { KIRAAN };
+    println!("Tidak selamat: {}", hasil);
     // Mungkin kurang dari 10000! (lost updates)
 }
 

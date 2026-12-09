@@ -51,12 +51,15 @@ Bahagian 10 → Mini Project: KADA Web Portal
 
 ```toml
 [dependencies]
-askama          = "0.12"
-askama_axum     = "0.4"   # untuk integrasi Axum
-axum            = "0.7"   # kalau guna Axum
+askama          = "0.16"
+axum            = "0.8"   # kalau guna Axum
 tokio           = { version = "1", features = ["full"] }
 serde           = { version = "1", features = ["derive"] }
 ```
+
+> 📌 **Versi:** Panduan ini untuk **askama 0.13 ke atas** (diuji dengan 0.16). Perubahan besar dari 0.12:
+> - Crate integrasi **`askama_axum` dan `askama_actix` sudah dibuang** (deprecated). Render sendiri: `Html(template.render()?)` — lihat Bahagian 8.
+> - Custom filter perlu atribut `#[askama::filter_fn]` dan parameter kedua `_: &dyn askama::Values` — lihat Bahagian 7.
 
 ## Struktur Projek
 
@@ -841,17 +844,35 @@ struct SenaraiTemplate<'a> {
 
 ```rust
 // src/filters.rs
+// askama 0.13+: setiap filter perlu #[askama::filter_fn]
+// dan parameter ke-2 `_: &dyn Values` (nilai runtime — boleh abaikan).
+// Parameter tambahan dari template ({{ x|potong_teks(50, "...") }}) datang SELEPAS itu.
 
-use askama::Result;
+use askama::{Result, Values};
 
-// Filter mudah — format ringgit
-pub fn format_ringgit(nilai: &f64) -> Result<String> {
-    Ok(format!("{:,.2}", nilai))
-    // 4500.0 → "4,500.00"
+// Filter mudah — format ringgit: 4500.0 → "4,500.00"
+#[askama::filter_fn]
+pub fn format_ringgit(nilai: &f64, _: &dyn Values) -> Result<String> {
+    // Rust format! TIADA pemisah ribu terbina ("{:,}" bukan syntax Rust) — buat sendiri
+    let teks = format!("{:.2}", nilai);                 // "4500.00"
+    let (nombor, perpuluhan) = teks.split_once('.').unwrap();
+    let (tanda, digit) = match nombor.strip_prefix('-') {
+        Some(d) => ("-", d),
+        None    => ("", nombor),
+    };
+    let mut hasil = String::new();
+    for (i, c) in digit.chars().enumerate() {
+        if i > 0 && (digit.len() - i) % 3 == 0 {
+            hasil.push(',');
+        }
+        hasil.push(c);
+    }
+    Ok(format!("{tanda}{hasil}.{perpuluhan}"))          // "4,500.00"
 }
 
 // Filter dengan parameter
-pub fn potong_teks(teks: &str, panjang: usize, sufiks: &str) -> Result<String> {
+#[askama::filter_fn]
+pub fn potong_teks(teks: &str, _: &dyn Values, panjang: usize, sufiks: &str) -> Result<String> {
     if teks.chars().count() <= panjang {
         Ok(teks.to_string())
     } else {
@@ -861,14 +882,16 @@ pub fn potong_teks(teks: &str, panjang: usize, sufiks: &str) -> Result<String> {
 }
 
 // Filter untuk format tarikh
-pub fn format_tarikh(timestamp: &i64) -> Result<String> {
+#[askama::filter_fn]
+pub fn format_tarikh(timestamp: &i64, _: &dyn Values) -> Result<String> {
     use chrono::{DateTime, Utc, TimeZone};
     let dt: DateTime<Utc> = Utc.timestamp_opt(*timestamp, 0).unwrap();
     Ok(dt.format("%d/%m/%Y %H:%M").to_string())
 }
 
 // Filter untuk nombor dengan separator
-pub fn nombor_format(n: &u64) -> Result<String> {
+#[askama::filter_fn]
+pub fn nombor_format(n: &u64, _: &dyn Values) -> Result<String> {
     let s = n.to_string();
     let mut hasil = String::new();
     for (i, c) in s.chars().rev().enumerate() {
@@ -881,12 +904,14 @@ pub fn nombor_format(n: &u64) -> Result<String> {
 }
 
 // Filter enum ke teks
-pub fn status_teks(aktif: &bool) -> Result<&'static str> {
+#[askama::filter_fn]
+pub fn status_teks(aktif: &bool, _: &dyn Values) -> Result<&'static str> {
     Ok(if *aktif { "Aktif" } else { "Tidak Aktif" })
 }
 
 // Filter dengan multiple types guna trait
-pub fn warna_gred(skor: &f64) -> Result<&'static str> {
+#[askama::filter_fn]
+pub fn warna_gred(skor: &f64, _: &dyn Values) -> Result<&'static str> {
     Ok(match *skor as u32 {
         90..=100 => "green",
         75..=89  => "blue",
@@ -923,7 +948,7 @@ struct LaporanTemplate {
 <p>Masa: {{ timestamp|format_tarikh }}</p>
 <p>Kiraan: {{ kiraan|nombor_format }}</p>
 <p class="text-{{ skor|warna_gred }}-600">
-    Skor: {{ skor|round(1) }}
+    Skor: {{ "{:.1}"|format(skor) }}  <!-- tiada filter `round`; guna format -->
 </p>
 <span class="{% if aktif %}bg-green{% else %}bg-red{% endif %}-100">
     {{ aktif|status_teks }}
@@ -938,12 +963,12 @@ struct LaporanTemplate {
 
 ```toml
 [dependencies]
-askama       = "0.12"
-askama_axum  = "0.4"
-axum         = "0.7"
+askama       = "0.16"
+axum         = "0.8"
 tokio        = { version = "1", features = ["full"] }
 serde        = { version = "1", features = ["derive"] }
-tower-http   = { version = "0.5", features = ["fs"] }
+tower-http   = { version = "0.6", features = ["fs"] }
+# Tiada askama_axum — sudah dibuang sejak askama 0.13
 ```
 
 ```rust
@@ -954,8 +979,6 @@ use axum::{
     extract::{State, Path, Query, Form},
     response::IntoResponse,
 };
-use askama::Template;
-use askama_axum::IntoResponse as AskamaResponse;
 use tower_http::services::ServeDir;
 use std::sync::Arc;
 
@@ -976,8 +999,8 @@ async fn main() {
         .route("/",               get(handlers::halaman_utama))
         .route("/pekerja",        get(handlers::senarai_pekerja))
         .route("/pekerja/baru",   get(handlers::borang_pekerja).post(handlers::simpan_pekerja))
-        .route("/pekerja/:id",    get(handlers::profil_pekerja))
-        .route("/pekerja/:id/edit", get(handlers::edit_pekerja))
+        .route("/pekerja/{id}",    get(handlers::profil_pekerja))
+        .route("/pekerja/{id}/edit", get(handlers::edit_pekerja))
         // Serve static files
         .nest_service("/static", ServeDir::new("static"))
         .with_state(state);
@@ -996,14 +1019,26 @@ async fn main() {
 // src/handlers.rs
 use axum::{
     extract::{State, Path, Query, Form},
-    response::IntoResponse,
+    response::{Html, IntoResponse, Response},
     http::StatusCode,
 };
 use askama::Template;
-use askama_axum::IntoResponse as AskamaIntoResponse;
 use serde::Deserialize;
 
 use crate::{AppState, models::*};
+
+// ── Helper: render template → HTTP response ───────────────────
+// askama 0.13+ tiada lagi askama_axum, jadi tulis helper kecil sendiri.
+// Html(...) set header Content-Type: text/html; charset=utf-8.
+fn papar<T: Template>(template: T) -> Response {
+    match template.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(e)   => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Ralat template: {e}"),
+        ).into_response(),
+    }
+}
 
 // ── Template Structs ───────────────────────────────────────────
 
@@ -1017,7 +1052,7 @@ struct TemplateHalamanUtama {
 }
 
 #[derive(Deserialize)]
-struct QuerySenarai {
+pub struct QuerySenarai {   // `pub` — sebab dipakai dalam handler `pub async fn`
     cari:     Option<String>,
     bahagian: Option<String>,
     halaman:  Option<usize>,
@@ -1064,8 +1099,8 @@ pub async fn halaman_utama(
         ],
     };
 
-    // askama_axum::IntoResponse auto-handle render + Content-Type: text/html
-    AskamaIntoResponse::into_response(template)
+    // papar() = render + Content-Type: text/html
+    papar(template)
 }
 
 pub async fn senarai_pekerja(
@@ -1099,7 +1134,7 @@ pub async fn senarai_pekerja(
         pekerja,
     };
 
-    AskamaIntoResponse::into_response(template)
+    papar(template)
 }
 
 #[derive(Deserialize)]
@@ -1124,8 +1159,8 @@ pub async fn simpan_pekerja(
             bahagian: vec!["ICT".into(), "HR".into()],
             ralat,
         };
-        return (StatusCode::UNPROCESSABLE_ENTITY,
-                AskamaIntoResponse::into_response(template));
+        // .into_response() supaya kedua-dua cabang pulangkan jenis sama (Response)
+        return (StatusCode::UNPROCESSABLE_ENTITY, papar(template)).into_response();
     }
 
     // Simpan ke DB...
@@ -1151,11 +1186,11 @@ pub async fn profil_pekerja(
         kehadiran: vec![],
     };
 
-    AskamaIntoResponse::into_response(template)
+    papar(template)
 }
 
 pub async fn borang_pekerja() -> impl IntoResponse {
-    AskamaIntoResponse::into_response(TemplateBorangPekerja {
+    papar(TemplateBorangPekerja {
         pekerja:  None,
         bahagian: vec!["ICT".into(), "HR".into(), "Kewangan".into()],
         ralat:    vec![],
@@ -1167,7 +1202,7 @@ pub async fn edit_pekerja(Path(id): Path<u32>) -> impl IntoResponse {
         id, no_pekerja: "KADA001".into(), nama: "Ali".into(),
         bahagian: "ICT".into(), gaji: 4500.0, aktif: true,
     };
-    AskamaIntoResponse::into_response(TemplateBorangPekerja {
+    papar(TemplateBorangPekerja {
         pekerja:  Some(pekerja),
         bahagian: vec!["ICT".into(), "HR".into()],
         ralat:    vec![],
@@ -1181,15 +1216,14 @@ pub async fn edit_pekerja(Path(id): Path<u32>) -> impl IntoResponse {
 
 ```toml
 [dependencies]
-askama         = "0.12"
-askama_actix   = "0.14"
+askama         = "0.16"
 actix-web      = "4"
+# askama_actix sudah dibuang sejak askama 0.13 — render sendiri
 ```
 
 ```rust
 use actix_web::{web, App, HttpServer, HttpResponse, Responder};
 use askama::Template;
-use askama_actix::TemplateToResponse;
 
 #[derive(Template)]
 #[template(path = "index.html")]
@@ -1204,8 +1238,14 @@ async fn halaman_utama() -> impl Responder {
         nama:  "Ali Ahmad".into(),
     };
 
-    // askama_actix: .to_response()
-    template.to_response()
+    // Render ke String, kemudian bina HttpResponse sendiri
+    match template.render() {
+        Ok(html) => HttpResponse::Ok()
+            .content_type("text/html; charset=utf-8")
+            .body(html),
+        Err(e) => HttpResponse::InternalServerError()
+            .body(format!("Ralat template: {e}")),
+    }
 }
 
 #[actix_web::main]
@@ -1285,15 +1325,29 @@ pub struct Aktiviti {
 
 ```rust
 // src/filters.rs
-use askama::Result;
+use askama::{Result, Values};
 
-pub fn format_ringgit(nilai: &f64) -> Result<String> {
-    let ringgit = *nilai as u64;
-    let sen = ((*nilai - ringgit as f64) * 100.0).round() as u64;
-    Ok(format!("{},{:02}.{:02}", ringgit / 1000, ringgit % 1000, sen))
+#[askama::filter_fn]
+pub fn format_ringgit(nilai: &f64, _: &dyn Values) -> Result<String> {
+    // Rust format! TIADA pemisah ribu terbina ("{:,}" bukan syntax Rust) — buat sendiri
+    let teks = format!("{:.2}", nilai);                 // "4500.00"
+    let (nombor, perpuluhan) = teks.split_once('.').unwrap();
+    let (tanda, digit) = match nombor.strip_prefix('-') {
+        Some(d) => ("-", d),
+        None    => ("", nombor),
+    };
+    let mut hasil = String::new();
+    for (i, c) in digit.chars().enumerate() {
+        if i > 0 && (digit.len() - i) % 3 == 0 {
+            hasil.push(',');
+        }
+        hasil.push(c);
+    }
+    Ok(format!("{tanda}{hasil}.{perpuluhan}"))          // "4,500.00"
 }
 
-pub fn potong(teks: &str, panjang: usize) -> Result<String> {
+#[askama::filter_fn]
+pub fn potong(teks: &str, _: &dyn Values, panjang: usize) -> Result<String> {
     if teks.chars().count() <= panjang {
         return Ok(teks.to_string());
     }
@@ -1360,8 +1414,7 @@ pub fn potong(teks: &str, panjang: usize) -> Result<String> {
 ## Setup
 
 ```toml
-askama       = "0.12"
-askama_axum  = "0.4"  # untuk Axum
+askama       = "0.16"   # askama_axum / askama_actix sudah dibuang sejak 0.13
 ```
 
 ## Struct Template
@@ -1379,9 +1432,9 @@ struct MyTemplate {
 // Render
 let html: String = template.render()?;
 
-// Axum
-use askama_axum::IntoResponse;
-let resp = IntoResponse::into_response(template);
+// Axum (askama 0.13+)
+use axum::response::Html;
+let resp = Html(template.render()?);
 ```
 
 ## Syntax Rujukan
@@ -1428,7 +1481,8 @@ Built-in Filters:
 
 ```rust
 // src/filters.rs
-pub fn nama_filter(input: &Type, param: usize) -> askama::Result<String> {
+#[askama::filter_fn]
+pub fn nama_filter(input: &Type, _: &dyn askama::Values, param: usize) -> askama::Result<String> {
     Ok(format!("..."))
 }
 

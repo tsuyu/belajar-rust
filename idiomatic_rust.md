@@ -1143,7 +1143,7 @@ fn nama_fail_config() -> &'static str {
 
 ## Anti-Pattern #2: Clone Mana-Mana
 
-```rust
+```rust,ignore
 // ❌ Clone yang tidak perlu
 fn jumlah_buruk(data: Vec<i32>) -> i32 {
     data.iter().sum()
@@ -1395,12 +1395,12 @@ fn baca_csv(path: &str) -> Result<Vec<RekodMarkah>, CsvError> {
 }
 
 fn cetak_laporan(rekod: &[RekodMarkah]) {
-    println!("\n{'═'*55}");
+    println!("\n{}", "═".repeat(55));
     println!("{:^55}", "LAPORAN MARKAH PELAJAR");
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
     println!("{:<20} {:>8} {:>8} {:>8} {:>5}",
         "Nama", "Purata", "Tinggi", "Rendah", "Gred");
-    println!("{'─'*55}");
+    println!("{}", "─".repeat(55));
 
     for r in rekod {
         println!("{:<20} {:>8.1} {:>8.1} {:>8.1} {:>5}",
@@ -1412,7 +1412,7 @@ fn cetak_laporan(rekod: &[RekodMarkah]) {
         );
     }
 
-    println!("{'─'*55}");
+    println!("{}", "─".repeat(55));
 
     // Statistik keseluruhan menggunakan iterator
     if let (Some(terbaik), Some(terburuk)) = (
@@ -1437,7 +1437,7 @@ fn cetak_laporan(rekod: &[RekodMarkah]) {
         / rekod.len() as f64;
 
     println!("Purata kelas: {:.1}", purata_kelas);
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
 }
 
 fn main() {

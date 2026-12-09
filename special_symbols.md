@@ -629,7 +629,7 @@ fn fungsi_dengan_doc() {}
 // #[must_use]              — warn jika return value diabaikan
 // #[deprecated]            — tandakan sebagai deprecated
 // #[doc = "..."]           — documentation
-// #[no_mangle]             — jangan ubah nama (untuk FFI)
+// #[unsafe(no_mangle)]     — jangan ubah nama (untuk FFI); edition 2021: #[no_mangle]
 // #[export_name = "name"]  — nama untuk export (FFI)
 
 fn main() {
@@ -710,6 +710,7 @@ fn main() {
     // 2. Dalam closure
     let double = |x: i32| -> i32 { x * 2 };
     let triple = |x| x * 3; // type inference — boleh tanpa ->
+    println!("{} {}", double(2), triple(5)); // 4 15 — penggunaan beri tahu compiler jenis x
 
     // 3. Dalam match arm (lihat =>)
 
@@ -892,7 +893,8 @@ fn main() {
     // use serde_json;       (dalam Rust code, guna underscore!)
 
     // ── | dalam closure (pipe) ────────────────────────────────
-    let double = |x| x * 2;        // tanpa parameter type
+    let double = |x| x * 2;        // tanpa parameter type (diteka dari penggunaan)
+    let _ = double(21);            // ← penggunaan ini yang tentukan x: i32
     let add = |x: i32, y: i32| x + y; // dengan parameter type
     let greet = |name: &str| {     // multi-line closure
         let msg = format!("Hello, {}!", name);
@@ -928,9 +930,9 @@ fn main() {
 
     // Named arguments
     let name = "Rust";
-    let version = 2021;
+    let version = 2024;
     println!("{name} edition {version}"); // captured variables
-    println!("{0} {1} {0}", "aba"); // positional arguments
+    println!("{0} {1} {0}", "a", "b"); // positional arguments → a b a
 }
 ```
 

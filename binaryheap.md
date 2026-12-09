@@ -1135,9 +1135,9 @@ impl TaskScheduler {
     }
 
     fn proses_semua(&mut self) {
-        println!("\n{'='*50}");
+        println!("\n{}", "=".repeat(50));
         println!("       MEMPROSES SEMUA TUGASAN");
-        println!("{'='*50}");
+        println!("{}", "=".repeat(50));
         let mut urutan = 1;
         while let Some(t) = self.giliran.pop() {
             println!("  #{} {} [{}] '{}' (~{}ms)",
@@ -1153,9 +1153,9 @@ impl TaskScheduler {
     }
 
     fn laporan(&self) {
-        println!("\n{'='*50}");
+        println!("\n{}", "=".repeat(50));
         println!("         LAPORAN AKHIR");
-        println!("{'='*50}");
+        println!("{}", "=".repeat(50));
         println!("Tugasan selesai: {}", self.selesai.len());
         println!("Masa total:      {}ms ({:.2}s)",
             self.masa_total, self.masa_total as f64 / 1000.0);

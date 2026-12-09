@@ -797,8 +797,8 @@ impl<T: std::fmt::Debug + Clone> Queue<T> {
     }
 
     fn enqueue(&mut self, val: T) {
+        println!("  Enqueue: {:?}", val); // cetak DULU — selepas push_back, `val` sudah dipindah
         self.data.push_back(val);
-        println!("  Enqueue: {:?}", val);
     }
 
     fn dequeue(&mut self) -> Option<T> {
@@ -863,7 +863,7 @@ fn is_balanced(s: &str) -> bool {
 
 fn main() {
     println!("{}", is_balanced("({[]})"));  // true
-    println!("{}", is_balanced("({[})"))); // false
+    println!("{}", is_balanced("({[})"));  // false
     println!("{}", is_balanced("(){}[]")); // true
     println!("{}", is_balanced("((())")); // false
 }
@@ -1001,7 +1001,8 @@ impl LruCache {
     fn get(&mut self, kunci: &str) -> Option<i32> {
         if self.map.contains_key(kunci) {
             // Alih ke depan (paling baru)
-            self.urutan.retain(|k| k != kunci);
+            // (LinkedList::retain belum stabil — tapis & bina semula senarai)
+            self.urutan = self.urutan.iter().filter(|k| *k != kunci).cloned().collect();
             self.urutan.push_front(kunci.to_string());
             self.map.get(kunci).copied()
         } else {
@@ -1012,7 +1013,7 @@ impl LruCache {
     fn put(&mut self, kunci: &str, nilai: i32) {
         if self.map.contains_key(kunci) {
             // Kemaskini — alih ke depan
-            self.urutan.retain(|k| k != kunci);
+            self.urutan = self.urutan.iter().filter(|k| *k != kunci).cloned().collect();
         } else if self.map.len() >= self.kapasiti {
             // Penuh — buang yang paling lama (belakang)
             if let Some(lama) = self.urutan.pop_back() {

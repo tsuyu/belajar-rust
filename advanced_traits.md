@@ -196,7 +196,7 @@ fn main() {
 
 Apakah masalah dengan kod ini?
 
-```rust
+```rust,compile_fail
 trait Cetak {
     fn cetak(&self);
     fn cetak_dua_kali(&self) {
@@ -224,7 +224,7 @@ fn main() {
 Walaupun `cetak_dua_kali` ada default implementation, ia memanggil `self.cetak()` yang merupakan *required method*. Rust tidak boleh tahu apa yang perlu di-print tanpa implementation.
 
 Betulkan:
-```rust
+```rust,ignore
 impl Cetak for Nombor {
     fn cetak(&self) {
         println!("{}", self.0);
@@ -280,7 +280,8 @@ fn main() {
     cetak_nilai("hello");
     cetak_nilai(3.14);
 
-    cetak_dan_debug(vec![1, 2, 3]);
+    cetak_dan_debug("teks");
+    // cetak_dan_debug(vec![1, 2, 3]); // ❌ Vec ada Debug tapi TIADA Display
 
     let besar = bandingkan(10, 20);
     println!("Besar: {}", besar);
@@ -325,7 +326,8 @@ impl<T: Display + Debug + Clone> Display for Pembungkus<T> {
 fn main() {
     let w1 = Pembungkus::baru(42i32, "nombor");
     let w2 = Pembungkus::baru("hello", "teks");
-    let w3 = Pembungkus::baru(vec![1, 2, 3], "senarai");
+    let w3 = Pembungkus::baru(3.14f64, "perpuluhan");
+    // Pembungkus::baru(vec![1, 2, 3], "senarai"); // ❌ Vec tiada Display — bound tak dipenuhi
 
     w1.papar();
     w2.papar();
@@ -1096,7 +1098,9 @@ fn main() {
     // SEMUA type yang implement Display boleh guna .log()!
     42.log("nombor");
     "hello".log("teks");
-    3.14f64.log("float");
+    // f64 sudah ada method sendiri bernama log() (logaritma) — method sendiri
+    // diutamakan, jadi panggil trait secara eksplisit:
+    Log::log(&3.14f64, "float");
     vec![1,2,3].iter().count().log("panjang"); // usize implement Display
 
     "ralat berlaku".log_ralat("mesej");
@@ -1127,19 +1131,21 @@ fn main() {
 ## Implement Trait untuk Vec<T> dengan Bound
 
 ```rust
+// Nota: nama `min`/`max` dielakkan — Vec<i32> sudah ada min()/max() dari trait Ord
+// (ambil 2 nilai), dan method itu akan "menang" lalu beri error.
 trait Statistik {
-    fn min(&self) -> Option<f64>;
-    fn max(&self) -> Option<f64>;
+    fn nilai_min(&self) -> Option<f64>;
+    fn nilai_max(&self) -> Option<f64>;
     fn purata(&self) -> Option<f64>;
 }
 
 // Implement untuk Vec<T> di mana T boleh jadi f64
 impl<T: Into<f64> + Copy> Statistik for Vec<T> {
-    fn min(&self) -> Option<f64> {
+    fn nilai_min(&self) -> Option<f64> {
         self.iter().map(|&x| x.into()).reduce(f64::min)
     }
 
-    fn max(&self) -> Option<f64> {
+    fn nilai_max(&self) -> Option<f64> {
         self.iter().map(|&x| x.into()).reduce(f64::max)
     }
 
@@ -1155,13 +1161,13 @@ fn main() {
     let suhu_float: Vec<f64>  = vec![28.5, 30.1, 27.8, 29.3];
 
     println!("Markah — min:{:?} max:{:?} purata:{:.2}",
-        markah_int.min(),
-        markah_int.max(),
+        markah_int.nilai_min(),
+        markah_int.nilai_max(),
         markah_int.purata().unwrap());
 
     println!("Suhu   — min:{:?} max:{:?} purata:{:.2}",
-        suhu_float.min(),
-        suhu_float.max(),
+        suhu_float.nilai_min(),
+        suhu_float.nilai_max(),
         suhu_float.purata().unwrap());
 }
 ```
@@ -1639,9 +1645,9 @@ impl RegistriPemalam {
     }
 
     fn senarai(&self) {
-        println!("\n{'─'*50}");
+        println!("\n{}", "─".repeat(50));
         println!("{:^50}", "SENARAI PEMALAM");
-        println!("{'─'*50}");
+        println!("{}", "─".repeat(50));
         let mut sorted: Vec<&Box<dyn Pemalam>> = self.pemalam.iter().collect();
         sorted.sort_by_key(|p| std::cmp::Reverse(p.prioriti()));
 
@@ -1649,12 +1655,12 @@ impl RegistriPemalam {
             println!("  [{:2}] {:<20} v{:<5} {}", 
                 p.prioriti(), p.nama(), p.versi(), p.huraian());
         }
-        println!("{'─'*50}");
+        println!("{}", "─".repeat(50));
     }
 
     fn proses(&self, input: &str) -> Result<String, String> {
         println!("\n📥 Input: \"{}\"", input);
-        println!("{'─'*40}");
+        println!("{}", "─".repeat(40));
 
         // Sort by priority (tinggi dulu)
         let mut urutan: Vec<&Box<dyn Pemalam>> = self.pemalam.iter().collect();
@@ -1680,7 +1686,7 @@ impl RegistriPemalam {
             }
         }
 
-        println!("{'─'*40}");
+        println!("{}", "─".repeat(40));
         println!("📤 Output: \"{}\"", output);
         Ok(output)
     }

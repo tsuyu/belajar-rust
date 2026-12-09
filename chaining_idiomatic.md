@@ -336,7 +336,7 @@ let hasil: Vec<f64> = pekerja.iter()
 
 ## Idiomatic Option Chain
 
-```rust
+```rust,ignore
 use std::collections::HashMap;
 
 struct DB {
@@ -714,7 +714,7 @@ Dalam contoh ini:
 
 ## Nama yang Bermakna vs Variable Sementara
 
-```rust
+```rust,ignore
 fn main() {
     let data: Vec<Pekerja> = vec![];
 

@@ -173,7 +173,7 @@ Analogi:
 [package]
 name        = "kada-api"          # nama crate (huruf kecil, dash OK)
 version     = "0.1.0"             # Semantic Versioning: MAJOR.MINOR.PATCH
-edition     = "2021"              # Rust edition (2015, 2018, 2021)
+edition     = "2024"              # Rust edition (2015, 2018, 2021, 2024) — projek baru guna 2024
 authors     = ["Ali <ali@email.com>"]
 description = "KADA Mobile API Backend"
 license     = "MIT"               # atau "Apache-2.0" atau "MIT OR Apache-2.0"
@@ -210,7 +210,7 @@ my-crate = { git = "https://github.com/user/my-crate", rev = "abc1234" }
 my-lib = { path = "../my-lib" }
 
 # Optional dependency
-redis = { version = "0.23", optional = true }
+redis = { version = "1", optional = true }
 
 # Rename
 old-crate = { package = "old-name", version = "1" }
@@ -318,7 +318,7 @@ Cargo.toml version specifiers:
 Contoh popular:
   tokio  = "1"       → latest 1.x
   serde  = "1"       → latest 1.x
-  axum   = "0.7"     → ≥0.7.0, <0.8.0 (0.x = tiap minor mungkin breaking)
+  axum   = "0.8"     → ≥0.8.0, <0.9.0 (0.x = tiap minor mungkin breaking)
 ```
 
 ---
@@ -544,7 +544,7 @@ Sumber utama:
 Popular crates mengikut kategori:
 
   Web Framework:
-    axum        = "0.7"     → modular, composable
+    axum        = "0.8"     → modular, composable
     actix-web   = "4"       → performance tinggi
     rocket      = "0.5"     → ergonomic
 
@@ -552,7 +552,7 @@ Popular crates mengikut kategori:
     tokio       = "1"       → standard de facto untuk async Rust
 
   Database:
-    sqlx        = "0.7"     → async, SQL raw
+    sqlx        = "0.9"     → async, SQL raw
     diesel      = "2"       → ORM
     sea-orm     = "0.12"    → async ORM
 
@@ -561,7 +561,7 @@ Popular crates mengikut kategori:
     serde_json  = "1"       → JSON
 
   Error Handling:
-    thiserror   = "1"       → derive macro untuk error
+    thiserror   = "2"       → derive macro untuk error
     anyhow      = "1"       → application error handling
 
   Logging:
@@ -906,7 +906,7 @@ resolver = "2"
 [workspace.dependencies]
 tokio  = { version = "1", features = ["full"] }
 serde  = { version = "1", features = ["derive"] }
-thiserror = "1"
+thiserror = "2"
 EOF
 
 # Buat member crates
@@ -941,7 +941,7 @@ serde     = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Error handling
-thiserror = "1"
+thiserror = "2"
 anyhow    = "1"
 
 # Logging
@@ -965,7 +965,7 @@ all = "warn"
 [package]
 name    = "kada-api"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 # Guna versi dari workspace (workspace = true)
@@ -975,8 +975,8 @@ thiserror = { workspace = true }
 kada-core = { workspace = true }  # depend on sibling crate!
 
 # Dependency khusus untuk api (tidak dikongsi)
-axum      = "0.7"
-tower     = "0.4"
+axum      = "0.8"
+tower     = "0.5"
 ```
 
 ---
@@ -1278,7 +1278,7 @@ max_width             = 100    # panjang baris max (default 100)
 tab_spaces            = 4      # saiz indent (default 4)
 use_tabs              = false  # guna spaces bukan tabs
 newline_style         = "Unix" # "Unix", "Windows", "Native"
-edition               = "2021"
+edition               = "2024"
 
 # Imports
 imports_granularity   = "Module"   # "Preserve", "Crate", "Module", "Item"
@@ -1388,14 +1388,14 @@ resolver = "2"
 # Async runtime
 tokio      = { version = "1", features = ["full"] }
 # Web framework
-axum       = "0.7"
-tower      = "0.4"
-tower-http = { version = "0.5", features = ["cors", "trace"] }
+axum       = "0.8"
+tower      = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
 # Serialization
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Error handling
-thiserror  = "1"
+thiserror  = "2"
 anyhow     = "1"
 # Logging
 tracing    = "0.1"
@@ -1414,7 +1414,7 @@ cat > crates/kada-core/Cargo.toml << 'TOML'
 [package]
 name    = "kada-core"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 serde     = { workspace = true }
@@ -1429,7 +1429,7 @@ cat > crates/kada-api/Cargo.toml << 'TOML'
 [package]
 name    = "kada-api"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [[bin]]
 name = "kada-api"
@@ -1463,7 +1463,7 @@ cat > crates/kada-cli/Cargo.toml << 'TOML'
 [package]
 name    = "kada-cli"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [dependencies]
 clap      = { version = "4", features = ["derive"] }

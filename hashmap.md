@@ -916,7 +916,7 @@ fn main() {
 
     // Print sorted
     let mut sorted: Vec<_> = freq.iter().collect();
-    sorted.sort_by_key(|(&k, _)| k);
+    sorted.sort_by_key(|&(&k, _)| k); // edition 2024: tulis & luar secara eksplisit
 
     println!("Keputusan balingan dadu:");
     for (nilai, kali) in sorted {
@@ -991,7 +991,7 @@ fn main() {
     let input = vec!["cat", "dog", "rust", "go", "fn", "map"];
     let kumpul = kumpul_ikut_panjang(&input);
     let mut sorted: Vec<_> = kumpul.iter().collect();
-    sorted.sort_by_key(|(&k, _)| k);
+    sorted.sort_by_key(|&(&k, _)| k); // edition 2024: tulis & luar secara eksplisit
     for (panjang, senarai) in sorted {
         println!("{}: {:?}", panjang, senarai);
     }

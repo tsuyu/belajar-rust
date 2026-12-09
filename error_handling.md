@@ -772,7 +772,7 @@ use std::fmt;
 #[derive(Debug)]
 enum ConfigError {
     FailTidakWujud(io::Error),
-    NilaiBukan Nombor(ParseIntError),
+    NilaiBukanNombor(ParseIntError),
     NilaiLuarJulat(i32),
 }
 
@@ -780,7 +780,7 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ConfigError::FailTidakWujud(e)    => write!(f, "Fail config tidak wujud: {}", e),
-            ConfigError::NilaiBuiltNombor(e) => write!(f, "Nilai bukan nombor: {}", e),
+            ConfigError::NilaiBukanNombor(e) => write!(f, "Nilai bukan nombor: {}", e),
             ConfigError::NilaiLuarJulat(n)   => write!(f, "Nilai {} luar julat 1-100", n),
         }
     }
@@ -858,7 +858,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 ```toml
 [dependencies]
-thiserror = "1"
+thiserror = "2"
 ```
 
 ```rust

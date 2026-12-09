@@ -497,7 +497,7 @@ fn main() {
 
 Adakah kod ini compile? Kenapa?
 
-```rust
+```rust,compile_fail
 fn main() {
     let a = (1, 2.0, true);     // A
     let b = a;
@@ -818,7 +818,7 @@ fn main() {
 
 Adakah kod ini compile?
 
-```rust
+```rust,compile_fail
 fn main() {
     let mut v = vec![1, 2, 3];
     let r = &v[0]; // borrow elemen pertama
@@ -1203,9 +1203,9 @@ impl Inventori {
 
     // &self — papar laporan, borrow sahaja
     fn laporan(&self) {
-        println!("\n{'═'*55}");
+        println!("\n{}", "═".repeat(55));
         println!("{:^55}", "LAPORAN INVENTORI");
-        println!("{'═'*55}");
+        println!("{}", "═".repeat(55));
 
         // Kumpul mengikut kategori (borrow)
         let mut ikut_kat: HashMap<&str, Vec<&Produk>> = HashMap::new();
@@ -1228,10 +1228,10 @@ impl Inventori {
             }
         }
 
-        println!("\n{'─'*55}");
+        println!("\n{}", "─".repeat(55));
         println!("  Jumlah produk:    {}", self.produk.len());
         println!("  Nilai inventori:  RM{:.2}", self.nilai_total());
-        println!("{'═'*55}");
+        println!("{}", "═".repeat(55));
     }
 }
 

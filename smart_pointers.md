@@ -323,7 +323,7 @@ fn main() {
 
 ## ⚠ Rc Tidak Thread-Safe!
 
-```rust
+```rust,ignore
 use std::rc::Rc;
 
 // ❌ TIDAK COMPILE — Rc tidak boleh hantar merentasi thread
@@ -689,7 +689,7 @@ fn main() {
     let anak = Nod::baru(20);
 
     // Sambung anak ke ibu
-    anak.parent.borrow_mut().replace(Rc::downgrade(&ibu)); // Weak!
+    *anak.parent.borrow_mut() = Rc::downgrade(&ibu); // Weak! (tulis terus ke dalam RefCell)
     ibu.anak.borrow_mut().push(Rc::clone(&anak));
 
     println!("Ibu strong count: {}", Rc::strong_count(&ibu)); // 1
@@ -1289,7 +1289,7 @@ impl Graf {
     }
 
     fn papar(&self) {
-        println!("\n{'─'*40}");
+        println!("\n{}", "─".repeat(40));
         println!("Graf ({} nod):", self.nod.len());
         let mut ids: Vec<u32> = self.nod.keys().copied().collect();
         ids.sort();
@@ -1307,7 +1307,7 @@ impl Graf {
                 }
             }
         }
-        println!("{'─'*40}");
+        println!("{}", "─".repeat(40));
     }
 }
 

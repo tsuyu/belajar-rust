@@ -434,7 +434,7 @@ fn main() {
 
 Mengapa kod ini tidak compile?
 
-```rust
+```rust,compile_fail
 use std::thread;
 
 fn main() {
@@ -470,7 +470,7 @@ error[E0382]: use of moved value: `v`
 **1. Kalau tidak perlu serentak** — jalankan sequential:
 ```rust
 let h1 = thread::spawn(move || { v.push(4); v });
-let v = h1.join().unwrap(); // ambil v balik
+let mut v = h1.join().unwrap(); // ambil v balik (mut — kita akan push lagi)
 let h2 = thread::spawn(move || { v.push(5); v });
 let v = h2.join().unwrap();
 ```
@@ -841,8 +841,11 @@ fn main() {
         println!("Cache diisi");
     }));
 
-    handles[0].join().unwrap();
-    handles.clear();
+    // join() ambil ownership JoinHandle — tak boleh dari handles[0] (index hanya pinjam).
+    // drain(..) keluarkan semua handle dari Vec satu demi satu:
+    for h in handles.drain(..) {
+        h.join().unwrap();
+    }
 
     // Banyak reader serentak
     for i in 1..=3 {
@@ -999,31 +1002,12 @@ use std::thread;
 
 fn main() {
     let n_pekerja = 4;
-    let (tx_kerja, rx_kerja) = mpsc::channel::<Option<u64>>();
-    let (tx_hasil, rx_hasil) = mpsc::channel::<(u64, u64)>();
-
-    // Spawn worker threads
-    for id in 0..n_pekerja {
-        let rx = {
-            // Setiap worker dapat receiver yang sama
-            // Guna Arc<Mutex<Receiver>> untuk share receiver
-            use std::sync::{Arc, Mutex};
-            // Simplified: guna channel berasingan per worker
-            let (tx2, rx2) = mpsc::channel::<Option<u64>>();
-            (tx2, rx2)
-        };
-        // (Simplified demo — production guna rayon atau thread pool)
-    }
-
-    // Pattern lebih mudah: hantar kerja, tunggu hasil
-    let (tx_k, rx_k) = mpsc::channel::<u64>();
-    let (tx_h, rx_h) = mpsc::channel::<(u64, bool)>();
-
-    // Spawn thread untuk semak nombor perdana
-    for _ in 0..n_pekerja {
-        let rx = rx_k.clone(); // ← TIDAK boleh clone standard Receiver
-        // Gunakan Arc<Mutex<Receiver>> untuk share
-    }
+    // Masalah: mpsc = Multi-Producer, SINGLE-Consumer.
+    // Receiver TIDAK boleh di-clone, jadi beberapa worker tak boleh
+    // masing-masing pegang receiver sendiri:
+    //   let rx = rx_kerja.clone(); // ❌ error: no method named `clone` found for `Receiver`
+    //
+    // Penyelesaian: kongsi SATU receiver melalui Arc<Mutex<Receiver>>.
 
     // Cara betul dengan Arc<Mutex<Receiver>>:
     use std::sync::{Arc, Mutex};
@@ -1503,12 +1487,12 @@ impl PemProsesParallel {
 // ─── Laporan ──────────────────────────────────────────────────
 
 fn cetak_laporan(hasil: &[HasilProses]) {
-    println!("\n{'═'*55}");
+    println!("\n{}", "═".repeat(55));
     println!("{:^55}", "LAPORAN PEMPROSESAN DOKUMEN");
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
     println!("{:<5} {:<20} {:>8} {:>8} {:>8}",
         "ID", "Tajuk", "Kata", "Aksara", "ms");
-    println!("{'─'*55}");
+    println!("{}", "─".repeat(55));
 
     let mut jumlah_kata   = 0usize;
     let mut jumlah_aksara = 0usize;
@@ -1532,7 +1516,7 @@ fn cetak_laporan(hasil: &[HasilProses]) {
         }
     }
 
-    println!("{'─'*55}");
+    println!("{}", "─".repeat(55));
     println!("{:<5} {:<20} {:>8} {:>8} {:>8}",
         "JUM", "", jumlah_kata, jumlah_aksara, jumlah_ms);
 
@@ -1544,7 +1528,7 @@ fn cetak_laporan(hasil: &[HasilProses]) {
     for (kata, kali) in sorted.iter().take(10) {
         println!("  {:<15} {}x", kata, kali);
     }
-    println!("{'═'*55}");
+    println!("{}", "═".repeat(55));
 }
 
 // ─── Main ──────────────────────────────────────────────────────
@@ -1642,7 +1626,7 @@ fn main() {
 
     cetak_laporan(&hasil_par);
 
-    println!("\n{'─'*40}");
+    println!("\n{}", "─".repeat(40));
     println!("Perbandingan Prestasi:");
     println!("  Sequential: {}ms", masa_seq);
     println!("  Parallel:   {}ms ({} thread)", masa_par, 3);
