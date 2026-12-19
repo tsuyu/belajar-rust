@@ -4,6 +4,13 @@ Penyelenggaraan buku (maintainer tools)
 Semua skrip dijalankan dari akar repo. Tiada fail .md di sini kerana mdBook
 (src = ".") menerbitkan fail bukan-.md sahaja dari folder ini.
 
+  mdbook build -d <folder DI LUAR repo>      cth. mdbook build -d ../belajar-rust-book
+      JANGAN bina ke book/ di dalam repo. Kerana src = ".", mdBook menyalin SEMUA fail
+      bukan-.md, termasuk .git/ dan .github/, ke folder output. Salinan .git itu menjadi
+      repo bersarang yang dikesan oleh VS Code; commit di situ memadam semua .md sumber
+      (berlaku 2026-12-19). Kalau terpaksa bina ke book/, padam book/.git dan
+      book/.github selepas itu. Semak pautan: python tools/check_links.py . <folder output>
+
   python tools/chapter_meta.py
       Jana semula kad maklumat di atas setiap bab (blok <!-- meta:start --> ...
       <!-- meta:end -->). Edit data D dalam skrip ini, bukan blok dalam bab.
