@@ -1,5 +1,17 @@
 # 📐 Arrays dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Vector](vector.md)
+>
+> 🎯 **Anda akan boleh:**
+> - bezakan array `[T; N]` dengan `Vec<T>`
+> - guna array multidimensi dan const generic
+>
+> ➡️ **Seterusnya:** [Teknik Array PHP → Rust](array_techniques.md) · 🔗 **Berkaitan:** [Vector](vector.md), [Teknik Array PHP → Rust](array_techniques.md)
+<!-- meta:end -->
+
 > Panduan lengkap Arrays [T; N]: dari konsep asas hingga pattern lanjutan.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -458,7 +470,7 @@ fn main() {
 
 ---
 
-## Peraturan &[T] vs &Vec<T> vs &[T; N]
+## Peraturan &[T] vs &Vec\<T\> vs &[T; N]
 
 ```rust
 // Hierarki coercion:

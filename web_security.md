@@ -1,5 +1,18 @@
 # 🔒 Strategi Web Security dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Axum Guide](axum_guide.md)
+>
+> 🎯 **Anda akan boleh:**
+> - laksana auth (JWT/session) dan hash kata laluan dengan Argon2
+> - cegah SQL injection, XSS dan CSRF
+> - pasang rate limit dan security header
+>
+> ➡️ **Seterusnya:** [Session Management](session_management.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md), [Redis Integration](redis_integration.md)
+<!-- meta:end -->
+
 > Dari JWT authentication hingga rate limiting, CSRF protection,
 > input validation, dan security headers.
 > Defense-in-depth: setiap lapisan melindungi lapisan lain.
@@ -76,7 +89,7 @@ hex        = "0.4"     # encode ke hex
 tower-sessions = "0.15"
 
 # Validation
-validator = { version = "0.18", features = ["derive"] }
+validator = { version = "0.20", features = ["derive"] }
 
 # Rate limiting
 governor = "0.6"
@@ -94,6 +107,9 @@ chrono = { version = "0.4", features = ["serde"] }
 ---
 
 ## JWT Authentication
+
+> JWT sesuai untuk API tanpa pelayar. Untuk aplikasi web HTML, sesi pelayan biasanya lebih
+> sesuai: [Session Management](session_management.md) (perbandingan dalam Bab 1 bab itu).
 
 ```rust
 // src/auth/jwt.rs
@@ -1198,7 +1214,7 @@ pub async fn tambah_security_headers(
 
 # BAHAGIAN 10: Mini Project — Secure KADA API 🔒
 
-```rust
+```rust,ignore
 // src/main.rs — Kumpul semua security layers
 
 use axum::{Router, middleware};
@@ -1220,8 +1236,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // CORS — hadkan origins
     let cors = CorsLayer::new()
         .allow_origin([
-            "https://app.kada.gov.my".parse().unwrap(),
-            "https://admin.kada.gov.my".parse().unwrap(),
+            "https://app.example.com".parse().unwrap(),
+            "https://admin.example.com".parse().unwrap(),
         ])
         .allow_methods([
             axum::http::Method::GET,

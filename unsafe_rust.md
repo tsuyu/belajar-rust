@@ -1,5 +1,18 @@
 # ⚠️ Unsafe Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Smart Pointers](smart_pointers.md), [References & Lifetimes](references_lifetimes.md)
+>
+> 🎯 **Anda akan boleh:**
+> - terangkan 5 kuasa `unsafe`
+> - balut kod unsafe dalam API yang selamat
+> - panggil kod C melalui FFI
+>
+> ➡️ **Seterusnya:** [Multithreading](multithreading.md) · 🔗 **Berkaitan:** [Data Race Detection](data_race_detection.md), [Type Conversions](type_conversions.md)
+<!-- meta:end -->
+
 > "Dengan kuasa besar datang tanggungjawab besar."
 > Faham bila, kenapa, dan bagaimana guna unsafe dengan betul.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -325,7 +338,9 @@ fn jumlah_cepat(data: &[i32]) -> i64 {
 // 4. Transmute — tukar type representation
 fn f32_bits(f: f32) -> u32 {
     unsafe { mem::transmute(f) }
-    // Sama seperti: f.to_bits() tapi lebih langsung
+    // Hasil sama dengan f.to_bits(), yang SELAMAT dan sama laju.
+    // Dalam kod sebenar guna to_bits(); transmute di sini hanya untuk demo
+    // (compiler pun beri amaran `unnecessary_transmutes`).
 }
 
 fn main() {
@@ -350,7 +365,11 @@ unsafe fn tulis_ke_pointer(ptr: *mut i32, nilai: i32) {
     //   - Tidak null
     //   - Valid dan aligned untuk i32
     //   - Tidak alias dengan reference aktif lain
-    *ptr = nilai;
+    //
+    // Edition 2024: walaupun dalam `unsafe fn`, setiap operasi unsafe
+    // tetap perlu blok `unsafe {}` sendiri (lint unsafe_op_in_unsafe_fn).
+    // SAFETY: caller dah janji ptr valid (lihat syarat di atas).
+    unsafe { *ptr = nilai; }
 }
 
 // Fungsi dengan unsafe block di dalam — SAFE dari luar
@@ -769,7 +788,7 @@ crate-type = ["staticlib"] # Static library (.a)
 cc = "1"
 ```
 
-```rust
+```rust,ignore
 // build.rs — compile dan link C code
 fn main() {
     cc::Build::new()
@@ -1175,15 +1194,17 @@ mod c_api {
     pub unsafe fn db_buka(laluan: *const c_char) -> *mut CDatabase {
         // Dalam real code, ini call C function
         // Kita simulasi dengan Box
+        // SAFETY: caller beri C string yang valid & berakhir dengan \0
         println!("[C] Buka database: {:?}",
-            std::ffi::CStr::from_ptr(laluan));
+            unsafe { std::ffi::CStr::from_ptr(laluan) });
         Box::into_raw(Box::new(CDatabase { _private: [] }))
     }
 
     pub unsafe fn db_tutup(db: *mut CDatabase) {
         if !db.is_null() {
             println!("[C] Tutup database");
-            drop(Box::from_raw(db));
+            // SAFETY: db datang daripada db_buka (Box::into_raw) dan belum ditutup
+            drop(unsafe { Box::from_raw(db) });
         }
     }
 
@@ -1192,9 +1213,10 @@ mod c_api {
         kunci: *const c_char,
         nilai: *const c_char,
     ) -> c_int {
+        // SAFETY: caller beri C string yang valid
         println!("[C] Simpan: {:?} = {:?}",
-            std::ffi::CStr::from_ptr(kunci),
-            std::ffi::CStr::from_ptr(nilai));
+            unsafe { std::ffi::CStr::from_ptr(kunci) },
+            unsafe { std::ffi::CStr::from_ptr(nilai) });
         0 // 0 = success
     }
 
@@ -1204,11 +1226,13 @@ mod c_api {
         buf: *mut c_char,
         buf_len: usize,
     ) -> c_int {
-        println!("[C] Baca: {:?}", std::ffi::CStr::from_ptr(kunci));
+        // SAFETY: caller beri C string yang valid
+        println!("[C] Baca: {:?}", unsafe { std::ffi::CStr::from_ptr(kunci) });
         // Simulate copy "nilai_test" ke buffer
         let hasil = b"nilai_test\0";
         let salin = hasil.len().min(buf_len);
-        std::ptr::copy_nonoverlapping(hasil.as_ptr() as *const c_char, buf, salin);
+        // SAFETY: buf boleh ditulis sekurang-kurangnya buf_len bait (janji caller)
+        unsafe { std::ptr::copy_nonoverlapping(hasil.as_ptr() as *const c_char, buf, salin) };
         salin as c_int
     }
 }

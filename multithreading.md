@@ -1,5 +1,17 @@
 # 🧵 Multithreading dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Smart Pointers](smart_pointers.md), [Closures & Iterators](closures_iterators.md)
+>
+> 🎯 **Anda akan boleh:**
+> - spawn thread dan kongsi data dengan `Arc` + `Mutex`
+> - guna channel, `Condvar` dan Rayon
+>
+> ➡️ **Seterusnya:** [Data Race Detection](data_race_detection.md) · 🔗 **Berkaitan:** [Async/Await Asas](async.md), [Interior Mutability](interior_mutability.md)
+<!-- meta:end -->
+
 > Panduan lengkap multithreading: dari thread asas hingga thread pool dan parallel patterns.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 

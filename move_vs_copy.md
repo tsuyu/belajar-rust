@@ -1,5 +1,18 @@
 # 📦 Move vs Copy dalam Rust — Panduan Mendalam
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md)
+>
+> 🎯 **Anda akan boleh:**
+> - terangkan apa yang berlaku pada stack dan heap ketika move
+> - tentukan type mana `Copy` dan mana yang di-move
+> - atasi partial move
+>
+> ➡️ **Seterusnya:** [References & Lifetimes](references_lifetimes.md) · 🔗 **Berkaitan:** [Ownership](ownership.md), [Derive](derive_guide.md)
+<!-- meta:end -->
+
 > "Kenapa i32 boleh assign dua kali tapi String tidak?"
 > Faham move semantics, copy trait, stack vs heap,
 > dan implikasi praktikal untuk kod anda.
@@ -8,7 +21,7 @@
 
 ## Masalah Yang Selalu Mengelirukan
 
-```rust
+```rust,compile_fail,E0382
 // Ini berfungsi:
 let x: i32 = 5;
 let y = x;
@@ -20,18 +33,23 @@ let s2 = s1;
 println!("{}", s1); // ERROR! s1 sudah "dipindah"
 ```
 
+```text
+Kenapa berbeza? Jawapannya: i32 implement trait Copy, String tidak.
+Stack vs heap pula menerangkan KENAPA String tidak boleh Copy.
 ```
-Kenapa berbeza? Jawapannya: Stack vs Heap + Copy vs Move
-```
+
+> 📚 **Bab ini ialah pendalaman.** Asasnya (stack vs heap, 3 peraturan, move, Copy,
+> clone, borrow) diterangkan sekali sahaja dalam [Ownership](ownership.md). Bab 1–3 di
+> bawah hanya ulang kaji ringkas dengan pautan ke sana. Isi baharu bermula di Bab 4.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Stack vs Heap — Asas Ingatan
-Bab 2  → Copy — "Just Bytes, Just Copy"
-Bab 3  → Move — Pemindahan Ownership
+```text
+Bab 1  → Ulang kaji: Stack vs Heap (+ latihan saiz memori)
+Bab 2  → Ulang kaji: Copy
+Bab 3  → Ulang kaji: Move
 Bab 4  → Apa yang Berlaku di Sebalik Tabir
 Bab 5  → Jenis yang Copy vs Jenis yang Move
 Bab 6  → Copy Trait — Implement Sendiri
@@ -43,68 +61,20 @@ Bab 10 → Mini Project: Fahami Setiap Kes
 
 ---
 
-# BAB 1: Stack vs Heap — Asas Ingatan 🧠
+# BAB 1: Ulang Kaji — Stack vs Heap 🧠
 
-## Dua Tempat Simpan Data
+> Penerangan penuh: [Ownership › Stack vs Heap](ownership.md#stack-vs-heap--perbezaan-kritikal)
+> dan [Visualisasi String dalam Memori](ownership.md#visualisasi-string-dalam-memori).
 
-```
-STACK (tindanan)                 HEAP (timbunan)
-────────────────                 ────────────────
-Saiz TETAP semasa compile        Saiz BOLEH BERUBAH semasa runtime
-Diurus AUTOMATIK                 Diurus melalui allocator
-LAJU (push/pop sahaja)           LEBIH PERLAHAN (perlu allocate/free)
-Data hidup dalam SCOPE           Data hidup sampai DIBEBASKAN
-                                 (atau owner drop)
+```text
+STACK: saiz setiap nilai diketahui semasa compile, laju, auto-bersih di hujung fungsi.
+HEAP:  saiz boleh berubah semasa runtime, perlu allocate dan dibebaskan.
 
-Contoh data Stack:               Contoh data Heap:
-  i32, f64, bool, char           String (kandungan)
-  [i32; 5] (array saiz tetap)    Vec<T> (elemen)
-  (i32, bool) (tuple simple)     HashMap, BTreeMap
-  struct { x: i32, y: i32 }      Box<T>
-  pointer/reference (&T)         sebarang data dynamic
-
-Visualisasi:
-
-  Stack:                  Heap:
-  ┌─────────────┐         ┌──────────────────┐
-  │ x: i32 = 5 │         │ "hello world..." │ ← kandungan String
-  │ y: i32 = 5 │         │ [1, 2, 3, 4, 5]  │ ← kandungan Vec
-  │ ptr ────────┼────────→│ ...              │
-  │ len: 5      │         └──────────────────┘
-  │ cap: 10     │
-  └─────────────┘
-  ↑ String metadata di stack,
-    kandungan di heap
+String = 24 bait di stack (ptr, len, cap pada 64-bit) + kandungan di heap.
+i32    = 4 bait di stack, tiada apa di heap.
 ```
 
----
-
-## String di Memori — Secara Terperinci
-
-```rust
-let s = String::from("hello");
-
-// Di stack, s mengandungi 3 bahagian:
-// ┌─────────────────────────────────┐
-// │ ptr  → alamat memori heap       │ (8 bytes pada 64-bit)
-// │ len  = 5 (panjang kandungan)    │ (8 bytes)
-// │ cap  = 5 (kapasiti buffer)      │ (8 bytes)
-// └─────────────────────────────────┘
-//
-// Di heap:
-// ┌───────────────────┐
-// │ h | e | l | l | o │ ← 5 bytes kandungan sebenar
-// └───────────────────┘
-//
-// Total: 24 bytes stack + 5 bytes heap
-
-// i32 = HANYA stack:
-// ┌─────────────────────┐
-// │ x = 5               │ ← 4 bytes sahaja, semuanya di stack
-// └─────────────────────┘
-```
-
----
+Latihan di bawah menguji sama ada anda boleh mengira saiz memori sendiri.
 
 ## 🧠 Brain Teaser #1
 
@@ -145,109 +115,45 @@ Penting: &str tidak allocate heap! Ia hanya pointer ke
 
 ---
 
-# BAB 2: Copy — "Just Bytes, Just Copy" 📋
+# BAB 2: Ulang Kaji — Copy 📋
 
-## Apa itu Copy?
+> Penerangan penuh dan senarai jenis: [Ownership › Apa Itu Copy?](ownership.md#apa-itu-copy).
+
+```text
+Copy ialah TRAIT, bukan "data yang duduk di stack":
+  - jenis Copy: integer, float, bool, char, &T, tuple/array yang semua elemennya Copy
+  - BUKAN Copy: String, Vec, Box, &mut T, dan struct/enum anda secara default
+  - jenis boleh jadi Copy hanya jika semua field Copy DAN tiada Drop
+```
 
 ```rust
-// Jenis Copy = boleh diduplikasi dengan hanya menyalin bytes
-// TIADA side effect, TIADA destruktor khas diperlukan
-// Data SEPENUHNYA di stack (atau saiz tetap)
+fn main() {
+    // Reference kongsi (&T) ialah Copy: pointer disalin, data tidak
+    let s = String::from("hello");
+    let h: &str = &s;
+    let h2 = h;              // COPY reference
+    println!("{} {}", h, h2); // ✔ kedua-dua sah
 
-let x: i32 = 5;
-let y = x;     // COPY — salin 4 bytes, dua variabel bebas
-               //         x dan y KEDUA-DUANYA valid
-println!("{} {}", x, y); // OK! 5 5
-
-// Bayangkan:
-// Sebelum:  Stack: [x=5]
-// let y = x → salin bytes
-// Selepas:  Stack: [x=5, y=5]
-// DUAN-DUANYA wujud, bebas, tiada kaitan
-
-// ── Semua jenis yang Copy ─────────────────────────────────────
-let a: i8   = 1;    let _a2 = a;    println!("{}", a); // ✔
-let b: i32  = 2;    let _b2 = b;    println!("{}", b); // ✔
-let c: u64  = 3;    let _c2 = c;    println!("{}", c); // ✔
-let d: f32  = 4.0;  let _d2 = d;    println!("{}", d); // ✔
-let e: f64  = 5.0;  let _e2 = e;    println!("{}", e); // ✔
-let f: bool = true; let _f2 = f;    println!("{}", f); // ✔
-let g: char = 'A';  let _g2 = g;    println!("{}", g); // ✔
-
-// Reference = Copy (copy pointer, bukan data)
-let s = String::from("hello");
-let h: &str   = &s;   let _h2 = h;   println!("{}", h); // ✔
-let i: &i32   = &42;  let _i2 = i;   println!("{}", i); // ✔
-
-// Array dan tuple — Copy JIKA semua elemen adalah Copy
-let j: [i32; 3] = [1, 2, 3]; let _j2 = j; println!("{:?}", j); // ✔
-let k: (i32, bool) = (1, true); let _k2 = k; println!("{:?}", k); // ✔
-
-// Tuple dengan non-Copy = BUKAN Copy
-// let bad: (i32, String) = (1, "hello".into());
-// let _bad2 = bad;         // MOVE!
-// println!("{:?}", bad);   // ERROR!
+    // Tuple dengan elemen bukan-Copy = BUKAN Copy
+    let pasangan: (i32, String) = (1, "hello".into());
+    let pasangan2 = pasangan;   // MOVE
+    // println!("{:?}", pasangan); // ← ERROR E0382
+    println!("{:?}", pasangan2);
+}
 ```
 
 ---
 
-# BAB 3: Move — Pemindahan Ownership 🚚
+# BAB 3: Ulang Kaji — Move 🚚
 
-## Move = Pindah Ownership
+> Penerangan penuh, rajah dan empat situasi move (assign, panggil fungsi, return,
+> masuk ke `Vec`/struct): [Ownership › Move](ownership.md#bab-3-move--pindah-ownership-).
 
-```rust
-let s1 = String::from("hello");
-// s1 adalah OWNER data "hello" di heap
-
-let s2 = s1;
-// MOVE — ownership berpindah dari s1 ke s2
-// s1 kini TIDAK VALID
-
-// println!("{}", s1); // ERROR: value borrowed here after move
-
-// Kenapa Rust buat macam ini?
-// Kerana String ada data di heap!
-// Kalau Rust biarkan dua owner:
-//   s1 dan s2 kedua-duanya fikir mereka perlu FREE data
-//   → DOUBLE FREE → undefined behavior!
-
-// Visualisasi:
-//
-// Sebelum let s2 = s1:
-// Stack: [s1: {ptr→heap, len:5, cap:5}]
-// Heap:  [h|e|l|l|o]
-//
-// Selepas let s2 = s1:
-// Stack: [s1: INVALID, s2: {ptr→heap, len:5, cap:5}]
-// Heap:  [h|e|l|l|o]
-//
-// s1 metadata di-"nullify" — Rust tandakan tidak valid
-// Hanya SATU owner pada satu masa!
-
-// ── Move berlaku dalam pelbagai situasi ──────────────────────
-
-struct Data(String);
-
-let d1 = Data("contoh".into());
-
-// 1. Assignment
-let d2 = d1; // MOVE
-// d1 tidak valid
-
-// 2. Panggil fungsi
-fn guna(d: Data) { println!("{}", d.0); }
-let d3 = Data("lagi".into());
-guna(d3); // MOVE ke parameter
-// d3 tidak valid
-
-// 3. Return dari fungsi
-fn buat() -> Data { Data("baru".into()) } // MOVE keluar
-let d4 = buat(); // OK — d4 adalah owner
-
-// 4. Dalam Vec
-let d5 = Data("dalam vec".into());
-let v = vec![d5]; // MOVE ke Vec
-// d5 tidak valid
+```text
+let s2 = s1;   // String: MOVE → s1 tidak sah lagi
+               // sebab: kalau s1 dan s2 sah, kedua-dua akan bebaskan heap yang sama
+               // (double free). Tiada apa yang "dipadam" pada runtime:
+               // compiler cuma larang anda guna s1.
 ```
 
 ---
@@ -279,12 +185,13 @@ let b = a; // MOVE — 16 bytes disalin, a tidak valid
 
 // Pada assembly, `a` dan `b` adalah lokasi stack berbeza.
 // "move" hanya bererti compiler sekat akses ke `a`.
-// Tidak ada perbezaan runtime antara copy dan move kecuali
-// untuk jenis yang perlu destructor (Drop)!
+// Perhatikan: Mudah TIADA Drop, tetapi ia tetap di-MOVE,
+// kerana ia tidak derive Copy. Copy ialah pilihan (opt-in).
 
-// Perbezaan SEBENAR yang penting:
-// Copy type: TIADA Drop implementation
-// Move type: ADA Drop implementation (perlu cleanup)
+// Hubungan Copy dan Drop:
+// - Jenis yang ADA Drop TIDAK BOLEH jadi Copy (Rust larang).
+// - Jenis yang TIADA Drop BOLEH jadi Copy, jika semua field Copy
+//   dan anda tulis #[derive(Clone, Copy)]. Kalau tidak, ia di-move.
 //
 // Jika String boleh Copy:
 //   let s1 = String::from("hello");
@@ -319,10 +226,12 @@ let n_copy = n;
 println!("{} {}", n, n_copy); // OK — kedua-dua valid
 
 // Kos:
-//   Move:  O(1) — cuma salin pointer/metadata, tiada heap allocation
-//   Copy:  O(n) untuk stack data (biasanya kecil)
-//   Clone: O(n) — perlu allocate heap baru + salin kandungan
-//   (Clone biasanya lebih MAHAL dari Move atau Copy)
+//   Move:  salin size_of::<T>() bait (String: 24 bait), tiada alokasi heap.
+//          Tetap untuk sesuatu jenis, tak kira panjang kandungan.
+//   Copy:  SAMA dengan move di peringkat mesin: salin size_of::<T>() bait.
+//   Clone: bergantung pada jenis. String/Vec: allocate heap baru + salin
+//          semua kandungan, jadi kosnya ikut panjang data.
+//   (Optimizer selalunya membuang salinan move/copy sepenuhnya.)
 ```
 
 ---
@@ -331,7 +240,7 @@ println!("{} {}", n, n_copy); // OK — kedua-dua valid
 
 ## Carta Lengkap
 
-```rust
+```text
 // ════════════════════════════════════════════════════════
 // JENIS YANG COPY (boleh guna selepas assign)
 // ════════════════════════════════════════════════════════
@@ -469,7 +378,7 @@ fn main() {
 
 Kenapa kod ini compile dengan `#[derive(Copy)]` tapi tidak dengan variasi lain?
 
-```rust
+```rust,compile_fail,E0204
 // A — Compile?
 #[derive(Copy, Clone)]
 struct A {
@@ -505,11 +414,10 @@ A: ✔ COMPILE
 B: ✗ TIDAK COMPILE
    String BUKAN Copy (ada heap allocation, ada Drop)
    Copy dan Drop adalah mutually exclusive!
-   Error: "the trait `Copy` may not be implemented for this type;
-           field `y` does not implement `Copy`"
+   Error E0204: "the trait `Copy` cannot be implemented for this type"
 
-C: ✗ TIDAK COMPILE (syntax error)
-   &str tanpa lifetime bukan jenis yang lengkap dalam struct.
+C: ✗ TIDAK COMPILE (error E0106: missing lifetime specifier)
+   Reference dalam struct mesti ada lifetime bernama.
    Perlu: &'a str dengan lifetime parameter, atau
           &'static str untuk data static.
    struct C<'a> { x: i32, y: &'a str }
@@ -1028,7 +936,7 @@ struct/enum jika derive(Copy)    struct/enum dengan non-Copy field
 
 ## Kaedah Berguna
 
-```rust
+```rust,ignore
 // Bila perlu "move" tapi kekalkan placeholder
 std::mem::take(&mut field)      // ambil field, ganti dengan Default
 std::mem::replace(&mut f, new)  // ambil field, ganti dengan new
@@ -1051,8 +959,8 @@ is_copy(&42i32);                 // OK — i32 adalah Copy
 3. String, Vec, HashMap = MOVE (ada heap)
 4. Struct anda = MOVE melainkan anda #[derive(Copy)] + semua field Copy
 5. Clone = buat salinan, MAHAL
-6. Move = pindah ownership, MURAH
-7. Copy = salin bytes, MURAH (tapi terhad pada jenis kecil)
+6. Move = pindah ownership, salin size_of::<T>() bait sahaja
+7. Copy = salin bytes, sama kos dengan move (jenis Copy yang besar, cth [u8; 4096], tetap salin 4 KB)
 8. Drop + Copy = MUSTAHIL (Rust tidak benarkan)
 ```
 

@@ -1,5 +1,17 @@
 # 🔁 Closures & Iterators — Asas untuk Pemula
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±1.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Vector](vector.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis closure dan faham cara ia menangkap pembolehubah
+> - guna `map`, `filter`, `collect` dan iterator malas (lazy)
+>
+> ➡️ **Seterusnya:** [Smart Pointers](smart_pointers.md) · 🔗 **Berkaitan:** [Chaining & Idiomatic](chaining_idiomatic.md), [Vector](vector.md)
+<!-- meta:end -->
+
 > Bab ini terangkan dua benda yang muncul di **hampir setiap** contoh kod Rust:
 > `|x| x * 2` (closure) dan `.iter().map(..).collect()` (iterator).
 > Prasyarat: [Ownership](ownership.md), [Vector](vector.md) Bab 1.

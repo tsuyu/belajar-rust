@@ -1,5 +1,18 @@
 # 🦀 Idiomatic Rust — Tulis Kod Cara Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 📋 **Prasyarat:** [Error Handling](error_handling.md), [Trait System](trait_system.md)
+>
+> 🎯 **Guna halaman ini untuk:**
+> - ikut konvensyen nama API Rust (`as_`/`to_`/`into_`, getter tanpa `get_`)
+> - pilih jenis parameter yang betul (`&str`, `String`, `impl Into<String>`)
+> - kenal pasti dan betulkan anti-pattern biasa
+>
+> 🔗 **Berkaitan:** [Chaining & Idiomatic](chaining_idiomatic.md), [Design Patterns](design_patterns.md)
+<!-- meta:end -->
+
 > "Kod yang compile bukan bermakna kod yang baik."
 > Panduan menulis Rust yang betul, bersih, dan Rusty.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -72,7 +85,25 @@ Lifetime         lowercase 'a     'a, 'static, 'lifetime_panjang
 Generic param    PascalCase/T      T, E, Item, Key, Val
 ```
 
-```rust
+Nama **method** juga ada konvensyen (Rust API Guidelines: C-CONV, C-GETTER, C-ITER, C-CTOR):
+
+```text
+Awalan / nama     Maksud                                   Contoh std
+──────────────────────────────────────────────────────────────────────────────
+as_xxx            murah, pinjam → pinjam (tiada salinan)    str::as_bytes, String::as_str
+to_xxx            mahal: buat salinan/nilai baru            str::to_string, str::to_lowercase
+into_xxx          ambil ownership, tukar jenis              String::into_bytes, Vec::into_boxed_slice
+xxx (getter)      TANPA get_ — terus nama medan             Vec::len, String::capacity
+xxx_mut           versi &mut bagi getter                    slice::first_mut
+iter / iter_mut / into_iter   &T / &mut T / T               Vec::iter, Vec::into_iter
+new / with_xxx    constructor / constructor berparameter     Vec::new, Vec::with_capacity
+try_xxx           versi yang pulangkan Result/Option         u8::try_from, Vec::try_reserve
+is_ / has_        predikat bool                             str::is_empty, Path::has_root
+```
+
+(`get` sahaja digunakan bila ada satu benda yang jelas untuk diambil — cth. `Cell::get`; untuk carian, `HashMap::get` dan `slice::get` memulangkan `Option`.)
+
+```rust,ignore
 // ✔ Idiomatic naming
 const MAX_HAD: usize = 1000;
 static MESEJ_LALAI: &str = "Selamat datang";
@@ -164,7 +195,7 @@ fn main() {
 
 Yang mana idiomatic dan kenapa?
 
-```rust
+```rust,ignore
 // A
 fn dapatkan_panjang(s: &String) -> usize {
     s.len()
@@ -207,7 +238,7 @@ fn adalah_kosong(s: &str) -> bool {
 - `&str` = pinjam sahaja, tiada move/clone diperlukan
 - Caller kekal punya string selepas panggil fungsi
 
-**Prinsip:** Kalau fungsi hanya BACA string → `&str`. Kalau fungsi perlu SIMPAN atau UBAH → `String`.
+**Prinsip:** Kalau fungsi hanya BACA string → `&str`. Kalau fungsi perlu SIMPAN string itu (contohnya dalam struct) → ambil `String` (pemanggil yang memutuskan sama ada perlu clone). Kalau fungsi perlu UBAH string milik pemanggil → `&mut String`.
 </details>
 
 ---
@@ -216,7 +247,7 @@ fn adalah_kosong(s: &str) -> bool {
 
 ## Guna Type System untuk Express Intent
 
-```rust
+```rust,ignore
 // ❌ Bukan idiomatic — guna primitive untuk semua
 fn hantar_emel(alamat: String, subjek: String, kandungan: String) {
     // Bila ada 3 String params, senang tersilap urutan!
@@ -244,7 +275,7 @@ struct ParameterEmel {
 
 ## Enum untuk State yang Jelas
 
-```rust
+```rust,ignore
 // ❌ Bukan idiomatic — guna bool/int untuk state
 struct Pengguna {
     nama:        String,
@@ -395,125 +426,15 @@ fn main() {
 
 ---
 
-## Iterator Methods yang Wajib Tahu
+## Senarai Method & Iterator Sendiri — Rumah Canonical
 
-```rust
-fn main() {
-    let data = vec![
-        ("Ali",  85),
-        ("Siti", 92),
-        ("Amin", 78),
-        ("Zara", 95),
-        ("Razi", 60),
-    ];
+Bab ini hanya senarai semak gaya. Kandungan penuh ada di sini:
 
-    // any / all — boolean check
-    let ada_gagal = data.iter().any(|&(_, markah)| markah < 70);
-    let semua_lulus = data.iter().all(|&(_, markah)| markah >= 60);
-    println!("Ada gagal: {}, Semua lulus: {}", ada_gagal, semua_lulus);
-
-    // find / position
-    let cemerlang = data.iter().find(|&&(_, m)| m >= 90);
-    println!("{:?}", cemerlang); // Some(("Siti", 92))
-
-    let pos = data.iter().position(|&(nama, _)| nama == "Amin");
-    println!("Amin pada: {:?}", pos); // Some(2)
-
-    // max_by_key / min_by_key
-    let terbaik = data.iter().max_by_key(|&&(_, m)| m);
-    let terburuk = data.iter().min_by_key(|&&(_, m)| m);
-    println!("Terbaik: {:?}", terbaik);  // Some(("Zara", 95))
-    println!("Terburuk: {:?}", terburuk); // Some(("Razi", 60))
-
-    // enumerate — tambah index
-    for (i, (nama, markah)) in data.iter().enumerate() {
-        println!("[{}] {}: {}", i + 1, nama, markah);
-    }
-
-    // zip — gabung dua iterator
-    let gred = vec!['A', 'A', 'B', 'A', 'C'];
-    for ((nama, markah), gred) in data.iter().zip(gred.iter()) {
-        println!("{}: {} → {}", nama, markah, gred);
-    }
-
-    // flat_map — flatten nested
-    let ayat = vec!["hello world", "foo bar baz"];
-    let perkataan: Vec<&str> = ayat.iter()
-        .flat_map(|s| s.split_whitespace())
-        .collect();
-    println!("{:?}", perkataan); // ["hello", "world", "foo", "bar", "baz"]
-
-    // chain — gabung dua iterator
-    let a = vec![1, 2, 3];
-    let b = vec![4, 5, 6];
-    let c: Vec<i32> = a.iter().chain(b.iter()).copied().collect();
-    println!("{:?}", c); // [1, 2, 3, 4, 5, 6]
-
-    // windows / chunks
-    let nombor = vec![1, 2, 3, 4, 5];
-    for w in nombor.windows(3) {
-        println!("Window: {:?}", w); // [1,2,3], [2,3,4], [3,4,5]
-    }
-
-    for chunk in nombor.chunks(2) {
-        println!("Chunk: {:?}", chunk); // [1,2], [3,4], [5]
-    }
-}
-```
-
----
-
-## Implement Iterator untuk Custom Type
-
-```rust
-// Implement Iterator sendiri untuk struct
-struct KiraMenurun {
-    nilai: u32,
-}
-
-impl KiraMenurun {
-    fn baru(mula: u32) -> Self { KiraMenurun { nilai: mula } }
-}
-
-impl Iterator for KiraMenurun {
-    type Item = u32;
-
-    fn next(&mut self) -> Option<u32> {
-        if self.nilai == 0 {
-            None
-        } else {
-            let semasa = self.nilai;
-            self.nilai -= 1;
-            Some(semasa)
-        }
-    }
-}
-
-fn main() {
-    // Dapat SEMUA iterator methods secara automatik!
-    let kiraan = KiraMenurun::baru(5);
-
-    // for loop
-    for n in KiraMenurun::baru(5) {
-        print!("{} ", n); // 5 4 3 2 1
-    }
-    println!();
-
-    // collect
-    let v: Vec<u32> = KiraMenurun::baru(5).collect();
-    println!("{:?}", v); // [5, 4, 3, 2, 1]
-
-    // sum, product
-    let hasil: u32 = KiraMenurun::baru(5).sum();
-    println!("Jumlah: {}", hasil); // 15
-
-    // filter, map, chain — semua berfungsi!
-    let genap: Vec<u32> = KiraMenurun::baru(10)
-        .filter(|n| n % 2 == 0)
-        .collect();
-    println!("{:?}", genap); // [10, 8, 6, 4, 2]
-}
-```
+| Perlu | Baca |
+|---|---|
+| Method yang selalu digunakan (`map`, `filter`, `fold`, `zip`, `enumerate`, …) | [Closures & Iterators › BAB 5](closures_iterators.md#bab-5-method-iterator-yang-selalu-digunakan-), [Chaining › Iterator Methods Paling Berguna](chaining_idiomatic.md#iterator-methods-paling-berguna) |
+| Implement `Iterator` untuk jenis sendiri | [Design Patterns › Iterator Pattern](design_patterns.md#bahagian-4-iterator-pattern-) |
+| Bila rantai terlalu panjang dan patut dipecahkan | [Chaining › BAB 5](chaining_idiomatic.md#bab-5-bila-perlu-break-chain-) |
 
 ---
 
@@ -586,7 +507,7 @@ fn main() {
 
 ## ? Operator adalah Standard
 
-```rust
+```rust,ignore
 use std::fs;
 use std::num::ParseIntError;
 
@@ -628,69 +549,17 @@ fn baca_konfigurasi_baik(path: &str) -> Result<u16, KonfigError> {
 
 ---
 
-## Guna anyhow untuk Application Code
+## Library vs Aplikasi, dan `match` Exhaustive
 
-```rust
-// ✔ Idiomatic dalam application code (bukan library)
-use anyhow::{Context, Result, bail, ensure};
+Peraturan ringkas:
 
-fn proses_data(path: &str) -> Result<Vec<i32>> {
-    let kandungan = std::fs::read_to_string(path)
-        .with_context(|| format!("Gagal baca '{}'", path))?;
+- **Library** → jenis ralat sendiri (biasanya dengan `thiserror`) supaya pemanggil boleh `match`.
+- **Aplikasi** (`main`, handler, skrip) → `anyhow::Result` dengan `.context(...)` untuk mesej yang berguna.
+- Bila `match` pada enum ralat, senaraikan setiap varian — jangan `_ =>` — supaya compiler memberi
+  ralat bila varian baru ditambah.
 
-    let nombor: Vec<i32> = kandungan
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(|l| l.trim().parse::<i32>()
-             .with_context(|| format!("Gagal parse baris: '{}'", l)))
-        .collect::<Result<_>>()?; // collect Vec<Result<T,E>> → Result<Vec<T>,E>
-
-    ensure!(!nombor.is_empty(), "Fail tidak ada nombor");
-    ensure!(nombor.iter().all(|&n| n > 0), "Semua nombor mesti positif");
-
-    Ok(nombor)
-}
-
-fn main() -> Result<()> {
-    let hasil = proses_data("data.txt")?;
-    println!("Nombor: {:?}", hasil);
-    Ok(())
-}
-```
-
----
-
-## Match Exhaustive dengan Enum Error
-
-```rust
-#[derive(Debug)]
-enum ApiError {
-    TidakDijumpai(String),
-    TidakDibenarkan,
-    RalatServer(String),
-    Rangkaian(String),
-}
-
-fn tangani_error(e: ApiError) {
-    match e {
-        // ✔ Idiomatic — handle setiap kes explicitly
-        ApiError::TidakDijumpai(resource) => {
-            println!("404: {} tidak dijumpai", resource);
-        }
-        ApiError::TidakDibenarkan => {
-            println!("401: Sila log masuk");
-        }
-        ApiError::RalatServer(mesej) => {
-            eprintln!("500: Ralat server — {}", mesej);
-        }
-        ApiError::Rangkaian(mesej) => {
-            eprintln!("Rangkaian: {}", mesej);
-            // boleh cuba lagi
-        }
-    }
-    // Compiler akan ERROR jika ada kes yang tertinggal!
-}
-```
+Penerangan penuh dengan contoh: [Error Handling › BAB 7: thiserror & anyhow](error_handling.md#bab-7-thiserror--anyhow-)
+dan [unwrap vs ?](unwrap_vs_question_mark.md).
 
 ---
 
@@ -698,7 +567,10 @@ fn tangani_error(e: ApiError) {
 
 ## Prefer Borrowing Atas Clone
 
-```rust
+> Ringkasan sahaja. Panduan keputusan penuh (pinjam, `Rc`/`Arc`, `Cow`, `mem::take`):
+> [Clone vs Alternatif](clone_vs_alternatives.md).
+
+```rust,ignore
 // ❌ Clone yang tidak perlu
 fn papar_nama(pengguna: Pengguna) {  // ambil ownership!
     println!("{}", pengguna.nama);
@@ -725,7 +597,7 @@ fn main() {
 
 // ─────────────────────────────────────────────────────────────
 
-// ❌ &String dalam parameter (terlalu restrictive)
+// ❌ &String dalam parameter (terlalu restrictive — clippy: `ptr_arg`)
 fn hitung_vokal_buruk(s: &String) -> usize {
     s.chars().filter(|c| "aeiou".contains(*c)).count()
 }
@@ -753,10 +625,12 @@ struct Mesej {
 }
 
 impl Mesej {
-    // ❌ Terlalu restrictive:
+    // `String` pun sudah idiomatik — jelas bahawa nilai itu disimpan:
     // pub fn baru(kandungan: String) -> Self { ... }
 
-    // ✔ Terima &str, String, apa-apa yang boleh jadi String
+    // ✔ Lebih mudah dipanggil: terima &str, String, apa-apa yang boleh jadi String.
+    //   Kosnya: fungsi jadi generik (satu salinan kod per jenis) dan mesej ralat
+    //   kurang jelas. Biasa untuk constructor/builder; jangan guna di semua tempat.
     pub fn baru(kandungan: impl Into<String>) -> Self {
         Mesej { kandungan: kandungan.into() }
     }
@@ -772,7 +646,8 @@ Mesej::baru(format!("Halo {}!", "dunia")); // String → String
 // AsRef<str> untuk read-only string params
 fn cetak_panjang(s: impl AsRef<str>) {
     let s = s.as_ref();
-    println!("'{}' ada {} aksara", s, s.len());
+    // len() kira BAIT (UTF-8), bukan aksara: "café".len() == 5
+    println!("'{}' ada {} aksara ({} bait)", s, s.chars().count(), s.len());
 }
 
 cetak_panjang("literal");                    // ✔
@@ -790,122 +665,33 @@ use std::collections::HashMap;
 fn main() {
     let teks = "hello world hello rust hello world";
 
-    // ❌ Bukan idiomatic — dua lookup
+    // ❌ Dua carian: contains_key, kemudian get_mut/insert
+    // ✔ Idiomatik — entry API, satu carian
     let mut kiraan: HashMap<&str, u32> = HashMap::new();
     for kata in teks.split_whitespace() {
-        if kiraan.contains_key(kata) {
-            *kiraan.get_mut(kata).unwrap() += 1;
-        } else {
-            kiraan.insert(kata, 1);
-        }
+        *kiraan.entry(kata).or_default() += 1;
     }
 
-    // ✔ Idiomatic — entry API, satu lookup
-    let mut kiraan2: HashMap<&str, u32> = HashMap::new();
-    for kata in teks.split_whitespace() {
-        *kiraan2.entry(kata).or_insert(0) += 1;
-    }
-
-    // ✔ Lebih cantik dengan or_default
-    let mut kiraan3: HashMap<&str, u32> = HashMap::new();
-    for kata in teks.split_whitespace() {
-        *kiraan3.entry(kata).or_default() += 1;
-    }
-
-    println!("{:?}", kiraan3);
-    // {"hello": 3, "world": 2, "rust": 1}
-
-    // Entry dengan modify yang complex
-    let mut data: HashMap<String, Vec<i32>> = HashMap::new();
-    data.entry("senarai".to_string())
-        .or_insert_with(Vec::new)
-        .push(42);
-    data.entry("senarai".to_string())
-        .or_default()
-        .push(99);
+    println!("{:?}", kiraan);
+    // cth. {"rust": 1, "hello": 3, "world": 2}
+    // Susunan HashMap TIDAK ditetapkan — boleh berbeza setiap kali program dijalankan.
+    // Perlu susunan tetap? Guna BTreeMap, atau kumpul ke Vec dan sort.
 }
 ```
+
+Selebihnya (`or_insert_with`, `and_modify`, `Entry::Occupied`/`Vacant`):
+[HashMap › Entry API](hashmap.md#bab-5-entry-api--pattern-paling-power-).
 
 ---
 
 # BAHAGIAN 6: Struct & Enum Idioms 🏛️
 
-## Builder Pattern yang Betul
+## Builder Pattern
 
-```rust
-// ✔ Idiomatic Builder Pattern
-#[derive(Debug)]
-struct PermintaanHttp {
-    url:      String,
-    kaedah:   String,
-    header:   Vec<(String, String)>,
-    badan:    Option<String>,
-    tamat:    u32,
-}
-
-struct HttpBuilder {
-    url:    String,
-    kaedah: String,
-    header: Vec<(String, String)>,
-    badan:  Option<String>,
-    tamat:  u32,
-}
-
-impl HttpBuilder {
-    pub fn baru(url: impl Into<String>) -> Self {
-        HttpBuilder {
-            url:    url.into(),
-            kaedah: "GET".into(),
-            header: Vec::new(),
-            badan:  None,
-            tamat:  30,
-        }
-    }
-
-    // Method chaining — return Self untuk chain
-    pub fn kaedah(mut self, k: impl Into<String>) -> Self {
-        self.kaedah = k.into();
-        self
-    }
-
-    pub fn header(mut self, kunci: impl Into<String>, nilai: impl Into<String>) -> Self {
-        self.header.push((kunci.into(), nilai.into()));
-        self
-    }
-
-    pub fn badan(mut self, b: impl Into<String>) -> Self {
-        self.badan = Some(b.into());
-        self
-    }
-
-    pub fn tamat(mut self, saat: u32) -> Self {
-        self.tamat = saat;
-        self
-    }
-
-    pub fn bina(self) -> PermintaanHttp {
-        PermintaanHttp {
-            url:    self.url,
-            kaedah: self.kaedah,
-            header: self.header,
-            badan:  self.badan,
-            tamat:  self.tamat,
-        }
-    }
-}
-
-fn main() {
-    let req = HttpBuilder::baru("https://api.kada.gov.my/pekerja")
-        .kaedah("POST")
-        .header("Content-Type", "application/json")
-        .header("Authorization", "Bearer token123")
-        .badan(r#"{"nama":"Ali","id":1001}"#)
-        .tamat(60)
-        .bina();
-
-    println!("{:?}", req);
-}
-```
+Idiom builder dalam Rust: method mengambil `mut self` dan memulangkan `Self` supaya boleh
+dirantai, parameter teks guna `impl Into<String>`, dan `bina()` memulangkan `Result` bila ada
+medan wajib yang mungkin tidak diisi. Contoh penuh (builder mudah dan builder type-safe dengan
+`PhantomData`): [Design Patterns › Builder Pattern](design_patterns.md#bahagian-1-builder-pattern-).
 
 ---
 
@@ -926,7 +712,8 @@ struct PengecamPekerja {
     no_pekerja:  String,
 }
 
-// Copy HANYA untuk types kecil yang stack-only
+// Derive Copy untuk jenis nilai kecil (semua field Copy, tiada Drop).
+// Jenis besar boleh juga Copy, tetapi setiap salinan menyalin semua baitnya.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Koordinat {
     lat: f64,
@@ -957,7 +744,7 @@ struct DataApi {
 
 ## Small, Focused Functions
 
-```rust
+```rust,ignore
 // ❌ Bukan idiomatic — fungsi buat terlalu banyak perkara
 fn proses_semua(data: &[String]) -> Result<HashMap<String, Vec<i32>>, String> {
     let mut hasil = HashMap::new();
@@ -997,7 +784,7 @@ fn kumpul_ke_map(
 
 ## Return Type Conventions
 
-```rust
+```rust,ignore
 // ✔ Return &str atau &T kalau boleh (tiada allocation)
 impl Rekod {
     // Ambil reference ke data dalam struct
@@ -1033,7 +820,7 @@ impl Pengguna {
 
 ## Implement Display dan Debug
 
-```rust
+```rust,ignore
 use std::fmt;
 
 #[derive(Debug)]  // Debug dengan derive — untuk developer
@@ -1069,48 +856,10 @@ impl From<std::io::Error> for AppError {
 
 ## Extension Traits — Tambah Methods ke External Types
 
-```rust
-// ✔ Idiomatic — buat extension traits untuk external types
-
-trait StrExt {
-    fn potong(&self, maks: usize) -> &str;
-    fn adalah_nombor(&self) -> bool;
-    fn ke_title_case(&self) -> String;
-}
-
-impl StrExt for str {
-    fn potong(&self, maks: usize) -> &str {
-        if self.len() <= maks {
-            self
-        } else {
-            &self[..maks]
-        }
-    }
-
-    fn adalah_nombor(&self) -> bool {
-        !self.is_empty() && self.chars().all(|c| c.is_ascii_digit())
-    }
-
-    fn ke_title_case(&self) -> String {
-        self.split_whitespace()
-            .map(|kata| {
-                let mut c = kata.chars();
-                match c.next() {
-                    None    => String::new(),
-                    Some(f) => f.to_uppercase().to_string() + c.as_str(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-}
-
-fn main() {
-    println!("{}", "hello world ini panjang".potong(10)); // "hello worl"
-    println!("{}", "12345".adalah_nombor());               // true
-    println!("{}", "hello world".ke_title_case());         // "Hello World"
-}
-```
+Anda tidak boleh menambah method terus pada `str` atau `Vec<T>`, tetapi anda boleh mentakrif
+trait sendiri dan implement trait itu untuk jenis tersebut (`trait StrExt { ... } impl StrExt for str`).
+Konvensyen nama: `XxxExt`. Penerangan, had orphan rule dan contoh lengkap:
+[Orphan Rule › Extension Trait](orphan_rule.md#bab-5-cara-kerja-sekeliling-3-extension-trait-).
 
 ---
 
@@ -1118,7 +867,7 @@ fn main() {
 
 ## Anti-Pattern #1: Unwrap Mana-Mana
 
-```rust
+```rust,ignore
 // ❌ JANGAN — unwrap dalam production code
 fn dapatkan_pengguna(id: u32) -> Pengguna {
     db.query(id).unwrap()        // panic bila tiada record!
@@ -1130,12 +879,13 @@ fn dapatkan_pengguna(id: u32) -> Result<Pengguna, DbError> {
     db.query(id)?.ok_or(DbError::TidakJumpai(id))
 }
 
-// ✔ Atau kalau betul-betul mesti ada (dengan justifikasi)
-fn nama_fail_config() -> &'static str {
-    // JUSTIFIKASI: compile-time constant, pasti valid
+// ✔ Atau kalau betul-betul mesti ada: gagal AWAL (semasa startup) dengan mesej jelas
+fn nama_fail_config() -> String {
+    // JUSTIFIKASI: dipanggil sekali dalam main(); tanpa config aplikasi memang tidak boleh jalan.
+    // Nota: env::var dibaca semasa RUNTIME, jadi ia BOLEH gagal. (env!("X") pula dibaca
+    // semasa compile — kalau tiada, build gagal.)
     std::env::var("CONFIG_FILE")
         .expect("CONFIG_FILE env var mesti ditetapkan")
-        .leak() // intentional leak untuk 'static
 }
 ```
 
@@ -1169,11 +919,12 @@ fn main() {
 
 ## Anti-Pattern #3: Index Loop
 
-```rust
+```rust,ignore
 // ❌ C-style index loop
 for i in 0..v.len() {
-    println!("{}", v[i]); // bounds check setiap akses!
-}
+    println!("{}", v[i]); // setiap v[i] ada semakan sempadan (optimizer kadang-kadang
+}                         // boleh membuangnya) dan risiko indeks salah. Iterator tidak
+                          // perlukan indeks langsung. Clippy: needless_range_loop
 
 // ✔ Iterator
 for item in &v {
@@ -1197,7 +948,7 @@ let total: i32 = v.iter().sum();
 
 ## Anti-Pattern #4: Nested Match yang Dalam
 
-```rust
+```rust,ignore
 // ❌ Pyramid of doom
 fn proses(opt: Option<Option<i32>>) -> String {
     match opt {
@@ -1217,8 +968,19 @@ fn proses(opt: Option<Option<i32>>) -> String {
     }
 }
 
-// ✔ Flatten dan chain
+// ✔ Match terus pada corak bersarang — rata, dan tingkah laku SAMA
 fn proses(opt: Option<Option<i32>>) -> String {
+    match opt {
+        Some(Some(n)) if n > 0 => format!("positif: {}", n),
+        Some(Some(_))          => "tidak positif".to_string(),
+        Some(None)             => "inner tiada".to_string(),
+        None                   => "outer tiada".to_string(),
+    }
+}
+
+// ✔ flatten() lebih ringkas, TETAPI ia menyatukan "outer tiada" dan "inner tiada"
+//   menjadi satu None. Guna hanya bila perbezaan itu memang tidak penting.
+fn proses_ringkas(opt: Option<Option<i32>>) -> String {
     match opt.flatten() {
         Some(n) if n > 0 => format!("positif: {}", n),
         Some(_)          => "tidak positif".to_string(),
@@ -1229,10 +991,22 @@ fn proses(opt: Option<Option<i32>>) -> String {
 
 ---
 
-## Anti-Pattern #5: Return Early Dari Happy Path
+## Anti-Pattern #5: Pulang pada Ralat Pertama dalam Validasi Borang
 
-```rust
-// ❌ Return Ok() scattered everywhere
+Dalam kod biasa, `return Err(...)`/`?` pada ralat pertama memang idiomatik. Untuk **validasi
+borang** pula, pengguna mahu melihat SEMUA kesilapan sekali gus.
+
+```rust,ignore
+// ❌ Untuk borang: berhenti pada ralat pertama — pengguna betulkan satu, hantar,
+//    kemudian baru nampak ralat seterusnya
+fn validate_awal(data: &FormData) -> Result<(), String> {
+    if data.nama.is_empty()     { return Err("Nama kosong".into()); }
+    if !data.emel.contains('@') { return Err("Emel tidak sah".into()); }
+    if data.umur < 18           { return Err("Perlu 18+".into()); }
+    Ok(())
+}
+
+// ✔ Kumpul semua ralat — gaya imperatif (jelas, mudah ditambah)
 fn validate(data: &FormData) -> Result<(), Vec<String>> {
     let mut ralat = Vec::new();
 
@@ -1253,7 +1027,8 @@ fn validate(data: &FormData) -> Result<(), Vec<String>> {
     }
 }
 
-// ✔ Collect validation errors
+// ✔ Atau gaya deklaratif — senarai (syarat → mesej). Kedua-dua gaya OK;
+//   pilih yang lebih mudah dibaca oleh pasukan anda.
 fn validate_idiomatic(data: &FormData) -> Result<(), Vec<String>> {
     let ralat: Vec<String> = [
         data.nama.is_empty().then_some("Nama kosong"),
@@ -1415,28 +1190,24 @@ fn cetak_laporan(rekod: &[RekodMarkah]) {
     println!("{}", "─".repeat(55));
 
     // Statistik keseluruhan menggunakan iterator
-    if let (Some(terbaik), Some(terburuk)) = (
-        rekod.iter().max_by(|a, b|
-            a.purata().unwrap_or(0.0)
-                .partial_cmp(&b.purata().unwrap_or(0.0))
-                .unwrap()
-        ),
-        rekod.iter().min_by(|a, b|
-            a.purata().unwrap_or(0.0)
-                .partial_cmp(&b.purata().unwrap_or(0.0))
-                .unwrap()
-        ),
-    ) {
+    // total_cmp: susunan penuh untuk f64 — tiada partial_cmp().unwrap() yang boleh panic
+    let ikut_purata = |a: &&RekodMarkah, b: &&RekodMarkah|
+        a.purata().unwrap_or(0.0).total_cmp(&b.purata().unwrap_or(0.0));
+
+    if let (Some(terbaik), Some(terburuk)) =
+        (rekod.iter().max_by(ikut_purata), rekod.iter().min_by(ikut_purata))
+    {
         println!("Terbaik:  {} ({:.1})", terbaik.nama, terbaik.purata().unwrap_or(0.0));
         println!("Terburuk: {} ({:.1})", terburuk.nama, terburuk.purata().unwrap_or(0.0));
     }
 
-    let purata_kelas: f64 = rekod.iter()
-        .filter_map(|r| r.purata())
-        .sum::<f64>()
-        / rekod.len() as f64;
-
-    println!("Purata kelas: {:.1}", purata_kelas);
+    // Bahagi dengan bilangan pelajar yang ADA purata (bukan rekod.len()),
+    // dan elak 0.0 / 0.0 = NaN bila tiada rekod langsung.
+    let semua_purata: Vec<f64> = rekod.iter().filter_map(RekodMarkah::purata).collect();
+    if !semua_purata.is_empty() {
+        let purata_kelas = semua_purata.iter().sum::<f64>() / semua_purata.len() as f64;
+        println!("Purata kelas: {:.1}", purata_kelas);
+    }
     println!("{}", "═".repeat(55));
 }
 
@@ -1459,6 +1230,50 @@ fn main() {
     std::fs::remove_file("markah.csv").unwrap();
 }
 ```
+
+Output sebenar (rustc 1.100.1, edition 2024). Compiler juga memberi amaran `dead_code` untuk
+dua fungsi `_buruk` kerana ia hanya untuk perbandingan dan tidak dipanggil:
+
+```text
+═══════════════════════════════════════════════════════
+                LAPORAN MARKAH PELAJAR                 
+═══════════════════════════════════════════════════════
+Nama                   Purata   Tinggi   Rendah  Gred
+───────────────────────────────────────────────────────
+Ali Ahmad                86.6     92.0     78.0     B
+Siti Hawa                90.4     95.0     87.0     A
+Amin Razak               73.0     80.0     68.0     C
+Zara Lina                63.0     70.0     58.0     C
+Nora Hashim              95.6     98.0     92.0     A
+───────────────────────────────────────────────────────
+Terbaik:  Nora Hashim (95.6)
+Terburuk: Zara Lina (63.0)
+Purata kelas: 81.7
+═══════════════════════════════════════════════════════
+```
+
+---
+
+# 📌 Intipati
+
+- Ikut konvensyen penamaan (`snake_case`, `CamelCase`, `as_`/`to_`/`into_`) supaya API
+  anda "terasa" seperti `std`.
+- Modelkan data dengan jenis: enum untuk keadaan, newtype untuk ID, `Option` untuk nilai
+  pilihan — jadikan keadaan tidak sah mustahil diwakili.
+- Pinjam secara lalai; clone dengan sengaja.
+- Fungsi kecil dengan satu tanggungjawab; pulangkan `Result` untuk operasi yang boleh gagal.
+- `cargo clippy` ialah guru gaya yang paling konsisten.
+
+# 🔗 Sambung Pengetahuan
+
+| Topik | Rumah canonical |
+|---|---|
+| Rantai iterator dan Option/Result | [Chaining & Idiomatic](chaining_idiomatic.md) |
+| Builder, newtype, type state, command | [Design Patterns](design_patterns.md) |
+| Extension trait, sealed trait | [Orphan Rule](orphan_rule.md) |
+| Ralat: `?`, `thiserror`, `anyhow` | [Error Handling](error_handling.md), [unwrap vs ?](unwrap_vs_question_mark.md) |
+| Clone vs pinjam | [Clone vs Alternatif](clone_vs_alternatives.md) |
+| Entry API | [HashMap](hashmap.md#bab-5-entry-api--pattern-paling-power-) |
 
 ---
 

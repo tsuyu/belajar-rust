@@ -1,5 +1,16 @@
 # PHP Arrays: Advanced Techniques → Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Array](array.md), [Vector](vector.md), [HashMap](hashmap.md)
+>
+> 🎯 **Anda akan boleh:**
+> - terjemah teknik array PHP (sort, filter, nested) ke Rust
+>
+> ➡️ **Seterusnya:** [HashMap](hashmap.md) · 🔗 **Berkaitan:** [Cheat Sheet (PHP → Rust)](cheat-sheet.md), [Collections: Peta Besar](collection.md)
+<!-- meta:end -->
+
 > Rujukan: https://reintech.io/blog/php-arrays-advanced-techniques-multidimensional-arrays
 > Setiap pattern PHP dari artikel asal ditukar kepada Rust idiomatic.
 
@@ -556,7 +567,7 @@ function flattenWithKeys(array $array, string $prefix = ''): array {
 // Result: ['North.Q1.Electronics' => 150000, ...]
 ```
 
-#### Rust — flatten Vec<Vec<T>>
+#### Rust — flatten Vec\<Vec\<T\>\>
 ```rust
 // Flatten Vec<Vec<T>>
 let nested = vec![vec![1, 2, 3], vec![4, 5], vec![6]];

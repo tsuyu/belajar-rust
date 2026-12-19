@@ -1,5 +1,17 @@
 # 📊 CSV Manipulation dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Serde (JSON/TOML)](serde.md), [File Operations](file_operations.md)
+>
+> 🎯 **Anda akan boleh:**
+> - baca dan tulis CSV dengan crate `csv` + serde
+> - proses fail CSV besar secara streaming
+>
+> ➡️ **Seterusnya:** [DateTime & Timezone](datetime_timezone.md) · 🔗 **Berkaitan:** [Serde (JSON/TOML)](serde.md), [File Operations](file_operations.md)
+<!-- meta:end -->
+
 > Semua tentang CSV: baca, tulis, filter, transform, aggregate,
 > join, dan export. Dari asas hingga pemprosesan data besar.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -417,7 +429,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 ## Serialize Struct → CSV
 
 ```rust
-use csv::Writer;
+use csv::{Reader, Writer};
 use serde::{Serialize, Deserialize};
 use std::error::Error;
 
@@ -629,7 +641,7 @@ fn transform_pekerja(raw: PekerjaRaw) -> PekerjaTransformed {
         id:           raw.no_pekerja.to_uppercase(),
         nama_penuh:   raw.nama.trim().to_string(),
         jabatan:      raw.bahagian.clone(),
-        gaji_rm:      format!("RM{:,.2}", raw.gaji),
+        gaji_rm:      format!("RM{:.2}", raw.gaji), // Rust tiada pemisah ribu `{:,}` seperti Python
         gaji_bersih:  (gaji_bersih * 100.0).round() / 100.0,
         tahun_khidmat,
         kategori_gaji: kategori.into(),

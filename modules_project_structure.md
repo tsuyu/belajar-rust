@@ -1,5 +1,18 @@
 # 📦 Modules & Project Structure dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Cargo & Projek](cargo.md), [Struct & Enum](struct_enum.md)
+>
+> 🎯 **Anda akan boleh:**
+> - susun kod dengan `mod`, `pub` dan `use`
+> - pecahkan module ke beberapa fail
+> - faham crate library vs binary dan workspace
+>
+> ➡️ **Seterusnya:** [Collections: Peta Besar](collection.md) · 🔗 **Berkaitan:** [Cargo & Projek](cargo.md), [Struktur Aplikasi](struktur_aplikasi.md)
+<!-- meta:end -->
+
 > Panduan lengkap: mod, pub, use, workspace, dan cara susun projek Rust.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -505,7 +518,7 @@ src/
 ```
 
 **src/main.rs:**
-```rust
+```rust,ignore
 // Deklarasi module — Rust cari src/auth.rs
 mod auth;
 mod database;
@@ -613,7 +626,7 @@ pub fn buat_sesi(pengguna: &str) -> Sesi {
 ```
 
 **src/main.rs:**
-```rust
+```rust,ignore
 mod auth;
 
 fn main() {
@@ -681,7 +694,7 @@ my-api/
 ```
 
 **src/main.rs:**
-```rust
+```rust,ignore
 mod config;
 mod error;
 mod models;
@@ -965,7 +978,7 @@ pub use auth::log_masuk;
 ```
 
 **src/main.rs:**
-```rust
+```rust,ignore
 // Guna library sendiri dengan nama crate
 use my_project_lib::Pengguna;
 use my_project_lib::log_masuk;
@@ -976,7 +989,7 @@ fn main() {
 ```
 
 **src/bin/server.rs:**
-```rust
+```rust,ignore
 use my_project_lib::database;
 
 fn main() {
@@ -1043,106 +1056,27 @@ fn test_buat_pengguna() {
 
 # BAB 8: Workspace — Projek Besar 🏢
 
-## Apa Itu Workspace?
+> **Rujukan canonical:** [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-) menerangkan apa yang dikongsi workspace (`Cargo.lock`, `target/`), `[workspace.dependencies]`, `[workspace.lints]`, `resolver` dan semua perintah `-p`/`--workspace`. Bab ini hanya melihat workspace dari sudut **module**.
+
+## Crate = Satu Punca Module
 
 ```
-Workspace = kumpulan crate yang berkongsi:
-  - Cargo.lock yang sama
-  - Output folder yang sama (target/)
-  - Build cache bersama
-
-Sesuai untuk:
-  - Monorepo (satu repo, banyak crate)
-  - Projek besar yang perlu bahagi jadi bahagian
-  - Microservices yang ada shared code
+kada-workspace/                 ← satu workspace, satu Cargo.lock
+├── Cargo.toml                  ← [workspace] members = [...]
+└── crates/
+    ├── kada-core/              ← crate 1: lib.rs = punca module
+    │   └── src/lib.rs          ← pub fn, pub struct yang didedahkan
+    ├── kada-api/               ← crate 2: main.rs = punca module
+    │   └── src/main.rs         ← guna kada_core::... melalui dependency
+    └── kada-cli/               ← crate 3: main.rs = punca module
+        └── src/main.rs
 ```
 
-## Struktur Workspace
+- Setiap crate ada **punca module sendiri** (`lib.rs` atau `main.rs`) dan hierarki `mod` sendiri.
+- `mod` tidak boleh menembusi sempadan crate. Untuk guna item `pub` daripada `kada-core`, `kada-api` mesti menambah `kada-core` dalam `Cargo.toml` (`kada-core = { workspace = true }`) dan menulis `use kada_core::...`.
+- Jadi: `mod`, `pub` dan `use` menyusun kod **dalam** satu crate; workspace menyusun **banyak crate** dalam satu repo.
 
-```
-kada-workspace/
-├── Cargo.toml          ← workspace root
-├── crates/
-│   ├── kada-core/      ← shared library
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       └── lib.rs
-│   ├── kada-api/       ← HTTP API server
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       └── main.rs
-│   ├── kada-cli/       ← Command line tool
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       └── main.rs
-│   └── kada-worker/    ← Background worker
-│       ├── Cargo.toml
-│       └── src/
-│           └── main.rs
-└── target/             ← dikongsi oleh semua crate
-```
-
-**kada-workspace/Cargo.toml** (workspace root):
-```toml
-[workspace]
-members = [
-    "crates/kada-core",
-    "crates/kada-api",
-    "crates/kada-cli",
-    "crates/kada-worker",
-]
-
-# Kongsi dependencies antara semua member
-[workspace.dependencies]
-tokio    = { version = "1", features = ["full"] }
-serde    = { version = "1", features = ["derive"] }
-thiserror = "2"
-```
-
-**crates/kada-core/Cargo.toml:**
-```toml
-[package]
-name    = "kada-core"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-serde     = { workspace = true }  # guna versi dari workspace
-thiserror = { workspace = true }
-```
-
-**crates/kada-api/Cargo.toml:**
-```toml
-[package]
-name    = "kada-api"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-kada-core = { path = "../kada-core" }  # depend on sibling crate!
-tokio     = { workspace = true }
-```
-
----
-
-## Guna Workspace
-
-```bash
-# Build semua
-cargo build
-
-# Build satu crate sahaja
-cargo build -p kada-api
-
-# Run binary tertentu
-cargo run -p kada-api
-
-# Test semua
-cargo test
-
-# Test crate tertentu
-cargo test -p kada-core
-```
+Contoh `Cargo.toml`, perintah dan bila workspace berbaloi: [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-).
 
 ---
 
@@ -1155,7 +1089,7 @@ cargo test -p kada-core
 name        = "kada-mobile-api"
 version     = "0.1.0"
 edition     = "2024"
-authors     = ["Ali Ahmad <ali@kada.gov.my>"]
+authors     = ["Ali Ahmad <ali@example.com>"]
 description = "KADA Mobile App Backend API"
 license     = "MIT"
 
@@ -1251,35 +1185,19 @@ Cara terbaik untuk susun projek ini?
 
 ```
 my-project/
-├── Cargo.toml          ← workspace
+├── Cargo.toml          ← workspace root ([workspace] members = [...])
 ├── auth-lib/
-│   ├── Cargo.toml      ← [lib] name = "auth_lib"
+│   ├── Cargo.toml      ← library crate
 │   └── src/lib.rs
 ├── api-server/
-│   ├── Cargo.toml      ← [bin], depend on auth-lib
+│   ├── Cargo.toml      ← binary crate, bergantung pada auth-lib
 │   └── src/main.rs
 └── cli-tool/
-    ├── Cargo.toml      ← [bin], depend on auth-lib
+    ├── Cargo.toml      ← binary crate, bergantung pada auth-lib
     └── src/main.rs
 ```
 
-**Workspace Cargo.toml:**
-```toml
-[workspace]
-members = ["auth-lib", "api-server", "cli-tool"]
-```
-
-**api-server/Cargo.toml:**
-```toml
-[dependencies]
-auth-lib = { path = "../auth-lib" }
-```
-
-**Kebaikan:**
-- Share satu `Cargo.lock` — versi dependency konsisten
-- Share `target/` — compile sekali, guna untuk semua
-- Boleh `cargo test --workspace` untuk test semua sekaligus
-- Mudah refactor shared code dalam auth-lib
+Setiap crate menjadi member workspace, dan `api-server` serta `cli-tool` menambah `auth-lib` sebagai dependency. Contoh `[workspace]`, `[workspace.dependencies]`, `{ workspace = true }` dan perintah `cargo -p`/`--workspace`: [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-).
 </details>
 
 ---
@@ -1362,7 +1280,9 @@ pub type Result<T> = std::result::Result<T, AppError>;
 
 **src/config.rs:**
 ```rust
-#[derive(Debug, Clone)]
+// Tiada derive(Debug): db_url dan jwt_secret ialah rahsia.
+// Validasi dan pengurusan rahsia penuh: Configuration Management (config_management.md).
+#[derive(Clone)]
 pub struct Konfigurasi {
     pub host:        String,
     pub port:        u16,
@@ -1381,8 +1301,10 @@ impl Konfigurasi {
                             .unwrap_or(8080),
             db_url:     std::env::var("DATABASE_URL")
                             .unwrap_or("mysql://localhost/kada_db".into()),
+            // TIADA nilai lalai untuk rahsia: lalai "rahsia" akan senyap-senyap
+            // digunakan di production kalau JWT_SECRET terlupa ditetapkan.
             jwt_secret: std::env::var("JWT_SECRET")
-                            .unwrap_or("rahsia".into()),
+                            .expect("JWT_SECRET mesti ditetapkan"),
             debug_mode: std::env::var("DEBUG")
                             .map(|v| v == "true")
                             .unwrap_or(false),
@@ -1695,7 +1617,7 @@ pub mod prelude;
 ---
 
 **src/main.rs:**
-```rust
+```rust,ignore
 use kada_api::config::Konfigurasi;
 use kada_api::handlers;
 use kada_api::error::Result;

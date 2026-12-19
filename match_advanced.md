@@ -1,5 +1,19 @@
 # 🎯 Advanced Match & Pattern Matching dalam Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Struct & Enum](struct_enum.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis `match` yang exhaustive dengan guard, julat, or-pattern dan binding `@`
+> - susun lengan dengan betul dan baca amaran `unreachable_patterns`
+> - faham beza `match x` dan `match &x` (match ergonomics edition 2024)
+> - baca dan betulkan 6 ralat pattern yang paling biasa
+>
+> ➡️ **Seterusnya:** [if let, while let, let else](if_let.md) · 🔗 **Berkaitan:** [if let, while let, let else](if_let.md), [Destructuring](destructuring.md)
+<!-- meta:end -->
+
 > Panduan lengkap pattern matching: dari asas hingga nested patterns, guards, bindings dan lebih.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -50,15 +64,18 @@ Rust match:
 
 ```
 Bab 1  → match Asas & Exhaustive
-Bab 2  → Destructuring Structs & Enums
-Bab 3  → Tuple & Slice Patterns
+Bab 2–3 → Destructuring (rujukan + latihan susunan lengan)
 Bab 4  → Guards — if dalam match
 Bab 5  → Binding — @ operator
-Bab 6  → Nested Patterns
-Bab 7  → if let, while let, let else
-Bab 8  → Pattern dalam Function Parameters
+Bab 6  → Nested Patterns (rujukan)
+Bab 7  → if let, while let, let else (rujukan)
+Bab 8  → Pattern dalam parameter (rujukan + latihan)
 Bab 9  → Pattern Lanjutan
-Bab 10 → Mini Project: Interpreter Ekspresi
+🔬     → Di Bawah Tabir
+🧪     → Dari Salah ke Betul: 6 ralat pattern biasa
+❓     → Apa Jadi Kalau…?
+🏗️     → Makmal: Interpreter Ekspresi
+✅     → Semak Kefahaman · 📌 Intipati · 🔗 Sambung Pengetahuan
 ```
 
 ---
@@ -94,7 +111,7 @@ fn main() {
 
 ## Exhaustive — Semua Kes Mesti Ditangani
 
-```rust
+```rust,compile_fail,E0004
 enum Warna { Merah, Hijau, Biru, Kuning }
 
 fn nama_warna(w: Warna) -> &'static str {
@@ -126,7 +143,7 @@ fn ada_merah(w: Warna) -> bool {
 }
 ```
 
-> 💡 **Kelebihan Exhaustive:** Kalau tambah variant baru ke enum, **semua match akan gagal compile** sehingga anda tambah kes untuk variant baru. Tiada bug tersembunyi!
+> 💡 **Kelebihan Exhaustive:** Kalau tambah variant baru ke enum, **semua match tanpa wildcard (`_` atau binding catch-all) akan gagal compile** sehingga anda tambah kes untuk variant baru. Tiada bug tersembunyi!
 
 ---
 
@@ -193,7 +210,7 @@ fn cerita(s: Status) -> &'static str {
 Ini sebenarnya **bahaya** — variant baru `DiSenaraiBantah` secara senyap jatuh ke kes `"dalam proses"` tanpa kita sedar.
 
 **Cara lebih selamat:** Explicit semua variant, tiada wildcard:
-```rust
+```rust,ignore
 fn cerita(s: Status) -> &'static str {
     match s {
         Status::Aktif          => "sedang berjalan",
@@ -209,226 +226,19 @@ Dengan cara ini, tambah variant baru = compiler alert anda untuk tambah kes.
 
 ---
 
-# BAB 2: Destructuring Structs & Enums 🧩
+# BAB 2–3: Destructuring dalam Pattern → Destructuring 🧩
 
-## Destructure Struct
+Memecah struct, enum, tuple, array dan slice diterangkan sekali sahaja dalam
+[Destructuring](destructuring.md):
 
-```rust
-struct Titik { x: f64, y: f64 }
+| Topik | Di mana |
+|---|---|
+| Struct (termasuk `..` untuk abaikan field) | [Destructuring › Bab 2](destructuring.md#bab-2-destructuring-structs-) |
+| Enum, `Option`, `Result` | [Destructuring › Bab 3](destructuring.md#bab-3-destructuring-enums-) |
+| Tuple | [Destructuring › Bab 4](destructuring.md#bab-4-destructuring-tuples-) |
+| Array dan slice pattern (`[first, .., last]`, `rest @ ..`) | [Destructuring › Bab 5](destructuring.md#bab-5-destructuring-arrays--slices-) |
 
-struct Pekerja {
-    nama:     String,
-    gaji:     f64,
-    bahagian: String,
-}
-
-fn main() {
-    let t = Titik { x: 3.0, y: 7.0 };
-
-    // Destructure semua field
-    let Titik { x, y } = t;
-    println!("x={}, y={}", x, y); // 3.0, 7.0
-
-    // Destructure dengan nama berbeza
-    let t2 = Titik { x: 1.0, y: 2.0 };
-    let Titik { x: a, y: b } = t2;
-    println!("a={}, b={}", a, b); // 1.0, 2.0
-
-    // Dalam match
-    let p = Titik { x: 0.0, y: 5.0 };
-    match p {
-        Titik { x: 0.0, y }     => println!("Pada paksi Y, y={}", y),
-        Titik { x, y: 0.0 }     => println!("Pada paksi X, x={}", x),
-        Titik { x, y }          => println!("Titik ({}, {})", x, y),
-    }
-
-    // Ignorekan sebahagian field dengan ..
-    let pekerja = Pekerja {
-        nama:     "Ali".into(),
-        gaji:     5000.0,
-        bahagian: "ICT".into(),
-    };
-
-    let Pekerja { nama, bahagian, .. } = pekerja; // abaikan `gaji`
-    println!("{} dari {}", nama, bahagian);
-}
-```
-
----
-
-## Destructure Enum
-
-```rust
-#[derive(Debug)]
-enum Mesej {
-    Berhenti,
-    Gerak { x: i32, y: i32 },
-    Tulis(String),
-    TukarWarna(u8, u8, u8),
-}
-
-fn proses(mesej: Mesej) {
-    match mesej {
-        // Unit variant
-        Mesej::Berhenti => {
-            println!("Berhenti!");
-        }
-
-        // Struct variant — destructure dengan nama field
-        Mesej::Gerak { x, y } => {
-            println!("Gerak ke ({}, {})", x, y);
-        }
-
-        // Tuple variant — destructure dengan posisi
-        Mesej::Tulis(teks) => {
-            println!("Tulis: {}", teks);
-        }
-
-        // Tuple variant berbilang — nama pilihan sendiri
-        Mesej::TukarWarna(r, g, b) => {
-            println!("Warna RGB: ({}, {}, {})", r, g, b);
-        }
-    }
-}
-
-fn main() {
-    proses(Mesej::Berhenti);
-    proses(Mesej::Gerak { x: 10, y: 20 });
-    proses(Mesej::Tulis("Hello".into()));
-    proses(Mesej::TukarWarna(255, 128, 0));
-}
-```
-
----
-
-## Destructure Option & Result
-
-```rust
-fn main() {
-    // Option<T>
-    let nilai: Option<i32> = Some(42);
-
-    match nilai {
-        Some(n) if n > 0 => println!("Positif: {}", n),
-        Some(n)          => println!("Tidak positif: {}", n),
-        None             => println!("Tiada nilai"),
-    }
-
-    // Result<T, E>
-    let hasil: Result<i32, &str> = Ok(100);
-
-    match hasil {
-        Ok(n)  => println!("Berjaya: {}", n),
-        Err(e) => println!("Gagal: {}", e),
-    }
-
-    // Nested Option — Option<Option<T>>
-    let nested: Option<Option<i32>> = Some(Some(7));
-    match nested {
-        Some(Some(n)) => println!("Dalam: {}", n), // 7
-        Some(None)    => println!("Luar ada, dalam tiada"),
-        None          => println!("Tiada langsung"),
-    }
-
-    // Result dalam Option
-    let r: Option<Result<i32, &str>> = Some(Ok(5));
-    match r {
-        Some(Ok(n))  => println!("Ada dan berjaya: {}", n),
-        Some(Err(e)) => println!("Ada tapi gagal: {}", e),
-        None         => println!("Tiada"),
-    }
-}
-```
-
----
-
-# BAB 3: Tuple & Slice Patterns 📦
-
-## Tuple Patterns
-
-```rust
-fn main() {
-    // Match tuple
-    let koordinat = (3, -5);
-    match koordinat {
-        (0, 0) => println!("Asal"),
-        (x, 0) => println!("Pada paksi X: {}", x),
-        (0, y) => println!("Pada paksi Y: {}", y),
-        (x, y) => println!("Titik ({}, {})", x, y),
-    }
-
-    // Tuple dengan pelbagai kombinasi
-    let (a, b, c) = (true, 42, "hello"); // destructure terus!
-    println!("{} {} {}", a, b, c);
-
-    // Match tuple besar — ignore dengan _
-    let data = (1, 2, 3, 4, 5);
-    match data {
-        (first, .., last) => println!("Mula={}, Akhir={}", first, last),
-    }
-
-    // Match dua nilai serentak
-    let x = 5i32;
-    let y = -3i32;
-    match (x, y) {
-        (1..=5, 1..=5) => println!("Kedua-dua antara 1 dan 5"),
-        (n, m) if n > 0 && m > 0 => println!("Kedua-dua positif"),
-        (n, m) if n < 0 && m < 0 => println!("Kedua-dua negatif"),
-        (n, _) if n > 0 => println!("Hanya x positif: {}", n),
-        (_, m) if m > 0 => println!("Hanya y positif: {}", m),
-        _               => println!("Campuran lain"),
-    }
-}
-```
-
----
-
-## Slice Patterns
-
-```rust
-fn main() {
-    // Match slice berdasarkan panjang dan kandungan
-    let v = vec![1, 2, 3];
-
-    match v.as_slice() {
-        []           => println!("Kosong"),
-        [x]          => println!("Satu elemen: {}", x),
-        [x, y]       => println!("Dua elemen: {}, {}", x, y),
-        [x, y, z]    => println!("Tiga elemen: {}, {}, {}", x, y, z),
-        [first, ..]  => println!("Mula dengan {}, ada lebih", first),
-    }
-
-    // Pattern dengan ..rest
-    let angka = [10, 20, 30, 40, 50];
-    match angka {
-        [pertama, tengah @ .., terakhir] => {
-            println!("Pertama: {}", pertama);
-            println!("Tengah:  {:?}", tengah); // [20, 30, 40]
-            println!("Terakhir: {}", terakhir);
-        }
-    }
-
-    // Guna dalam fungsi
-    fn proses_senarai(data: &[i32]) {
-        match data {
-            [] => println!("Kosong!"),
-            [satu] => println!("Satu item: {}", satu),
-            [a, b] => println!("Dua item: {} + {} = {}", a, b, a+b),
-            [a, b, rest @ ..] => {
-                println!("Mula: {}, {}", a, b);
-                println!("Baki {} item: {:?}", rest.len(), rest);
-            }
-        }
-    }
-
-    proses_senarai(&[]);
-    proses_senarai(&[1]);
-    proses_senarai(&[1, 2]);
-    proses_senarai(&[1, 2, 3, 4, 5]);
-}
-```
-
----
+Latihan di bawah kekal di sini kerana ia tentang **susunan lengan** `match`:
 
 ## 🧠 Brain Teaser #2
 
@@ -686,358 +496,38 @@ Output: `Client Error (404)`
 2. **Bind** — jika ya, bind nilai tersebut kepada nama `c`
 
 Tanpa `@`, kita boleh check range tapi tidak dapat nilai:
-```rust
+```rust,ignore
 400..=499 => format!("Client Error (??)")  // ← tidak ada nilai kod!
 ```
 
 Dengan `@`:
-```rust
+```rust,ignore
 c @ 400..=499 => format!("Client Error ({})", c)  // ← ada nilai kod!
 ```
 </details>
 
 ---
 
-# BAB 6: Nested Patterns 🪆
+# BAB 6: Nested Patterns → Destructuring 🪆
 
-## Pattern Dalam Pattern
-
-```rust
-#[derive(Debug)]
-enum Warna {
-    Rgb(u8, u8, u8),
-    Hsl(f64, f64, f64),
-    Nama(&'static str),
-}
-
-#[derive(Debug)]
-enum Elemen {
-    Teks(String),
-    Kotak { lebar: u32, tinggi: u32, warna: Warna },
-    Kumpulan(Vec<Elemen>),
-}
-
-fn huraikan(e: &Elemen) {
-    match e {
-        // Match biasa
-        Elemen::Teks(s) => println!("Teks: '{}'", s),
-
-        // Nested destructure dalam struct variant
-        Elemen::Kotak { warna: Warna::Nama(nama), lebar, tinggi } => {
-            println!("Kotak {} ({}×{})", nama, lebar, tinggi);
-        }
-
-        Elemen::Kotak { warna: Warna::Rgb(r, g, b), lebar, tinggi } => {
-            println!("Kotak RGB({},{},{}) {}×{}", r, g, b, lebar, tinggi);
-        }
-
-        Elemen::Kotak { lebar, tinggi, .. } => {
-            println!("Kotak lain {}×{}", lebar, tinggi);
-        }
-
-        // Match pada Vec dalam enum
-        Elemen::Kumpulan(v) if v.is_empty() => {
-            println!("Kumpulan kosong");
-        }
-
-        Elemen::Kumpulan(v) => {
-            println!("Kumpulan {} elemen:", v.len());
-            for e2 in v { huraikan(e2); }
-        }
-    }
-}
-
-fn main() {
-    let ui = Elemen::Kumpulan(vec![
-        Elemen::Teks("Hello".into()),
-        Elemen::Kotak {
-            lebar: 100, tinggi: 50,
-            warna: Warna::Rgb(255, 128, 0),
-        },
-        Elemen::Kotak {
-            lebar: 200, tinggi: 80,
-            warna: Warna::Nama("biru"),
-        },
-    ]);
-
-    huraikan(&ui);
-}
-```
+Pattern bersarang (struct dalam enum dalam struct, `Option<Option<T>>`, `Vec<Option<T>>`):
+[Destructuring › Bab 6](destructuring.md#bab-6-nested-destructuring-).
 
 ---
 
-## Nested Option & Result
+# BAB 7: if let, while let, let else → if let 🔄
 
-```rust
-fn main() {
-    // Option<Vec<Option<i32>>>
-    let data: Option<Vec<Option<i32>>> = Some(vec![Some(1), None, Some(3)]);
-
-    match data {
-        None => println!("Tiada data"),
-        Some(v) if v.is_empty() => println!("Data kosong"),
-        Some(v) => {
-            for (i, item) in v.iter().enumerate() {
-                match item {
-                    Some(n) => println!("  [{}] = {}", i, n),
-                    None    => println!("  [{}] = (tiada)", i),
-                }
-            }
-        }
-    }
-
-    // Result<Option<T>, E>
-    let r: Result<Option<String>, &str> = Ok(Some("Ali".into()));
-    match r {
-        Ok(Some(nama))  => println!("Nama: {}", nama),
-        Ok(None)        => println!("Tiada nama"),
-        Err(e)          => println!("Error: {}", e),
-    }
-
-    // Flatten nested — alternatif kepada nested match
-    let flat: Option<i32> = Some(Some(42)).flatten();
-    println!("Flatten: {:?}", flat); // Some(42)
-}
-```
+Bentuk ringkas `match` untuk satu kes diterangkan dalam [if let, while let, let else](if_let.md):
+[if let](if_let.md#bab-1-if-let-asas-), [if-let chain (Rust 1.88+, edition 2024)](if_let.md#bab-3-if-let-chains--rust-188-edition-2024-),
+[while let](if_let.md#bab-4-while-let-), [let else](if_let.md#bab-5-let-else--early-return-pattern-) dan
+[panduan memilih antara match / if let / let else](if_let.md#bab-8-if-let-vs-match--bila-pilih-apa-).
 
 ---
 
-# BAB 7: if let, while let, let else ⚡
+# BAB 8: Pattern dalam Parameter & `for` → Destructuring 🔧
 
-## if let — Match Ringkas
-
-```rust
-fn main() {
-    let coin: Option<u32> = Some(25);
-
-    // Cara panjang dengan match
-    match coin {
-        Some(nilai) => println!("Ada duit: {} sen", nilai),
-        None        => {},
-    }
-
-    // Cara ringkas dengan if let
-    if let Some(nilai) = coin {
-        println!("Ada duit: {} sen", nilai);
-    }
-
-    // if let dengan else
-    if let Some(n) = coin {
-        println!("Nilai: {}", n);
-    } else {
-        println!("Tiada nilai");
-    }
-
-    // if let rantai
-    let config: Option<&str> = Some("debug");
-    if let Some("debug") = config {
-        println!("Mod debug aktif");
-    } else if let Some(mod_) = config {
-        println!("Mod: {}", mod_);
-    } else {
-        println!("Mod lalai");
-    }
-
-    // if let dengan guard
-    let num: Option<i32> = Some(7);
-    if let Some(n) = num && n > 5 {
-        println!("{} lebih dari 5", n);
-    }
-
-    // if let dengan enum
-    #[derive(Debug)]
-    enum Arahan { Maju(u32), Belok(i32), Berhenti }
-    let a = Arahan::Maju(10);
-
-    if let Arahan::Maju(jarak) = a {
-        println!("Maju {} langkah", jarak);
-    }
-}
-```
-
----
-
-## while let — Loop Sehingga Pattern Gagal
-
-```rust
-fn main() {
-    // Classic stack pop
-    let mut stack = vec![1, 2, 3, 4, 5];
-    while let Some(top) = stack.pop() {
-        println!("Pop: {}", top); // 5, 4, 3, 2, 1
-    }
-
-    // Dengan channel receiver
-    use std::sync::mpsc;
-    let (tx, rx) = mpsc::channel::<i32>();
-
-    // Hantar beberapa nilai
-    for i in 1..=5 { tx.send(i).unwrap(); }
-    drop(tx); // tutup channel
-
-    // while let untuk drain channel
-    while let Ok(mesej) = rx.recv() {
-        println!("Terima: {}", mesej);
-    }
-    println!("Channel ditutup");
-
-    // while let dengan iterator
-    let mut iter = vec!["Ali", "Siti", "Amin"].into_iter();
-    while let Some(nama) = iter.next() {
-        println!("Nama: {}", nama);
-    }
-}
-```
-
----
-
-## let else — Anti-Pattern untuk Early Return
-
-```rust
-fn proses_input(input: &str) -> Result<i32, String> {
-    // let else — sebaliknya return/break/continue/panic
-    let Ok(nombor) = input.trim().parse::<i32>() else {
-        return Err(format!("'{}' bukan nombor!", input));
-    };
-
-    let Some(hasil) = nombor.checked_mul(2) else {
-        return Err("Overflow!".to_string());
-    };
-
-    Ok(hasil)
-}
-
-fn baca_konfigurasi(data: &str) -> Option<(String, u16)> {
-    let mut bahagian = data.splitn(2, ':');
-
-    // let else elakkan nested if let
-    let Some(host) = bahagian.next() else { return None; };
-    let Some(port_str) = bahagian.next() else { return None; };
-    let Ok(port) = port_str.trim().parse::<u16>() else { return None; };
-
-    Some((host.to_string(), port))
-}
-
-fn main() {
-    println!("{:?}", proses_input("42"));     // Ok(84)
-    println!("{:?}", proses_input("abc"));    // Err(...)
-    println!("{:?}", proses_input("9999999")); // Err(Overflow)
-
-    println!("{:?}", baca_konfigurasi("localhost:8080")); // Some(...)
-    println!("{:?}", baca_konfigurasi("localhost"));      // None
-    println!("{:?}", baca_konfigurasi("host:abc"));       // None
-}
-```
-
----
-
-## let else vs match vs if let
-
-```
-let else  → untuk "jika tidak match, keluar (return/break/panic)"
-            → terbaik untuk validation di awal fungsi
-            → elak nesting yang dalam
-
-if let    → untuk "jika match, buat sesuatu, kalau tidak, OK"
-            → terbaik bila ada kes match yang penting
-
-match     → untuk banyak kes, atau exhaustive check
-            → terbaik bila banyak pattern berbeza
-
-Urutan pilih:
-  1. Banyak kes?            → match
-  2. "Balik awal jika gagal"?  → let else
-  3. "Buat bila ada"?       → if let
-  4. Loop sehingga gagal?   → while let
-```
-
----
-
-# BAB 8: Pattern dalam Function Parameters 🔧
-
-## Destructure dalam Parameter
-
-```rust
-// Destructure tuple dalam parameter terus
-fn tambah_koordinat(&(x1, y1): &(i32, i32), &(x2, y2): &(i32, i32)) -> (i32, i32) {
-    (x1 + x2, y1 + y2)
-}
-
-// Destructure struct dalam parameter
-struct Titik { x: f64, y: f64 }
-fn jarak_dari_asal(Titik { x, y }: &Titik) -> f64 {
-    (x * x + y * y).sqrt()
-}
-
-fn main() {
-    let a = (3, 4);
-    let b = (1, 2);
-    println!("{:?}", tambah_koordinat(&a, &b)); // (4, 6)
-
-    let t = Titik { x: 3.0, y: 4.0 };
-    println!("Jarak: {}", jarak_dari_asal(&t)); // 5.0
-
-    // Dalam closure
-    let pasangan = vec![(1, 'a'), (2, 'b'), (3, 'c')];
-    pasangan.iter().for_each(|(n, c)| println!("{}: {}", n, c));
-
-    // Closure dengan destructure struct
-    #[derive(Debug)]
-    struct Item { id: u32, nilai: i32 }
-    let items = vec![
-        Item { id: 1, nilai: 10 },
-        Item { id: 2, nilai: -5 },
-        Item { id: 3, nilai: 7 },
-    ];
-
-    let positif: Vec<u32> = items.iter()
-        .filter(|Item { nilai, .. }| *nilai > 0)
-        .map(|Item { id, .. }| *id)
-        .collect();
-
-    println!("ID positif: {:?}", positif); // [1, 3]
-}
-```
-
----
-
-## Pattern dalam for loop
-
-```rust
-fn main() {
-    // Destructure dalam for loop
-    let pasangan: Vec<(i32, i32)> = vec![(1, 2), (3, 4), (5, 6)];
-    for (a, b) in &pasangan {
-        println!("{} + {} = {}", a, b, a + b);
-    }
-
-    // enumerate dengan destructure
-    let buah = ["epal", "mangga", "pisang"];
-    for (i, nama) in buah.iter().enumerate() {
-        println!("[{}] {}", i, nama);
-    }
-
-    // Destructure struct dalam for
-    #[derive(Debug)]
-    struct Pelajar { nama: String, markah: u32 }
-    let kelas = vec![
-        Pelajar { nama: "Ali".into(),  markah: 85 },
-        Pelajar { nama: "Siti".into(), markah: 92 },
-    ];
-
-    for Pelajar { nama, markah } in &kelas {
-        println!("{}: {}", nama, markah);
-    }
-
-    // Ignore dengan _ dalam for
-    let triad = vec![(1, 2, 3), (4, 5, 6), (7, 8, 9)];
-    for (a, _, c) in &triad {
-        println!("{} + {} = {}", a, c, a + c);
-    }
-}
-```
-
----
+Pattern dalam parameter fungsi, closure dan gelung `for`:
+[Destructuring › Bab 1](destructuring.md#destructuring-dalam-loop) dan [Bab 7](destructuring.md#bab-7-destructuring-dalam-function-parameters-).
 
 ## 🧠 Brain Teaser #4
 
@@ -1157,30 +647,11 @@ fn main() {
 
 ---
 
-## Refutability — Refutable vs Irrefutable
+## Refutability → Destructuring
 
-```rust
-fn main() {
-    // IRREFUTABLE — sentiasa match, boleh guna dalam let biasa
-    let (x, y) = (1, 2);             // OK — tuple sentiasa match
-    let [a, b, c] = [1, 2, 3];       // OK — array 3 elemen sentiasa match
-
-    // REFUTABLE — mungkin tidak match, TIDAK boleh dalam let biasa
-    // let Some(n) = nilai;           // ERROR! nilai mungkin None
-
-    // Guna if let untuk refutable patterns
-    let nilai: Option<i32> = Some(5);
-    if let Some(n) = nilai { println!("{}", n); } // OK
-
-    // let else untuk refutable
-    let Some(n) = nilai else { return; };
-    println!("n = {}", n);
-
-    // IRREFUTABLE dalam function param — OK
-    fn ambil_x(&(x, _): &(i32, i32)) -> i32 { x }
-    println!("{}", ambil_x(&(3, 4))); // 3
-}
-```
+Pattern yang *pasti* sepadan (irrefutable) vs yang *mungkin* gagal (refutable), dan di
+mana setiap satu dibenarkan: [Destructuring › Irrefutable vs Refutable](destructuring.md#irrefutable-vs-refutable-patterns).
+Ralat sebenar bila tersilap: [Ralat 3 (E0005)](#ralat-3-e0005--pattern-refutable-dalam-let).
 
 ---
 
@@ -1262,7 +733,527 @@ fn main() {
 
 ---
 
-# BAB 10: Mini Project — Interpreter Ekspresi 🧮
+# 🔬 Di Bawah Tabir
+
+| Bila | Apa berlaku |
+|---|---|
+| **Masa compile** | Semakan *exhaustiveness*: compiler membuktikan setiap nilai yang mungkin dipadankan oleh sekurang-kurangnya satu lengan. Guard (`if …`) **tidak** dikira (lihat Ralat 2) |
+| **Masa compile** | Semakan *reachability*: lengan yang tidak mungkin dicapai diberi amaran `unreachable_patterns` |
+| **Masa compile** | *Binding mode*: bila anda match pada reference (`match &x`) dengan pattern bukan-reference, binding menjadi pinjaman secara automatik ("match ergonomics") |
+| **Masa runtime** | `match` disusun menjadi perbandingan dan lompatan. Untuk integer atau tag enum yang padat, compiler boleh menjana jadual lompatan (*jump table*) |
+| **Masa runtime** | Lengan diuji **mengikut susunan**: lengan pertama yang sepadan (termasuk guard) menang |
+
+Implikasi: menambah varian baru pada enum serta-merta menghasilkan ralat compile di setiap
+`match` yang belum menanganinya — kecuali yang menggunakan `_`. Sebab itu `_` pada enum
+anda sendiri patut digunakan dengan berhati-hati.
+
+---
+
+# 🧪 Dari Salah ke Betul: 6 Ralat Pattern Biasa
+
+Output di bawah ialah output sebenar `cargo build` (rustc 1.100.1, edition 2024; pada
+Windows laluan dipapar `src\main.rs`).
+
+## Ralat 1: E0004 — varian enum baru belum ditangani
+
+```rust,compile_fail,E0004
+enum Status {
+    Baru,
+    Dibayar,
+    Dihantar,
+    Dibatalkan, // ← varian baru ditambah kemudian
+}
+
+fn label(s: &Status) -> &'static str {
+    match s {
+        Status::Baru => "Menunggu bayaran",
+        Status::Dibayar => "Sedang disediakan",
+        Status::Dihantar => "Dalam perjalanan",
+    }
+}
+
+fn main() {
+    println!("{}", label(&Status::Dibatalkan));
+}
+```
+
+```text
+error[E0004]: non-exhaustive patterns: `&Status::Dibatalkan` not covered
+  --> src/main.rs:9:11
+   |
+ 9 |     match s {
+   |           ^ pattern `&Status::Dibatalkan` not covered
+   |
+note: `Status` defined here
+  --> src/main.rs:1:6
+   |
+ 1 | enum Status {
+   |      ^^^^^^
+...
+ 5 |     Dibatalkan, // ← varian baru ditambah kemudian
+   |     ---------- not covered
+   = note: the matched value is of type `&Status`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+   |
+12 ~         Status::Dihantar => "Dalam perjalanan",
+13 ~         &Status::Dibatalkan => todo!(),
+   |
+```
+
+Inilah kekuatan `match`: compiler menjumpai **setiap** tempat yang perlu dikemas kini.
+Tambah lengan sebenar (`Status::Dibatalkan => "Dibatalkan"`), bukan `_ => …` yang akan
+menelan varian masa depan secara senyap.
+
+## Ralat 2: E0004 — guard tidak dikira untuk exhaustiveness
+
+```rust,compile_fail,E0004
+fn kategori(umur: i32) -> &'static str {
+    match umur {
+        u if u < 18 => "remaja",
+        u if u >= 18 => "dewasa",
+    }
+}
+
+fn main() {
+    println!("{}", kategori(20));
+}
+```
+
+```text
+error[E0004]: non-exhaustive patterns: `i32::MIN..=i32::MAX` not covered
+ --> src/main.rs:2:11
+  |
+2 |     match umur {
+  |           ^^^^ pattern `i32::MIN..=i32::MAX` not covered
+  |
+  = note: the matched value is of type `i32`
+  = note: match arms with guards don't count towards exhaustivity
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+  |
+4 ~         u if u >= 18 => "dewasa",
+5 ~         i32::MIN..=i32::MAX => todo!(),
+  |
+```
+
+Kita tahu `u < 18` dan `u >= 18` meliputi semua, tetapi compiler tidak menilai guard.
+Gunakan julat (dipadankan oleh compiler), atau jadikan lengan terakhir tanpa guard:
+
+```rust
+fn kategori(umur: i32) -> &'static str {
+    match umur {
+        ..18 => "remaja", // julat eksklusif: stabil sejak Rust 1.80
+        18.. => "dewasa",
+    }
+}
+
+fn main() {
+    println!("{}", kategori(20)); // dewasa
+}
+```
+
+## Ralat 3: E0005 — pattern *refutable* dalam `let`
+
+```rust,compile_fail,E0005
+fn main() {
+    let input: Option<u32> = "42".parse().ok();
+    let Some(n) = input;
+    println!("{n}");
+}
+```
+
+```text
+error[E0005]: refutable pattern in local binding
+ --> src/main.rs:3:9
+  |
+3 |     let Some(n) = input;
+  |         ^^^^^^^ pattern `None` not covered
+  |
+  = note: `let` bindings require an "irrefutable pattern", like a `struct` or an `enum` with only one variant
+  = note: for more information, visit https://doc.rust-lang.org/book/ch19-02-refutability.html
+  = note: the matched value is of type `Option<u32>`
+help: you might want to use `let...else` to handle the variant that isn't matched
+  |
+3 |     let Some(n) = input else { todo!() };
+  |                         ++++++++++++++++
+```
+
+```rust
+fn main() {
+    let input: Option<u32> = "42".parse().ok();
+    let Some(n) = input else {
+        println!("Input bukan nombor");
+        return;
+    };
+    println!("{n}"); // 42
+}
+```
+
+Butiran `let else`: [if let, while let, let else](if_let.md#bab-5-let-else--early-return-pattern-).
+
+## Ralat 4: amaran — lengan tidak boleh dicapai (dan bug sebenar!)
+
+```rust
+fn gred(markah: u32) -> char {
+    match markah {
+        0..=49 => 'E',
+        _ => 'B',
+        80..=100 => 'A',
+    }
+}
+
+fn main() {
+    println!("{}", gred(90));
+}
+```
+
+```text
+warning: unreachable pattern
+ --> src/main.rs:5:9
+  |
+4 |         _ => 'B',
+  |         - matches any value
+5 |         80..=100 => 'A',
+  |         ^^^^^^^^ no value can reach this
+  |
+  = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+```
+
+Program ini compile dan mencetak `B` untuk markah 90 — salah. `_` menangkap semua, jadi
+lengan selepasnya tidak pernah diuji. **Amaran ini selalunya bug.** Letak pattern yang
+spesifik dahulu, `_` (atau julat terakhir) di hujung.
+
+## Ralat 5: E0382 — `match` memindahkan nilai
+
+```rust,compile_fail,E0382
+fn main() {
+    let nama: Option<String> = Some(String::from("Aminah"));
+    match nama {
+        Some(n) => println!("Hai, {n}"),
+        None => println!("Tiada nama"),
+    }
+    println!("{:?}", nama);
+}
+```
+
+```text
+error[E0382]: borrow of partially moved value: `nama`
+ --> src/main.rs:7:22
+  |
+4 |         Some(n) => println!("Hai, {n}"),
+  |              - value partially moved here
+...
+7 |     println!("{:?}", nama);
+  |                      ^^^^ value borrowed here after partial move
+  |
+  = note: partial move occurs because value has type `String`, which does not implement the `Copy` trait
+help: borrow this binding in the pattern to avoid moving the value
+  |
+4 |         Some(ref n) => println!("Hai, {n}"),
+  |              +++
+```
+
+`match nama` (tanpa `&`) memindahkan `String` ke dalam `n`. Cadangan `ref n` betul, tetapi
+cara yang lebih biasa ialah match pada pinjaman:
+
+```rust
+fn main() {
+    let nama: Option<String> = Some(String::from("Aminah"));
+    match &nama {
+        Some(n) => println!("Hai, {n}"), // n: &String (match ergonomics)
+        None => println!("Tiada nama"),
+    }
+    println!("{:?}", nama); // nama masih sah
+}
+```
+
+## Ralat 6: edition 2024 — `ref` dalam pattern yang sudah meminjam
+
+Tetapi jangan campurkan kedua-dua cara:
+
+```rust,compile_fail
+fn main() {
+    let nama: Option<String> = Some(String::from("Aminah"));
+    match &nama {
+        Some(ref n) => println!("Hai, {n}"),
+        None => println!("Tiada nama"),
+    }
+}
+```
+
+```text
+error: cannot explicitly borrow within an implicitly-borrowing pattern
+ --> src/main.rs:4:14
+  |
+4 |         Some(ref n) => println!("Hai, {n}"),
+  |              ^^^ explicit `ref` binding modifier not allowed when implicitly borrowing
+  |
+  = note: for more information, see <https://doc.rust-lang.org/reference/patterns.html#binding-modes>
+note: matching on a reference type with a non-reference pattern implicitly borrows the contents
+ --> src/main.rs:4:9
+  |
+4 |         Some(ref n) => println!("Hai, {n}"),
+  |         ^^^^^^^^^^^ this non-reference pattern matches on a reference type `&_`
+help: remove the unnecessary binding modifier
+  |
+4 -         Some(ref n) => println!("Hai, {n}"),
+4 +         Some(n) => println!("Hai, {n}"),
+  |
+```
+
+**Prinsip (edition 2024):** match pada **nilai** → guna `ref` jika mahu pinjam (Ralat 5).
+Match pada **reference** (`&x`) → binding sudah pinjaman; `ref`, `ref mut` dan `&` dalam
+pattern itu kini ralat. Kod lama (edition 2021) yang menulis `Some(ref n)` pada `&x`
+perlu dibuang `ref`-nya bila naik ke edition 2024. Ralat ini tiada kod `E`.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …guna `_ =>` pada enum anda sendiri | Varian baru yang ditambah kemudian diam-diam masuk ke `_` | Senaraikan semua varian; biar compiler mengingatkan anda |
+| …letak `_` sebelum lengan spesifik | Amaran `unreachable_patterns`, dan logik salah (Ralat 4) | Spesifik dahulu, umum di hujung |
+| …bergantung pada guard untuk melengkapkan `match` | E0004 (Ralat 2) | Julat, atau lengan terakhir tanpa guard |
+| …`match x` pada `String`/`Vec` yang anda perlukan selepasnya | Nilai dipindahkan (Ralat 5) | `match &x` |
+| …tulis `match` hanya untuk satu kes | Berfungsi, tetapi panjang | `if let` / `let else` / `matches!` |
+
+---
+
+# 🏗️ Makmal: Interpreter Ekspresi
+
+> 🎯 **Objektif:** gunakan pattern bersarang, tuple pattern, guard dan `?` untuk menilai
+> pokok ekspresi (`Box<Expr>` rekursif).
+
+**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga empat `todo!()` diganti.
+(`{ .. }` dalam pattern bermaksud "abaikan field lain".)
+
+```rust
+use std::collections::HashMap;
+use std::fmt;
+
+// ─── AST (Abstract Syntax Tree) ───────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+enum Expr {
+    Nombor(f64),
+    Pemboleh(String),
+    BinaryOp {
+        op:    Op,
+        kiri:  Box<Expr>,
+        kanan: Box<Expr>,
+    },
+    UnaryOp {
+        op:    UnaryOp,
+        operan: Box<Expr>,
+    },
+    If {
+        syarat:  Box<Expr>,
+        jika_ya: Box<Expr>,
+        jika_tidak: Box<Expr>,
+    },
+    Senarai(Vec<Expr>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Op { Tambah, Tolak, Kali, Bahagi, KuasaDua, Mod }
+
+#[derive(Debug, Clone, PartialEq)]
+enum UnaryOp { Negatif, Mutlak }
+
+// ─── Nilai Runtime ────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+enum Nilai {
+    Nombor(f64),
+    Senarai(Vec<Nilai>),
+}
+
+impl fmt::Display for Nilai {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Nilai::Nombor(n) => {
+                if n.fract() == 0.0 && n.abs() < 1e10 {
+                    write!(f, "{}", *n as i64)
+                } else {
+                    write!(f, "{:.4}", n)
+                }
+            }
+            Nilai::Senarai(v) => {
+                write!(f, "[")?;
+                for (i, x) in v.iter().enumerate() {
+                    if i > 0 { write!(f, ", ")?; }
+                    write!(f, "{}", x)?;
+                }
+                write!(f, "]")
+            }
+        }
+    }
+}
+
+// ─── Error ────────────────────────────────────────────────────
+
+#[derive(Debug)]
+enum InterpError {
+    BahagiBukanSifar,
+    PembolehTidakDitemui(String),
+    JenisTidakSokong,
+}
+
+impl fmt::Display for InterpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InterpError::BahagiBukanSifar         => write!(f, "Bahagi dengan sifar!"),
+            InterpError::PembolehTidakDitemui(v)  => write!(f, "Pemboleh '{}' tidak wujud", v),
+            InterpError::JenisTidakSokong         => write!(f, "Jenis tidak disokong"),
+        }
+    }
+}
+
+// ─── Interpreter ──────────────────────────────────────────────
+
+struct Interpreter {
+    persekitaran: HashMap<String, Nilai>,
+}
+
+impl Interpreter {
+    fn baru() -> Self {
+        Interpreter { persekitaran: HashMap::new() }
+    }
+
+    fn tetap(&mut self, nama: &str, nilai: Nilai) {
+        self.persekitaran.insert(nama.to_string(), nilai);
+    }
+
+    fn nilaikan(&self, expr: &Expr) -> Result<Nilai, InterpError> {
+        match expr {
+            // Nilai literal — terus return
+            Expr::Nombor(n) => Ok(Nilai::Nombor(*n)),
+
+            // Pembolehubah — cari dalam persekitaran
+            Expr::Pemboleh(nama) => {
+                self.persekitaran
+                    .get(nama)
+                    .cloned()
+                    .ok_or_else(|| InterpError::PembolehTidakDitemui(nama.clone()))
+            }
+
+            Expr::UnaryOp { .. } => todo!("Tugasan 1"),
+            Expr::BinaryOp { .. } => todo!("Tugasan 2"),
+            Expr::If { .. } => todo!("Tugasan 3"),
+            Expr::Senarai(_) => todo!("Tugasan 4"),
+        }
+    }
+}
+
+// ─── Helper untuk bina Expr ───────────────────────────────────
+
+fn num(n: f64) -> Expr { Expr::Nombor(n) }
+fn var(s: &str) -> Expr { Expr::Pemboleh(s.into()) }
+fn tambah(a: Expr, b: Expr) -> Expr {
+    Expr::BinaryOp { op: Op::Tambah, kiri: Box::new(a), kanan: Box::new(b) }
+}
+fn tolak(a: Expr, b: Expr) -> Expr {
+    Expr::BinaryOp { op: Op::Tolak, kiri: Box::new(a), kanan: Box::new(b) }
+}
+fn kali(a: Expr, b: Expr) -> Expr {
+    Expr::BinaryOp { op: Op::Kali, kiri: Box::new(a), kanan: Box::new(b) }
+}
+fn bahagi(a: Expr, b: Expr) -> Expr {
+    Expr::BinaryOp { op: Op::Bahagi, kiri: Box::new(a), kanan: Box::new(b) }
+}
+fn kuasa(a: Expr, b: Expr) -> Expr {
+    Expr::BinaryOp { op: Op::KuasaDua, kiri: Box::new(a), kanan: Box::new(b) }
+}
+fn jika(s: Expr, y: Expr, t: Expr) -> Expr {
+    Expr::If { syarat: Box::new(s), jika_ya: Box::new(y), jika_tidak: Box::new(t) }
+}
+
+// ─── Main ──────────────────────────────────────────────────────
+
+fn main() {
+    let mut interp = Interpreter::baru();
+
+    // Tetapkan pembolehubah
+    interp.tetap("x",   Nilai::Nombor(10.0));
+    interp.tetap("y",   Nilai::Nombor(3.0));
+    interp.tetap("pi",  Nilai::Nombor(std::f64::consts::PI));
+
+    let ekspresi: Vec<(&str, Expr)> = vec![
+        // 10 + 3
+        ("x + y",        tambah(var("x"), var("y"))),
+        // (10 + 3) * 2
+        ("(x+y) * 2",    kali(tambah(var("x"), var("y")), num(2.0))),
+        // 10^2 + 3^2
+        ("x² + y²",      tambah(kuasa(var("x"), num(2.0)), kuasa(var("y"), num(2.0)))),
+        // if x > 5 then x else y  (guna x - 5 sebagai syarat)
+        ("if x>5: x, y", jika(tolak(var("x"), num(5.0)), var("x"), var("y"))),
+        // 10 / 3
+        ("x / y",        bahagi(var("x"), var("y"))),
+        // bahagi dengan sifar
+        ("x / 0",        bahagi(var("x"), num(0.0))),
+        // pemboleh tidak wujud
+        ("z",            var("z")),
+        // senarai
+        ("[1,2,3]+[4,5]", tambah(
+            Expr::Senarai(vec![num(1.0), num(2.0), num(3.0)]),
+            Expr::Senarai(vec![num(4.0), num(5.0)]),
+        )),
+    ];
+
+    println!("{:-<45}", "");
+    println!("{:<20} {}", "Ekspresi", "Hasil");
+    println!("{:-<45}", "");
+
+    for (label, expr) in &ekspresi {
+        match interp.nilaikan(expr) {
+            Ok(nilai)  => println!("{:<20} = {}", label, nilai),
+            Err(e)     => println!("{:<20} ! {}", label, e),
+        }
+    }
+    println!("{:-<45}", "");
+}
+```
+
+**Tugasan:**
+
+1. `UnaryOp`: nilaikan `operan` dengan `?`, kemudian `match (op, nilai)` untuk `Negatif`
+   dan `Mutlak` pada `Nilai::Nombor`; jenis lain → `JenisTidakSokong`.
+2. `BinaryOp`: `match (op, kiri?, kanan?)` dengan satu lengan bagi setiap operasi nombor.
+   Bahagi dengan sifar mesti pulangkan `BahagiBukanSifar` — guna **guard**, dan pastikan
+   lengan itu datang **sebelum** lengan bahagi biasa. `Tambah` dua `Senarai` → gabung.
+3. `If`: syarat bukan sifar → `jika_ya`, sifar → `jika_tidak` (guard lagi).
+4. `Senarai`: nilaikan setiap elemen; kumpul `Result<Vec<Nilai>, _>` dengan `collect()`.
+5. **Soalan:** apa jadi jika lengan bahagi biasa diletak sebelum lengan "bahagi dengan
+   sifar"? Adakah compiler memberi amaran?
+
+**Tingkah laku dijangka** (output sebenar penyelesaian):
+
+```text
+---------------------------------------------
+Ekspresi             Hasil
+---------------------------------------------
+x + y                = 13
+(x+y) * 2            = 26
+x² + y²              = 109
+if x>5: x, y         = 10
+x / y                = 3.3333
+x / 0                ! Bahagi dengan sifar!
+z                    ! Pemboleh 'z' tidak wujud
+[1,2,3]+[4,5]        = [1, 2, 3, 4, 5]
+---------------------------------------------
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- `Expr::UnaryOp { op, operan } => match (op, self.nilaikan(operan)?) { … }`
+- `(Op::Bahagi, Nilai::Nombor(_), Nilai::Nombor(b)) if b == 0.0 => Err(…)`
+- `(Op::Tambah, Nilai::Senarai(mut a), Nilai::Senarai(b)) => { a.extend(b); Ok(Nilai::Senarai(a)) }`
+- `elems.iter().map(|e| self.nilaikan(e)).collect::<Result<Vec<_>, _>>()?`
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
 
 ```rust
 use std::collections::HashMap;
@@ -1497,13 +1488,164 @@ fn main() {
 }
 ```
 
+**Soalan 5:** lengan `(Op::Bahagi, Nombor(a), Nombor(b))` tanpa guard sepadan dengan
+semua kes bahagi, jadi lengan sifar tidak pernah dicapai dan `x / 0` pulangkan `inf`.
+Compiler **memberi amaran**: guard tidak menyelamatkan lengan yang pattern-nya sudah
+diliputi sepenuhnya oleh lengan sebelumnya. Output sebenar (contoh kecil yang sama
+bentuk, rustc 1.100.1):
+
+```text
+warning: unreachable pattern
+ --> src/main.rs:5:9
+  |
+4 |         (Op::Bahagi, a, b) => Ok(a / b),
+  |         ------------------ matches all the relevant values
+5 |         (Op::Bahagi, _, b) if b == 0.0 => Err("bahagi dengan sifar".into()),
+  |         ^^^^^^^^^^^^^^^^^^ no value can reach this
+```
+
+Sebaliknya, lengan *ber-guard* yang datang **dahulu** tidak pernah menyebabkan amaran untuk
+lengan selepasnya, kerana compiler tidak tahu sama ada guard itu benar.
+</details>
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Apa yang compiler semak pada `match` yang **tiada** lengan `_`?
+
+- A) Tiada apa  B) Setiap nilai mungkin dipadankan (exhaustiveness)  C) Guard sentiasa benar  D) Susunan lengan ikut abjad
+
+<details><summary>Jawapan</summary>
+
+**B.** Guard tidak dinilai; susunan lengan ditentukan oleh anda.
+</details>
+
+**2. Pilihan berganda.** `x @ 1..=9` bermaksud:
+
+- A) `x` mestilah 1 atau 9  B) Padankan 1 hingga 9, dan ikat nilainya kepada `x`  C) Bandingkan alamat `x`  D) Sintaks salah
+
+<details><summary>Jawapan</summary>
+
+**B.** `@` mengikat nilai sambil menguji pattern di sebelah kanannya.
+</details>
+
+**3. Pilihan berganda.** Dalam edition 2024, `match &opt { Some(ref s) => … }`:
+
+- A) OK  B) Ralat: `ref` tidak dibenarkan bila pattern sudah meminjam secara implisit  C) Amaran sahaja  D) Memindahkan `s`
+
+<details><summary>Jawapan</summary>
+
+**B.** Lihat [Ralat 6](#ralat-6-edition-2024--ref-dalam-pattern-yang-sudah-meminjam).
+</details>
+
+**4. Ramal output.**
+
+```rust
+fn huraikan(n: i32) -> String {
+    match n {
+        0 => "sifar".to_string(),
+        x @ 1..=9 => format!("satu digit ({x})"),
+        x if x % 2 == 0 => format!("genap ({x})"),
+        x @ (11 | 13 | 17) => format!("perdana kecil ({x})"),
+        _ => "lain-lain".to_string(),
+    }
+}
+
+fn main() {
+    for n in [0, 7, 12, 13, 15, -4] {
+        println!("{n}: {}", huraikan(n));
+    }
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+0: sifar
+7: satu digit (7)
+12: genap (12)
+13: perdana kecil (13)
+15: lain-lain
+-4: genap (-4)
+```
+
+Lengan diuji mengikut susunan. `-4` tidak sepadan dengan `0` atau `1..=9`, tetapi guard
+`x % 2 == 0` benar (`-4 % 2 == 0`), jadi ia "genap". `13` gagal guard genap, kemudian
+sepadan dengan or-pattern `11 | 13 | 17`.
+</details>
+
+**5. Cari bug.** Lihat [Ralat 4](#ralat-4-amaran--lengan-tidak-boleh-dicapai-dan-bug-sebenar):
+kod compile, tetapi `gred(90)` pulangkan `'B'`. Betulkan susunannya.
+
+<details><summary>Jawapan</summary>
+
+```rust
+fn gred(markah: u32) -> char {
+    match markah {
+        80..=100 => 'A',
+        0..=49 => 'E',
+        _ => 'B',
+    }
+}
+
+fn main() {
+    println!("{}", gred(90)); // A
+}
+```
+</details>
+
+**6. Terangkan ralat compiler.** Kenapa `let Some(n) = input;` ditolak (E0005), tetapi
+`let (a, b) = (1, 2);` diterima?
+
+<details><summary>Jawapan</summary>
+
+`let` memerlukan pattern **irrefutable** — pattern yang pasti sepadan. Tuple `(a, b)`
+sentiasa sepadan dengan tuple dua elemen. `Some(n)` mungkin gagal (nilai mungkin `None`).
+Untuk pattern refutable, guna `if let`, `let else` atau `match`.
+</details>
+
+**7. Senario.** Enum `Status` pesanan anda digunakan dalam 30 `match` di seluruh kod.
+Pasukan mahu menambah `Dikembalikan`. Bagaimana anda pastikan tiada `match` terlepas?
+
+<details><summary>Jawapan</summary>
+
+Jangan guna `_` dalam `match` pada `Status`. Selepas menambah varian, `cargo check`
+memberi E0004 di setiap tempat yang belum dikemas kini (Ralat 1). Untuk enum awam dalam
+library yang *mahu* membenarkan varian baru tanpa memecahkan pengguna, gunakan
+`#[non_exhaustive]` — pengguna luar kemudian diwajibkan menulis `_`.
+</details>
+
+---
+
+# 📌 Intipati
+
+- `match` mesti exhaustive; compiler membuktikannya. Guard tidak dikira.
+- Lengan diuji mengikut susunan: spesifik dahulu, umum di hujung. Amaran
+  `unreachable_patterns` selalunya bug.
+- `x @ pattern` mengikat sambil menguji; `A | B` = or-pattern; `..=`, `..` = julat.
+- `match x` memindahkan; `match &x` meminjam. Dalam edition 2024, jangan tulis `ref` pada
+  pattern yang sudah meminjam secara implisit.
+- Elakkan `_` pada enum anda sendiri supaya varian baru dikesan oleh compiler.
+- Satu kes sahaja? `if let`, `let else` atau `matches!`.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [if let, while let, let else](if_let.md) | Bentuk ringkas `match` untuk satu kes, dan if-let chain |
+| [Destructuring](destructuring.md) | Memecah struct, enum, tuple, array dan slice; pattern dalam parameter |
+| [Struct & Enum](struct_enum.md) | Enum yang dipadankan |
+| [Option & Result](option_result.md) | `match` pada `Option`/`Result` |
+| [Ownership](ownership.md) | Kenapa `match x` memindahkan dan `match &x` meminjam |
+
 ---
 
 # 📋 Rujukan Pantas — Pattern Matching Cheat Sheet
 
 ## Semua Pattern
 
-```rust
+```rust,ignore
 // Literal
 match x { 1 => .., "hello" => .., true => .. }
 
@@ -1512,7 +1654,9 @@ match x { 1..=5 => .., 'a'..='z' => .. }
 
 // Wildcard
 match x { _ => .. }       // tangkap semua, ignore nilai
-match x { _x => .. }      // tangkap semua, bind tapi mark sebagai "mungkin unused"
+match x { _x => .. }      // tangkap semua DAN bind (nilai dipindah/dipegang)
+match x { _ => .. }       // tangkap semua TANPA bind: `let _ = guard;` drop serta-merta,
+                          // `let _g = guard;` kekal hidup hingga hujung skop
 
 // Variable binding
 match x { n => println!("{}", n) }
@@ -1540,19 +1684,19 @@ match x { n @ 1..=5 => println!("{}", n) }
 match s { [] => .., [x] => .., [x, ..] => .., [x, .., z] => .., [a, rest @ ..] => .. }
 
 // Reference
-match &x { &n => .. }
+match &x { &n => .. }     // hanya jika jenis x ialah Copy; jika tidak → E0507
 match x  { ref n => .. }  // bind by reference tanpa move
 ```
 
 ## Shorthand Patterns
 
-```rust
+```rust,ignore
 // if let
 if let Some(x) = opt { .. }
 if let Ok(v) = res { .. }
 if let Enum::Variant(data) = val { .. }
 
-// if let chain (Rust 1.64+)
+// if let chain (Rust 1.88+, edition 2024 sahaja)
 if let Some(x) = opt && x > 5 { .. }
 
 // while let
@@ -1571,8 +1715,8 @@ matches!(val, Ok(_) | Err(_))
 ## Peraturan Pattern
 
 ```
-Irrefutable  → sentiasa match → boleh guna dalam let, fn param, for
-Refutable    → mungkin tidak match → mesti dalam if let, while let, match
+Irrefutable  → sentiasa match → boleh guna dalam let, param fungsi/closure, for
+Refutable    → mungkin tidak match → mesti dalam if let, while let, let … else, match
 
 Exhaustive   → compiler check semua kes dalam match
 Guards       → tidak dikira untuk exhaustiveness

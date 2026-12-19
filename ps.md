@@ -1,5 +1,17 @@
 # Prepared Statements: MySQLi (PHP) → SQLx (Rust)
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±1.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Async/Await Asas](async.md), [Error Handling](error_handling.md)
+>
+> 🎯 **Anda akan boleh:**
+> - terjemah prepared statement MySQLi ke SQLx
+> - petakan jenis MySQL ke jenis Rust
+>
+> ➡️ **Seterusnya:** [CRUD](crud.md) · 🔗 **Berkaitan:** [CRUD](crud.md), [Web Security](web_security.md)
+<!-- meta:end -->
+
 ## Persediaan
 
 ### PHP

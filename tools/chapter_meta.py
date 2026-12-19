@@ -1,0 +1,148 @@
+"""Insert/refresh the chapter info card (between <!-- meta:start --> and <!-- meta:end -->)
+right after each chapter's H1. Idempotent. Usage: python tools/chapter_meta.py"""
+import os, re, sys
+
+book = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# file: (tahap, prasyarat[], objektif[], seterusnya, berkaitan[])
+# tahap: "1".."4", "M" (mula di sini), "R" (rujukan)
+D = {
+ # ── Mula di sini ────────────────────────────────────────────
+ "head-first": ("M", [], ["pasang Rust dan jalankan program pertama", "nampak gambaran besar semua konsep utama sebelum mendalami", "bina mini projek CLI Todo"], "tooling", ["thinking_in_rust_from_php", "ownership"]),
+ "tooling": ("M", ["head-first"], ["setup VS Code + rust-analyzer", "guna `cargo check`, `cargo fmt` dan `cargo clippy` setiap hari", "faham beza edition 2021 dan 2024"], "cargo", ["cargo", "debugging_guide"]),
+ "cargo": ("M", ["tooling"], ["cipta projek binary dan library", "baca dan tulis `Cargo.toml` (dependencies, features, profile)", "faham workspace, test, bench dan publish"], "thinking_in_rust_from_php", ["modules_project_structure", "struktur_aplikasi"]),
+ "thinking_in_rust_from_php": ("M", ["head-first"], ["kenal pasti tabiat PHP yang tidak sesuai dalam Rust", "petakan konsep PHP (array, null, exception, class) ke setara Rust"], "debugging_guide", ["cheat-sheet", "null_vs_rust"]),
+ "debugging_guide": ("M", ["tooling"], ["baca mesej error compiler dan guna `rustc --explain`", "debug dengan `dbg!`, logging dan debugger"], "asas_bahasa", ["glosari", "unit_testing"]),
+ # ── Tahap 1 ─────────────────────────────────────────────────
+ "asas_bahasa": ("1", ["head-first", "tooling"], ["guna `let`, `mut`, shadowing dan `const` dengan sengaja", "pilih jenis integer, float, `bool`, `char`, tuple dan array yang sesuai, dan kawal overflow", "tulis fungsi dan bezakan statement dengan expression", "guna `if`, `loop`, `while`, `for` dan label loop", "baca dan betulkan 5 ralat asas yang paling biasa"], "ownership", ["large_numbers", "type_conversions", "match_advanced"]),
+ "ownership": ("1", ["asas_bahasa"], ["terangkan 3 peraturan ownership dan kenapa Rust tidak perlukan GC", "bezakan move, copy dan clone", "pinjam data dengan `&` dan `&mut` tanpa melanggar peraturan borrow"], "move_vs_copy", ["references_lifetimes", "rust_ownership_tree", "clone_vs_alternatives"]),
+ "move_vs_copy": ("1", ["ownership"], ["terangkan apa yang berlaku pada stack dan heap ketika move", "tentukan type mana `Copy` dan mana yang di-move", "atasi partial move"], "references_lifetimes", ["ownership", "derive_guide"]),
+ "references_lifetimes": ("1", ["ownership"], ["guna slice `&str` dan `&[T]`", "tulis anotasi lifetime pada fungsi dan struct", "faham peraturan elision dan `'static`", "baca dan betulkan 5 ralat lifetime yang paling biasa"], "strings", ["ownership", "smart_pointers"]),
+ "strings": ("1", ["ownership"], ["pilih antara `String` dan `&str`", "tulis fungsi yang terima `&str` dan pulangkan `String`", "bezakan byte, aksara Unicode dan slicing teks yang selamat (`s[0]` tidak dibenarkan)", "baca dan betulkan 5 ralat string yang paling biasa"], "struct_enum", ["type_conversions", "references_lifetimes"]),
+ "struct_enum": ("1", ["ownership"], ["model data dengan struct, tuple struct dan enum", "tulis method dalam blok `impl` dan pilih `&self`/`&mut self`/`self`", "guna enum dengan data dan `match` yang exhaustive", "baca dan betulkan 5 ralat struct/enum yang paling biasa"], "match_advanced", ["option_result", "derive_guide"]),
+ "match_advanced": ("1", ["struct_enum"], ["tulis `match` yang exhaustive dengan guard, julat, or-pattern dan binding `@`", "susun lengan dengan betul dan baca amaran `unreachable_patterns`", "faham beza `match x` dan `match &x` (match ergonomics edition 2024)", "baca dan betulkan 6 ralat pattern yang paling biasa"], "if_let", ["if_let", "destructuring"]),
+ "if_let": ("1", ["match_advanced"], ["pilih antara `match`, `if let`, `while let` dan `let else`", "guna if-let chain (edition 2024)", "elak lock tersangkut kerana skop temporari dalam `while let`"], "destructuring", ["match_advanced", "option_result"]),
+ "destructuring": ("1", ["match_advanced"], ["pecahkan struct, enum, tuple dan slice kepada pembolehubah", "destructure dalam parameter fungsi dan closure"], "modules_project_structure", ["match_advanced", "if_let"]),
+ "modules_project_structure": ("1", ["cargo", "struct_enum"], ["susun kod dengan `mod`, `pub` dan `use`", "pecahkan module ke beberapa fail", "faham crate library vs binary dan workspace"], "collection", ["cargo", "struktur_aplikasi"]),
+ # ── Tahap 2: Koleksi ────────────────────────────────────────
+ "collection": ("2", ["ownership", "struct_enum"], ["pilih collection yang sesuai untuk sesuatu masalah", "bandingkan kos Big-O setiap collection"], "vector", ["vector", "hashmap", "hashsets"]),
+ "vector": ("2", ["collection"], ["cipta, ubah dan iterate `Vec<T>`", "faham `len` vs `capacity`", "guna slice, sort dan binary search"], "array", ["array", "closures_iterators"]),
+ "array": ("2", ["vector"], ["bezakan array `[T; N]` dengan `Vec<T>`", "guna array multidimensi dan const generic"], "array_techniques", ["vector", "array_techniques"]),
+ "array_techniques": ("2", ["array", "vector", "hashmap"], ["terjemah teknik array PHP (sort, filter, nested) ke Rust"], "hashmap", ["cheat-sheet", "collection"]),
+ "hashmap": ("2", ["vector"], ["cipta, cari dan kemaskini `HashMap`", "guna Entry API", "pilih hasher yang sesuai"], "hashsets", ["hashsets", "derive_guide"]),
+ "hashsets": ("2", ["hashmap"], ["guna `HashSet` untuk keunikan dan carian pantas", "guna operasi set (union, intersection, difference)"], "binaryheap", ["hashmap", "collection"]),
+ "binaryheap": ("2", ["vector", "derive_guide"], ["guna `BinaryHeap` sebagai priority queue", "buat min-heap dan susunan custom dengan `Ord`"], "linkedlists", ["queue_operations", "collection"]),
+ "linkedlists": ("2", ["vector", "smart_pointers"], ["faham kenapa linked list susah dalam Rust", "tahu bila guna `VecDeque` sebagai ganti"], "queue_operations", ["smart_pointers", "collection"]),
+ "queue_operations": ("2", ["vector"], ["guna `VecDeque`, channel dan `BinaryHeap` sebagai queue", "bina worker pool dan rate limiter mudah"], "large_numbers", ["multithreading", "async"]),
+ "large_numbers": ("2", ["head-first"], ["pilih jenis integer yang sesuai", "kawal overflow dengan checked, saturating dan wrapping", "guna crate nombor besar dan perpuluhan"], "null_vs_rust", ["currency_handling_rust", "type_conversions"]),
+ # ── Tahap 2: Ralat ──────────────────────────────────────────
+ "null_vs_rust": ("2", ["struct_enum"], ["terangkan kenapa null berbahaya (termasuk dalam PHP 8)", "terjemah corak null PHP (`??`, `?->`) ke Rust", "kenal pasti anti-pattern penggunaan Option"], "option_result", ["option_result", "thinking_in_rust_from_php"]),
+ "option_result": ("2", ["struct_enum", "match_advanced"], ["pilih antara `Option` dan `Result` untuk sesuatu operasi", "baca dan ubah nilai dengan `match`, `if let`, `map`, `and_then`, `ok_or`", "guna operator `?` dan faham penukaran ralat melalui `From`", "baca dan betulkan 5 ralat Option/Result yang paling biasa"], "unwrap_vs_question_mark", ["error_handling", "if_let"]),
+ "unwrap_vs_question_mark": ("2", ["option_result"], ["tentukan bila `unwrap`/`expect` boleh diterima", "sebarkan ralat dengan `?`, `map_err` dan konteks", "reka strategi ralat mengikut lapisan aplikasi"], "error_handling", ["error_handling", "option_result"]),
+ "error_handling": ("2", ["option_result"], ["reka jenis ralat sendiri dengan trait `Error`", "guna `thiserror` untuk library dan `anyhow` untuk aplikasi", "tambah konteks pada ralat"], "generics", ["unwrap_vs_question_mark", "axum_guide"]),
+ # ── Tahap 2: Abstraksi ──────────────────────────────────────
+ "generics": ("2", ["struct_enum"], ["tulis fungsi, struct dan enum generic", "guna trait bound dan `where`", "baca mesej error generic"], "trait_system", ["trait_system", "syntax_tradeoffs"]),
+ "trait_system": ("2", ["generics"], ["tulis dan implement trait sendiri, termasuk pada jenis sedia ada", "pilih antara static dispatch (generics) dan dynamic dispatch (`dyn`) berdasarkan kos sebenar", "faham associated type, blanket impl dan dyn compatibility", "baca dan betulkan 5 ralat trait yang paling biasa"], "derive_guide", ["advanced_traits", "orphan_rule"]),
+ "derive_guide": ("2", ["trait_system"], ["guna `#[derive]` untuk trait standard", "tahu bila tulis impl manual"], "type_conversions", ["trait_system", "serde"]),
+ "type_conversions": ("2", ["trait_system"], ["tukar jenis dengan `as`, `From`/`Into` dan `TryFrom`", "parse string dengan `FromStr`"], "closures_iterators", ["strings", "large_numbers"]),
+ "closures_iterators": ("2", ["ownership", "vector"], ["tulis closure dan faham cara ia menangkap pembolehubah", "guna `map`, `filter`, `collect` dan iterator malas (lazy)"], "smart_pointers", ["chaining_idiomatic", "vector"]),
+ # ── Tahap 2: Memori & ujian ─────────────────────────────────
+ "smart_pointers": ("2", ["ownership", "trait_system"], ["pilih antara `Box`, `Rc`, `Arc` dan `Weak` berdasarkan bilangan pemilik dan thread", "putuskan kitaran `Rc` dengan `Weak` dan kesan kebocoran", "faham `Cow`, `Deref` dan `Drop`", "baca dan betulkan 5 ralat smart pointer yang paling biasa"], "interior_mutability", ["interior_mutability", "rust_ownership_tree"]),
+ "interior_mutability": ("2", ["smart_pointers"], ["guna `Cell`, `RefCell`, `Mutex`, `RwLock`, `OnceLock` dan `LazyLock`", "faham bila semakan pinjaman berlaku semasa runtime dan mesej panic-nya", "pilih alat interior mutability yang betul (thread dahulu, kemudian jenis)"], "drop_lifecycle", ["smart_pointers", "multithreading"]),
+ "drop_lifecycle": ("2", ["ownership", "trait_system"], ["faham RAII dan susunan drop", "elak deadlock akibat skop lock yang salah"], "clone_vs_alternatives", ["smart_pointers", "multithreading"]),
+ "clone_vs_alternatives": ("2", ["ownership", "smart_pointers"], ["anggar kos sesuatu `clone()` dan tentukan bila ia wajar", "ganti clone dengan borrow, lifetime, `Arc`, `Cow`, move atau `thread::scope`", "nilai cadangan `.clone()` dalam mesej compiler sebelum mengikutnya"], "clone_bottleneck_refactor", ["clone_bottleneck_refactor", "rust_ownership_tree"]),
+ "clone_bottleneck_refactor": ("2", ["clone_vs_alternatives"], ["kenal pasti pola clone yang berbahaya dalam hot path", "ukur bilangan alokasi sebelum dan selepas refactor", "guna Entry API tanpa alokasi berlebihan"], "unit_testing", ["clone_vs_alternatives", "cargo"]),
+ "benchmarking": ("2", ["cargo", "unit_testing"], ["ukur prestasi dengan betul: build release, `black_box`, ulangan dan statistik", "tulis dan baca benchmark `criterion` dan `divan`", "asingkan persediaan dan drop daripada operasi yang diukur", "pilih struktur data berdasarkan ukuran, bukan Big-O sahaja", "cari hot path dengan profiler"], "advanced_traits", ["clone_bottleneck_refactor", "cargo", "chaining_idiomatic"]),
+ "unit_testing": ("2", ["modules_project_structure", "error_handling"], ["tulis unit, integration dan doc test", "guna fixture dan mock", "uji kod async"], "benchmarking", ["cargo", "debugging_guide"]),
+ # ── Tahap 3 ─────────────────────────────────────────────────
+ "advanced_traits": ("3", ["trait_system"], ["laksana operator overloading yang bermakna untuk jenis sendiri (`Add`, `Mul<i64>`, `Sum`)", "guna supertrait dan fully qualified syntax untuk menyelesaikan pertembungan nama", "pastikan `Hash`, `PartialEq` dan `Ord` konsisten"], "orphan_rule", ["trait_system", "design_patterns"]),
+ "orphan_rule": ("3", ["trait_system"], ["terangkan orphan rule dan coherence", "atasi dengan newtype, extension trait dan blanket impl", "baca dan betulkan ralat E0117 dan E0119"], "macros_declarative", ["advanced_traits", "design_patterns"]),
+ "macros_declarative": ("3", ["trait_system", "match_advanced"], ["tulis `macro_rules!` dengan fragment specifier dan repetition", "faham hygiene dan export macro", "bezakan `macro_rules!` dengan proc macro (derive, attribute, function-like)"], "unsafe_rust", ["derive_guide", "special_symbols"]),
+ "unsafe_rust": ("3", ["smart_pointers", "references_lifetimes"], ["terangkan 5 kuasa `unsafe`", "balut kod unsafe dalam API yang selamat", "panggil kod C melalui FFI"], "multithreading", ["data_race_detection", "type_conversions"]),
+ "multithreading": ("3", ["ownership", "smart_pointers", "closures_iterators"], ["spawn thread dan kongsi data dengan `Arc` + `Mutex`", "guna channel, `Condvar` dan Rayon"], "data_race_detection", ["async", "interior_mutability"]),
+ "data_race_detection": ("3", ["multithreading"], ["faham peranan `Send` dan `Sync`", "kesan race dengan ThreadSanitizer, Miri dan Loom"], "atomic_cache", ["multithreading", "unsafe_rust"]),
+ "atomic_cache": ("3", ["multithreading"], ["guna jenis atomic dan memory ordering", "elak false sharing dan reka struktur mesra cache"], "async", ["data_race_detection", "multithreading"]),
+ "async": ("3", ["ownership", "closures_iterators", "error_handling"], ["tulis kod `async`/`.await` dengan Tokio dan terangkan kenapa future malas", "jalankan kerja serentak dengan `spawn`, `join!`, `select!` dan `timeout`", "hadkan keserentakan dengan `Semaphore` dan pilih channel/Mutex yang betul", "baca dan betulkan 5 ralat async yang paling biasa"], "async_rust_guide", ["async_rust_guide", "multithreading"]),
+ "async_rust_guide": ("3", ["async"], ["terangkan trait Future, polling, waker dan state machine", "faham kenapa future perlu di-`Pin` dan bila guna `pin!` atau `Box::pin`", "elak blocking dalam async dan urus banyak task dengan `JoinSet`", "urus cancellation, graceful shutdown dan testing async"], "file_operations", ["async", "axum_guide"]),
+ # ── Tahap 4 ─────────────────────────────────────────────────
+ "file_operations": ("4", ["error_handling"], ["baca dan tulis fail dengan selamat (termasuk atomic write)", "urus direktori, metadata dan fail sementara"], "serde", ["serde", "csv_manipulation"]),
+ "serde": ("4", ["derive_guide", "error_handling"], ["serialize dan deserialize JSON/TOML dengan derive", "ubah tingkah laku dengan atribut `#[serde]`"], "csv_manipulation", ["csv_manipulation", "axum_guide"]),
+ "csv_manipulation": ("4", ["serde", "file_operations"], ["baca dan tulis CSV dengan crate `csv` + serde", "proses fail CSV besar secara streaming"], "datetime_timezone", ["serde", "file_operations"]),
+ "datetime_timezone": ("4", ["serde"], ["bezakan masa naive dan aware dalam chrono", "parse, format dan tukar zon waktu"], "currency_handling_rust", ["serde", "audit_trail_logging"]),
+ "currency_handling_rust": ("4", ["large_numbers", "struct_enum"], ["simpan wang sebagai integer, bukan float", "tukar mata wang dan bundarkan dengan betul"], "network_programming", ["large_numbers", "serde"]),
+ "network_programming": ("4", ["async"], ["tulis server dan client TCP/UDP", "guna `reqwest` sebagai HTTP client", "faham TLS dan WebSocket"], "axum_guide", ["axum_guide", "async_rust_guide"]),
+ "axum_guide": ("4", ["async", "error_handling", "serde"], ["bina REST API dengan router, extractor dan state", "tulis error yang `IntoResponse` dan middleware Tower"], "askama_guide", ["askama_guide", "web_security", "struktur_aplikasi"]),
+ "askama_guide": ("4", ["axum_guide"], ["render HTML dengan template Askama", "guna inheritance, macro dan filter custom"], "ps", ["axum_guide", "crud"]),
+ "actix_web_guide": ("4", ["async", "serde"], ["bina REST API dengan Actix-web", "bandingkan Actix dengan Axum"], "ps", ["axum_guide"]),
+ "ps": ("4", ["async", "error_handling"], ["terjemah prepared statement MySQLi ke SQLx", "petakan jenis MySQL ke jenis Rust"], "crud", ["crud", "web_security"]),
+ "crud": ("4", ["axum_guide", "askama_guide", "ps"], ["bina aplikasi CRUD penuh dengan Axum + SQLx + Askama"], "redis_integration", ["struktur_aplikasi", "ps"]),
+ "redis_integration": ("4", ["async", "serde"], ["sambung ke Redis dan guna jenis datanya", "guna connection pool, pipeline dan pub/sub", "bina cache, session dan rate limit"], "config_management", ["axum_guide", "web_security"]),
+ "config_management": ("4", ["serde", "error_handling"], ["baca env var dan bezakan nilai tiada dengan nilai salah", "bina struct config bertaip yang disahkan semasa startup dan mengumpul semua ralat", "guna `.env` dengan `dotenvy` dengan selamat", "simpan rahsia dengan `secrecy` dan elak kebocoran melalui `Debug`", "gabung config berlapis dengan `figment`"], "web_security", ["struktur_aplikasi", "serde", "web_security"]),
+ "web_security": ("4", ["axum_guide"], ["laksana auth (JWT/session) dan hash kata laluan dengan Argon2", "cegah SQL injection, XSS dan CSRF", "pasang rate limit dan security header"], "session_management", ["axum_guide", "redis_integration"]),
+ "session_management": ("4", ["axum_guide", "web_security"], ["pilih antara cookie, sesi pelayan dan JWT", "pasang `tower-sessions` dengan flag cookie yang betul", "laksana login dengan `cycle_id` dan logout dengan `flush`", "kawal tamat tempoh `OnInactivity` dan pilih store production (Redis)", "uji aliran login tanpa rangkaian dengan `oneshot`"], "audit_trail_logging", ["web_security", "redis_integration", "askama_guide"]),
+ "audit_trail_logging": ("4", ["axum_guide"], ["log berstruktur dengan `tracing`", "reka dan laksana audit trail", "pasang middleware audit"], "struktur_aplikasi", ["web_security", "debugging_guide"]),
+ "deployment": ("4", ["config_management", "axum_guide", "async"], ["bina dan hantar binari release yang betul", "laksana liveness, readiness dan graceful shutdown", "jalankan aplikasi sebagai servis systemd atau Windows dengan kebenaran minimum", "sediakan pipeline CI dan deploy dengan sha256, sandaran dan rollback", "diagnosis masalah production dari log ke rangkaian"], "projects", ["config_management", "audit_trail_logging", "struktur_aplikasi"]),
+ "struktur_aplikasi": ("4", ["modules_project_structure", "axum_guide"], ["susun projek REST API, web app, CLI dan workspace", "ikut konvensyen penamaan dan lapisan"], "deployment", ["modules_project_structure", "cargo"]),
+ # ── Rujukan ─────────────────────────────────────────────────
+ "topic-index": ("R", [], ["cari bab canonical untuk sesuatu konsep"], None, ["projects", "glosari"]),
+ "projects": ("R", [], ["pilih projek latihan mengikut tahap"], None, ["topic-index"]),
+ "glosari": ("R", [], ["cari maksud istilah Rust (Inggeris ↔ Melayu)"], None, ["topic-index", "special_symbols"]),
+ "cheat-sheet": ("R", [], ["cari setara Rust bagi construct PHP"], None, ["rust_quick_reference", "thinking_in_rust_from_php"]),
+ "rust_quick_reference": ("R", [], ["cari sintaks Rust mengikut topik"], None, ["cheat-sheet", "special_symbols"]),
+ "rust_ownership_tree": ("R", ["ownership", "smart_pointers"], ["pilih antara borrow, `Rc`, `Arc` dan gabungannya"], None, ["ownership", "smart_pointers", "clone_vs_alternatives"]),
+ "special_symbols": ("R", [], ["cari maksud simbol dan operator Rust"], None, ["glosari", "rust_quick_reference"]),
+ "idiomatic_rust": ("R", ["error_handling", "trait_system"], ["ikut konvensyen nama API Rust (`as_`/`to_`/`into_`, getter tanpa `get_`)", "pilih jenis parameter yang betul (`&str`, `String`, `impl Into<String>`)", "kenal pasti dan betulkan anti-pattern biasa"], None, ["chaining_idiomatic", "design_patterns"]),
+ "chaining_idiomatic": ("R", ["closures_iterators", "option_result"], ["tulis rantai iterator dan Option yang mudah dibaca", "tahu bila perlu memecahkan rantai"], None, ["idiomatic_rust", "closures_iterators"]),
+ "design_patterns": ("R", ["trait_system"], ["guna builder, newtype, type state dan state machine dalam Rust", "laksana undo/redo dengan Command pattern (`Box<dyn Arahan>`)", "tahu pattern OOP yang tidak perlu dalam Rust"], None, ["idiomatic_rust", "orphan_rule"]),
+ "syntax_tradeoffs": ("R", ["ownership", "generics"], ["faham kos dan faedah sintaks Rust yang terasa berat"], None, ["thinking_in_rust_from_php", "idiomatic_rust"]),
+}
+
+TAHAP = {"M": "Mula di sini", "1": "Tahap 1 · Asas", "2": "Tahap 2 · Pertengahan",
+         "3": "Tahap 3 · Lanjutan", "4": "Tahap 4 · Production", "R": "Rujukan"}
+
+def title(stem):
+    """Short title as shown in SUMMARY.md (sidebar)."""
+    import re as _re
+    s = open(os.path.join(book, "SUMMARY.md"), encoding="utf-8").read()
+    m = _re.search(r"\[([^\]]+)\]\(" + _re.escape(stem) + r"\.md\)", s)
+    return m.group(1) if m else stem
+
+def link(stem):
+    return f"[{title(stem)}]({stem}.md)"
+
+def minutes(stem):
+    n = sum(1 for _ in open(os.path.join(book, stem + ".md"), encoding="utf-8"))
+    if n < 300: return "±45 minit"
+    if n < 700: return "±1.5 jam"
+    if n < 1200: return "±2.5 jam"
+    if n < 1600: return "±3.5 jam"
+    return "±4 jam"
+
+def card(stem):
+    t, pre, obj, nxt, rel = D[stem]
+    first = f"> 🧭 **{TAHAP[t]}**"
+    if t != "R": first += f" · ⏱️ {minutes(stem)} (anggaran, termasuk latihan)"
+    lines = ["<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->", first, ">"]
+    if pre: lines += ["> 📋 **Prasyarat:** " + ", ".join(link(p) for p in pre), ">"]
+    label = "Anda akan boleh" if t != "R" else "Guna halaman ini untuk"
+    lines += [f"> 🎯 **{label}:**"] + [f"> - {o}" for o in obj] + [">"]
+    tail = []
+    if nxt: tail.append("➡️ **Seterusnya:** " + link(nxt))
+    if rel: tail.append("🔗 **Berkaitan:** " + ", ".join(link(r) for r in rel))
+    lines += ["> " + " · ".join(tail), "<!-- meta:end -->"]
+    return "\n".join(lines)
+
+missing = []
+for stem in D:
+    p = os.path.join(book, stem + ".md")
+    if not os.path.exists(p):
+        missing.append(stem); continue
+    s = open(p, encoding="utf-8").read()
+    s = re.sub(r"\n*<!-- meta:start.*?<!-- meta:end -->\n*", "\n\n", s, count=1, flags=re.S)
+    h1_end = s.index("\n") + 1
+    rest = s[h1_end:].lstrip("\n")
+    s = s[:h1_end] + "\n" + card(stem) + "\n\n" + rest
+    open(p, "w", encoding="utf-8", newline="\n").write(s)
+all_md = {os.path.splitext(f)[0] for f in os.listdir(book) if f.endswith(".md")} - {"README", "SUMMARY"}
+print("no data for:", sorted(all_md - set(D)))
+print("data but no file:", missing)

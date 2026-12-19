@@ -1,5 +1,18 @@
 # 🛠️ Tooling — Setup Editor & Alat Wajib untuk Pemula
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Mula di sini** · ⏱️ ±45 minit (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Head First Rust (Lawatan Pantas)](head-first.md)
+>
+> 🎯 **Anda akan boleh:**
+> - setup VS Code + rust-analyzer
+> - guna `cargo check`, `cargo fmt` dan `cargo clippy` setiap hari
+> - faham beza edition 2021 dan 2024
+>
+> ➡️ **Seterusnya:** [Cargo & Projek](cargo.md) · 🔗 **Berkaitan:** [Cargo & Projek](cargo.md), [Debugging & Baca Error Compiler](debugging_guide.md)
+<!-- meta:end -->
+
 > Alat yang betul jimat berjam-jam. Bab ini tunjuk setup minimum yang
 > semua pembangun Rust guna setiap hari: **rustup, rust-analyzer, cargo fmt, cargo clippy**.
 > Baca selepas [Head First](head-first.md) Bab 1 (setup asas).

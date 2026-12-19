@@ -1,0 +1,379 @@
+"""Generate topic-index.md and projects.md for the belajar-rust mdBook.
+Anchors are computed like mdBook 0.4 (normalize_id + duplicate suffix). Usage: python tools/gen_index_pages.py"""
+import os, re, sys
+
+book = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_cache = {}
+
+def strip_md(h):
+    h = re.sub(r"(`+)(.+?)\1", lambda m: m.group(2).strip(), h)  # code spans (any backtick count) -> text
+    h = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", h)
+    h = re.sub(r"(?<!\\)<[A-Za-z/][^>]*>", "", h)   # unescaped inline HTML is dropped by the renderer
+    h = h.replace("\\", "").replace("*", "")
+    return h.strip()
+
+def norm(text):
+    out = []
+    for ch in text:
+        if ch.isalnum() or ch in "_-": out.append(ch.lower())
+        elif ch.isspace(): out.append("-")
+    return "".join(out)
+
+def headings(stem):
+    if stem in _cache: return _cache[stem]
+    res, seen, fence = [], {}, False
+    for line in open(os.path.join(book, stem + ".md"), encoding="utf-8"):
+        if line.startswith("```"): fence = not fence; continue
+        if fence: continue
+        m = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
+        if not m: continue
+        text = strip_md(m.group(2)); base = norm(text)
+        n = seen.get(base, 0); seen[base] = n + 1
+        res.append((text, base if n == 0 else f"{base}-{n}"))
+    _cache[stem] = res
+    return res
+
+def title(stem):
+    """Short title as shown in SUMMARY.md (sidebar)."""
+    import re as _re
+    s = open(os.path.join(book, "SUMMARY.md"), encoding="utf-8").read()
+    m = _re.search(r"\[([^\]]+)\]\(" + _re.escape(stem) + r"\.md\)", s)
+    return m.group(1) if m else stem
+
+def ref(stem, needle=None, label=None):
+    """Link to chapter, or to the first heading containing `needle`."""
+    if needle is None:
+        return f"[{label or title(stem)}]({stem}.md)"
+    for text, anchor in headings(stem):
+        if needle.lower() in text.lower():
+            return f"[{label or title(stem)} › {re.sub(r'[^\w`()<>&?!,.:/ -]+', '', text).strip()}]({stem}.md#{anchor})"
+    raise SystemExit(f"heading not found: {stem} / {needle}")
+
+PLANNED = "🚧 *bab/seksyen dirancang*"
+
+# (konsep, canonical, [lihat juga])  canonical = ref(...) or PLANNED + ref
+T1 = [
+ ("Pasang Rust & program pertama", ref("head-first", "Setup Dalam 3 Minit"), [ref("tooling", "rustup")]),
+ ("Editor, `cargo fmt`, `cargo clippy`", ref("tooling", "Trio Harian"), []),
+ ("Cargo & `Cargo.toml`", ref("cargo", "Anatomy Cargo.toml"), [ref("tooling")]),
+ ("Edition 2021 vs 2024", ref("tooling", "Edition"), []),
+ ("Variables, mutability & shadowing", ref("asas_bahasa", "BAB 1: Pembolehubah"), [ref("head-first", "Variables — Kotak")]),
+ ("Jenis data asas (integer, float, bool, char, tuple)", ref("asas_bahasa", "BAB 2: Jenis Skalar"), [ref("asas_bahasa", "BAB 3: Jenis Majmuk"), ref("large_numbers", "Semua Integer Types")]),
+ ("Fungsi, statement vs expression", ref("asas_bahasa", "BAB 4: Fungsi"), [ref("head-first", "Functions & Control Flow")]),
+ ("Control flow (`if`, `loop`, `while`, `for`, label)", ref("asas_bahasa", "BAB 5: Aliran Kawalan"), [ref("match_advanced")]),
+ ("Baca mesej error compiler", ref("debugging_guide", "Baca Mesej Error"), [ref("glosari")]),
+ ("Stack vs heap", ref("ownership", "Stack vs Heap"), [ref("move_vs_copy", "Stack vs Heap")]),
+ ("3 peraturan ownership", ref("ownership", "Ownership Rules"), []),
+ ("Move, Copy & Clone", ref("ownership", "Move — Pindah"), [ref("move_vs_copy"), ref("clone_vs_alternatives")]),
+ ("Partial move", ref("move_vs_copy", "Partial Move"), []),
+ ("Borrowing: `&` dan `&mut`", ref("ownership", "Borrow — Pinjam"), [ref("references_lifetimes", "Dari Borrow ke Lifetime")]),
+ ("Dangling reference", ref("ownership", "Dangling Reference"), []),
+ ("Slice (`&str`, `&[T]`)", ref("references_lifetimes", "Slice References"), [ref("array", "Slice — Jambatan"), ref("vector", "Slice — Pandang")]),
+ ("String vs `&str`, UTF-8", ref("strings"), [ref("type_conversions", "String Conversions")]),
+ ("Struct, `impl`, method", ref("struct_enum", "Struct Methods"), []),
+ ("Enum dengan data", ref("struct_enum", "Enum dengan Data"), []),
+ ("`match` & exhaustiveness", ref("match_advanced", "match Asas"), []),
+ ("Guard & binding `@`", ref("match_advanced", "Guards"), [ref("match_advanced", "Binding")]),
+ ("`if let`, `while let`, `let else`, if-let chain", ref("if_let"), [ref("match_advanced", "Dari Salah ke Betul")]),
+ ("Destructuring", ref("destructuring"), []),
+ ("Module, `pub`, `use`", ref("modules_project_structure"), []),
+ ("Cargo workspace", ref("cargo", "BAHAGIAN 7: Workspace"), [ref("modules_project_structure", "Workspace"), ref("struktur_aplikasi", "Workspace Besar")]),
+]
+T2 = [
+ ("Pilih collection yang sesuai", ref("collection", "Carta Pilihan Pantas"), [ref("rust_ownership_tree")]),
+ ("`Vec<T>`, `len` vs `capacity`", ref("vector"), [ref("vector", "len vs capacity")]),
+ ("Array & const generic", ref("array"), [ref("array", "Const Generic")]),
+ ("Teknik array PHP → Rust", ref("array_techniques"), [ref("cheat-sheet", "Arrays")]),
+ ("`HashMap` & Entry API", ref("hashmap", "Entry API"), []),
+ ("`HashSet` & operasi set", ref("hashsets", "Set Operations"), []),
+ ("`BTreeMap` / `BTreeSet`", ref("collection", "BTreeMap"), [ref("hashsets", "HashSet vs BTreeSet")]),
+ ("`VecDeque` & queue", ref("queue_operations"), [ref("collection", "VecDeque")]),
+ ("`BinaryHeap` & priority queue", ref("binaryheap"), []),
+ ("Linked list", ref("linkedlists"), []),
+ ("Integer overflow (checked/saturating/wrapping)", ref("large_numbers", "Integer Overflow"), [ref("asas_bahasa", "Overflow")]),
+ ("Ketepatan float", ref("large_numbers", "Float Precision"), [ref("currency_handling_rust")]),
+ ("Kenapa tiada null", ref("null_vs_rust"), []),
+ ("`Option<T>` & method-methodnya", ref("option_result", "Method-method Option"), [ref("null_vs_rust", "Rujukan ke Bab Canonical")]),
+ ("Saiz `Option<&T>` & `#[must_use]`", ref("option_result", "Di Bawah Tabir"), []),
+ ("`Result<T, E>`", ref("option_result", "Result"), []),
+ ("Operator `?`", ref("option_result", "Operator ?"), [ref("error_handling", "From Trait untuk Error Conversion"), ref("option_result", "Ralat 5")]),
+ ("Bila `unwrap`/`expect` boleh diterima", ref("unwrap_vs_question_mark", "unwrap(), expect(), dan panic!"), []),
+ ("`panic!`", ref("error_handling", "panic!"), []),
+ ("Jenis ralat sendiri, `thiserror` & `anyhow`", ref("error_handling", "thiserror & anyhow"), [ref("error_handling", "Custom Error Types")]),
+ ("Strategi ralat mengikut lapisan", ref("unwrap_vs_question_mark", "Strategi Mengikut Layer"), []),
+ ("Generics & trait bound", ref("generics"), [ref("generics", "Trait Bound")]),
+ ("Trait & default method", ref("trait_system", "Trait Asas"), [ref("advanced_traits")]),
+ ("Associated type", ref("trait_system", "Associated Types"), []),
+ ("Blanket implementation", ref("trait_system", "Blanket Implementations"), []),
+ ("Static vs dynamic dispatch, `dyn Trait`", ref("trait_system", "Static Dispatch vs Dynamic"), []),
+ ("Object safety", ref("trait_system", "Object Safety"), []),
+ ("`#[derive]`", ref("derive_guide"), []),
+ ("`as`, `From`/`Into`, `TryFrom`", ref("type_conversions"), []),
+ ("`FromStr` & `parse()`", ref("type_conversions", "String Conversions"), []),
+ ("Deref coercion", ref("type_conversions", "Deref Coercions"), []),
+ ("Closure & `move`", ref("closures_iterators", "Closure Menangkap"), [ref("syntax_tradeoffs", "Closures")]),
+ ("Iterator & sifat malas (lazy)", ref("closures_iterators", "Iterator Itu Malas"), [ref("chaining_idiomatic")]),
+ ("`Box`, `Rc`, `Arc`, `Weak`", ref("smart_pointers"), [ref("rust_ownership_tree")]),
+ ("`Cow` (clone on write)", ref("smart_pointers", "Cow"), [ref("clone_vs_alternatives", "Cow")]),
+ ("`Cell` & `RefCell`", ref("interior_mutability"), []),
+ ("`OnceLock` & `LazyLock`", ref("interior_mutability", "OnceCell & OnceLock"), [ref("interior_mutability", "LazyCell & LazyLock")]),
+ ("RAII & trait `Drop`", ref("drop_lifecycle"), []),
+ ("Kos `clone()` & alternatifnya", ref("clone_vs_alternatives"), [ref("clone_bottleneck_refactor")]),
+ ("Unit test", ref("unit_testing"), []),
+ ("Integration test", ref("unit_testing", "Integration Tests"), []),
+ ("Doc test", ref("unit_testing", "Doc Tests"), [ref("cargo", "Doc Tests")]),
+ ("Dokumentasi (`///`, `cargo doc`)", ref("cargo", "Tulis Docs yang Baik"), [ref("cargo", "Buat Dokumentasi")]),
+ ("Mock & test double", ref("unit_testing", "Mocking"), []),
+ ("Debugging (`dbg!`, debugger)", ref("debugging_guide"), []),
+]
+T3 = [
+ ("Operator overloading", ref("advanced_traits", "Operator Overloading"), []),
+ ("Supertrait & fully qualified syntax", ref("advanced_traits", "Supertraits"), []),
+ ("GAT & RPITIT", ref("trait_system", "Advanced Trait Patterns"), [ref("advanced_traits", "Blanket Impl, impl Trait, RPITIT")]),
+ ("`PhantomData` & marker trait", ref("trait_system", "PhantomData"), [ref("trait_system", "Marker Traits")]),
+ ("Orphan rule & newtype", ref("orphan_rule"), [ref("design_patterns", "Newtype")]),
+ ("Extension trait", ref("orphan_rule", "Extension Trait"), [ref("design_patterns", "Extension Trait")]),
+ ("Sealed trait", ref("orphan_rule", "Sealed Trait"), [ref("trait_system", "Marker Traits")]),
+ ("`macro_rules!`", ref("macros_declarative"), [ref("macros_declarative", "Procedural Macro")]),
+ ("Procedural macro & custom derive", ref("derive_guide", "Custom Derive"), [ref("macros_declarative", "Procedural Macro")]),
+ ("`unsafe` & raw pointer", ref("unsafe_rust"), []),
+ ("FFI (panggil C)", ref("unsafe_rust", "FFI"), []),
+ ("Thread, `spawn`, `join`", ref("multithreading"), []),
+ ("`Arc<Mutex<T>>` & `RwLock`", ref("multithreading", "Mutex — Thread-Safe"), [ref("interior_mutability", "Mutex")]),
+ ("Channel (`std::sync::mpsc`)", ref("multithreading", "Channels"), [ref("queue_operations", "mpsc Channel")]),
+ ("Rayon (data parallelism)", ref("multithreading", "Thread Pool & Rayon"), []),
+ ("`Send` & `Sync`", ref("data_race_detection", "Send & Sync"), [ref("trait_system", "Auto Traits")]),
+ ("Atomic & memory ordering", ref("atomic_cache", "Memory Ordering"), []),
+ ("False sharing & cache line", ref("atomic_cache", "Cache Line & False Sharing"), []),
+ ("ThreadSanitizer, Miri, Loom", ref("data_race_detection", "ThreadSanitizer"), [ref("data_race_detection", "Miri"), ref("data_race_detection", "Loom")]),
+ ("`async`/`.await` & Future asas", ref("async", "Future & async/await Asas"), []),
+ ("Runtime Tokio", ref("async", "Tokio Runtime"), [ref("async_rust_guide", "Executors dan Runtimes")]),
+ ("`join!` & `select!`", ref("async", "join! & select!"), [ref("async", "Dari Salah ke Betul")]),
+ ("`Semaphore`, `timeout`, retry", ref("async", "Semaphore — Hadkan Concurrency"), [ref("async", "Makmal: Pemproses Pesanan")]),
+ ("`JoinSet` & task `'static + Send`", ref("async_rust_guide", "Spawn Banyak Task"), [ref("async_rust_guide", "Ownership dalam Async Tasks")]),
+ ("Channel async", ref("async", "Channels — Komunikasi Antara Tasks"), [ref("async_rust_guide", "Ulang Kaji: Channel dan Lock")]),
+ ("Polling & state machine Future", ref("async_rust_guide", "State Machine di Bawah Tabir"), []),
+ ("`Pin` & `Unpin`", ref("async_rust_guide", "Pin dan Unpin"), [ref("async", "Ralat 5")]),
+ ("Blocking dalam async, `spawn_blocking`", ref("async_rust_guide", "Blocking Pitfalls"), []),
+ ("Stream", ref("async_rust_guide", "Streams dan Async Data Flow"), []),
+ ("Cancellation & graceful shutdown", ref("async_rust_guide", "Cancellation dan Graceful Shutdown"), [ref("deployment", "Graceful Shutdown")]),
+ ("Testing kod async", ref("async_rust_guide", "Testing Async Rust"), [ref("unit_testing", "Async Tests")]),
+ ("Kesan & ukur clone dalam hot path", ref("clone_bottleneck_refactor", "Cara Kesan Clone Bottleneck"), [ref("clone_bottleneck_refactor", "Makmal: Ukur Sebelum Refactor"), ref("benchmarking", "BAB 6: Profiling")]),
+ ("`thread::scope` (pinjam merentas thread)", ref("clone_vs_alternatives", "Ralat 2"), [ref("multithreading")]),
+]
+T4 = [
+ ("Baca/tulis fail, atomic write", ref("file_operations"), [ref("file_operations", "Atomic Write")]),
+ ("JSON dengan serde", ref("serde"), []),
+ ("Konfigurasi (env, `.env`, config berlapis)", ref("config_management"), [ref("serde", "TOML — Konfigurasi"), ref("struktur_aplikasi", "Konvensyen Fail .env")]),
+ ("Rahsia dalam config (`secrecy`, `Debug` disorok)", ref("config_management", "BAB 4: Rahsia"), [ref("web_security")]),
+ ("CSV", ref("csv_manipulation"), []),
+ ("Tarikh, masa & zon waktu", ref("datetime_timezone"), []),
+ ("Wang & mata wang", ref("currency_handling_rust"), [ref("large_numbers", "rust_decimal")]),
+ ("TCP/UDP", ref("network_programming"), []),
+ ("HTTP client (`reqwest`)", ref("network_programming", "HTTP Client dengan reqwest"), []),
+ ("TLS / HTTPS", ref("network_programming", "TLS / HTTPS"), []),
+ ("Axum: router, extractor, state", ref("axum_guide"), []),
+ ("Error HTTP (`IntoResponse`)", ref("axum_guide", "Error Handling"), []),
+ ("Middleware Tower", ref("axum_guide", "Middleware & Layer"), []),
+ ("Template HTML (Askama)", ref("askama_guide"), []),
+ ("Actix-web", ref("actix_web_guide"), []),
+ ("SQLx & prepared statement", ref("ps"), []),
+ ("Aplikasi CRUD", ref("crud"), []),
+ ("Connection pool", ref("drop_lifecycle", "Connection Pool RAII"), [ref("redis_integration", "Connection Pool dengan deadpool-redis")]),
+ ("Redis", ref("redis_integration"), []),
+ ("Session (tower-sessions, login/logout, session fixation)", ref("session_management"), [ref("redis_integration", "Session Management"), ref("web_security", "Authentication — JWT & Session")]),
+ ("Authentication (JWT)", ref("web_security", "JWT Authentication"), []),
+ ("Hash kata laluan (Argon2)", ref("web_security", "Password Hashing"), []),
+ ("Authorization (RBAC)", ref("web_security", "Authorization — RBAC"), []),
+ ("SQL injection, XSS, CSRF", ref("web_security", "SQL Injection Prevention"), [ref("web_security", "XSS Prevention"), ref("web_security", "CSRF Protection")]),
+ ("Rate limiting", ref("web_security", "Rate Limiting"), [ref("redis_integration", "Rate Limiting")]),
+ ("Logging & tracing", ref("audit_trail_logging", "Log Asas dengan tracing"), [ref("debugging_guide", "Logging")]),
+ ("Audit trail", ref("audit_trail_logging", "Audit Trail — Reka Bentuk"), []),
+ ("Distributed tracing (OpenTelemetry)", ref("audit_trail_logging", "Distributed Tracing"), []),
+ ("Struktur aplikasi production", ref("struktur_aplikasi"), [ref("modules_project_structure")]),
+ ("Design pattern dalam Rust", ref("design_patterns"), [ref("idiomatic_rust")]),
+ ("Deployment & CI/CD", ref("deployment"), [ref("cargo", "CI/CD dengan Cargo")]),
+ ("Health check (liveness vs readiness)", ref("deployment", "Liveness vs Readiness"), []),
+ ("Servis systemd / Windows", ref("deployment", "BAB 3: Jalankan sebagai Servis"), [ref("audit_trail_logging", "systemd / Docker Log")]),
+ ("Benchmarking (criterion, divan, black_box)", ref("benchmarking"), [ref("cargo", "Cargo Profiles"), ref("clone_bottleneck_refactor", "Cara Kesan Clone Bottleneck")]),
+ ("Profiling (samply, flamegraph)", ref("benchmarking", "BAB 6: Profiling"), [ref("clone_bottleneck_refactor", "Cara Kesan Clone Bottleneck")]),
+ ("Troubleshooting production", ref("deployment", "BAB 7: Troubleshooting"), [ref("debugging_guide")]),
+]
+
+def table(rows):
+    out = ["| Konsep | Bab canonical | Lihat juga |", "|---|---|---|"]
+    for k, c, see in rows:
+        out.append(f"| {k} | {c} | {', '.join(see) if see else '—'} |")
+    return "\n".join(out)
+
+topic = f"""# 🗂️ Indeks Topik — Satu Konsep, Satu Rumah
+
+Halaman ini petakan setiap konsep kepada **satu bab canonical**: tempat penerangan penuh
+konsep itu. Bab lain boleh menyebutnya, tetapi sepatutnya memaut ke sini dan bukan
+menerangkan semula dari awal.
+
+- **Bab canonical** = baca di sini dulu.
+- **Lihat juga** = sudut pandang lain, pendalaman atau aplikasi.
+- {PLANNED} = topik dalam kurikulum yang belum ada bab sendiri. Sementara itu, ikut pautan
+  "Lihat juga".
+
+> 💡 Cari cepat: tekan `S` (atau ikon 🔍) di bahagian atas halaman untuk carian penuh buku.
+
+## Tahap 1 · Asas
+
+{table(T1)}
+
+## Tahap 2 · Pertengahan
+
+{table(T2)}
+
+## Tahap 3 · Lanjutan
+
+{table(T3)}
+
+## Tahap 4 · Production
+
+{table(T4)}
+
+---
+
+*Indeks ini dijana daripada data dalam skrip penyelenggara; setiap pautan seksyen disemak
+semasa `mdbook build`. Jumpa pautan rosak atau konsep yang hilang? Buka isu di repo.*
+"""
+
+# ── projects ───────────────────────────────────────────────────
+P = {
+ "Tahap 1 · Asas": [
+  ("Kalkulator Bil Elektrik", ref("asas_bahasa", "Makmal: Kalkulator Bil"), "`const`, fungsi, `if` expression, `for`"),
+  ("CLI Todo App", ref("head-first", "Mini Project — CLI Todo"), "struct, enum, `Vec`, `match`, Result"),
+  ("Inventory System", ref("ownership", "Makmal: Sistem Inventori"), "ownership, move, borrow"),
+  ("Fahami Setiap Kes Move/Copy", ref("move_vs_copy", "Mini Project"), "move, copy, clone"),
+  ("Text Analyser", ref("references_lifetimes", "Makmal: Text Analyser"), "slice, lifetime"),
+  ("Sistem Pengurusan Staf", ref("struct_enum", "Makmal: Sistem Pengurusan Staf"), "struct, enum, Option, Result"),
+  ("Interpreter Ekspresi (kalkulator)", ref("match_advanced", "Makmal: Interpreter"), "enum rekursif, `match`, `Box`"),
+  ("Sistem Log Parser", ref("if_let", "Mini Project — Sistem Log Parser"), "`if let`, `let else`, pattern"),
+  ("Config Parser", ref("destructuring", "Mini Project — Config Parser"), "destructuring, `match`"),
+  ("Susun Projek API", ref("modules_project_structure", "Mini Project"), "module, `pub`, crate lib + bin"),
+ ],
+ "Tahap 2 · Pertengahan": [
+  ("Senarai Tugasan CLI", ref("vector", "Mini Project — Senarai Tugasan"), "`Vec`, iterator, sort"),
+  ("Papan Catur Mini", ref("array", "Mini Project — Papan Catur"), "array 2D, enum"),
+  ("Sistem Markah Pelajar", ref("hashmap", "Mini Project — Sistem Markah"), "`HashMap`, Entry API"),
+  ("Sistem Kehadiran", ref("hashsets", "Mini Project — Sistem Kehadiran"), "`HashSet`, operasi set"),
+  ("Task Scheduler", ref("binaryheap", "Mini Project — Task Scheduler"), "`BinaryHeap`, `Ord`"),
+  ("Browser History", ref("linkedlists", "Mini Project — Browser History"), "`VecDeque`/linked list"),
+  ("Sistem Inventori Kedai", ref("collection", "Mini Project — Sistem Inventori"), "pelbagai collection"),
+  ("Job Queue", ref("queue_operations", "Mini Project"), "`VecDeque`, channel, worker"),
+  ("Kalkulator Presisi Tinggi", ref("large_numbers", "Mini Project — Kalkulator"), "overflow, bigint, decimal"),
+  ("PHP vs Rust: null", ref("null_vs_rust", "Mini Project — PHP vs Rust"), "Option"),
+  ("Sistem Markah (Option & Result)", ref("option_result", "Makmal: Sistem Markah"), "Option, Result, `?`, `ok_or_else`"),
+  ("File Config Reader", ref("error_handling", "Mini Project — File Config Reader"), "jenis ralat, `thiserror`, `?`"),
+  ("Error Handling yang Betul", ref("unwrap_vs_question_mark", "Mini Project"), "strategi ralat ikut lapisan"),
+  ("Plugin System & Type-Safe Builder", ref("trait_system", "Makmal: Plugin System"), "trait, `dyn`, `PhantomData`"),
+  ("Type-Safe Unit System", ref("type_conversions", "Mini Project — Type-Safe Unit"), "`From`, newtype"),
+  ("Graf Berarah", ref("smart_pointers", "Makmal: Graf Berarah"), "`Rc`, `RefCell`, `Weak`"),
+  ("Cache System", ref("interior_mutability", "Mini Project — Cache"), "interior mutability"),
+  ("Resource Manager", ref("drop_lifecycle", "Mini Project — Resource"), "RAII, `Drop`, guard"),
+  ("Refactor Sistem Pekerja", ref("clone_vs_alternatives", "Makmal: Refactor Sistem Pekerja"), "pinjaman sebagai jenis pulangan"),
+  ("Ukur Sebelum Refactor", ref("clone_bottleneck_refactor", "Makmal: Ukur Sebelum Refactor"), "pengira alokasi, Entry API"),
+  ("TDD Service", ref("unit_testing", "Mini Project"), "unit test, mock, TDD"),
+  ("Ukur Sebelum Pilih (Vec vs HashSet)", ref("benchmarking", "Makmal: Ukur Sebelum Pilih"), "criterion, `black_box`, titik silang"),
+ ],
+ "Tahap 3 · Lanjutan": [
+  ("Jenis Wang (operator & supertrait)", ref("advanced_traits", "Makmal: Jenis Wang"), "`Add`, `Mul<i64>`, `Sum`, supertrait, E0034"),
+  ("Wrapper Library", ref("orphan_rule", "Mini Project — Wrapper"), "newtype, extension trait"),
+  ("Undo/Redo (Command Pattern)", ref("design_patterns", "Makmal: Undo/Redo"), "trait object, `Box<dyn>`, undo/redo"),
+  ("Bina Testing Framework", ref("macros_declarative", "Mini Project — Bina Testing"), "`macro_rules!`"),
+  ("Safe Wrapper untuk C Library", ref("unsafe_rust", "Mini Project — Safe Wrapper"), "FFI, `unsafe`, RAII"),
+  ("Parallel File Processor", ref("multithreading", "Mini Project — Parallel File"), "thread, channel, Rayon"),
+  ("Audit Data Race", ref("data_race_detection", "Mini Project — Audit"), "Send/Sync, atomic, TSan"),
+  ("High-Performance Counter", ref("atomic_cache", "Mini Project — High-Performance"), "atomic, false sharing"),
+  ("Pemproses Pesanan Serentak", ref("async", "Makmal: Pemproses Pesanan"), "`spawn`, `Arc`, `Semaphore`, `timeout`"),
+  ("Async Web Scraper (perlu internet)", ref("async", "Projek Sebenar"), "Tokio, `reqwest`, cache, `join_all`"),
+ ],
+ "Tahap 4 · Production": [
+  ("Sistem Pengurusan Fail", ref("file_operations", "Mini Project"), "fail, direktori, walkdir"),
+  ("Config & API", ref("serde", "Mini Project"), "serde JSON/TOML"),
+  ("Pemuat Config", ref("config_management", "Makmal: Pemuat Config"), "env, validasi, rahsia, ujian tanpa `set_var`"),
+  ("Sistem Laporan Gaji", ref("csv_manipulation", "Mini Project — Sistem Laporan Gaji"), "CSV + serde"),
+  ("Sistem Jadual", ref("datetime_timezone", "Mini Project"), "chrono, zon waktu"),
+  ("Sistem Invois", ref("currency_handling_rust", "Contoh Lengkap — Sistem Invois"), "wang integer, rounding"),
+  ("API Server (TCP → HTTP)", ref("network_programming", "Mini Project"), "Tokio, axum"),
+  ("REST API (Axum)", ref("axum_guide", "Mini Project"), "router, state, `IntoResponse`"),
+  ("Web Portal (Askama)", ref("askama_guide", "Mini Project"), "template, Axum"),
+  ("REST API (Actix-web)", ref("actix_web_guide", "Mini Project"), "Actix"),
+  ("CRUD Axum + SQLx + Askama", ref("crud"), "MySQL, template, form"),
+  ("Caching Layer", ref("redis_integration", "Mini Project"), "Redis, pool, cache-aside"),
+  ("Secure API", ref("web_security", "Mini Project"), "JWT, Argon2, RBAC, rate limit"),
+  ("Login, Profil, Logout (sesi)", ref("session_management", "Makmal: Login"), "tower-sessions, `cycle_id`, `flush`, `oneshot`"),
+  ("Sistem Audit", ref("audit_trail_logging", "Mini Project"), "tracing, audit middleware"),
+  ("Pelayan yang Berhenti dengan Sopan", ref("deployment", "Makmal: Pelayan yang Berhenti"), "liveness/readiness, graceful shutdown"),
+  ("Setup Projek API", ref("cargo", "Mini Project"), "Cargo, features, profile"),
+ ],
+}
+
+ladder = """## 🪜 Laluan Projek Bersambung
+
+Projek di bawah sengaja dipilih supaya setiap satu **guna semula** apa yang dibina
+sebelumnya. Ikut turutan ini jika anda mahu satu laluan praktikal dari CLI hingga
+aplikasi web production:
+
+| # | Projek | Konsep baru | Bina atas |
+|---|---|---|---|
+| 1 | {p1} | struct, enum, `Vec`, `match` | — |
+| 2 | {p2} | `HashMap`, Entry API | 1 |
+| 3 | {p3} | jenis ralat, `?`, fail | 1–2 |
+| 4 | {p4} | serde, konfigurasi | 3 |
+| 5 | {p5} | thread, channel | 3 |
+| 6 | {p6} | async, `spawn`, Semaphore, timeout | 4–5 |
+| 7 | {p7} | Axum, state, error HTTP | 4, 6 |
+| 8 | {p8} | SQLx, template | 7 |
+| 9 | {p9} | Redis, cache | 7 |
+| 10 | {p10} | auth, hash, rate limit | 7–9 |
+| 11 | {p11} | tracing, audit | 7–10 |
+
+| 12 | {p12} | health check, graceful shutdown, deploy | 7, 11 |
+""".format(
+    p1=ref("head-first", "Mini Project — CLI Todo", "CLI Todo App"),
+    p2=ref("hashmap", "Mini Project — Sistem Markah", "Sistem Markah Pelajar"),
+    p3=ref("error_handling", "Mini Project — File Config Reader", "File Config Reader"),
+    p4=ref("serde", "Mini Project", "Config & API"),
+    p5=ref("multithreading", "Mini Project — Parallel File", "Parallel File Processor"),
+    p6=ref("async", "Makmal: Pemproses Pesanan", "Pemproses Pesanan Serentak"),
+    p7=ref("axum_guide", "Mini Project", "REST API (Axum)"),
+    p8=ref("crud", None, "CRUD Axum + SQLx + Askama"),
+    p9=ref("redis_integration", "Mini Project", "Caching Layer"),
+    p10=ref("web_security", "Mini Project", "Secure API"),
+    p11=ref("audit_trail_logging", "Mini Project", "Sistem Audit"),
+    p12=ref("deployment", "Makmal: Pelayan yang Berhenti", "Pelayan yang Berhenti dengan Sopan"),
+)
+
+parts = []
+for tier, rows in P.items():
+    t = ["| Projek | Di mana | Konsep yang digabung |", "|---|---|---|"]
+    for name, where, concepts in rows:
+        t.append(f"| {name} | {where} | {concepts} |")
+    parts.append(f"## {tier}\n\n" + "\n".join(t))
+
+projects = f"""# 🛠️ Projek & Makmal
+
+Setiap bab berakhir dengan **Mini Project** (makmal) dan kebanyakannya ada **Cabaran Akhir**.
+Halaman ini kumpulkan semuanya mengikut tahap, supaya anda boleh pilih projek yang sesuai
+dengan apa yang sudah dipelajari. Projek tidak diulang di sini: pautan membawa anda terus ke
+makmal dalam bab asal.
+
+{ladder}
+{chr(10).join(chr(10) + p + chr(10) for p in parts)}
+## ✅ Senarai Semak Diri
+
+Selepas setiap projek, tanya diri anda:
+
+- [ ] Kod compile tanpa amaran `cargo clippy`?
+- [ ] Ada sekurang-kurangnya satu ujian (`cargo test`)?
+- [ ] Tiada `unwrap()` pada laluan yang boleh gagal kerana input pengguna?
+- [ ] Boleh terangkan kepada orang lain kenapa setiap `clone()` diperlukan?
+"""
+
+open(os.path.join(book, "topic-index.md"), "w", encoding="utf-8", newline="\n").write(topic)
+open(os.path.join(book, "projects.md"), "w", encoding="utf-8", newline="\n").write(projects)
+print("written topic-index.md, projects.md")

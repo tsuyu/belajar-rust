@@ -1,5 +1,17 @@
 # 🏗️ Cadangan Struktur Aplikasi Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Modules & Struktur Projek](modules_project_structure.md), [Axum Guide](axum_guide.md)
+>
+> 🎯 **Anda akan boleh:**
+> - susun projek REST API, web app, CLI dan workspace
+> - ikut konvensyen penamaan dan lapisan
+>
+> ➡️ **Seterusnya:** [Deployment, CI/CD & Troubleshooting](deployment.md) · 🔗 **Berkaitan:** [Modules & Struktur Projek](modules_project_structure.md), [Cargo & Projek](cargo.md)
+<!-- meta:end -->
+
 > Struktur projek yang betul dari awal jimat masa kemudian.
 > Panduan untuk REST API, Web App, CLI, dan Workspace.
 > Termasuk Cargo.toml, konvensyen, dan anti-patterns.
@@ -141,7 +153,7 @@ jsonwebtoken = "9"
 bcrypt       = "0.15"
 
 # Validation
-validator = { version = "0.18", features = ["derive"] }
+validator = { version = "0.20", features = ["derive"] }
 
 # Error handling
 thiserror = "2"
@@ -169,11 +181,16 @@ sqlx        = { version = "0.9", features = ["migrate"] }  # untuk #[sqlx::test]
 
 ## Fail-fail Utama
 
+> Contoh ringkas sahaja. Untuk validasi semasa startup, rahsia (`SecretString`, `Debug`
+> yang disorok), `.env` dan config berlapis, lihat
+> [Configuration Management](config_management.md).
+
 ```rust
 // src/config.rs
 use serde::Deserialize;
 
-#[derive(Debug, Deserialize, Clone)]
+// Tiada derive(Debug): database_url dan jwt_secret ialah rahsia.
+#[derive(Deserialize, Clone)]
 pub struct Config {
     pub host:       String,
     pub port:       u16,
@@ -185,7 +202,12 @@ pub struct Config {
 
 impl Config {
     pub fn dari_env() -> Result<Self, config::ConfigError> {
-        dotenvy::dotenv().ok();
+        // Abaikan HANYA "tiada fail"; .env rosak dimuat separuh kalau ralat ditelan.
+        if let Err(e) = dotenvy::dotenv() {
+            if !e.not_found() {
+                panic!("Fail .env rosak: {e}");
+            }
+        }
 
         config::Config::builder()
             .set_default("host",      "0.0.0.0")?
@@ -538,7 +560,7 @@ pub fn bina_router(state: AppState) -> Router {
 }
 ```
 
-```rust
+```rust,ignore
 // src/main.rs
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -668,7 +690,7 @@ kada-cli/
     │   ├── import.rs              ← `kada-cli import pekerja.csv`
     │   ├── eksport.rs             ← `kada-cli eksport --format json`
     │   ├── laporan.rs             ← `kada-cli laporan gaji --bulan 01`
-    │   └── sync.rs                ← `kada-cli sync --server api.kada.gov.my`
+    │   └── sync.rs                ← `kada-cli sync --server api.example.com`
     │
     ├── config.rs
     ├── error.rs
@@ -701,7 +723,7 @@ console    = "0.15"        # terminal colors
 dialoguer  = "0.11"        # interactive prompts
 
 # HTTP client (untuk sync dengan API)
-reqwest = { version = "0.11", features = ["json", "blocking"] }
+reqwest = { version = "0.12", features = ["json", "blocking"] }
 
 # CSV
 csv   = "1"
@@ -804,6 +826,8 @@ pub enum JenisLaporan {
 
 # STRUKTUR 4: Workspace Besar 🏢
 
+> **Rujukan canonical:** [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-) menerangkan `[workspace]`, `[workspace.dependencies]`, `[workspace.lints]`, `resolver` dan perintah workspace. Bahagian ini hanya menunjukkan cara susunan production mengaplikasikannya.
+
 ## Untuk Aplikasi Production
 
 ```
@@ -860,10 +884,11 @@ kada-platform/
     └── seed.sql
 ```
 
-## Workspace Cargo.toml
+## Cargo.toml Root
+
+Untuk susunan enam crate di atas, root `Cargo.toml` hanya perlu:
 
 ```toml
-# Cargo.toml (workspace root)
 [workspace]
 members = [
     "crates/kada-core",
@@ -873,41 +898,10 @@ members = [
     "crates/kada-worker",
     "crates/kada-cli",
 ]
-resolver = "2"
-
-# Shared dependencies — guna workspace = true dalam member crates
-[workspace.dependencies]
-# Core
-tokio     = { version = "1", features = ["full"] }
-serde     = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror  = "2"
-anyhow     = "1"
-tracing    = "0.1"
-
-# Database
-sqlx = { version = "0.9", features = [
-    "runtime-tokio", "tls-rustls", "mysql", "macros", "chrono", "uuid"
-] }
-
-# Web
-axum       = "0.8"
-tower-http = { version = "0.6", features = ["cors", "trace"] }
-
-# Cache
-redis         = { version = "1", features = ["tokio-comp"] }
-deadpool-redis = "0.23"
-
-# Common utilities
-uuid    = { version = "1", features = ["v4", "serde"] }
-chrono  = { version = "0.4", features = ["serde"] }
-dotenvy = "0.15"
-validator = { version = "0.18", features = ["derive"] }
-
-# Internal crates
-kada-core = { path = "crates/kada-core" }
-kada-db   = { path = "crates/kada-db" }
+resolver = "3"
 ```
+
+Kongsi dependency yang dipakai beberapa crate (contoh `tokio`, `serde`, `sqlx`, `axum`, `redis`, `uuid`, `chrono`, `dotenvy`, `validator`) dalam `[workspace.dependencies]`, kemudian setiap member guna `{ workspace = true }`. Crate dalam (`kada-core`, `kada-db`) didaftarkan sebagai path dependency. Penjelasan penuh, `[workspace.lints]` dan perintah: [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-).
 
 ---
 
@@ -925,6 +919,9 @@ Trait       → PascalCase          (PekerjaRepository, Searchable)
 ```
 
 ## Konvensyen Fail .env
+
+> Perangkap `dotenvy` (fail rosak dimuat separuh, tidak menimpa env sedia ada):
+> [Configuration Management › BAB 3](config_management.md#bab-3-fail-env-dengan-dotenvy-).
 
 ```bash
 # .env.example — commit ini!
@@ -1059,7 +1056,7 @@ temp/
 ```bash
 # 1. Buat projek
 cargo new nama-projek
-# atau workspace:
+# atau workspace (rujuk cargo.md Bahagian 7):
 mkdir nama-projek && cd nama-projek
 
 # 2. Setup .gitignore
@@ -1090,6 +1087,9 @@ cargo run
 ```
 
 ## Checklist Sebelum Production
+
+> Butiran setiap perkara Deployment (health check, graceful shutdown, servis, rollback):
+> [Deployment, CI/CD & Troubleshooting](deployment.md).
 
 ```
 Keselamatan:

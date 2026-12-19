@@ -1,5 +1,18 @@
 # 🧬 Generics — Tulis Sekali, Guna untuk Banyak Jenis
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±1.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Struct & Enum](struct_enum.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis fungsi, struct dan enum generic
+> - guna trait bound dan `where`
+> - baca mesej error generic
+>
+> ➡️ **Seterusnya:** [Trait System](trait_system.md) · 🔗 **Berkaitan:** [Trait System](trait_system.md), [Syntax Tradeoffs](syntax_tradeoffs.md)
+<!-- meta:end -->
+
 > Bab pemula sebelum [Trait System](trait_system.md) dan [Advanced Traits](advanced_traits.md).
 > Kalau `<T>`, `T: Display` atau `impl Trait` buat anda pening — mula di sini.
 > Prasyarat: [Struct & Enum](struct_enum.md) Bab 1, tahu apa itu trait secara ringkas ([Head First](head-first.md) Bab 8).

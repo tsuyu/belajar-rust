@@ -1,6 +1,22 @@
 # 🔓 Destructuring dalam Rust — Beginner to Advanced
 
-> Panduan lengkap destructuring: dari asas hingga nested, pinned, dan pattern lanjutan.
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Match & Pattern Matching](match_advanced.md)
+>
+> 🎯 **Anda akan boleh:**
+> - pecahkan struct, enum, tuple dan slice kepada pembolehubah
+> - destructure dalam parameter fungsi dan closure
+>
+> ➡️ **Seterusnya:** [Modules & Struktur Projek](modules_project_structure.md) · 🔗 **Berkaitan:** [Match & Pattern Matching](match_advanced.md), [if let, while let, let else](if_let.md)
+<!-- meta:end -->
+
+> Panduan lengkap destructuring: dari asas hingga nested, reference, dan pattern lanjutan.
+> Bab ini rumah **canonical** untuk memecah struct, enum, tuple, array dan slice; pattern
+> dalam parameter, closure dan `for`; pattern reference; dan refutability. `match`,
+> guard, `@` dan `matches!` → [Match & Pattern Matching](match_advanced.md); `if let`,
+> `while let`, `let else` → [if let](if_let.md).
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
 ---
@@ -437,7 +453,7 @@ fn main() {
     };
     println!("{:?}", dua_kali); // Some(84)
 
-    // Destructure dalam let
+    // Destructure dalam if let
     if let Some(n) = Some(100) {
         println!("n = {}", n);
     }
@@ -649,7 +665,7 @@ fn main() {
     let [x, y]: [f64; 2] = [1.0, 2.0];
     println!("({}, {})", x, y);
 
-    // Range pattern dalam array
+    // Rest pattern `..` dalam array (range pattern pula ialah a..=b)
     let arr = [5, 3, 8, 1, 9];
     if let [first, .., last] = arr {
         println!("Mula={}, Akhir={}", first, last); // 5, 9
@@ -1028,11 +1044,18 @@ fn main() {
 
 ## ref Keyword & & dalam Pattern
 
+> ⚠️ **Edition 2024:** bila anda destructure sebuah **reference** (contoh `&pasangan`, atau
+> `match &x`), binding sudah menjadi pinjaman secara automatik. Menulis `ref`, `ref mut`,
+> `mut` atau `&` di dalam pattern seperti itu kini **ralat**: `let (ref a, b) = &(1, 2);`
+> → "cannot explicitly borrow within an implicitly-borrowing pattern". Guna `ref` hanya bila
+> destructure sebuah **nilai**. Contoh ralat sebenar:
+> [Match › Ralat 6](match_advanced.md#ralat-6-edition-2024--ref-dalam-pattern-yang-sudah-meminjam).
+
 ```rust
 fn main() {
     let s = String::from("hello");
 
-    // & dalam pattern — match reference, dapat nilai
+    // match pada &s: `nilai` ialah &String (tiada move, s masih sah)
     match &s {
         nilai => println!("Nilai: {}", nilai), // nilai: &String
     }
@@ -1073,7 +1096,9 @@ fn main() {
     }
     println!("{:?}", v); // [2, 4, 6, 8, 10]
 
-    // Destructure &mut tuple
+    // Destructure dengan pinjaman mutable: cara idiomatik ialah
+    // `let (a, b) = &mut pasangan;` (match ergonomics). `ref mut` pada
+    // nilai (bukan reference) seperti di bawah juga sah.
     let mut pasangan = (10, 20);
     let (ref mut a, ref mut b) = pasangan;
     *a += 1;
@@ -1098,7 +1123,11 @@ fn main() {
 
 ---
 
-## Deref Coercions dalam Destructure
+## Dereference Eksplisit Sebelum Destructure
+
+> Pattern **tidak** melakukan deref coercion: `Box`, `String` dan `Vec` tidak dibuka secara
+> automatik dalam pattern. Setiap contoh di bawah guna `*` eksplisit, pattern `&`, atau
+> method yang memulangkan slice.
 
 ```rust
 fn main() {
@@ -1120,8 +1149,8 @@ fn main() {
     let &(x, y) = r;  // pattern & pada reference
     println!("{} {}", x, y);
 
-    // Atau guna .0 / .1 biasa
-    let (p, q) = *r; // dereference dulu
+    // Atau dereference dulu (tuple i32 ialah Copy)
+    let (p, q) = *r;
     println!("{} {}", p, q);
 }
 ```
@@ -1171,7 +1200,7 @@ fn main() {
     struct Titik { x: f64, y: f64 }
 
     // REFUTABLE — mungkin tidak match
-    // let Some(n) = Some(5);           // ⚠ WARNING/ERROR dalam Rust 2024
+    // let Some(n) = Some(5);           // ERROR E0005 (semua edition)
 
     // Guna if let atau let else untuk refutable
     let Some(n) = Some(5) else { return; };
@@ -1513,7 +1542,7 @@ admin_roles  = ["admin", "super_admin", "ICT"]
 
 ## Semua Jenis Destructuring
 
-```rust
+```rust,ignore
 // Tuple
 let (a, b, c) = (1, 2, 3);
 let (x, .., z) = (1, 2, 3, 4, 5); // x=1, z=5
@@ -1546,7 +1575,7 @@ match slice {
 
 // Nested
 let Outer { inner: Inner { x, y }, .. } = outer;
-let (Some(a), Some(b)) = (opt1, opt2);
+let (Some(a), Some(b)) = (opt1, opt2) else { return; }; // refutable → perlu else
 
 // Function params
 fn f((x, y): (i32, i32)) { .. }

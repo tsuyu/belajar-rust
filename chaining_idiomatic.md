@@ -1,5 +1,17 @@
 # ⛓️ Idiomatic vs Bad Chaining dalam Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 📋 **Prasyarat:** [Closures & Iterators](closures_iterators.md), [Option & Result](option_result.md)
+>
+> 🎯 **Guna halaman ini untuk:**
+> - tulis rantai iterator dan Option yang mudah dibaca
+> - tahu bila perlu memecahkan rantai
+>
+> 🔗 **Berkaitan:** [Idiomatic Rust](idiomatic_rust.md), [Closures & Iterators](closures_iterators.md)
+<!-- meta:end -->
+
 > "Chaining yang baik = satu aliran logik yang jelas.
 >  Chaining yang buruk = satu baris yang perlu 10 minit untuk faham."
 > Faham bila chain, bila break, dan bila Iterator > for loop.
@@ -134,7 +146,7 @@ fn main() {
 
 ## Idiomatic: Setiap Langkah Jelas
 
-```rust
+```rust,ignore
 // ✔ IDIOMATIC — aliran atas ke bawah, satu langkah satu baris
 fn statistik_gaji(pekerja: &[Pekerja]) -> (f64, f64, f64) {
     let gaji_aktif: Vec<f64> = pekerja.iter()
@@ -218,7 +230,7 @@ Rust compiler optimise kedua-duanya sama.
 
 ## Apa yang Menjadikan Chain "Buruk"
 
-```rust
+```rust,ignore
 // ── BURUK 1: Terlalu panjang dalam satu baris ─────────────────
 
 // ❌ Ini adalah satu baris — siapa boleh baca?
@@ -297,7 +309,7 @@ let hasil: Vec<i32> = teks_list.iter()
 
 ## Buruk: Nested Chain
 
-```rust
+```rust,ignore
 // ❌ BURUK — chain dalam chain dalam chain
 let hasil = pekerja.iter()
     .map(|p| {
@@ -390,7 +402,7 @@ fn main() {
 
 ## Option Chain yang Buruk
 
-```rust
+```rust,ignore
 // ❌ BURUK 1: Terlalu banyak transform dalam satu chain
 let hasil = pekerja.emel.clone().and_then(|e| if e.contains('@') { Some(e) } else { None }).map(|e| { let parts: Vec<&str> = e.split('@').collect(); parts[1].to_string() }).map(|d| d.to_uppercase()).unwrap_or_else(|| "TIADA".to_string());
 
@@ -461,6 +473,10 @@ fn muat_konfig_dengan_context(laluan: &str) -> anyhow::Result<Konfig> {
 ---
 
 # BAB 4: Builder Pattern Chaining 🏗️
+
+> Bab ini melihat builder dari sudut **rantai method**. Rumah canonical builder (builder
+> mudah, builder type-safe dengan `PhantomData`, bila tidak perlu builder):
+> [Design Patterns › Builder Pattern](design_patterns.md#bahagian-1-builder-pattern-).
 
 ## Builder yang Idiomatic
 
@@ -550,7 +566,7 @@ fn main() {
 
 ## Tanda-tanda Chain Perlu Dipecah
 
-```rust
+```rust,ignore
 struct Rekod { tahun: u32, nilai: f64 }
 
 fn main() {
@@ -558,7 +574,9 @@ fn main() {
 
     // ── Tanda 1: Perlu semak intermediate result ──────────────
 
-    // ❌ BURUK — kalau rekod_2024 kosong, akan panic (div by zero)
+    // ❌ BURUK — rantai dikira DUA kali; dan kalau tiada rekod 2024, hasilnya
+    //    0.0 / 0.0 = NaN. f64 tidak panic — NaN merebak senyap ke laporan.
+    //    (Hanya pembahagian INTEGER dengan sifar yang panic.)
     let purata = pekerja.iter()
         .flat_map(|p| p.rekod.iter())
         .filter(|r| r.tahun == 2024)
@@ -881,10 +899,15 @@ let doubled: Vec<i32> = nums.iter()
 
 ## Bila Performance Penting
 
+> Kaedah mengukur yang betul (criterion, `black_box`, kenapa build debug mengelirukan) dengan
+> angka sebenar: [Benchmarking & Profiling](benchmarking.md).
+
 ```rust
-// Rust iterator chains LAZY — tidak ada overhead untuk chain!
-// .filter().map().filter() tidak create intermediate Vec!
-// Hanya execute bila .collect() atau consume dipanggil.
+// Rantai iterator itu MALAS: .filter().map() tidak membina Vec perantaraan;
+// kerja hanya berlaku bila .collect()/.sum()/for menggunakannya.
+// "Zero-cost" bermaksud: dalam build OPTIMIZED (cargo run --release), compiler
+// biasanya menghasilkan kod setara dengan loop tulisan tangan. Dalam build debug,
+// rantai iterator boleh jauh lebih perlahan kerana tiada inlining.
 
 use std::time::Instant;
 
@@ -909,18 +932,26 @@ fn benchmark() {
         .collect();
     println!("Iterator: {:?}", mula.elapsed());
 
-    // Biasanya: hampir sama! Iterator chain di-optimise oleh compiler.
-    // Dalam sesetengah kes iterator lebih LAJU (SIMD vectorization).
+    // Dengan --release, kedua-duanya selalunya dekat — tetapi ukur, jangan anggap. Dalam bab
+    // Benchmarking, untuk kod filter/map/sum seperti ini, iterator ~20–30% LEBIH LAJU (criterion),
+    // manakala dalam build debug loop yang lebih laju.
+    // ⚠️ Pengukuran Instant seperti ini kasar: jalankan dengan --release, ulang
+    //    beberapa kali, dan pastikan hasil digunakan (std::hint::black_box) supaya
+    //    compiler tidak membuang kerja itu. Untuk angka yang boleh dipercayai,
+    //    guna crate criterion atau divan.
+    std::hint::black_box((&hasil1, &hasil2));
 
-    // ── Bila for loop LEBIH LAJU ─────────────────────────────
-    // 1. Bila perlu break awal (iterator .take() berbeza semantik)
-    // 2. Bila ada complex mutable state
-    // 3. Bila ada early return dengan condition kompleks
+    // ── Bila for loop LEBIH JELAS (prestasi biasanya sama) ───
+    // 1. State boleh ubah yang kompleks merentas iterasi
+    // 2. Banyak cabang dengan break/continue/return yang berbeza
+    // (Berhenti awal BUKAN sebab untuk loop: find, any, all, take_while,
+    //  try_fold juga berhenti sebaik sahaja jawapan diketahui.)
 
-    // ── Bila iterator LEBIH LAJU ─────────────────────────────
-    // 1. Compiler boleh SIMD vectorize
-    // 2. Fewer bounds checks (compiler prove)
-    // 3. Parallel dengan rayon (par_iter())
+    // ── Kelebihan iterator ───────────────────────────────────
+    // 1. Iterator slice tidak perlu indeks, jadi tiada semakan sempadan v[i]
+    //    di dalam loop (indeks manual: optimizer kadang-kadang boleh membuangnya)
+    // 2. Bentuk yang mudah di-vectorize (SIMD) oleh optimizer
+    // 3. Tukar ke selari dengan rayon (par_iter()) dengan sedikit perubahan
 }
 
 // ── Rayon: parallel iterator ──────────────────────────────────
@@ -931,7 +962,8 @@ fn benchmark() {
 //     .map(|&n| n * n)
 //     .collect();
 //
-// Guna pada large data (> ~10,000 items) untuk keuntungan performance!
+// Berbaloi bila kerja per item cukup berat atau data besar. Untuk kerja ringan,
+// kos mengagih kerja ke thread boleh mengatasi faedahnya — ukur dahulu.
 ```
 
 ---
@@ -992,8 +1024,14 @@ fn main() {
         .map(|&n| n * 2)
         .collect();
 
-    dbg!(&hasil); // print nama variable + nilai + lokasi baris
-    // [src/main.rs:45] &hasil = [2, 6, 10, 12]
+    dbg!(&hasil); // ke stderr: [fail:baris:lajur] ungkapan = nilai ({:#?}, pretty)
+    // [src/main.rs:<baris>:5] &hasil = [
+    //     2,
+    //     6,
+    //     10,
+    //     12,
+    // ]
+    // dbg!(x) juga MEMULANGKAN x, jadi boleh diselit: let y = dbg!(a * 2) + 1;
 }
 ```
 
@@ -1178,6 +1216,27 @@ fn main() {
 
 ---
 
+# 📌 Intipati
+
+- Rantai yang baik: satu langkah setiap baris, nama closure yang bermakna, tiada kesan
+  sampingan tersembunyi dalam `map`.
+- Pecahkan rantai bila ia perlu komen untuk difahami, atau bila langkah tengah wajar
+  diberi nama.
+- Iterator dan loop biasanya setanding prestasinya selepas pengoptimuman; pilih yang lebih
+  jelas, dan **ukur** jika prestasi penting.
+- `inspect()` dan `dbg!` membantu menyahpepijat rantai panjang.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Closures & Iterators](closures_iterators.md) | Asas `map`, `filter`, `collect` dan sifat malas |
+| [Option & Result](option_result.md) | Combinator `map`, `and_then`, `ok_or` |
+| [Idiomatic Rust](idiomatic_rust.md) | Gaya kod keseluruhan |
+| [Clone dalam Hot Path](clone_bottleneck_refactor.md) | Rantai tanpa salinan, dan mengukur alokasi |
+
+---
+
 # 📋 Rujukan Pantas — Chaining Cheat Sheet
 
 ## Rules Idiomatic Chain
@@ -1189,7 +1248,7 @@ fn main() {
 ✔ Break bila ada: branching logik, intermediate check, complex logic
 ✔ Extract closure panjang ke named function
 ✔ for_each() untuk side effects, BUKAN map()
-✔ filter_map() daripada filter().map()
+✔ filter_map() bila langkah map itu sendiri boleh gagal (cth. parse → Option)
 
 ❌ Satu baris yang horizontal scroll
 ❌ Closure >3 baris dalam chain
@@ -1201,7 +1260,7 @@ fn main() {
 
 ## Iterator Methods Paling Berguna
 
-```rust
+```rust,ignore
 .map(|x| ...)           // transform setiap element
 .filter(|x| ...)        // buang yang tidak lulus
 .filter_map(|x| ...)    // transform + filter (return Option)
@@ -1218,7 +1277,7 @@ fn main() {
 .fold(init, |acc,x|...) // reduce dengan accumulator
 .any(|x| ...)           // ada satu yang lulus?
 .all(|x| ...)           // semua lulus?
-.find(|x| ...)          // Option<&T> pertama yang lulus
+.find(|x| ...)          // Option<Item> pertama yang lulus (Option<&T> untuk .iter())
 .position(|x| ...)      // Option<usize> kedudukan
 .count()                // bilangan element
 .sum()                  // jumlah (perlu Sum trait)
@@ -1239,7 +1298,7 @@ Guna ITERATOR bila:
 
 Guna FOR LOOP bila:
   ✔ Complex mutable state
-  ✔ Early break dengan complex condition
+  ✔ Banyak cabang break/continue/return (demi kejelasan, bukan kelajuan)
   ✔ Side effects sahaja (println, push ke Vec luar)
   ✔ Logik yang sukar diexpress sebagai chain
   ✔ Perlu mut reference ke beberapa item

@@ -1,5 +1,18 @@
 # 🔍 if let dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Match & Pattern Matching](match_advanced.md)
+>
+> 🎯 **Anda akan boleh:**
+> - pilih antara `match`, `if let`, `while let` dan `let else`
+> - guna if-let chain (edition 2024)
+> - elak lock tersangkut kerana skop temporari dalam `while let`
+>
+> ➡️ **Seterusnya:** [Destructuring](destructuring.md) · 🔗 **Berkaitan:** [Match & Pattern Matching](match_advanced.md), [Option & Result](option_result.md)
+<!-- meta:end -->
+
 > Panduan lengkap if let, while let, let else, dan if let chains.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -224,7 +237,7 @@ Selesai
 - `c = Some(-5)` → match `Some(n)`, `n = -5`, tapi `n > 0` adalah false → langkau `println!`
 - `println!("Selesai")` → sentiasa print
 
-**Penting:** `if let` hanya check **pattern** — `Some(0)` adalah valid `Some(n)`. Check `n > 0` perlu dibuat secara berasingan atau guna guard.
+**Penting:** `if let` hanya check **pattern** — `Some(0)` adalah valid `Some(n)`. Check `n > 0` perlu dibuat secara berasingan, dengan if-let chain `if let Some(n) = c && n > 0` (edition 2024), atau dengan guard dalam `match` (`if let` sendiri tiada guard).
 </details>
 
 ---
@@ -893,7 +906,7 @@ fn ambil_port(config: &str) -> u16 {
 ```
 
 Atau guna `panic!` jika input tidak sah adalah bug:
-```rust
+```rust,ignore
     } else { panic!("Config tidak sah: {}", config); };
 ```
 
@@ -1061,7 +1074,7 @@ fn main() {
 
     w.belanja(30.0);  // OK
     w.belanja(60.0);  // Melebihi had
-    w.belanja(80.0);  // Baki tidak mencukupi
+    w.belanja(80.0);  // Melebihi had (semakan had 50 berlaku dahulu)
     w.tambah(200.0);
     w.belanja(45.0);  // OK (baki 225, had 50)
 }
@@ -1180,75 +1193,49 @@ fn main() {
 
 # BAB 9: Pattern Lanjutan dengan if let 🎯
 
-## if let dengan @ Binding
+## if let dengan @ Binding dan Destructure Kompleks
+
+Kedua-duanya pattern biasa yang boleh digunakan dalam `if let` sama seperti dalam `match`:
+`@` → [Match › Binding @](match_advanced.md#bab-5-binding---operator-); pattern bersarang →
+[Destructuring › Nested](destructuring.md#bab-6-nested-destructuring-).
 
 ```rust
 fn main() {
-    let skor: Option<u32> = Some(87);
+    let markah = Some(85);
+    if let Some(m @ 80..=100) = markah {
+        println!("Cemerlang: {m}");
+    }
+}
+```
 
-    // @ binding dalam if let
-    if let Some(n @ 90..=100) = skor {
-        println!("Cemerlang: {}", n);
-    } else if let Some(n @ 75..=89) = skor {
-        println!("Baik: {}", n);          // ← ini print
-    } else if let Some(n) = skor {
-        println!("Lulus: {}", n);
+## ⚠️ Skop Temporari dalam `while let` dan `if let`
+
+Temporari yang dicipta dalam ungkapan selepas `=` (contohnya `MutexGuard` daripada
+`lock()`) hidup lebih lama daripada yang disangka. Diuji dengan rustc 1.100.1:
+
+```rust
+use std::sync::Mutex;
+
+fn main() {
+    let m = Mutex::new(vec![1, 2]);
+    while let Some(x) = m.lock().unwrap().pop() {
+        // Guard dari lock() masih hidup di SINI, sepanjang badan gelung
+        println!("x={x}: lock masih dipegang? {}", m.try_lock().is_err()); // true
+    }
+    if let Some(x) = m.lock().unwrap().first().copied() {
+        println!("x={x}");
     } else {
-        println!("Gagal");
-    }
-
-    // @ dalam enum
-    #[derive(Debug)]
-    enum Paket { Kecil(u32), Sederhana(u32), Besar(u32) }
-
-    let p = Paket::Sederhana(350);
-    if let Paket::Sederhana(berat @ 300..=500) = p {
-        println!("Paket sederhana {}g — dalam julat!", berat);
+        // Edition 2024: temporari di-drop SEBELUM blok else
+        println!("else: lock dipegang? {}", m.try_lock().is_err()); // false
     }
 }
 ```
 
----
-
-## if let dengan Destructure Kompleks
-
-```rust
-#[derive(Debug)]
-struct Titik { x: f64, y: f64 }
-
-#[derive(Debug)]
-enum Bentuk {
-    Bulatan { pusat: Titik, radius: f64 },
-    Segiempat { sudut: Titik, lebar: f64, tinggi: f64 },
-}
-
-fn main() {
-    let b = Bentuk::Bulatan {
-        pusat:  Titik { x: 5.0, y: 5.0 },
-        radius: 3.0,
-    };
-
-    // Destructure nested dalam if let
-    if let Bentuk::Bulatan { pusat: Titik { x, y }, radius } = &b {
-        println!("Bulatan di ({}, {}) r={}", x, y, radius);
-    }
-
-    // Destructure dengan guard
-    let s = Bentuk::Segiempat {
-        sudut:  Titik { x: 0.0, y: 0.0 },
-        lebar:  10.0,
-        tinggi: 5.0,
-    };
-
-    if let Bentuk::Segiempat { lebar, tinggi, .. } = &s
-        && lebar > tinggi
-    {
-        println!("Segiempat melebar: {}×{}", lebar, tinggi);
-    }
-}
-```
-
----
+- `while let`: guard hidup sepanjang badan gelung. Thread lain yang mahu lock itu terpaksa
+  menunggu, dan cuba lock semula dalam badan gelung akan deadlock. Ambil nilai dahulu:
+  `let x = m.lock().unwrap().pop();` kemudian `let Some(x) = x else { break };`.
+- `if let`: dalam blok `if`, temporari masih hidup. Sejak edition 2024, ia di-drop sebelum
+  blok `else` (dahulu ia hidup hingga hujung seluruh `if`/`else`).
 
 ## if let dalam Async Code
 
@@ -1426,7 +1413,7 @@ struct LogAnalyzer {
 impl LogAnalyzer {
     fn muat(teks: &str) -> Self {
         let entries = teks.lines()
-            .filter_map(LogEntry::parse)  // if let inline!
+            .filter_map(LogEntry::parse)  // parse pulangkan Option: None dilangkau
             .collect();
         LogAnalyzer { entries }
     }
@@ -1563,7 +1550,7 @@ fn main() {
 
 ## Sintaks Asas
 
-```rust
+```rust,ignore
 // if let
 if let PATTERN = NILAI { .. }
 if let PATTERN = NILAI { .. } else { .. }
@@ -1581,7 +1568,7 @@ let PATTERN = NILAI else { /* mesti diverge */ };
 
 ## Pattern yang Biasa Digunakan
 
-```rust
+```rust,ignore
 if let Some(x) = option { .. }
 if let Ok(v)   = result { .. }
 if let Err(e)  = result { .. }
@@ -1598,7 +1585,8 @@ match val { Some(x) => f(x), _ => {} }
   → if let Some(x) = val { f(x) }
 
 match val { Ok(v) => use(v), Err(e) => handle(e) }
-  → if let Ok(v) = val { use(v) } else { handle_err() }
+  → if let Ok(v) = val { use(v) } else { handle_err() }   // ⚠️ `e` hilang!
+     (perlukan ralat itu? kekalkan match, atau guna let-else / map_err)
 
 while sth { match iter.next() { Some(x) => .., None => break } }
   → while let Some(x) = iter.next() { .. }

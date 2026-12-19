@@ -1,5 +1,14 @@
 # 📖 Glosari — Istilah Rust (Inggeris ↔ Melayu)
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 🎯 **Guna halaman ini untuk:**
+> - cari maksud istilah Rust (Inggeris ↔ Melayu)
+>
+> 🔗 **Berkaitan:** [Indeks Topik](topic-index.md), [Special Symbols](special_symbols.md)
+<!-- meta:end -->
+
 > Buku ini kekalkan banyak istilah dalam Bahasa Inggeris sebab itulah yang anda akan
 > jumpa dalam mesej error, dokumentasi dan Stack Overflow. Gunakan halaman ini bila
 > terjumpa istilah yang kurang jelas. Istilah disusun ikut abjad.

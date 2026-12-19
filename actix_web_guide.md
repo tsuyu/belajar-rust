@@ -1,5 +1,17 @@
 # ⚡ Actix-web — Web Framework Rust Terpantas
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Async/Await Asas](async.md), [Serde (JSON/TOML)](serde.md)
+>
+> 🎯 **Anda akan boleh:**
+> - bina REST API dengan Actix-web
+> - bandingkan Actix dengan Axum
+>
+> ➡️ **Seterusnya:** [Prepared Statement (MySQLi → SQLx)](ps.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md)
+<!-- meta:end -->
+
 > Panduan lengkap Actix-web: routing, extractors, middleware,
 > state management, dan cara bina REST API yang production-ready.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!

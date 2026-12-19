@@ -1,5 +1,17 @@
 # 🎨 Askama — Template Engine untuk Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Axum Guide](axum_guide.md)
+>
+> 🎯 **Anda akan boleh:**
+> - render HTML dengan template Askama
+> - guna inheritance, macro dan filter custom
+>
+> ➡️ **Seterusnya:** [Prepared Statement (MySQLi → SQLx)](ps.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md), [CRUD](crud.md)
+<!-- meta:end -->
+
 > Panduan lengkap Askama: syntax Jinja2-like, template inheritance,
 > filters, integrasi Axum, dan cara bina web app dengan HTML rendering.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -82,7 +94,7 @@ projek/
 
 ## Template Pertama
 
-```rust
+```rust,ignore
 // src/main.rs
 use askama::Template;
 
@@ -971,7 +983,7 @@ tower-http   = { version = "0.6", features = ["fs"] }
 # Tiada askama_axum — sudah dibuang sejak askama 0.13
 ```
 
-```rust
+```rust,ignore
 // src/main.rs
 use axum::{
     Router,
@@ -1221,7 +1233,7 @@ actix-web      = "4"
 # askama_actix sudah dibuang sejak askama 0.13 — render sendiri
 ```
 
-```rust
+```rust,ignore
 use actix_web::{web, App, HttpServer, HttpResponse, Responder};
 use askama::Template;
 

@@ -1,5 +1,18 @@
 # 📦 Vec dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Collections: Peta Besar](collection.md)
+>
+> 🎯 **Anda akan boleh:**
+> - cipta, ubah dan iterate `Vec<T>`
+> - faham `len` vs `capacity`
+> - guna slice, sort dan binary search
+>
+> ➡️ **Seterusnya:** [Array](array.md) · 🔗 **Berkaitan:** [Array](array.md), [Closures & Iterators](closures_iterators.md)
+<!-- meta:end -->
+
 > Panduan lengkap Vec<T>: dari konsep asas hingga pattern lanjutan.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -944,7 +957,7 @@ fn main() {
 
 ---
 
-## Transpose Vec<Vec<T>> (Matrix)
+## Transpose Vec\<Vec\<T\>\> (Matrix)
 
 ```rust
 fn transpose<T: Clone>(matrix: Vec<Vec<T>>) -> Vec<Vec<T>> {

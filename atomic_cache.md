@@ -1,5 +1,17 @@
 # ⚛️ Atomic & Cache dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Multithreading](multithreading.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna jenis atomic dan memory ordering
+> - elak false sharing dan reka struktur mesra cache
+>
+> ➡️ **Seterusnya:** [Async/Await Asas](async.md) · 🔗 **Berkaitan:** [Data Race Detection](data_race_detection.md), [Multithreading](multithreading.md)
+<!-- meta:end -->
+
 > Dari counter thread-safe hingga cache-friendly data structures.
 > Faham Atomic operations, Memory Ordering, dan bagaimana CPU cache
 > mempengaruhi performance Rust code.

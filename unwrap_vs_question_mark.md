@@ -1,5 +1,18 @@
 # ⚠️ unwrap() vs ? — Panduan Lengkap Error Handling Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Option & Result](option_result.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tentukan bila `unwrap`/`expect` boleh diterima
+> - sebarkan ralat dengan `?`, `map_err` dan konteks
+> - reka strategi ralat mengikut lapisan aplikasi
+>
+> ➡️ **Seterusnya:** [Error Handling](error_handling.md) · 🔗 **Berkaitan:** [Error Handling](error_handling.md), [Option & Result](option_result.md)
+<!-- meta:end -->
+
 > "unwrap() bukan jahat. ? bukan sentiasa lebih baik."
 > Faham bila guna mana, cara propagate errors, dan
 > bagaimana bina error handling yang robust.
@@ -31,140 +44,32 @@ Realiti:
 ## Peta Pembelajaran
 
 ```
-Bab 1  → Option & Result — Asas
+Bab 1  → Ulang kaji: Option & Result
 Bab 2  → unwrap(), expect(), dan panic!
-Bab 3  → ? Operator — Magic di Sebaliknya
+Bab 3  → Operator ? (rujukan)
 Bab 4  → Kos & Manfaat: unwrap vs ?
-Bab 5  → match & if let — Full Control
+Bab 5  → match & if let (rujukan)
 Bab 6  → Error Propagation Patterns
-Bab 7  → Custom Error Types
-Bab 8  → anyhow & thiserror
+Bab 7–8 → Jenis ralat sendiri, thiserror & anyhow (rujukan)
 Bab 9  → Strategi Error Handling Mengikut Layer
 Bab 10 → Mini Project: Error Handling yang Betul
 ```
 
 ---
 
-# BAB 1: Option & Result — Asas 🧱
+# BAB 1: Ulang Kaji — Option & Result 🧱
 
-## Dua Container Error Rust
+Asas kedua-dua jenis, dan semua cara membaca nilainya, ada dalam
+[Option & Result](option_result.md). Bab ini menjawab satu soalan sahaja: **bila** guna
+`unwrap`/`expect`, bila `?`, bila `match`.
 
-```rust
-// Option<T> = "mungkin ada, mungkin tiada"
-// Result<T, E> = "berjaya dengan nilai, atau gagal dengan ralat"
-
-// ── Option<T> ─────────────────────────────────────────────────
-// Sudah ditakrif dalam std (auto-import) — JANGAN takrif semula. Rupanya:
-// enum Option<T> {
-//     Some(T),  // Ada nilai
-//     None,     // Tiada nilai
-// }
-
-// Contoh guna Option
-fn cari_pekerja(id: u32) -> Option<String> {
-    match id {
-        1 => Some("Ali Ahmad".into()),
-        2 => Some("Siti Hawa".into()),
-        _ => None,  // tidak dijumpai
-    }
-}
-
-// ── Result<T, E> ──────────────────────────────────────────────
-// Juga sudah ada dalam std. Rupanya:
-// enum Result<T, E> {
-//     Ok(T),   // Berjaya, ada nilai T
-//     Err(E),  // Gagal, ada ralat E
-// }
-
-// Contoh guna Result
-fn bahagi(a: f64, b: f64) -> Result<f64, String> {
-    if b == 0.0 {
-        Err("Tidak boleh bahagi dengan sifar!".into())
-    } else {
-        Ok(a / b)
-    }
-}
-
-fn main() {
-    // Option
-    println!("{:?}", cari_pekerja(1));  // Some("Ali Ahmad")
-    println!("{:?}", cari_pekerja(99)); // None
-
-    // Result
-    println!("{:?}", bahagi(10.0, 2.0)); // Ok(5.0)
-    println!("{:?}", bahagi(10.0, 0.0)); // Err("Tidak boleh...")
-}
-```
-
----
-
-## Cara Handle Option & Result
-
-```rust
-fn main() {
-    let opt: Option<i32> = Some(42);
-    let res: Result<i32, &str> = Ok(42);
-
-    // ── 5 cara handle Option ──────────────────────────────────
-
-    // 1. match — kawalan penuh
-    match opt {
-        Some(v) => println!("Ada: {}", v),
-        None    => println!("Tiada"),
-    }
-
-    // 2. if let — bila hanya kes Some yang penting
-    if let Some(v) = opt {
-        println!("Ada: {}", v);
-    }
-
-    // 3. unwrap() — PANIC kalau None
-    let v = opt.unwrap(); // OK kalau pasti ada
-
-    // 4. unwrap_or() — nilai default kalau None
-    let v = opt.unwrap_or(0);
-    let v = opt.unwrap_or_else(|| kira_nilai_default());
-    let v = opt.unwrap_or_default(); // guna Default::default()
-
-    // 5. ? — propagate None sebagai None (dalam fungsi yang return Option)
-    //    (fn dalam fn tak boleh guna variable luar — hantar sebagai parameter)
-    fn dari_option(opt: Option<i32>) -> Option<i32> {
-        let v = opt?; // kalau None, return None dari fungsi
-        Some(v * 2)
-    }
-    println!("{:?}", dari_option(opt)); // Some(84)
-
-    // ── 5 cara handle Result ──────────────────────────────────
-
-    // 1. match — kawalan penuh
-    match res {
-        Ok(v)  => println!("Berjaya: {}", v),
-        Err(e) => println!("Gagal: {}", e),
-    }
-
-    // 2. if let
-    if let Ok(v) = res { println!("Berjaya: {}", v); }
-    if let Err(e) = res { println!("Gagal: {}", e); }
-
-    // 3. unwrap() / expect()
-    let v = res.unwrap();
-    let v = res.expect("Sepatutnya berjaya");
-
-    // 4. unwrap_or variants
-    let v = res.unwrap_or(0);
-    let v = res.unwrap_or_else(|e| { eprintln!("{}", e); 0 });
-    let v = res.unwrap_or_default();
-
-    // 5. ? — propagate Err
-    fn dari_result(res: Result<i32, &'static str>) -> Result<i32, &'static str> {
-        let v = res?; // kalau Err, return Err dari fungsi
-        Ok(v * 2)
-    }
-    println!("{:?}", dari_result(res)); // Ok(84)
-}
-
-fn kira_nilai_default() -> i32 { 99 }
-```
+| Alat | Bila `None`/`Err` | Kos kepada pemanggil |
+|---|---|---|
+| `unwrap()` | Panic, mesej generik | Tiada pilihan: program terhenti |
+| `expect("…")` | Panic, mesej anda | Sama, tetapi lebih mudah didiagnosis |
+| `?` | Pulangkan ralat kepada pemanggil | Pemanggil memutuskan |
+| `match` / `if let` / `let else` | Anda tangani di sini | Kawalan penuh |
+| `unwrap_or(…)` / `unwrap_or_default()` | Guna nilai lalai | Ralat **disenyapkan**: pastikan itu memang betul |
 
 ---
 
@@ -172,7 +77,7 @@ fn kira_nilai_default() -> i32 { 99 }
 
 ## Bila unwrap() SELAMAT
 
-```rust
+```rust,ignore
 // ── Kes yang betul guna unwrap() ─────────────────────────────
 
 // 1. Dalam test code — panic adalah OK dalam test
@@ -223,7 +128,7 @@ fn tambah(nilai: i32) {
 
 ## expect() — unwrap() yang Lebih Informatif
 
-```rust
+```rust,ignore
 // expect() = unwrap() + mesej yang bermakna
 
 // ❌ BURUK — mesej tidak membantu
@@ -287,13 +192,16 @@ B: v.get(0) → return Option: None
    → Mesej tidak berguna — tidak tahu KENAPA kosong, dari mana
 
 C: v.get(0) → return Option: None
-   .expect("Vec kosong!") → PANIC dengan "Vec kosong!: called `Option::unwrap()` on a `None` value"
+   .expect("Vec kosong!") → PANIC dengan "Vec kosong!" (Option::expect hanya cetak mesej anda;
+                            Result::expect pula tambah ": {ralat:?}")
    → Mesej lebih berguna, tahu konteks
 
 PERBEZAAN KRITIKAL:
-   A  → Debug sukar (kena trace ke mana v[0] dipanggil)
-   B  → Debug sukar (mesej generik)
-   C  → Debug lebih mudah (ada konteks)
+   Ketiga-tiganya melaporkan fail:baris:lajur kod ANDA (indeks, unwrap dan
+   expect guna #[track_caller]). Bezanya ialah KENAPA:
+   A  → mesej "index out of bounds" sahaja
+   B  → mesej generik "called `Option::unwrap()` on a `None` value"
+   C  → mesej anda sendiri menerangkan andaian yang gagal
    D (tidak dalam soal) = handle dengan ? atau match → terbaik!
 
 IMPLIKASI:
@@ -305,147 +213,11 @@ IMPLIKASI:
 
 ---
 
-# BAB 3: ? Operator — Magic di Sebaliknya 🪄
+# BAB 3: Operator `?` — Rujukan 🪄
 
-## Apa yang ? Buat
-
-```rust
-use std::fs;
-use std::io;
-use std::num::ParseIntError;
-
-// ── Tanpa ? ───────────────────────────────────────────────────
-fn baca_port_v1(laluan: &str) -> Result<u16, io::Error> {
-    let kandungan = match fs::read_to_string(laluan) {
-        Ok(s)  => s,
-        Err(e) => return Err(e), // ← return Err awal
-    };
-
-    let port: u16 = match kandungan.trim().parse() {
-        Ok(n)  => n,
-        Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidData, e)),
-    };
-
-    Ok(port)
-}
-
-// ── Dengan ? ──────────────────────────────────────────────────
-fn baca_port_v2(laluan: &str) -> Result<u16, io::Error> {
-    let kandungan = fs::read_to_string(laluan)?; // return Err kalau gagal
-    let port: u16 = kandungan.trim().parse()
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    Ok(port)
-}
-
-// ── Apa sebenarnya ? buat ─────────────────────────────────────
-// ? = gula sintaks untuk:
-//
-// expression?
-//
-// ekspand kepada:
-//
-// match expression {
-//     Ok(val) => val,              // nilai diambil, teruskan
-//     Err(e)  => return Err(e.into()), // convert dan return awal
-// }
-//
-// Nota: .into() bermaksud ? boleh AUTO-CONVERT error type!
-// Ini menggunakan trait From<SourceError> for TargetError
-
-// ── ? dengan Option ───────────────────────────────────────────
-fn cari_panjang(s: Option<&str>) -> Option<usize> {
-    let teks = s?;        // return None kalau s adalah None
-    Some(teks.len())      // laksana kalau Some
-}
-
-fn main() {
-    println!("{:?}", cari_panjang(Some("hello"))); // Some(5)
-    println!("{:?}", cari_panjang(None));           // None
-}
-```
-
----
-
-## Auto-conversion dengan From
-
-```rust
-use thiserror::Error;
-use std::io;
-use std::num::ParseIntError;
-
-// ? boleh convert error type secara automatik
-// KALAU From trait diimplementasikan!
-
-#[derive(Debug, Error)]
-enum AppError {
-    #[error("IO error: {0}")]
-    Io(#[from] io::Error),         // From<io::Error> for AppError
-
-    #[error("Parse error: {0}")]
-    Parse(#[from] ParseIntError),  // From<ParseIntError> for AppError
-}
-
-fn baca_nombor(laluan: &str) -> Result<i32, AppError> {
-    let kandungan = std::fs::read_to_string(laluan)?;
-    //                                             ↑
-    // io::Error auto-convert ke AppError::Io
-    // kerana From<io::Error> for AppError
-
-    let n: i32 = kandungan.trim().parse()?;
-    //                                    ↑
-    // ParseIntError auto-convert ke AppError::Parse
-    // kerana From<ParseIntError> for AppError
-
-    Ok(n)
-}
-
-// ── Tanpa From — perlu manual convert ────────────────────────
-fn tanpa_from(laluan: &str) -> Result<i32, String> {
-    let kandungan = std::fs::read_to_string(laluan)
-        .map_err(|e| e.to_string())?; // manual convert
-
-    let n: i32 = kandungan.trim().parse()
-        .map_err(|e: ParseIntError| e.to_string())?; // manual convert
-
-    Ok(n)
-}
-```
-
----
-
-## ? dalam Pelbagai Konteks
-
-```rust
-use std::io;
-
-// ── ? dalam async fn ──────────────────────────────────────────
-async fn baca_async(laluan: &str) -> Result<String, io::Error> {
-    let kandungan = tokio::fs::read_to_string(laluan).await?;
-    Ok(kandungan.to_uppercase())
-}
-
-// ── ? dalam iterator (TIDAK boleh!) ──────────────────────────
-fn proses_list(senarai: &[&str]) -> Result<Vec<i32>, std::num::ParseIntError> {
-    // ❌ ? dalam closure tidak berfungsi macam yang disangka
-    // let v: Vec<i32> = senarai.iter()
-    //     .map(|s| s.parse::<i32>()?)  // ERROR! ? dalam closure
-    //     .collect();
-
-    // ✔ Cara betul dengan collect::<Result<Vec<_>, _>>
-    let v: Vec<i32> = senarai.iter()
-        .map(|s| s.parse::<i32>())
-        .collect::<Result<Vec<_>, _>>()?; // collect error, kemudian ?
-
-    Ok(v)
-}
-
-fn main() {
-    // ✔
-    println!("{:?}", proses_list(&["1", "2", "3"]));  // Ok([1, 2, 3])
-    // ✔ — error propagated
-    println!("{:?}", proses_list(&["1", "abc", "3"])); // Err(ParseIntError...)
-}
-```
+Apa yang `?` buat (pulangkan awal, tukar ralat melalui `From`, berfungsi untuk Option dan
+Result) diterangkan dalam [Option & Result › B4: Operator ?](option_result.md#b4-operator---cara-idiomatik).
+Menulis `impl From` supaya `?` boleh menukar ralat: [Error Handling › From Trait](error_handling.md#from-trait-untuk-error-conversion).
 
 ---
 
@@ -462,11 +234,13 @@ UNWRAP():
     ✔ Sesuai dalam test, main, dan CLI tools sederhana
 
   Cons:
-    ✗ Panic — tidak boleh di-recover
+    ✗ Panic — bukan untuk dipulihkan (catch_unwind wujud, tetapi bukan alat
+      pengendalian ralat)
     ✗ Mesej generik (tanpa expect)
     ✗ Tidak memaksa caller untuk fikir tentang ralat
     ✗ Berbahaya dalam library code
-    ✗ Berbahaya dalam multi-user web server
+    ✗ Dalam web server: permintaan itu gagal, Mutex boleh jadi "poisoned",
+      dan dengan panic = "abort" seluruh proses mati
 
 ? OPERATOR:
   Pros:
@@ -493,132 +267,13 @@ PANDUAN RINGKAS:
 
 ---
 
-# BAB 5: match & if let — Full Control 🎛️
+# BAB 5: match & if let — Rujukan 🎛️
 
-## Bila Perlu Full Control
-
-```rust
-// match memberi kawalan penuh — tahu TEPAT apa yang berlaku
-
-use std::io;
-
-fn proses_fail(laluan: &str) -> String {
-    match std::fs::read_to_string(laluan) {
-        Ok(kandungan) => {
-            // Berjaya — proses kandungan
-            kandungan.to_uppercase()
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            // Fail tidak jumpa — guna default
-            eprintln!("Fail '{}' tidak dijumpai, guna nilai lalai", laluan);
-            "DEFAULT".into()
-        }
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            // Tiada kebenaran — ini serius
-            eprintln!("Tiada kebenaran baca fail '{}'", laluan);
-            panic!("Kebenaran fail tidak mencukupi");
-        }
-        Err(e) => {
-            // Ralat lain yang tidak dijangka
-            eprintln!("Ralat tidak dijangka: {}", e);
-            String::new()
-        }
-    }
-}
-
-// ── match dengan multiple error types ─────────────────────────
-#[derive(Debug)]
-enum ParsError {
-    IoError(io::Error),
-    ParseError(std::num::ParseIntError),
-    NilaiLuarJulat(i32),
-}
-
-fn baca_dan_sahkan(laluan: &str) -> Result<u8, ParsError> {
-    let kandungan = std::fs::read_to_string(laluan)
-        .map_err(ParsError::IoError)?;
-
-    let n: i32 = kandungan.trim().parse()
-        .map_err(ParsError::ParseError)?;
-
-    if n < 0 || n > 255 {
-        return Err(ParsError::NilaiLuarJulat(n));
-    }
-
-    Ok(n as u8)
-}
-
-fn main() {
-    match baca_dan_sahkan("nilai.txt") {
-        Ok(n)                           => println!("Nilai: {}", n),
-        Err(ParsError::IoError(e))
-            if e.kind() == io::ErrorKind::NotFound
-                                        => println!("Fail tiada"),
-        Err(ParsError::IoError(e))      => println!("IO error: {}", e),
-        Err(ParsError::ParseError(e))   => println!("Format salah: {}", e),
-        Err(ParsError::NilaiLuarJulat(n)) => println!("Nilai {} luar julat", n),
-    }
-}
-```
-
----
-
-## Method Berguna pada Option & Result
-
-```rust
-fn main() {
-    let opt: Option<i32>         = Some(42);
-    let res: Result<i32, &str>   = Ok(42);  // &str (Copy) — supaya res boleh diguna berulang kali
-
-    // ── Transformations ───────────────────────────────────────
-
-    // .map() — transform nilai kalau ada/Ok
-    let doubled = opt.map(|n| n * 2);      // Some(84)
-    let doubled = res.map(|n| n * 2);      // Ok(84)
-
-    // .map_err() — transform ralat kalau Err
-    let r = res.map_err(|e| e.len());      // Ok(42) — err tidak berubah
-    let r: Result<i32, String> = Err("gagal".into());
-    let r2 = r.map_err(|e: String| e.len()); // Err(5)
-
-    // .and_then() / .flat_map() — chain yang mungkin fail
-    let r = opt.and_then(|n| if n > 0 { Some(n) } else { None });
-
-    // .or_else() — fallback kalau None/Err
-    let r = opt.or_else(|| Some(0));         // Some(42) — ada, guna
-    let r: Option<i32> = None;
-    let r2 = r.or_else(|| Some(0));          // Some(0) — tiada, guna default
-
-    // .filter() — None kalau tidak lulus predikat (Option sahaja)
-    let r = opt.filter(|&n| n > 100);  // None — 42 tidak > 100
-
-    // ── Conversion ────────────────────────────────────────────
-
-    // Option → Result
-    let r: Result<i32, &str> = opt.ok_or("tiada nilai");
-    let r = opt.ok_or_else(|| "dikira".to_string());
-
-    // Result → Option (buang error)
-    let o: Option<i32> = res.ok();         // Some(42) — buang Err
-    let o: Option<&str> = res.err();       // None — buang Ok
-
-    // ── Debugging ────────────────────────────────────────────
-
-    // .inspect() — log tanpa consume (Rust 1.76+)
-    let r = res.inspect(|v| println!("OK: {}", v))
-               .inspect_err(|e| println!("Err: {}", e));
-
-    // ── Collecting ───────────────────────────────────────────
-
-    // Vec<Option<T>> → Option<Vec<T>>
-    let v: Vec<Option<i32>> = vec![Some(1), Some(2), Some(3)];
-    let r: Option<Vec<i32>> = v.into_iter().collect();  // Some([1,2,3])
-
-    // Vec<Result<T,E>> → Result<Vec<T>,E>
-    let v: Vec<Result<i32, &str>> = vec![Ok(1), Ok(2), Ok(3)];
-    let r: Result<Vec<i32>, &str> = v.into_iter().collect();  // Ok([1,2,3])
-}
-```
+`match`, `if let` dan `let else` pada Option/Result, serta senarai penuh method
+(`map`, `map_err`, `and_then`, `or_else`, `ok`, `ok_or`…):
+[Option & Result › A3](option_result.md#a3-baca-nilai-dari-option),
+[B3](option_result.md#b3-handle-result) dan
+[B5](option_result.md#b5-method-method-result-penting).
 
 ---
 
@@ -638,7 +293,9 @@ fn muat_konfig(laluan: &Path) -> Result<KonfigDB, Box<dyn std::error::Error>> {
     let konfig: KonfigDB = serde_json::from_str(&kandungan)?; // serde::Error
     Ok(konfig)
 }
-// Box<dyn Error> = boleh accommodate apa-apa error (tapi hilang type info)
+// Box<dyn Error> = boleh terima apa-apa error. Jenis asal masih boleh diperiksa
+// dengan e.downcast_ref::<T>(). Untuk thread/tokio::spawn guna
+// Box<dyn Error + Send + Sync> (Box<dyn Error> biasa bukan Send).
 ```
 
 ---
@@ -707,8 +364,12 @@ fn status_aktif(aktif: bool) -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    // Error message chain:
-    // "Gagal baca fail 'data.txt': Os { code: 2, kind: NotFound, ... }"
+    // Bila main pulangkan Err(anyhow::Error), output sebenar (Windows):
+    //   Error: Gagal baca fail 'data.txt'
+    //
+    //   Caused by:
+    //       The system cannot find the file specified. (os error 2)
+    // (Linux/macOS: "No such file or directory (os error 2)")
     let data = proses_data("data.txt")?;
     println!("{:?}", data);
     Ok(())
@@ -794,128 +455,14 @@ fn main() {
 
 ---
 
-# BAB 7: Custom Error Types 🏗️
+# BAB 7–8: Jenis Ralat Sendiri, thiserror & anyhow — Rujukan 🏗️
 
-## thiserror — Error Types yang Kemas
-
-```rust
-use thiserror::Error;
-use std::path::PathBuf;
-
-#[derive(Debug, Error)]
-pub enum AppError {
-    // Error dengan field
-    #[error("Fail '{laluan}' tidak dijumpai")]
-    FailTidakJumpai { laluan: PathBuf },
-
-    // Error dengan wrapped error (auto From)
-    #[error("Ralat IO: {0}")]
-    Io(#[from] std::io::Error),
-
-    // Error dengan named dari wrapped error
-    #[error("Format data tidak sah di baris {baris}: {punca}")]
-    FormatSalah {
-        baris: usize,
-        punca: String,
-    },
-
-    // Error dengan source (untuk chain)
-    #[error("Gagal parse konfigurasi")]
-    ParseKonfig {
-        #[source] // accessible via .source()
-        punca: Box<dyn std::error::Error + Send + Sync>,
-    },
-
-    // Error transparent (delegate Display ke inner)
-    #[error(transparent)]
-    Lain(#[from] anyhow::Error),
-}
-
-// Guna:
-fn baca_fail(laluan: &str) -> Result<String, AppError> {
-    let p = std::path::PathBuf::from(laluan);
-    if !p.exists() {
-        return Err(AppError::FailTidakJumpai { laluan: p });
-    }
-    Ok(std::fs::read_to_string(&p)?) // io::Error → auto convert via From
-}
-
-fn main() {
-    match baca_fail("tidak_ada.txt") {
-        Ok(k)  => println!("{}", k),
-        Err(AppError::FailTidakJumpai { laluan }) =>
-            println!("Fail '{}' tiada!", laluan.display()),
-        Err(AppError::Io(e)) =>
-            println!("IO error: {}", e),
-        Err(e) =>
-            println!("Ralat lain: {}", e),
-    }
-}
-```
-
----
-
-# BAB 8: anyhow & thiserror 📦
-
-## Bila Guna Mana
-
-```rust
-// ── thiserror — untuk LIBRARY code ───────────────────────────
-// Bila caller perlu tahu exact error type untuk handle
-
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum LibraryError {
-    #[error("Tidak dijumpai: {0}")]
-    TidakJumpai(String),
-    #[error("Tak sah: {0}")]
-    TakSah(String),
-}
-
-// Library user boleh:
-// match err { LibraryError::TidakJumpai(_) => ... }
-
-// ── anyhow — untuk APPLICATION code ──────────────────────────
-// Bila kita hanya perlu propagate dan log, tidak match
-
-use anyhow::{anyhow, bail, ensure, Context, Result};
-
-fn proses_app(input: &str) -> Result<String> {
-    let n: i32 = input.parse()
-        .context("Input mesti nombor integer")?;
-
-    ensure!(n > 0, "Nombor mesti positif, dapat: {}", n);
-
-    if n > 1000 {
-        bail!("Nombor {} terlalu besar (max 1000)", n);
-    }
-
-    Ok(format!("Proses: {}", n * 2))
-}
-
-fn main() -> Result<()> {
-    // anyhow::Result dalam main() → output error yang kemas!
-    let hasil = proses_app("abc")?;
-    println!("{}", hasil);
-    Ok(())
-}
-
-// ── Gabungan keduanya (pattern biasa) ────────────────────────
-
-// Library crate: guna thiserror untuk public API
-// Binary crate:  guna anyhow untuk application logic
-
-fn guna_library() -> anyhow::Result<()> {
-    let hasil = library_fn()
-        .context("Operasi library gagal")?; // Convert LibraryError → anyhow
-    Ok(())
-}
-
-fn library_fn() -> Result<(), LibraryError> {
-    Err(LibraryError::TidakJumpai("item".into()))
-}
-```
+Diterangkan sekali sahaja dalam [Error Handling](error_handling.md):
+[trait Error](error_handling.md#error-trait),
+[thiserror](error_handling.md#thiserror--custom-errors-tanpa-boilerplate) dan
+[anyhow](error_handling.md#anyhow--error-handling-mudah). Peraturan ringkas yang dipakai
+dalam Bab 9 di bawah: **library → `thiserror`** (pemanggil boleh `match` jenis ralat),
+**aplikasi → `anyhow`** (tambah konteks, cetak rantai ralat di `main`).
 
 ---
 
@@ -923,7 +470,7 @@ fn library_fn() -> Result<(), LibraryError> {
 
 ## Error Handling Berbeza untuk Layer Berbeza
 
-```rust
+```rust,ignore
 use thiserror::Error;
 use axum::{response::{IntoResponse, Json}, http::StatusCode};
 use anyhow::Context;
@@ -996,8 +543,12 @@ impl IntoResponse for AppError {
                 (StatusCode::NOT_FOUND, format!("Pekerja {} tidak dijumpai", id)),
             AppError::Service(ServiceError::PekerjaAktif) =>
                 (StatusCode::FORBIDDEN, "Pekerja tidak aktif".into()),
-            AppError::Service(ServiceError::Sistem(_)) =>
-                (StatusCode::INTERNAL_SERVER_ERROR, "Ralat sistem".into()),
+            AppError::Service(ServiceError::Sistem(e)) => {
+                // Jangan telan ralat: log butiran untuk pasukan, beri mesej
+                // umum kepada pengguna (Golden Rule 9)
+                tracing::error!(error = ?e, "ralat sistem");
+                (StatusCode::INTERNAL_SERVER_ERROR, "Ralat sistem".into())
+            }
         };
 
         (status, Json(serde_json::json!({ "ralat": mesej }))).into_response()
@@ -1042,13 +593,15 @@ pub enum KonfigurasError {
     #[error("Nilai '{nilai}' untuk '{kunci}' tidak sah: {sebab}")]
     NilaiTidakSah { kunci: String, nilai: String, sebab: String },
 
-    #[error("Ralat IO: {0}")]
+    // transparent: Display dan source() diserahkan terus kepada ralat dalaman,
+    // jadi punca tidak dicetak dua kali bila rantai ralat dipaparkan
+    #[error(transparent)]
     Io(#[from] std::io::Error),
 }
 
 #[derive(Debug, Error)]
 pub enum AppError {
-    #[error("Konfigurasi tidak sah: {0}")]
+    #[error(transparent)]
     Konfigurasi(#[from] KonfigurasError),
 
     #[error("Operasi tidak dibenarkan: {0}")]
@@ -1070,15 +623,18 @@ pub struct Konfigurasi {
 
 impl Konfigurasi {
     pub fn muat(laluan: &Path) -> Result<Self, KonfigurasError> {
-        // Semak fail wujud
-        if !laluan.exists() {
-            return Err(KonfigurasError::FailTidakJumpai {
-                laluan: laluan.to_owned()
-            });
-        }
-
-        // Baca fail — io::Error auto convert ke KonfigurasError::Io
-        let kandungan = std::fs::read_to_string(laluan)?;
+        // Baca terus dan periksa JENIS ralat. (Semak `exists()` dahulu ialah
+        // race condition: fail boleh dipadam di antara semakan dan bacaan, dan
+        // exists() pulangkan false juga untuk ralat kebenaran.)
+        let kandungan = match std::fs::read_to_string(laluan) {
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(KonfigurasError::FailTidakJumpai {
+                    laluan: laluan.to_owned()
+                });
+            }
+            Err(e) => return Err(e.into()), // ralat IO lain → KonfigurasError::Io
+        };
 
         // Parse JSON
         let peta: HashMap<String, serde_json::Value> =
@@ -1151,7 +707,12 @@ impl Konfigurasi {
                 nilai: peta[kunci].to_string(),
                 sebab: "dijangka nombor positif".into(),
             })?;
-        Ok(n as u32)
+        // try_from, bukan `as`: `as` akan memotong nilai > u32::MAX secara senyap
+        u32::try_from(n).map_err(|_| KonfigurasError::NilaiTidakSah {
+            kunci: kunci.into(),
+            nilai: n.to_string(),
+            sebab: "terlalu besar untuk u32".into(),
+        })
     }
 }
 
@@ -1218,19 +779,20 @@ Nak handle error bagaimana?
 
 ## Kaedah-kaedah Penting
 
-```rust
+```rust,ignore
 // UNWRAP variants
 .unwrap()                    // panic kalau None/Err
 .expect("mesej")             // panic + mesej berguna
 .unwrap_or(value)            // nilai default kalau None/Err
-.unwrap_or_else(|| compute())// compute default
+.unwrap_or_else(|| compute())// Option: closure tanpa hujah
+.unwrap_or_else(|e| compute(e))// Result: closure terima ralat
 .unwrap_or_default()         // Default::default()
 
 // TRANSFORM
 .map(|v| ...)                // ubah Ok/Some
 .map_err(|e| ...)            // ubah Err
 .and_then(|v| ...)           // chain mungkin-fail
-.or_else(|e| ...)            // fallback
+.or_else(|e| ...)            // fallback (Result; untuk Option: || ...)
 
 // PROPAGATE
 expr?                        // propagate kalau Err/None

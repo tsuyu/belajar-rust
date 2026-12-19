@@ -1,5 +1,18 @@
 # 🔢 Large Numbers dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Head First Rust (Lawatan Pantas)](head-first.md)
+>
+> 🎯 **Anda akan boleh:**
+> - pilih jenis integer yang sesuai
+> - kawal overflow dengan checked, saturating dan wrapping
+> - guna crate nombor besar dan perpuluhan
+>
+> ➡️ **Seterusnya:** [Null vs Rust](null_vs_rust.md) · 🔗 **Berkaitan:** [Currency Handling](currency_handling_rust.md), [Type Conversions](type_conversions.md)
+<!-- meta:end -->
+
 > Bagaimana Rust handle nombor besar: dari integer overflow
 > hingga arbitrary precision arithmetic.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -706,6 +719,7 @@ num-bigint   = "0.4"
 ```rust
 use num_rational::Ratio;
 use num_bigint::BigInt;
+use num_traits::ToPrimitive; // untuk .to_f64()
 
 fn main() {
     // Ratio<i32> — pecahan biasa
@@ -742,7 +756,7 @@ fn main() {
 [dependencies]
 num-bigint    = "0.4"
 num-traits    = "0.2"
-rust_decimal  = "1"
+rust_decimal  = { version = "1", features = ["maths"] }   # maths: powd, sqrt, ln
 rust_decimal_macros = "1"
 ```
 

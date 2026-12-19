@@ -1,5 +1,18 @@
 # 🪄 Macros Deklaratif (macro_rules!) dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Trait System](trait_system.md), [Match & Pattern Matching](match_advanced.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis `macro_rules!` dengan fragment specifier dan repetition
+> - faham hygiene dan export macro
+> - bezakan `macro_rules!` dengan proc macro (derive, attribute, function-like)
+>
+> ➡️ **Seterusnya:** [Unsafe Rust](unsafe_rust.md) · 🔗 **Berkaitan:** [Derive](derive_guide.md), [Special Symbols](special_symbols.md)
+<!-- meta:end -->
+
 > Panduan lengkap macro_rules!: dari macro mudah hingga pattern matching kompleks.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -34,9 +47,9 @@ vec![1, 2, 3]              → boleh berapa elemen pun!
 ✔ Ungkapkan pattern yang tidak boleh dibuat dengan fungsi biasa
 ✔ Digunakan meluas dalam standard library (vec!, println!, assert!)
 
-Rust ada dua jenis macro:
-  1. Deklaratif → macro_rules! (yang kita belajar sekarang)
-  2. Prosedural → proc macros (lebih kompleks, lain kali)
+Rust ada dua jenis macro yang boleh anda tulis:
+  1. Deklaratif → macro_rules! (Bab 1–9)
+  2. Prosedural → proc macro (Bab 10)
 ```
 
 ---
@@ -53,7 +66,8 @@ Bab 6  → Hygiene & Scope
 Bab 7  → Recursive Macros
 Bab 8  → Macro Export & Import
 Bab 9  → Pattern Lanjutan
-Bab 10 → Mini Project: Bina Testing Framework
+Bab 10 → Procedural Macro — Jenis & Bila Guna
+Bab 11 → Mini Project: Bina Testing Framework
 ```
 
 ---
@@ -1029,7 +1043,7 @@ macro_rules! kad_debug {
 nama-crate = "1.0"
 ```
 
-```rust
+```rust,ignore
 // Cara 1: use dengan path
 use nama_crate::assert_hampir_sama;
 
@@ -1065,17 +1079,23 @@ mod utils {
         };
     }
 
-    pub macro_rules! log_info {
+    // ⚠️ `pub macro_rules!` TIDAK sah — macro_rules tak terima `pub`.
+    macro_rules! log_info {
         ($msg:expr) => {
+            // Path penuh ini berfungsi kerana _log_impl di-export
+            // dengan `pub(crate) use` di bawah
             $crate::utils::_log_impl!("INFO", $msg);
         };
     }
 
-    // Cara lain: export dengan pub use selepas define
     macro_rules! tambah_prefix {
         ($s:expr) => { format!("PREFIX_{}", $s) };
     }
 
+    // Export dengan `use` SELEPAS define → boleh dipanggil ikut path
+    // (utils::log_info!) dari mana-mana dalam crate ini
+    pub(crate) use _log_impl;
+    pub(crate) use log_info;
     pub(crate) use tambah_prefix;
 }
 
@@ -1325,7 +1345,100 @@ impl From<f64> for Celsius  { fn from(v: f64) -> Self { Celsius(v) } }
 
 ---
 
-# BAB 10: Mini Project — Bina Testing Framework 🧪
+# BAB 10: Procedural Macro 🔧
+
+Macro deklaratif (`macro_rules!`) bekerja dengan memadankan **token** dan mengembangkan kod, tetapi ia tidak faham sintaks Rust: ia tidak tahu nama field dalam struct atau jenis parameter. Bila macro perlu **membaca dan menganalisis kod Rust** — contohnya menjana `impl` daripada nama field — itulah tugas **proc macro**.
+
+## Tiga Jenis Proc Macro
+
+| Jenis | Cara panggil | Contoh |
+|---|---|---|
+| **Derive** | `#[derive(Nama)]` pada struct/enum | `#[derive(Serialize)]`, `#[derive(thiserror::Error)]` |
+| **Attribute** | `#[nama]` atau `#[nama(arg)]` pada item | `#[tokio::main]`, `#[tracing::instrument]` |
+| **Function-like** | `nama!(...)` macam macro biasa | `sqlx::query!` |
+
+```text
+macro_rules!                          proc macro
+─────────────────────────────         ─────────────────────────────
+dalam crate yang sama                 dalam crate BERASINGAN
+  (macro_rules! dalam lib.rs)           ([lib] proc-macro = true)
+padan token → tukar token             fungsi Rust: TokenStream → TokenStream
+tak faham sintaks Rust                boleh parse sintaks Rust (syn)
+tak perlu dependency khas             guna syn, quote, proc-macro2
+kos compile rendah                    kos compile lebih tinggi
+```
+
+> `#[derive(Debug)]`, `#[derive(Clone)]` dan `#[derive(PartialEq)]` ialah derive **terbina dalam compiler**, bukan proc macro. `#[derive(serde::Serialize)]` dan `#[derive(thiserror::Error)]` pula ialah proc macro daripada crate.
+
+## Bagaimana Proc Macro Berfungsi
+
+Setiap proc macro ialah fungsi Rust yang berjalan **di dalam compiler** semasa compile: ia menerima `TokenStream` (token kod yang ditulis pengguna) dan memulangkan `TokenStream` (kod yang menggantikannya).
+
+```rust,ignore
+// Dalam crate berasingan; Cargo.toml mesti ada:
+// [lib]
+// proc-macro = true
+
+use proc_macro::TokenStream;
+
+// 1. Derive macro: nama selepas #[derive(...)]
+#[proc_macro_derive(Ringkasan)]
+pub fn derive_ringkasan(input: TokenStream) -> TokenStream {
+    let _ = input;       // parse dengan syn::parse_macro_input!
+    TokenStream::new()   // pulangkan impl yang dijana
+}
+
+// 2. Attribute macro: terima atribut + item yang dihiasinya
+#[proc_macro_attribute]
+pub fn log_masa(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let _ = attr;
+    item
+}
+
+// 3. Function-like macro: nama!(token...)
+#[proc_macro]
+pub fn ulang(input: TokenStream) -> TokenStream {
+    input
+}
+```
+
+```text
+#[derive(Ringkasan)]
+struct Laporan { tajuk: String, halaman: u32 }
+        │
+        ▼  compiler panggil derive_ringkasan(TokenStream struct)
+derive_ringkasan menganalisis nama struct/field (dengan syn)
+        │
+        ▼  pulangkan TokenStream: impl ...
+kod yang siap kemudian di-compile macam kod biasa
+```
+
+Nota:
+- Crate proc macro hanya boleh export proc macro; ia tidak boleh export fungsi biasa untuk dipanggil terus.
+- Kerana ia crate berasingan, kod yang dijana boleh digunakan dalam crate pengguna; pengguna hanya import nama macro itu.
+
+## Bila Guna macro_rules! vs Proc Macro?
+
+```
+Guna macro_rules! bila:
+  ✔ pola berulang atas token/expression    (vec!, println!, jangka_sama!)
+  ✔ tak perlu faham struktur item Rust
+  ✔ mahu sifar dependency tambahan dan compile laju
+
+Guna proc macro bila:
+  ✔ perlu baca nama struct, enum, field atau jenis
+  ✔ perlu bertindak atas atribut (#[Nama(arg)])
+  ✔ perlu jana impl/function berdasarkan analisis kod
+  ✗ kosnya: crate berasingan + syn/quote + compile lebih lambat
+```
+
+## Custom Derive dalam Amalan
+
+Cara bina derive macro sendiri langkah demi langkah — `Cargo.toml` dengan `proc-macro = true`, `syn::DeriveInput`, `quote!` dan contoh `#[derive(Ringkasan)]` yang berfungsi — ada dalam [Derive Guide — Bahagian 10: Custom Derive](derive_guide.md#bahagian-10-custom-derive-).
+
+---
+
+# BAB 11: Mini Project — Bina Testing Framework 🧪
 
 ```rust
 // Bina framework testing ringkas guna macro_rules!

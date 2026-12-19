@@ -1,5 +1,17 @@
 # 📅 Date, Time & Timezone dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Serde (JSON/TOML)](serde.md)
+>
+> 🎯 **Anda akan boleh:**
+> - bezakan masa naive dan aware dalam chrono
+> - parse, format dan tukar zon waktu
+>
+> ➡️ **Seterusnya:** [Currency Handling](currency_handling_rust.md) · 🔗 **Berkaitan:** [Serde (JSON/TOML)](serde.md), [Audit Trail & Logging](audit_trail_logging.md)
+<!-- meta:end -->
+
 > Semua tentang masa: parse, format, timezone,
 > arithmetic, duration, dan real-world patterns.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -11,7 +23,7 @@
 ```toml
 [dependencies]
 chrono      = { version = "0.4", features = ["serde"] }
-chrono-tz   = "0.9"   # timezone database lengkap
+chrono-tz   = "0.10"   # timezone database lengkap
 serde       = { version = "1", features = ["derive"] }
 ```
 
@@ -306,7 +318,7 @@ Kombinasi:
 ## Output yang Berbeza
 
 ```rust
-use chrono::{Utc, Local, DateTime, FixedOffset, NaiveDate};
+use chrono::{Utc, Local, DateTime, FixedOffset, NaiveDate, Datelike};
 
 fn main() {
     let dt = Utc::now();
@@ -382,7 +394,7 @@ fn main() {
 ```toml
 [dependencies]
 chrono    = "0.4"
-chrono-tz = "0.9"
+chrono-tz = "0.10"
 ```
 
 ```rust
@@ -512,9 +524,10 @@ fn main() {
     // ── Tambah/Tolak Duration ─────────────────────────────────
     let esok        = sekarang + Duration::days(1);
     let semalam     = sekarang - Duration::days(1);
-    let 2jam_lepas  = sekarang - Duration::hours(2);
-    let 30min_akan  = sekarang + Duration::minutes(30);
-    let 1minggu     = sekarang + Duration::weeks(1);
+    // Nama pembolehubah tak boleh bermula dengan digit (`2jam_lepas` = error)
+    let dua_jam_lepas  = sekarang - Duration::hours(2);
+    let setengah_jam   = sekarang + Duration::minutes(30);
+    let seminggu_lagi  = sekarang + Duration::weeks(1);
 
     println!("Esok:    {}", esok.format("%Y-%m-%d"));
     println!("Semalam: {}", semalam.format("%Y-%m-%d"));
@@ -590,7 +603,7 @@ fn main() {
 ## Kira Beza Masa & Bandingkan
 
 ```rust
-use chrono::{Utc, NaiveDate, NaiveDateTime, Duration, TimeZone};
+use chrono::{Utc, NaiveDate, NaiveDateTime, Duration, TimeZone, Datelike};
 
 fn main() {
     // ── Kira perbezaan antara dua DateTime ───────────────────
@@ -1138,7 +1151,7 @@ fn main() {
     println!("   Jumlah mesyuarat: {}", stat["jumlah_mesyuarat"]);
     println!("   Jumlah masa: {} minit ({:.1} jam)",
         stat["jumlah_minit"],
-        *stat["jumlah_minit"] as f64 / 60.0);
+        stat["jumlah_minit"] as f64 / 60.0);
 
     // Demo serde
     if let Some(slot) = jadual.slot.first() {

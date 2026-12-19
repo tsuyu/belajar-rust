@@ -1,5 +1,17 @@
 # 🔗 Linked Lists dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Vector](vector.md), [Smart Pointers](smart_pointers.md)
+>
+> 🎯 **Anda akan boleh:**
+> - faham kenapa linked list susah dalam Rust
+> - tahu bila guna `VecDeque` sebagai ganti
+>
+> ➡️ **Seterusnya:** [Queue](queue_operations.md) · 🔗 **Berkaitan:** [Smart Pointers](smart_pointers.md), [Collections: Peta Besar](collection.md)
+<!-- meta:end -->
+
 > Panduan lengkap Linked Lists: dari konsep asas hingga implementasi sendiri.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -399,7 +411,7 @@ Box<Senarai> (pointer, saiz = 8 bytes) ← OK ✔
 
 ## Display untuk LinkedList
 
-```rust
+```rust,ignore
 use std::fmt;
 
 impl<T: fmt::Display> fmt::Display for LinkedList<T> {
@@ -430,7 +442,7 @@ fn main() {
 
 ## Iterator untuk LinkedList
 
-```rust
+```rust,ignore
 // Struct untuk menyimpan state iterasi
 pub struct Iter<'a, T> {
     semasa: Option<&'a Box<Node<T>>>,
@@ -520,7 +532,7 @@ for val in ll { /* val: i32, ll sudah gone */ }
    head                                 tail
 ```
 
-## Doubly Linked List Menggunakan Rc<RefCell<>>
+## Doubly Linked List Menggunakan Rc\<RefCell\<\>\>
 
 ```rust
 use std::cell::RefCell;
@@ -652,7 +664,7 @@ fn main() {
 }
 ```
 
-### Kenapa Rc<RefCell<>>?
+### Kenapa Rc\<RefCell\<\>\>?
 
 ```
 Box<T>       — satu owner, immutable borrow

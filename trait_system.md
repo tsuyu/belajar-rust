@@ -1,8 +1,82 @@
 # 🎭 Trait System Rust — Lebih dari Sekadar Interface
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Generics](generics.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis dan implement trait sendiri, termasuk pada jenis sedia ada
+> - pilih antara static dispatch (generics) dan dynamic dispatch (`dyn`) berdasarkan kos sebenar
+> - faham associated type, blanket impl dan dyn compatibility
+> - baca dan betulkan 5 ralat trait yang paling biasa
+>
+> ➡️ **Seterusnya:** [Derive](derive_guide.md) · 🔗 **Berkaitan:** [Advanced Traits](advanced_traits.md), [Orphan Rule](orphan_rule.md)
+<!-- meta:end -->
+
 > "Trait bukan sekadar interface. Ia adalah kontrak, constraint,
 >  kapabiliti, dan asas seluruh generic system Rust."
-> Deep dive: trait bounds, blanket impl, auto traits, dan pattern lanjutan.
+> Bab ini rumah **canonical** untuk: definisi trait dan default method, associated type,
+> trait bound dan `where`, blanket impl, static vs dynamic dispatch (`impl Trait`,
+> `dyn Trait`), dyn compatibility ("object safety"), auto trait dan marker trait,
+> `PhantomData`, GAT dan `impl Trait` dalam trait.
+>
+> 🧭 **Bab berkaitan:** asas generics → [Generics](generics.md) · operator overloading,
+> supertrait, fully qualified syntax → [Advanced Traits](advanced_traits.md) · orphan
+> rule, newtype, sealed trait → [Orphan Rule](orphan_rule.md) · `#[derive]` →
+> [Derive](derive_guide.md).
+
+---
+
+## 🎬 Senario: Satu Troli, Banyak Jenis Barang
+
+Kedai anda menjual tiga jenis benda yang sangat berbeza:
+
+```text
+Barang fizikal  → ada berat, perlu dihantar
+Langganan       → bayaran bulanan, tiada penghantaran
+Baucar hadiah   → nilai tetap, boleh dipindah milik
+```
+
+Tetapi troli perlu melakukan perkara yang **sama** pada semuanya: kira harga, papar
+label, jumlahkan. Dua soalan reka bentuk muncul:
+
+1. Bagaimana menulis **satu** fungsi `jumlah()` yang berfungsi untuk ketiga-tiga jenis,
+   tanpa menyalin kod?
+2. Bagaimana menyimpan ketiga-tiga jenis dalam **satu** `Vec`, sedangkan Rust mahu setiap
+   elemen `Vec` berjenis sama?
+
+Jawapan kedua-duanya ialah *trait* — dengan dua cara yang berbeza kosnya: generics
+(static dispatch) dan `dyn Trait` (dynamic dispatch).
+
+## 🤔 Fikir Dulu
+
+1. Dalam PHP, `interface` hanya boleh dilaksanakan oleh class yang anda tulis. Bolehkah
+   anda menambah "kebolehan" baru pada jenis `i32` atau `String`?
+2. Fungsi generic `fn jumlah<T: Berharga>(…)` dipanggil dengan tiga jenis berbeza. Berapa
+   salinan fungsi itu wujud dalam binari?
+3. Kenapa sesetengah trait tidak boleh dijadikan `dyn Trait`?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Boleh, untuk trait yang anda takrifkan sendiri (tertakluk pada orphan rule). Lihat [Bab 1](#bab-1-trait-asas--default-methods-).
+2. Tiga: compiler menjana satu salinan bagi setiap jenis (monomorphization). Lihat [Bab 5](#bab-5-static-dispatch-vs-dynamic-dispatch-).
+3. Kerana `dyn Trait` memerlukan vtable, dan sesetengah method tidak boleh dimasukkan ke
+   dalam vtable. Lihat [Ralat 2 (E0038)](#ralat-2-e0038--trait-tidak-dyn-compatible).
+</details>
+
+## 🪪 Analogi: Lesen dan Kelayakan
+
+| Konsep | Analogi | Dalam Rust |
+|---|---|---|
+| **Trait** | Jenis lesen (contoh: lesen memandu) — senarai kebolehan yang dijanjikan | `trait Memandu { fn pandu(&self); }` |
+| **impl Trait for X** | Seseorang lulus ujian dan mendapat lesen itu | `impl Memandu for Ali { … }` |
+| **Trait bound** | Iklan kerja: "Mesti ada lesen memandu" | `fn upah<T: Memandu>(p: T)` |
+| **Static dispatch** | Syarikat tahu tepat siapa pemandunya semasa membuat jadual | generics / `impl Trait` |
+| **Dynamic dispatch** | "Pemandu bertugas hari ini" — tak tahu siapa, tapi pasti berlesen; nombor telefonnya dicari dalam senarai (vtable) | `Box<dyn Memandu>` |
+| **Blanket impl** | "Sesiapa yang ada lesen kereta automatik layak dapat pas parkir" | `impl<T: Memandu> PasParkir for T` |
+| **Default method** | Prosedur standard dalam buku panduan, boleh diubah suai | `fn salam(&self) { … }` dalam trait |
 
 ---
 
@@ -55,7 +129,11 @@ Bab 6  → Object Safety
 Bab 7  → Auto Traits — Send & Sync
 Bab 8  → Marker Traits
 Bab 9  → Advanced Trait Patterns
-Bab 10 → Mini Project: Type-Safe Builder & Plugin System
+🔬     → Di Bawah Tabir: monomorphization, vtable, fat pointer
+🧪     → Dari Salah ke Betul: 5 ralat trait biasa
+❓     → Apa Jadi Kalau…?
+🏗️     → Makmal: Plugin System & Type-Safe Builder
+✅     → Semak Kefahaman · 📌 Intipati · 🔗 Sambung Pengetahuan
 ```
 
 ---
@@ -171,38 +249,43 @@ fn main() {
 
 ## 🧠 Brain Teaser #1
 
-Apakah perbezaan antara trait method default yang guna `self` vs yang guna `Self`?
+Method mana yang menghalang trait ini dijadikan `dyn Contoh`?
 
 ```rust
-trait Contoh: Sized {
-    fn a(&self) -> String;        // &self — boleh guna untuk dyn Trait
-    fn b(self) -> String;         // self — consume, object-unsafe!
-    fn c() -> Self;               // Self — constructor, object-unsafe!
-    fn d(&self) -> Box<Self>;     // Box<Self> — object-unsafe!
+trait Contoh {
+    fn a(&self) -> String;
+    fn b(self) -> String;
+    fn c() -> Self;
+    fn d(&self) -> Box<Self>;
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
+```text
+a(&self)            → ✔ boleh dipanggil melalui dyn (masuk vtable)
+b(self)             → ✔ trait KEKAL dyn compatible; cuma b() tidak boleh dipanggil
+                       melalui dyn (contoh dalam std: FnOnce::call_once(self))
+c() -> Self         → ✘ tiada receiver: tiada objek untuk mencari vtable
+d(&self) -> Box<Self> → ✘ Self dalam jenis pulangan: saiznya tidak diketahui melalui dyn
 ```
-&self   → borrow, saiz tidak diketahui pada compile, SELAMAT untuk dyn Trait
-self    → consume, perlu tahu saiz konkrit, TIDAK selamat untuk dyn Trait
-Self    → jenis konkrit (caller type), saiz perlu diketahui, TIDAK selamat
-&Self   → reference ke jenis konkrit, TIDAK selamat untuk dyn Trait
-Box<Self> → owned, saiz konkrit perlu, TIDAK selamat
 
-OBJECT SAFETY — trait boleh jadi dyn Trait HANYA jika:
-  ✔ Semua methods ada receiver (&self, &mut self, Box<Self>)
-  ✔ Tiada associated functions (fn baru() -> Self)
-  ✔ Tiada type parameters pada method
-  ✔ Tiada `where Self: Sized` pada methods yang dipanggil
+Jadi `c` dan `d` yang menghalang. Betulkan dengan `where Self: Sized` pada kedua-duanya:
+method itu dikecualikan daripada vtable, masih boleh dipanggil pada jenis konkrit.
 
-Cara buat method dengan Self tetapi masih object-safe:
-  fn b(self) -> String where Self: Sized; // ← add where Self: Sized
-  // Method ini di-exclude dari vtable secara automatik!
-  // Boleh dipanggil pada concrete type, tapi bukan dyn Trait
-```
+**Syarat dyn compatibility** (Reference menamakannya "dyn compatible"; istilah lama:
+*object safe*). Trait boleh jadi `dyn Trait` hanya jika:
+
+- semua supertrait juga dyn compatible, dan **bukan** `Sized` sebagai supertrait;
+- tiada associated const, tiada GAT;
+- setiap method sama ada:
+  - boleh di-dispatch: ada receiver (`&self`, `&mut self`, `self: Box<Self>`,
+    `Rc<Self>`, `Arc<Self>`, `Pin<P>`), tiada parameter jenis generic, tiada `Self`
+    selain pada receiver, dan bukan `async fn` / tidak pulangkan `impl Trait`; **atau**
+  - dikecualikan secara eksplisit dengan `where Self: Sized`.
+
+Ralat sebenar bila syarat dilanggar: [Ralat 2 (E0038)](#ralat-2-e0038--trait-tidak-dyn-compatible).
 </details>
 
 ---
@@ -410,8 +493,10 @@ fn main() {
 
 ```rust
 // HRTB — for<'a> — "untuk SEMUA lifetime 'a"
-// Diperlukan bila function yang diterima perlu bekerja
-// dengan MANA-MANA lifetime, bukan lifetime yang spesifik
+// Nota: `F: Fn(&str) -> usize` SUDAH bermaksud ini (elision menjana for<'a>
+// secara automatik). Ditulis eksplisit di bawah untuk menunjukkan maknanya;
+// anda hanya perlu menulis for<'a> sendiri bila elision tidak dapat
+// menyatakan bound itu (contohnya bound pada jenis yang bukan closure).
 
 // Contoh: fungsi yang terima closure yang borrow dari parameter
 fn guna_ref<F>(fungsi: F)
@@ -444,15 +529,17 @@ use std::fmt;
 // ── Blanket impl dari std — contoh sebenar ────────────────────
 
 // 1. ToString untuk semua type yang ada Display
-//    impl<T: fmt::Display> ToString for T { ... }
+//    impl<T: fmt::Display + ?Sized> ToString for T { ... }
 //    Kesan: 42u32.to_string(), true.to_string(), dll
 
 // 2. Into dari From
-//    impl<T, U: From<T>> Into<T> for U { ... }
+//    impl<T, U> Into<U> for T where U: From<T> { ... }
 //    Kesan: implement From<A> for B → dapat Into<B> for A percuma!
 
-// 3. IntoIterator untuk Vec, array, dll
-//    Kesan: for x in vec → guna IntoIterator
+// 3. IntoIterator untuk SEMUA Iterator
+//    impl<I: Iterator> IntoIterator for I { ... }
+//    Kesan: mana-mana iterator boleh terus digunakan dalam `for`.
+//    (IntoIterator untuk Vec dan array pula impl KONKRIT, bukan blanket.)
 
 // ── Tulis blanket impl sendiri ───────────────────────────────
 
@@ -464,10 +551,13 @@ trait Ringkas {
 impl<T: fmt::Display> Ringkas for T {
     fn ringkas(&self, panjang: usize) -> String {
         let penuh = self.to_string();
-        if penuh.len() <= panjang {
+        // Kira AKSARA, bukan bait: &penuh[..n] akan panic jika n jatuh di
+        // tengah aksara berbilang bait (contoh "é" atau emoji)
+        if penuh.chars().count() <= panjang {
             penuh
         } else {
-            format!("{}...", &penuh[..panjang.min(penuh.len())])
+            let potong: String = penuh.chars().take(panjang).collect();
+            format!("{potong}...")
         }
     }
 }
@@ -476,7 +566,7 @@ impl<T: fmt::Display> Ringkas for T {
 fn main() {
     println!("{}", 42i32.ringkas(5));                    // "42"
     println!("{}", 3.14f64.ringkas(4));                  // "3.14"
-    println!("{}", "Teks yang panjang sekali".ringkas(10)); // "Teks yang..."
+    println!("{}", "Teks yang panjang sekali".ringkas(10)); // "Teks yang ..." (aksara ke-10 ialah ruang)
     println!("{}", true.ringkas(3));                     // "tru..."
 }
 ```
@@ -503,7 +593,7 @@ trait Entiti: fmt::Debug + fmt::Display + Clone {
 
 // ── Blanket impl untuk Entiti ─────────────────────────────────
 // Mana-mana Entiti boleh di-print dengan format khas
-trait EntitíCetak: Entiti {
+trait EntitiCetak: Entiti {
     fn cetak_kad(&self) {
         println!("┌{}┐", "─".repeat(30));
         println!("│ ID:   {:>24} │", self.id());
@@ -512,8 +602,8 @@ trait EntitíCetak: Entiti {
     }
 }
 
-// Blanket: SEMUA Entiti dapat EntítiCetak percuma!
-impl<T: Entiti> EntitíCetak for T {}
+// Blanket: SEMUA Entiti dapat EntitiCetak percuma!
+impl<T: Entiti> EntitiCetak for T {}
 
 // ── Contoh implementasi ───────────────────────────────────────
 #[derive(Debug, Clone)]
@@ -533,7 +623,7 @@ impl Entiti for PekerjaData {
     fn nama(&self) -> &str { &self.nama }
 }
 
-// PekerjaData kini SECARA AUTOMATIK dapat EntitíCetak!
+// PekerjaData kini SECARA AUTOMATIK dapat EntitiCetak!
 
 fn main() {
     let p = PekerjaData { id: 1001, nama: "Ali Ahmad".into() };
@@ -821,10 +911,13 @@ fn demo_send_sync() {
     // let rc = Rc::new(42);
     // thread::spawn(move || println!("{}", rc)); // ERROR!
 
-    // ❌ RefCell<T>: BUKAN Sync — tidak boleh share via &
+    // ❌ RefCell<T>: BUKAN Sync — tidak boleh dikongsi melalui & antara thread
     // let rf = RefCell::new(42);
-    // let rf_ref = &rf;
-    // thread::spawn(move || rf_ref.borrow()); // ERROR!
+    // thread::scope(|s| {
+    //     s.spawn(|| *rf.borrow());  // ERROR E0277: `RefCell<i32>` cannot be
+    // });                            // shared between threads safely
+    // (Dengan thread::spawn biasa, ralat 'static muncul dahulu, jadi
+    //  thread::scope digunakan di sini untuk menunjukkan ralat Sync.)
 }
 
 // ── Implement manual (UNSAFE!) ────────────────────────────────
@@ -836,8 +929,10 @@ struct CustomPtr(*mut i32);
 unsafe impl Send for CustomPtr {}
 unsafe impl Sync for CustomPtr {}
 
-// ── Negative impls ────────────────────────────────────────────
-// Explicitly tandakan sebagai BUKAN Send/Sync
+// ── Menjadikan jenis BUKAN Send/Sync ─────────────────────────
+// Sintaks `impl !Send for T {}` (negative impl) masih UNSTABLE
+// (#![feature(negative_impls)]). Cara stabil: tambah field PhantomData
+// kepada jenis yang sendiri bukan Send/Sync.
 use std::marker::PhantomData;
 
 struct TidakBolehHantar {
@@ -954,7 +1049,9 @@ mod sealed {
     // Orang luar tidak boleh implement Tertutup!
 }
 
-trait BolehKira: sealed::Tertutup {
+// Mesti `pub`: sealing hanya bermakna untuk CRATE LAIN. Dalam crate yang
+// sama, sesiapa pun boleh melaksanakan sealed::Tertutup.
+pub trait BolehKira: sealed::Tertutup {
     fn kira(&self) -> f64;
 }
 
@@ -962,7 +1059,9 @@ impl BolehKira for i32  { fn kira(&self) -> f64 { *self as f64 } }
 impl BolehKira for f64  { fn kira(&self) -> f64 { *self } }
 impl BolehKira for bool { fn kira(&self) -> f64 { if *self { 1.0 } else { 0.0 } } }
 
-// Pengguna library tidak boleh implement BolehKira untuk type sendiri!
+// Crate lain yang guna library ini tidak boleh implement BolehKira untuk
+// jenis mereka: mereka tidak dapat menamakan sealed::Tertutup.
+// Penerangan penuh: Orphan Rule › Sealed Trait.
 ```
 
 ---
@@ -1016,7 +1115,7 @@ fn main() {
     println!("{}", k);               // Kotak(5×3)
 
     let kf = Kotak { lebar: 2.5f64, tinggi: 4.0 };
-    println!("Luas: {}", kf.luas()); // 10.0
+    println!("Luas: {}", kf.luas()); // 10  (Display untuk f64 tidak cetak ".0"; {:?} cetak 10.0)
 }
 ```
 
@@ -1067,6 +1166,8 @@ fn main() {
 ## Impl Trait dalam Trait (RPITIT — Rust 1.75+)
 
 ```rust
+use std::fmt;
+
 // Return Position impl Trait in Trait
 // Sebelum ini, tidak boleh guna impl Trait dalam trait!
 
@@ -1096,9 +1197,528 @@ fn main() {
 }
 ```
 
+> ⚠️ Trait yang ada method RPITIT (`-> impl Trait`) atau `async fn` **tidak** dyn
+> compatible: setiap jenis memulangkan jenis berbeza, jadi tiada tandatangan tunggal untuk
+> vtable. Perlukan `dyn`? Pulangkan `Box<dyn Iterator<Item = i32>>` (atau
+> `Pin<Box<dyn Future>>`) sebagai ganti.
+
 ---
 
-# BAB 10: Mini Project — Plugin System & Type-Safe Builder 🏗️
+# 🔬 Di Bawah Tabir: Monomorphization, vtable dan Fat Pointer
+
+| Bila | Apa berlaku |
+|---|---|
+| **Masa compile** | Fungsi generic `fn f<T: Trait>(x: T)` disalin **sekali bagi setiap jenis** yang digunakan (*monomorphization*). Setiap salinan boleh di-inline dan dioptimumkan untuk jenis itu |
+| **Masa compile** | Untuk setiap pasangan (jenis, trait) yang dijadikan `dyn`, compiler membina satu **vtable**: jadual pointer kepada method, ditambah maklumat saiz, alignment dan fungsi drop |
+| **Masa compile** | *Coherence*: compiler memastikan setiap pasangan (trait, jenis) ada paling banyak satu `impl` (lihat [Orphan Rule](orphan_rule.md)) |
+| **Masa runtime** | `&dyn Trait` / `Box<dyn Trait>` ialah **fat pointer**: pointer ke data + pointer ke vtable. Diukur: `&String` 8 bait, `&dyn Display` 16 bait, `Box<dyn Display>` 16 bait (64-bit) |
+| **Masa runtime** | Panggilan method melalui `dyn` = baca alamat dari vtable, kemudian panggil. Biasanya tidak boleh di-inline |
+
+| | Static dispatch (generics, `impl Trait`) | Dynamic dispatch (`dyn Trait`) |
+|---|---|---|
+| Bila jenis diketahui | Masa compile | Masa runtime |
+| Saiz binari | Satu salinan setiap jenis | Satu salinan + vtable |
+| Inlining | Ya | Biasanya tidak |
+| Koleksi pelbagai jenis (`Vec`) | Tidak | Ya |
+| Syarat pada trait | Tiada | Trait mesti *dyn compatible* |
+
+Panduan: guna generics secara lalai; guna `dyn` bila anda **memerlukan** jenis berbeza
+dalam satu koleksi, plugin yang dipilih semasa runtime, atau untuk mengecilkan saiz binari.
+Jangan teka prestasinya: ukur jika ia penting.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat Trait Biasa
+
+Output di bawah ialah output sebenar `cargo build` (rustc 1.100.1, edition 2024; pada
+Windows laluan dipapar `src\main.rs`).
+
+## Ralat 1: E0277 — jenis tidak memenuhi trait bound
+
+```rust,compile_fail,E0277
+use std::fmt::Display;
+
+struct Produk {
+    nama: String,
+}
+
+fn cetak_label<T: Display>(item: T) {
+    println!("[{item}]");
+}
+
+fn main() {
+    let p = Produk { nama: String::from("Beras 5kg") };
+    cetak_label(p);
+}
+```
+
+```text
+error[E0277]: `Produk` doesn't implement `std::fmt::Display`
+  --> src/main.rs:13:17
+   |
+13 |     cetak_label(p);
+   |     ----------- ^ unsatisfied trait bound
+   |     |
+   |     required by a bound introduced by this call
+   |
+help: the trait `std::fmt::Display` is not implemented for `Produk`
+  --> src/main.rs:3:1
+   |
+ 3 | struct Produk {
+   | ^^^^^^^^^^^^^
+note: required by a bound in `cetak_label`
+  --> src/main.rs:7:19
+   |
+ 7 | fn cetak_label<T: Display>(item: T) {
+   |                   ^^^^^^^ required by this bound in `cetak_label`
+```
+
+Baca dari bawah: `note` menunjuk **bound** yang menuntut `Display`; `help` menunjuk jenis
+yang tidak memenuhinya. `Display` tidak boleh di-`derive` (ia untuk paparan kepada
+pengguna, jadi anda yang menentukan formatnya):
+
+```rust
+use std::fmt::{self, Display};
+
+struct Produk {
+    nama: String,
+}
+
+impl Display for Produk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.nama)
+    }
+}
+
+fn cetak_label<T: Display>(item: T) {
+    println!("[{item}]");
+}
+
+fn main() {
+    let p = Produk { nama: String::from("Beras 5kg") };
+    cetak_label(p); // [Beras 5kg]
+}
+```
+
+## Ralat 2: E0038 — trait tidak dyn compatible
+
+```rust,compile_fail,E0038
+trait Bentuk {
+    fn luas(&self) -> f64;
+    fn salin(&self) -> Self;
+}
+
+struct Bulatan {
+    j: f64,
+}
+
+impl Bentuk for Bulatan {
+    fn luas(&self) -> f64 { 3.14159 * self.j * self.j }
+    fn salin(&self) -> Self { Bulatan { j: self.j } }
+}
+
+fn main() {
+    let bentuk: Vec<Box<dyn Bentuk>> = vec![Box::new(Bulatan { j: 1.0 })];
+    println!("{}", bentuk[0].luas());
+}
+```
+
+```text
+error[E0038]: the trait `Bentuk` is not dyn compatible
+  --> src/main.rs:16:29
+   |
+16 |     let bentuk: Vec<Box<dyn Bentuk>> = vec![Box::new(Bulatan { j: 1.0 })];
+   |                             ^^^^^^ `Bentuk` is not dyn compatible
+   |
+note: for a trait to be dyn compatible it needs to allow building a vtable
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+  --> src/main.rs:3:24
+   |
+ 1 | trait Bentuk {
+   |       ------ this trait is not dyn compatible...
+ 2 |     fn luas(&self) -> f64;
+ 3 |     fn salin(&self) -> Self;
+   |                        ^^^^ ...because method `salin` references the `Self` type in its return type
+   = help: consider moving `salin` to another trait
+   = help: only type `Bulatan` implements `Bentuk`; consider using it directly instead.
+```
+
+**Kenapa:** melalui `dyn Bentuk`, compiler tidak tahu jenis sebenar, jadi tidak tahu saiz
+`Self` yang perlu dipulangkan. (Istilah lama untuk "dyn compatible" ialah *object safe*.)
+Selain cadangan compiler, anda boleh kecualikan method itu daripada vtable dengan
+`where Self: Sized`:
+
+```rust
+trait Bentuk {
+    fn luas(&self) -> f64;
+    fn salin(&self) -> Self
+    where
+        Self: Sized; // tidak tersedia melalui dyn, tetapi trait kini dyn compatible
+}
+
+struct Bulatan {
+    j: f64,
+}
+
+impl Bentuk for Bulatan {
+    fn luas(&self) -> f64 { 3.14159 * self.j * self.j }
+    fn salin(&self) -> Self { Bulatan { j: self.j } }
+}
+
+fn main() {
+    let bentuk: Vec<Box<dyn Bentuk>> = vec![Box::new(Bulatan { j: 1.0 })];
+    println!("{}", bentuk[0].luas()); // 3.14159
+    let b2 = Bulatan { j: 2.0 }.salin(); // masih boleh pada jenis konkrit
+    println!("{}", b2.luas());
+}
+```
+
+## Ralat 3: E0599 — trait wujud tetapi tidak dalam skop
+
+```rust,compile_fail,E0599
+mod harga {
+    pub trait Diskaun {
+        fn selepas_diskaun(&self, peratus: u32) -> u32;
+    }
+    impl Diskaun for u32 {
+        fn selepas_diskaun(&self, peratus: u32) -> u32 {
+            self * (100 - peratus) / 100
+        }
+    }
+}
+
+fn main() {
+    let harga_sen: u32 = 1290;
+    println!("{}", harga_sen.selepas_diskaun(10));
+}
+```
+
+```text
+error[E0599]: no method named `selepas_diskaun` found for type `u32` in the current scope
+  --> src/main.rs:14:30
+   |
+ 3 |         fn selepas_diskaun(&self, peratus: u32) -> u32;
+   |            --------------- the method is available for `u32` here
+...
+14 |     println!("{}", harga_sen.selepas_diskaun(10));
+   |                              ^^^^^^^^^^^^^^^ method not found in `u32`
+   |
+   = help: items from traits can only be used if the trait is in scope
+help: trait `Diskaun` which provides `selepas_diskaun` is implemented but not in scope; perhaps you want to import it
+   |
+ 1 + use crate::harga::Diskaun;
+   |
+```
+
+**Prinsip:** method trait hanya boleh dipanggil bila trait itu di-`use`. Inilah sebab anda
+menulis `use std::io::Write;` sebelum `write_all`, atau `use std::fmt::Write;` sebelum
+`write!` pada `String`. Cadangan compiler di sini tepat: tambah
+`use crate::harga::Diskaun;`.
+
+## Ralat 4: E0782 — trait digunakan sebagai jenis tanpa `dyn`
+
+```rust,compile_fail,E0782
+trait Papar {
+    fn papar(&self) -> String;
+}
+
+struct Notis;
+
+impl Papar for Notis {
+    fn papar(&self) -> String { String::from("Kedai tutup jam 10 malam") }
+}
+
+fn main() {
+    let item: Box<Papar> = Box::new(Notis);
+    println!("{}", item.papar());
+}
+```
+
+```text
+error[E0782]: expected a type, found a trait
+  --> src/main.rs:12:19
+   |
+12 |     let item: Box<Papar> = Box::new(Notis);
+   |                   ^^^^^
+   |
+help: you can add the `dyn` keyword if you want a trait object
+   |
+12 |     let item: Box<dyn Papar> = Box::new(Notis);
+   |                   +++
+```
+
+Sejak edition 2021, `dyn` wajib supaya jelas di mana dynamic dispatch berlaku. (Kod lama
+dari edition 2015/2018 mungkin masih menulis `Box<Papar>`.)
+
+## Ralat 5: E0599 — type-state builder menolak objek yang belum lengkap
+
+Dalam [Makmal](#-makmal-plugin-system--type-safe-builder), builder hanya ada method
+`bina()` bila **ketiga-tiga** field sudah diset. Terlupa `.penerima(...)`:
+
+```text
+error[E0599]: no method named `bina` found for struct `PembinaPesan<SudahAda, SudahAda, BelumAda>` in the current scope
+   --> src/main.rs:178:10
+    |
+ 80 | struct PembinaPesan<Tajuk, Kandungan, Penerima> {
+    | ----------------------------------------------- method `bina` not found for this struct
+...
+175 |     let pesan = PembinaPesan::baru()
+176 |         .tajuk("Laporan Bulanan")
+177 |         .kandungan("Kehadiran 95% bulan ini")
+178 |         .bina(); // terlupa .penerima(...)
+    |          ^^^^ method not found in `PembinaPesan<SudahAda, SudahAda, BelumAda>`
+    |
+    = note: the method was found for `PembinaPesan<SudahAda, SudahAda, SudahAda>`
+```
+
+Ini ralat yang **dikehendaki**: jenis `PembinaPesan<SudahAda, SudahAda, BelumAda>` itu
+sendiri memberitahu field mana yang belum diset. Kesilapan yang dalam bahasa lain hanya
+dikesan semasa runtime (atau tidak langsung) kini ralat compile.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …guna `Box<dyn Trait>` di mana-mana "supaya fleksibel" | Setiap panggilan melalui vtable, alokasi heap untuk setiap objek | Generics secara lalai; `dyn` bila perlu koleksi pelbagai jenis |
+| …buat fungsi generic dengan 10 jenis berbeza | 10 salinan dalam binari (lebih besar, compile lebih lama) | Biasanya tiada masalah; kalau binari terlalu besar, pertimbangkan `dyn` |
+| …guna `Deref` untuk meniru "pewarisan" | Method jenis dalam "terpancar" ke luar secara mengelirukan | Komposisi + delegasi eksplisit, atau trait |
+| …derive `PartialOrd`/`Ord` pada struct | Field dibanding **mengikut susunan deklarasi** (lihat soalan 5) | Tulis `sort_by` / `impl Ord` sendiri jika susunan lain dikehendaki |
+| …tambah method baru (tanpa default) pada trait awam dalam library | Semua `impl` pengguna rosak | Beri default method, atau guna [sealed trait](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement) |
+
+---
+
+# 🏗️ Makmal: Plugin System & Type-Safe Builder
+
+> 🎯 **Objektif:** guna `dyn Trait` untuk koleksi pelbagai jenis (plugin), dan generics +
+> `PhantomData` untuk membuat kesilapan menjadi ralat compile (builder).
+
+**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga enam `todo!()` diganti.
+
+```rust
+use std::collections::HashMap;
+
+// ─── BAHAGIAN 1: Plugin System (dyn Trait) ───────────────────
+
+trait Plugin: std::fmt::Debug {
+    fn nama(&self) -> &str;
+    fn versi(&self) -> &str;
+    fn laksana(&self, input: &str) -> String;
+    fn boleh_guna(&self, _konteks: &HashMap<String, String>) -> bool {
+        true // default: sentiasa boleh guna
+    }
+}
+
+// Plugins yang berbeza
+#[derive(Debug)]
+struct PluginBesarkan;
+
+impl Plugin for PluginBesarkan {
+    fn nama(&self) -> &str    { "Besarkan" }
+    fn versi(&self) -> &str   { "1.0" }
+    fn laksana(&self, input: &str) -> String { input.to_uppercase() }
+}
+
+#[derive(Debug)]
+struct PluginBalik;
+
+impl Plugin for PluginBalik {
+    fn nama(&self) -> &str    { "Balik" }
+    fn versi(&self) -> &str   { "1.0" }
+    fn laksana(&self, input: &str) -> String {
+        todo!("Tugasan 1")
+    }
+}
+
+#[derive(Debug)]
+struct PluginHitung { huruf: char }
+
+impl Plugin for PluginHitung {
+    fn nama(&self) -> &str    { "Hitung" }
+    fn versi(&self) -> &str   { "1.0" }
+    fn laksana(&self, input: &str) -> String {
+        todo!("Tugasan 1")
+    }
+}
+
+struct RegistriPlugin {
+    plugins: Vec<Box<dyn Plugin>>,
+}
+
+impl RegistriPlugin {
+    fn baru() -> Self { RegistriPlugin { plugins: Vec::new() } }
+
+    fn daftar(&mut self, plugin: Box<dyn Plugin>) {
+        println!("Plugin '{}' v{} didaftarkan", plugin.nama(), plugin.versi());
+        self.plugins.push(plugin);
+    }
+
+    fn laksana_semua(&self, input: &str) -> Vec<(String, String)> {
+        todo!("Tugasan 2")
+    }
+
+    fn cari(&self, nama: &str) -> Option<&dyn Plugin> {
+        todo!("Tugasan 2")
+    }
+}
+
+// ─── BAHAGIAN 2: Type-Safe Builder (generics + PhantomData) ─
+
+use std::marker::PhantomData;
+
+// State types
+struct BelumAda;
+struct SudahAda;
+
+struct PembinaPesan<Tajuk, Kandungan, Penerima> {
+    tajuk:     Option<String>,
+    kandungan: Option<String>,
+    penerima:  Option<String>,
+    _t: PhantomData<(Tajuk, Kandungan, Penerima)>,
+}
+
+impl PembinaPesan<BelumAda, BelumAda, BelumAda> {
+    fn baru() -> Self {
+        PembinaPesan {
+            tajuk: None, kandungan: None, penerima: None,
+            _t: PhantomData,
+        }
+    }
+}
+
+impl<K, P> PembinaPesan<BelumAda, K, P> {
+    fn tajuk(self, tajuk: &str)
+        -> PembinaPesan<SudahAda, K, P>
+    {
+        PembinaPesan {
+            tajuk:     Some(tajuk.into()),
+            kandungan: self.kandungan,
+            penerima:  self.penerima,
+            _t:        PhantomData,
+        }
+    }
+}
+
+impl<T, P> PembinaPesan<T, BelumAda, P> {
+    fn kandungan(self, kandungan: &str)
+        -> PembinaPesan<T, SudahAda, P>
+    {
+        PembinaPesan {
+            tajuk:     self.tajuk,
+            kandungan: Some(kandungan.into()),
+            penerima:  self.penerima,
+            _t:        PhantomData,
+        }
+    }
+}
+
+impl<T, K> PembinaPesan<T, K, BelumAda> {
+    fn penerima(self, penerima: &str)
+        -> PembinaPesan<T, K, SudahAda>
+    {
+        todo!("Tugasan 3")
+    }
+}
+
+// Hanya boleh build bila SEMUA field sudah diset!
+impl PembinaPesan<SudahAda, SudahAda, SudahAda> {
+    fn bina(self) -> Pesan {
+        todo!("Tugasan 3")
+    }
+}
+
+#[derive(Debug)]
+struct Pesan {
+    tajuk:     String,
+    kandungan: String,
+    penerima:  String,
+}
+
+// ─── Demo ─────────────────────────────────────────────────────
+
+fn main() {
+    println!("=== Plugin System ===\n");
+
+    let mut reg = RegistriPlugin::baru();
+    reg.daftar(Box::new(PluginBesarkan));
+    reg.daftar(Box::new(PluginBalik));
+    reg.daftar(Box::new(PluginHitung { huruf: 'a' }));
+
+    println!("\nLaksana semua plugin pada 'halo dunia':");
+    for (nama, hasil) in reg.laksana_semua("halo dunia") {
+        println!("  {:10} → {}", nama, hasil);
+    }
+
+    if let Some(plugin) = reg.cari("Balik") {
+        println!("\nPlugin Balik: {}", plugin.laksana("Rust"));
+    }
+
+    println!("\n=== Type-Safe Builder ===\n");
+
+    // Mesti set semua field — compiler enforce!
+    let pesan = PembinaPesan::baru()
+        .tajuk("Laporan Bulanan")
+        .kandungan("Kehadiran 95% bulan ini")
+        .penerima("ketua@example.com")
+        .bina();         // Hanya boleh panggil bila semua set!
+
+    println!("{:#?}", pesan);
+
+    // Ini tidak akan compile!
+    // let tidak_lengkap = PembinaPesan::baru()
+    //     .tajuk("Tanpa kandungan")
+    //     .bina(); // ERROR: tidak ada method bina() untuk keadaan ini!
+}
+```
+
+**Tugasan:**
+
+1. **Plugin:** `PluginBalik::laksana` pulangkan input terbalik; `PluginHitung::laksana`
+   pulangkan `"<huruf>: <n> kali dalam '<input>'"`.
+2. **Registri:** `laksana_semua` pulangkan `(nama, hasil)` untuk setiap plugin, ikut
+   susunan daftar; `cari` pulangkan `Option<&dyn Plugin>`. (Petunjuk: `Box::as_ref`.)
+3. **Builder:** tulis peralihan `penerima` (`BelumAda` → `SudahAda`) dan `bina()`.
+   Kemudian cuba buang `.penerima(...)` dalam `main`: ralat apa yang anda dapat?
+4. **Soalan:** kenapa `RegistriPlugin` menyimpan `Vec<Box<dyn Plugin>>` dan bukan
+   `Vec<T>`? Kenapa `bina()` boleh `unwrap()` tanpa risiko panic?
+
+**Tingkah laku dijangka** (output sebenar penyelesaian; sama setiap larian):
+
+```text
+=== Plugin System ===
+
+Plugin 'Besarkan' v1.0 didaftarkan
+Plugin 'Balik' v1.0 didaftarkan
+Plugin 'Hitung' v1.0 didaftarkan
+
+Laksana semua plugin pada 'halo dunia':
+  Besarkan   → HALO DUNIA
+  Balik      → ainud olah
+  Hitung     → a: 2 kali dalam 'halo dunia'
+
+Plugin Balik: tsuR
+
+=== Type-Safe Builder ===
+
+Pesan {
+    tajuk: "Laporan Bulanan",
+    kandungan: "Kehadiran 95% bulan ini",
+    penerima: "ketua@example.com",
+}
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- Terbalik: `input.chars().rev().collect()`.
+- `self.plugins.iter().map(|p| (p.nama().to_string(), p.laksana(input))).collect()`
+- `self.plugins.iter().find(|p| p.nama() == nama).map(|p| p.as_ref())`
+- `penerima` sama bentuk dengan `tajuk` dan `kandungan`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
 
 ```rust
 use std::collections::HashMap;
@@ -1172,7 +1792,7 @@ impl RegistriPlugin {
     }
 }
 
-// ─── BAHAGIAN 2: Type-Safe Builder (impl Trait + PhantomData) ─
+// ─── BAHAGIAN 2: Type-Safe Builder (generics + PhantomData) ─
 
 use std::marker::PhantomData;
 
@@ -1278,7 +1898,7 @@ fn main() {
     let pesan = PembinaPesan::baru()
         .tajuk("Laporan Bulanan")
         .kandungan("Kehadiran 95% bulan ini")
-        .penerima("ketua@kada.gov.my")
+        .penerima("ketua@example.com")
         .bina();         // Hanya boleh panggil bila semua set!
 
     println!("{:#?}", pesan);
@@ -1290,13 +1910,201 @@ fn main() {
 }
 ```
 
+**Jawapan soalan 4:**
+
+- `Vec<T>` hanya boleh menyimpan **satu** jenis. Plugin berlainan jenis struct, jadi perlu
+  `Box<dyn Plugin>` (saiz tetap: fat pointer 16 bait) sebagai elemen yang seragam.
+- `bina()` hanya wujud untuk `PembinaPesan<SudahAda, SudahAda, SudahAda>`, dan satu-satunya
+  cara mencapai jenis itu ialah melalui ketiga-tiga setter, yang mengisi `Some(...)`.
+  Jadi `unwrap()` tidak mungkin gagal — compiler sudah membuktikannya.
+</details>
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Anda mahu `Vec` yang mengandungi `Bulatan`, `Segiempat` dan
+`Segitiga`, semuanya `impl Bentuk`. Jenis elemen?
+
+- A) `Vec<impl Bentuk>`  B) `Vec<Box<dyn Bentuk>>`  C) `Vec<T> where T: Bentuk`  D) `Vec<Bentuk>`
+
+<details><summary>Jawapan</summary>
+
+**B.** A dan C tetap satu jenis konkrit; D bukan jenis (ralat E0782).
+</details>
+
+**2. Pilihan berganda.** Method mana yang menjadikan trait **tidak** dyn compatible?
+
+- A) `fn nama(&self) -> String`  B) `fn salin(&self) -> Self`
+- C) `fn baru() -> Self where Self: Sized`  D) `fn log(&self, x: &dyn std::fmt::Debug)`
+
+<details><summary>Jawapan</summary>
+
+**B.** `Self` dalam jenis pulangan tanpa `where Self: Sized`. C dikecualikan daripada
+vtable oleh `where Self: Sized`.
+</details>
+
+**3. Pilihan berganda.** Saiz `&dyn Display` pada sistem 64-bit?
+
+- A) 8 bait  B) 16 bait  C) 24 bait  D) Bergantung pada jenis sebenar
+
+<details><summary>Jawapan</summary>
+
+**B.** Pointer data + pointer vtable (diukur).
+</details>
+
+**4. Ramal output.**
+
+```rust
+trait Salam {
+    fn nama(&self) -> String;
+    fn salam(&self) -> String {
+        format!("Hai, {}", self.nama())
+    }
+}
+
+struct Ali;
+struct Siti;
+
+impl Salam for Ali {
+    fn nama(&self) -> String { "Ali".into() }
+}
+
+impl Salam for Siti {
+    fn nama(&self) -> String { "Siti".into() }
+    fn salam(&self) -> String {
+        format!("Assalamualaikum, {}", self.nama())
+    }
+}
+
+fn main() {
+    let semua: Vec<Box<dyn Salam>> = vec![Box::new(Ali), Box::new(Siti)];
+    for s in &semua {
+        println!("{}", s.salam());
+    }
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+Hai, Ali
+Assalamualaikum, Siti
+```
+
+`Ali` guna default method; `Siti` menggantinya. Melalui `dyn Salam`, vtable setiap jenis
+menunjuk ke versi `salam()` yang betul.
+</details>
+
+**5. Cari bug.** Program dijangka menyusun calon dengan markah tertinggi dahulu. Output
+sebenar ialah `Chong 88`, `Bala 95`, `Aminah 72`. Kenapa?
+
+```rust
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Calon {
+    nama: String,
+    markah: u32,
+}
+
+fn main() {
+    let mut calon = vec![
+        Calon { nama: "Aminah".into(), markah: 72 },
+        Calon { nama: "Bala".into(), markah: 95 },
+        Calon { nama: "Chong".into(), markah: 88 },
+    ];
+    calon.sort();
+    calon.reverse(); // markah tertinggi dahulu?
+    for c in &calon {
+        println!("{} {}", c.nama, c.markah);
+    }
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`#[derive(PartialOrd, Ord)]` membanding field **mengikut susunan deklarasi**: `nama`
+dahulu, kemudian `markah`. Jadi `sort()` menyusun ikut abjad, dan `reverse()` hanya
+membalikkannya. Nyatakan kunci susunan secara eksplisit:
+
+```rust
+#[derive(Debug)]
+struct Calon {
+    nama: String,
+    markah: u32,
+}
+
+fn main() {
+    let mut calon = vec![
+        Calon { nama: "Aminah".into(), markah: 72 },
+        Calon { nama: "Bala".into(), markah: 95 },
+        Calon { nama: "Chong".into(), markah: 88 },
+    ];
+    // Nyatakan kunci susunan secara eksplisit: markah menurun
+    calon.sort_by(|a, b| b.markah.cmp(&a.markah));
+    for c in &calon {
+        println!("{} {}", c.nama, c.markah);
+    }
+}
+```
+
+Output sebenar: `Bala 95`, `Chong 88`, `Aminah 72`.
+</details>
+
+**6. Terangkan ralat compiler.** Dalam [Ralat 2](#ralat-2-e0038--trait-tidak-dyn-compatible),
+kenapa `fn salin(&self) -> Self` menghalang vtable, sedangkan `fn luas(&self) -> f64` tidak?
+
+<details><summary>Jawapan</summary>
+
+Setiap entri vtable mesti satu fungsi dengan tandatangan yang sama untuk semua jenis.
+`luas` sentiasa pulangkan `f64` (8 bait). `salin` pulangkan `Self`, yang saiznya
+berbeza bagi setiap jenis dan tidak diketahui melalui `dyn` — jadi tiada tandatangan
+tunggal untuk vtable.
+</details>
+
+**7. Senario.** Aplikasi anda memuat "pembekal pembayaran" (FPX, kad, e-dompet) mengikut
+konfigurasi semasa runtime. Fungsi lain dalam gelung pengiraan cukai dipanggil sejuta kali
+dengan jenis yang diketahui. Generics atau `dyn` untuk setiap kes?
+
+<details><summary>Jawapan</summary>
+
+Pembekal pembayaran: `Box<dyn PembekalBayaran>` — jenisnya hanya diketahui semasa runtime.
+Gelung cukai: generics — jenis diketahui semasa compile, dan monomorphization membolehkan
+inlining.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Trait = kontrak kebolehan. Anda boleh melaksanakan trait anda pada jenis sedia ada,
+  termasuk `i32` dan `String` (tertakluk pada orphan rule).
+- Generics/`impl Trait` = static dispatch: disalin bagi setiap jenis, boleh di-inline.
+- `dyn Trait` = dynamic dispatch: fat pointer + vtable, membolehkan koleksi pelbagai jenis.
+- Trait mesti *dyn compatible* untuk `dyn`: tiada `Self` dalam pulangan atau method
+  generic, kecuali dengan `where Self: Sized`.
+- Method trait hanya boleh dipanggil bila trait di-`use`.
+- `derive(PartialOrd, Ord)` ikut susunan field. `Display` tidak boleh di-derive.
+- Type-state + `PhantomData` menukar kesilapan penggunaan kepada ralat compile.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Generics](generics.md) | Asas `<T>` dan trait bound |
+| [Advanced Traits](advanced_traits.md) | Operator overloading, supertrait, fully qualified syntax |
+| [Orphan Rule](orphan_rule.md) | Coherence, newtype, extension trait, sealed trait |
+| [Derive](derive_guide.md) | Trait yang boleh dijana secara automatik |
+| [Smart Pointers](smart_pointers.md) | `Box<dyn Trait>`, `Rc<dyn Trait>` |
+| [Data Race Detection › Send & Sync](data_race_detection.md#bab-1-garanti-compiler--send--sync-) | Auto trait dalam konteks thread |
+| [Design Patterns](design_patterns.md) | Strategy, type state dan builder menggunakan trait |
+
 ---
 
 # 📋 Rujukan Pantas — Trait System Cheat Sheet
 
 ## Definisi & Syntax
 
-```rust
+```rust,ignore
 // Basic trait
 trait NamaTrait {
     fn method(&self) -> ReturnType;
@@ -1333,8 +2141,11 @@ fmt::Display     → {} format, auto-generate toString
 fmt::Debug       → {:?} format, #[derive(Debug)]
 Clone            → .clone(), #[derive(Clone)]
 Copy             → auto-copy bitwise, #[derive(Copy)]
-PartialEq + Eq   → == dan !=
-PartialOrd + Ord → <, >, <=, >=, .sort()
+PartialEq        → == dan != (Eq: tambah jaminan kesamaan penuh)
+PartialOrd       → <, >, <=, >=
+Ord              → susunan penuh: perlu untuk .sort(), BTreeMap
+                   (f64 hanya PartialEq/PartialOrd kerana NaN — guna
+                    .sort_by(f64::total_cmp))
 Hash             → untuk HashMap/HashSet key
 Default          → ::default(), #[derive(Default)]
 From / Into      → type conversion
@@ -1380,7 +2191,7 @@ Cuba implement salah satu:
 
 1. **Custom Iterator** — implement `Iterator` dengan `map`, `filter`, `take` chains
 2. **Type-state Machine** — guna PhantomData untuk enforce state transitions (TCP connection: Closed → Listening → Connected → Closed)
-3. **Trait Alias** — buat trait yang merupakan kombinasi beberapa traits (T: Debug + Display + Clone + PartialEq)
+3. **"Trait alias"** — gabungkan beberapa trait (T: Debug + Display + Clone + PartialEq). Sintaks `trait X = …;` masih unstable; guna supertrait + blanket impl: `trait X: Debug + Display {}` dan `impl<T: Debug + Display> X for T {}`
 4. **Strategy Pattern** — guna `dyn Trait` untuk tukar algorithm pada runtime
 5. **Derive Macro** — tulis proc macro yang auto-implement trait untuk struct
 

@@ -1,5 +1,17 @@
 # 🏔️ BinaryHeap dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Vector](vector.md), [Derive](derive_guide.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna `BinaryHeap` sebagai priority queue
+> - buat min-heap dan susunan custom dengan `Ord`
+>
+> ➡️ **Seterusnya:** [Linked List](linkedlists.md) · 🔗 **Berkaitan:** [Queue](queue_operations.md), [Collections: Peta Besar](collection.md)
+<!-- meta:end -->
+
 > Panduan lengkap BinaryHeap<T>: dari konsep asas hingga priority queue lanjutan.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 

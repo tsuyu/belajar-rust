@@ -1,5 +1,14 @@
 # PHP → Rust Cheat Sheet
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 🎯 **Guna halaman ini untuk:**
+> - cari setara Rust bagi construct PHP
+>
+> 🔗 **Berkaitan:** [Rust Quick Reference](rust_quick_reference.md), [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md)
+<!-- meta:end -->
+
 > Berdasarkan topik dari: https://websitesetup.org/php-cheat-sheet/
 > Setiap construct PHP ditukar kepada Rust idiomatic.
 

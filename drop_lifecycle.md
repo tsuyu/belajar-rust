@@ -1,5 +1,17 @@
 # 💧 Drop & Resource Lifecycle dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Trait System](trait_system.md)
+>
+> 🎯 **Anda akan boleh:**
+> - faham RAII dan susunan drop
+> - elak deadlock akibat skop lock yang salah
+>
+> ➡️ **Seterusnya:** [Clone vs Alternatif](clone_vs_alternatives.md) · 🔗 **Berkaitan:** [Smart Pointers](smart_pointers.md), [Multithreading](multithreading.md)
+<!-- meta:end -->
+
 > "Bila sebenarnya resource dilepaskan?"
 > Faham RAII, drop order, scope, dan cara elak deadlock
 > yang berlaku bukan kerana kod salah — tapi scope salah.

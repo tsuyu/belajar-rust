@@ -1,5 +1,18 @@
 # 🌐 Network Programming dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Async/Await Asas](async.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis server dan client TCP/UDP
+> - guna `reqwest` sebagai HTTP client
+> - faham TLS dan WebSocket
+>
+> ➡️ **Seterusnya:** [Axum Guide](axum_guide.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md), [Async Rust Lanjutan](async_rust_guide.md)
+<!-- meta:end -->
+
 > Dari TCP socket asas hingga HTTP server async yang production-ready.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -116,7 +129,7 @@ fn jalankan_server_tcp() {
 }
 ```
 
-```rust
+```rust,ignore
 // ── TCP Client ────────────────────────────────────────────────
 use std::net::TcpStream;
 use std::io::{Write, BufRead, BufReader};
@@ -484,7 +497,7 @@ async fn main() {
 ```toml
 [dependencies]
 tokio   = { version = "1", features = ["full"] }
-reqwest = { version = "0.11", features = ["json"] }
+reqwest = { version = "0.12", features = ["json"] }
 serde   = { version = "1", features = ["derive"] }
 serde_json = "1"
 ```
@@ -1069,9 +1082,9 @@ fn info_host() {
 tokio       = { version = "1", features = ["full"] }
 tokio-rustls = "0.24"
 rustls      = "0.21"
-reqwest     = { version = "0.11", features = ["json", "rustls-tls"] }
+reqwest     = { version = "0.12", features = ["json", "rustls-tls"] }
 axum        = "0.8"
-axum-server = { version = "0.5", features = ["tls-rustls"] }
+axum-server = { version = "0.7", features = ["tls-rustls"] }
 ```
 
 ## HTTPS Client
@@ -1175,14 +1188,14 @@ service SyarikatPerkhidmatan {
 }
 ```
 
-```rust
+```rust,ignore
 // build.rs
 fn main() {
     tonic_build::compile_protos("proto/pekerja.proto").unwrap();
 }
 ```
 
-```rust
+```rust,ignore
 // Server gRPC
 use tonic::{transport::Server, Request, Response, Status};
 
@@ -1245,7 +1258,7 @@ axum        = "0.8"
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
 tower-http  = { version = "0.6", features = ["cors", "trace"] }
-reqwest     = { version = "0.11", features = ["json"] }
+reqwest     = { version = "0.12", features = ["json"] }
 uuid        = { version = "1", features = ["v4"] }
 chrono      = { version = "0.4", features = ["serde"] }
 tokio-rustls = "0.24"
@@ -1536,7 +1549,7 @@ async fn main() {
 tokio = { version = "1", features = ["full"] }
 
 # HTTP Client
-reqwest = { version = "0.11", features = ["json"] }
+reqwest = { version = "0.12", features = ["json"] }
 
 # HTTP Server
 axum = "0.8"

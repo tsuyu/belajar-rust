@@ -1,5 +1,17 @@
 # 🔵 HashSet dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [HashMap](hashmap.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna `HashSet` untuk keunikan dan carian pantas
+> - guna operasi set (union, intersection, difference)
+>
+> ➡️ **Seterusnya:** [BinaryHeap](binaryheap.md) · 🔗 **Berkaitan:** [HashMap](hashmap.md), [Collections: Peta Besar](collection.md)
+<!-- meta:end -->
+
 > Panduan lengkap HashSet<T>: dari konsep asas hingga set operations lanjutan.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 

@@ -1,5 +1,18 @@
 # 🗺️ HashMap dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Vector](vector.md)
+>
+> 🎯 **Anda akan boleh:**
+> - cipta, cari dan kemaskini `HashMap`
+> - guna Entry API
+> - pilih hasher yang sesuai
+>
+> ➡️ **Seterusnya:** [HashSet](hashsets.md) · 🔗 **Berkaitan:** [HashSet](hashsets.md), [Derive](derive_guide.md)
+<!-- meta:end -->
+
 > Panduan lengkap HashMap: dari konsep asas hingga pattern lanjutan.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -757,7 +770,7 @@ fn main() {
 ahash = "0.8"
 
 # FxHashMap — paling laju untuk integer keys, digunakan dalam rustc sendiri
-rustc-hash = "1.1"
+rustc-hash = "2"
 ```
 
 ```rust

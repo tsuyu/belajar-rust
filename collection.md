@@ -1,5 +1,17 @@
 # 🗃️ Collections dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Struct & Enum](struct_enum.md)
+>
+> 🎯 **Anda akan boleh:**
+> - pilih collection yang sesuai untuk sesuatu masalah
+> - bandingkan kos Big-O setiap collection
+>
+> ➡️ **Seterusnya:** [Vector](vector.md) · 🔗 **Berkaitan:** [Vector](vector.md), [HashMap](hashmap.md), [HashSet](hashsets.md)
+<!-- meta:end -->
+
 > Panduan menyeluruh semua collections Rust: bila guna apa, perbandingan,
 > dan cara pilih collection yang tepat untuk masalah anda.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -76,7 +88,7 @@ Bab 10 → Mini Project: Sistem Inventori Kedai
 
 ---
 
-# BAB 1: Vec<T> — Koleksi Paling Versatil 📦
+# BAB 1: Vec\<T\> — Koleksi Paling Versatil 📦
 
 ```
 Vec<T>:  [ 10 | 20 | 30 | 40 | 50 ]
@@ -148,7 +160,7 @@ fn main() { demo_vec(); }
 
 ---
 
-# BAB 2: VecDeque<T> — Dua Hujung 🚌
+# BAB 2: VecDeque\<T\> — Dua Hujung 🚌
 
 ```
 VecDeque<T> — ring buffer dalaman:
@@ -222,7 +234,7 @@ Guna VecDeque bila perlu push/pop di KEDUA-DUA hujung.
 
 ---
 
-# BAB 3: HashMap<K,V> — Kamus Laju 🗺️
+# BAB 3: HashMap\<K,V\> — Kamus Laju 🗺️
 
 ```
 HashMap<K, V>:
@@ -291,7 +303,7 @@ map.entry(k).and_modify(...).or_insert(v) // ubah kalau ada, insert kalau tiada
 
 ---
 
-# BAB 4: BTreeMap<K,V> — Kamus Tersusun 🌲
+# BAB 4: BTreeMap\<K,V\> — Kamus Tersusun 🌲
 
 ```
 BTreeMap — disimpan dalam B-tree:
@@ -401,7 +413,7 @@ bm_keys → SENTIASA:      ["a", "b", "c"]  ← alphabetical ascending
 
 ---
 
-# BAB 5: HashSet<T> — Nilai Unik Laju 🔵
+# BAB 5: HashSet\<T\> — Nilai Unik Laju 🔵
 
 ```
 HashSet<T> — macam HashMap tapi KEY sahaja, tiada value:
@@ -463,7 +475,7 @@ fn main() { demo_hashset(); }
 
 ---
 
-# BAB 6: BTreeSet<T> — Nilai Unik Tersusun 🌳
+# BAB 6: BTreeSet\<T\> — Nilai Unik Tersusun 🌳
 
 ```
 BTreeSet — macam HashSet tapi SORTED:
@@ -528,7 +540,7 @@ fn main() { demo_btreeset(); }
 
 ---
 
-# BAB 7: BinaryHeap<T> — Keutamaan 🏔️
+# BAB 7: BinaryHeap\<T\> — Keutamaan 🏔️
 
 ```
 BinaryHeap — MAX-HEAP:
@@ -607,7 +619,7 @@ fn main() { demo_binaryheap(); }
 
 ---
 
-# BAB 8: LinkedList<T> — Rantai Node 🔗
+# BAB 8: LinkedList\<T\> — Rantai Node 🔗
 
 ```
 LinkedList — tiap node ada pointer ke seterusnya:

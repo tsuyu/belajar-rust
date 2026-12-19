@@ -1,5 +1,18 @@
 # 🔄 Interior Mutability dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Smart Pointers](smart_pointers.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna `Cell`, `RefCell`, `Mutex`, `RwLock`, `OnceLock` dan `LazyLock`
+> - faham bila semakan pinjaman berlaku semasa runtime dan mesej panic-nya
+> - pilih alat interior mutability yang betul (thread dahulu, kemudian jenis)
+>
+> ➡️ **Seterusnya:** [Drop & Lifecycle](drop_lifecycle.md) · 🔗 **Berkaitan:** [Smart Pointers](smart_pointers.md), [Multithreading](multithreading.md)
+<!-- meta:end -->
+
 > "Kadang-kala kita perlu ubah data di dalam sesuatu
 >  yang secara luarannya adalah immutable."
 > Faham Cell, RefCell, Mutex, RwLock, dan bila guna apa.
@@ -27,7 +40,9 @@ Contoh:
 
 Penyelesaian = INTERIOR MUTABILITY:
   "Ubah data DI DALAM walaupun ia kelihatan immutable dari luar"
-  Periksa peraturan borrowing pada RUNTIME, bukan compile time.
+  RefCell dan lock (Mutex/RwLock) memeriksa peraturan pinjaman pada
+  RUNTIME. Cell dan Atomic* tiada semakan langsung: mereka tidak pernah
+  memberi reference ke dalam, hanya salin/ganti nilai.
 ```
 
 ---
@@ -37,7 +52,7 @@ Penyelesaian = INTERIOR MUTABILITY:
 ```
                     SINGLE THREAD          MULTI THREAD
                  ┌─────────────────┐    ┌─────────────────┐
-  Copy types:    │  Cell<T>        │    │  Atomic*         │
+  Salin/ganti:   │  Cell<T>        │    │  Atomic*         │
                  │  (no overhead)  │    │  (lock-free!)    │
                  ├─────────────────┤    ├─────────────────┤
   Any type:      │  RefCell<T>     │    │  Mutex<T>        │
@@ -46,7 +61,7 @@ Penyelesaian = INTERIOR MUTABILITY:
                  │                 │    │  (multiple reads)│
                  ├─────────────────┤    ├─────────────────┤
   One-time init: │  OnceCell<T>    │    │  OnceLock<T>     │
-                 │  Lazy<T>        │    │  LazyLock<T>     │
+                 │  LazyCell<T>    │    │  LazyLock<T>     │
                  └─────────────────┘    └─────────────────┘
 ```
 
@@ -55,14 +70,14 @@ Penyelesaian = INTERIOR MUTABILITY:
 ## Peta Pembelajaran
 
 ```
-Bab 1  → Cell<T> — Copy types, zero overhead
+Bab 1  → Cell<T> — salin/ganti nilai, tiada semakan runtime
 Bab 2  → RefCell<T> — Runtime borrow checking
 Bab 3  → RefCell dalam Struct
 Bab 4  → Rc<RefCell<T>> — Shared Mutable Data
 Bab 5  → Mutex<T> — Thread-safe Mutability
 Bab 6  → RwLock<T> — Multiple Readers
 Bab 7  → OnceCell & OnceLock
-Bab 8  → Lazy & LazyLock
+Bab 8  → LazyCell & LazyLock
 Bab 9  → Pilih Yang Betul
 Bab 10 → Mini Project: Cache System
 ```
@@ -77,9 +92,9 @@ Bab 10 → Mini Project: Cache System
 use std::cell::Cell;
 
 fn main() {
-    // Cell<T> — hanya untuk T: Copy
-    // Tiada runtime overhead, tiada check
-    // TIDAK boleh ambil reference ke dalam — hanya get/set!
+    // Cell<T> — untuk SEMUA T. Hanya get() perlukan T: Copy;
+    // set/replace/take (take perlukan Default) berfungsi untuk mana-mana T.
+    // Tiada semakan runtime: Cell TIDAK pernah beri reference ke dalam.
 
     let nilai = Cell::new(42i32);
 
@@ -170,40 +185,34 @@ fn main() {
 
 ## 🧠 Brain Teaser #1
 
-Kenapa `Cell<T>` hanya benarkan `T: Copy`? Apa yang berlaku kalau tidak?
+`Cell<String>` dibenarkan. Tetapi kenapa `cell.get()` hanya wujud bila `T: Copy`?
 
 <details>
 <summary>👀 Jawapan</summary>
 
+`get(&self) -> T` mesti memulangkan nilai **tanpa** mengeluarkannya dari Cell (Cell masih
+memegangnya). Melalui `&self`, satu-satunya cara selamat ialah **menyalin** — dan hanya
+jenis `Copy` boleh disalin secara bit tanpa kos tersembunyi.
+
+Untuk jenis bukan-Copy, guna method yang **menukar** nilai:
+
 ```rust
-// Bayangkan Cell<String> (kalau dibenarkan)
+use std::cell::Cell;
 
-struct HipotetisCellString(String);
-
-impl HipotetisCellString {
-    fn get(&self) -> String {  // Return String...
-        self.0.clone()         // Kena clone! Tidak boleh move keluar
-    }                          // dari belakang reference.
+fn main() {
+    let nama = Cell::new(String::from("Ali"));
+    let lama = nama.replace(String::from("Aminah")); // pulangkan nilai lama
+    println!("{lama}");            // Ali
+    let semasa = nama.take();      // ambil, tinggalkan String::default()
+    println!("{semasa}");          // Aminah
+    nama.set(String::from("Bala"));
+    println!("{}", nama.into_inner()); // Bala
 }
-
-// Sebenarnya Rust ada UnsafeCell<T> untuk ini — tapi ia unsafe!
-// Cell<T> selamat KERANA:
-//   T: Copy → get() boleh salin nilai tanpa memindahkan ownership
-//   T: Copy → tiada destructor → tiada masalah bila nilai "diganti"
-//
-// Kalau T tidak Copy:
-//   get() perlu move nilai keluar — tapi nilai MASIH dalam Cell!
-//   Dua "owner" untuk data yang sama = UB!
-//
-// Penyelesaian untuk non-Copy types:
-//   RefCell<T>  → runtime borrow check, return Ref<T> guard
-//   Mutex<T>    → untuk multi-thread
-//
-// Analogi Cell:
-//   Seperti loker yang boleh masuk/keluar SALINAN barang
-//   (bukan pindah barang sebenar)
-//   Selamat kerana kita tidak boleh pegang dan simpan barang serentak
 ```
+
+Cell selamat kerana ia **tidak pernah** memberi `&T` atau `&mut T` ke dalam — jadi tiada
+reference yang boleh menjadi tidak sah bila nilai diganti. Perlu pinjam ke dalam (contoh
+memanggil `push` pada `Vec`)? Itu kerja `RefCell<T>`.
 </details>
 
 ---
@@ -216,7 +225,7 @@ impl HipotetisCellString {
 use std::cell::RefCell;
 
 fn main() {
-    // RefCell<T> — untuk T yang tidak Copy
+    // RefCell<T> — untuk mana-mana T, bila anda perlu PINJAM ke dalam (&/&mut)
     // Periksa borrow rules pada RUNTIME (bukan compile time)
     // PANIC kalau rules dilanggar
 
@@ -267,12 +276,19 @@ fn main() {
     let data = RefCell::new(42i32);
 
     // ❌ PANIC — borrow_mut semasa ada borrow aktif
-    let _r = data.borrow();        // borrow aktif
-    // let _rm = data.borrow_mut(); // PANIC! "already borrowed"
+    {
+        let _r = data.borrow();         // borrow aktif dalam skop ini
+        // let _rm = data.borrow_mut(); // PANIC: "RefCell already borrowed"
+    }
 
-    // ❌ PANIC — dua borrow_mut serentak
-    let _rm1 = data.borrow_mut();
-    // let _rm2 = data.borrow_mut(); // PANIC! "already mutably borrowed"
+    // ❌ PANIC — borrow (atau borrow_mut kedua) semasa borrow_mut aktif
+    {
+        let _rm = data.borrow_mut();
+        // let _r2 = data.borrow();      // PANIC: "RefCell already mutably borrowed"
+        // let _rm2 = data.borrow_mut(); // PANIC: "RefCell already borrowed"
+    }
+    // (Mesej di atas ialah teks sebenar rustc 1.100.1. Versi lama Rust
+    //  mencetak "already borrowed: BorrowMutError".)
 
     // ✔ Selamat — pastikan borrow tidak overlap
     {
@@ -482,58 +498,11 @@ fn main() {
 
 ## Elak Reference Cycle dengan Weak
 
-```rust
-use std::rc::{Rc, Weak};
-use std::cell::RefCell;
-
-#[derive(Debug)]
-struct NodSelamat {
-    nilai: i32,
-    anak:  Vec<Rc<RefCell<NodSelamat>>>,
-    ibu:   Option<Weak<RefCell<NodSelamat>>>,  // Weak! tidak ada cycle
-}
-
-impl NodSelamat {
-    fn baru(nilai: i32) -> Rc<RefCell<Self>> {
-        Rc::new(RefCell::new(NodSelamat {
-            nilai,
-            anak: Vec::new(),
-            ibu:  None,
-        }))
-    }
-
-    fn tambah_anak(
-        ibu:  &Rc<RefCell<Self>>,
-        anak: Rc<RefCell<Self>>,
-    ) {
-        // Set parent pada anak sebagai Weak reference
-        anak.borrow_mut().ibu = Some(Rc::downgrade(ibu));
-
-        // Tambah anak ke senarai anak ibu
-        ibu.borrow_mut().anak.push(anak);
-    }
-}
-
-fn main() {
-    let akar = NodSelamat::baru(1);
-    let anak1 = NodSelamat::baru(2);
-    let anak2 = NodSelamat::baru(3);
-
-    NodSelamat::tambah_anak(&akar, Rc::clone(&anak1));
-    NodSelamat::tambah_anak(&akar, Rc::clone(&anak2));
-
-    // Upgrade Weak → Rc untuk akses
-    if let Some(ibu_ref) = anak1.borrow().ibu.as_ref() {
-        if let Some(ibu) = ibu_ref.upgrade() {
-            println!("Ibu: {}", ibu.borrow().nilai); // 1
-        }
-    }
-
-    // Tiada reference cycle — boleh di-drop dengan betul!
-}
-```
-
----
+`Rc<RefCell<T>>` yang saling menunjuk membentuk kitaran: kiraan tidak pernah jatuh ke 0,
+memori bocor, dan `Drop` tidak berjalan. Penyelesaiannya — pautan "ke belakang/ke induk"
+sebagai `Weak<T>` — diterangkan dengan contoh yang diuji dalam
+[Smart Pointers › Weak](smart_pointers.md#bab-6-weakt--elak-reference-cycle-) dan
+[soalan 5 di sana](smart_pointers.md#-semak-kefahaman).
 
 ## 🧠 Brain Teaser #2
 
@@ -574,7 +543,7 @@ Scenario A output: [1, 2, 3, 3]
 Scenario B:
   Jika baris data.borrow_mut().push(99) tidak di-comment:
   PANIC pada runtime!
-  "already borrowed: BorrowMutError"
+  "RefCell already borrowed"   (teks rustc 1.100.1)
   Kerana r2 masih aktif semasa cuba borrow_mut()
 
 Pelajaran penting:
@@ -582,9 +551,10 @@ Pelajaran penting:
   Compiler tidak akan tangkap ini — ia akan PANIC semasa dijalankan!
   
   Ini berbeza dari compile-time checks:
-  let v = vec![1, 2, 3];
+  let mut v = vec![1, 2, 3];
   let r = &v;
-  v.push(4); // ← COMPILE ERROR — compiler tangkap ini!
+  v.push(4);          // ← COMPILE ERROR E0502 — compiler tangkap ini!
+  println!("{r:?}");  //   (kerana r masih digunakan di sini)
 
   Dengan RefCell, kita "swap" keselamatan compile-time
   untuk fleksibiliti runtime.
@@ -626,7 +596,8 @@ fn main() {
     // ── Mutex methods ─────────────────────────────────────────
     let m = Mutex::new(vec![1, 2, 3]);
 
-    // lock() — block sampai dapat lock, panic kalau poisoned
+    // lock() — block sampai dapat lock; pulangkan Err(PoisonError) kalau
+    //          poisoned (yang panic ialah .unwrap() di bawah, bukan lock())
     {
         let mut guard = m.lock().unwrap();
         guard.push(4);
@@ -686,9 +657,13 @@ fn kurangkan_scope() {
     let m = Mutex::new(vec![1, 2, 3]);
 
     // Buruk — pegang lock terlalu lama
-    let _guard = m.lock().unwrap();
-    // ... banyak kerja ...
-    // operasi IO yang lambat semasa lock dipegang!
+    {
+        let _guard = m.lock().unwrap();
+        // ... banyak kerja ...
+        // operasi IO yang lambat semasa lock dipegang!
+    } // ← guard mesti dilepaskan di sini. Tanpa skop ini, lock() di bawah
+      //   akan cuba lock semula dalam thread yang SAMA: dokumentasi std kata
+      //   ini "might panic or deadlock".
 
     // Baik — ambil data, lepaskan lock, proses
     let data = m.lock().unwrap().clone(); // clone dan terus lepas
@@ -797,11 +772,13 @@ RwLock:
   ✔ Read-heavy workload (banyak baca, sikit tulis)
   ✔ Konfigurasi / cache yang jarang berubah
   ✔ Baca lebih lama (complex calculations)
-  ✗ Boleh ada "writer starvation" kalau readers terlalu banyak
+  ✗ Boleh ada "writer starvation" bila pembaca terlalu banyak — dasar
+    keutamaan bergantung pada sistem operasi dan TIDAK dijamin oleh std
+    (contoh: pelaksanaan futex di Linux mengutamakan penulis)
 
-MUTEX IS ALMOST ALWAYS BETTER unless:
-  - Reads are >>10x more frequent than writes, AND
-  - Read operations take meaningful time
+Peraturan praktikal (heuristik, bukan peraturan rasmi): Mutex selalunya
+cukup dan lebih mudah, MELAINKAN bacaan jauh lebih kerap daripada tulisan
+DAN setiap bacaan mengambil masa yang ketara. Ukur sebelum menukar.
 ```
 
 ---
@@ -848,7 +825,9 @@ static REGEX_EMEL: OnceLock<regex::Regex> = OnceLock::new();
 
 fn dapatkan_konfigurasi() -> &'static str {
     KONFIGURASI.get_or_init(|| {
-        // Baca dari env, DB, atau fail — hanya sekali!
+        // Baca dari env, DB, atau fail — hanya sekali! Sesuai untuk nilai PILIHAN
+        // (ada lalai). Config WAJIB patut dibaca semasa startup supaya deploy yang
+        // tidak lengkap gagal serta-merta: Configuration Management › Ralat 5.
         std::env::var("APP_CONFIG").unwrap_or_else(|_| "default".into())
     })
 }
@@ -873,7 +852,7 @@ fn main() {
 
 ---
 
-# BAB 8: Lazy & LazyLock 🦥
+# BAB 8: LazyCell & LazyLock 🦥
 
 ## Inisialisasi Malas
 
@@ -937,14 +916,10 @@ fn main() {
 ```
 Soal: Apa yang anda nak ubah?
 
-┌─ Boleh T: Copy? ─────────────────────────────────────────┐
-│  Ya → Cell<T>  (paling ringan, tiada overhead)           │
-│  Tidak → teruskan...                                      │
-└──────────────────────────────────────────────────────────┘
-
-┌─ Single thread atau Multi thread? ───────────────────────┐
+┌─ Single thread atau Multi thread? ── (tanya ini DAHULU) ─┐
 │                                                           │
 │  SINGLE THREAD:                                           │
+│   Nilai kecil, salin/ganti sahaja → Cell<T>               │
 │   Inisialisasi sekali → OnceCell<T>                       │
 │   Malas, sekali      → LazyCell<T>                        │
 │   Ubah semasa pinjam → RefCell<T>                         │
@@ -971,20 +946,23 @@ Soal tambahan:
 ```
 Type              | Thread | Overhead | Panic? | Use Case
 ──────────────────────────────────────────────────────────────────
-Cell<T>           | Single | Zero     | No     | Copy types, counters
+Cell<T>           | Single | Zero     | No     | Salin/ganti nilai, kaunter
 RefCell<T>        | Single | Small    | Yes*   | Structs, trees, cache
-OnceCell<T>       | Single | Tiny     | No     | Lazy init, config
-LazyCell<T>       | Single | Tiny     | No     | Lazy computed values
+OnceCell<T>       | Single | Tiny     | Jarang†| Lazy init, config
+LazyCell<T>       | Single | Tiny     | Jarang†| Lazy computed values
 Mutex<T>          | Multi  | Medium   | No**   | Write-heavy data
 RwLock<T>         | Multi  | Medium+  | No**   | Read-heavy data
-OnceLock<T>       | Multi  | Tiny     | No     | Static config, regex
-LazyLock<T>       | Multi  | Tiny     | No     | Static lazy values
-AtomicU32, dll    | Multi  | Zero     | No     | Numbers only, fast
+OnceLock<T>       | Multi  | Tiny     | Jarang†| Static config, regex
+LazyLock<T>       | Multi  | Tiny     | Jarang†| Static lazy values
+AtomicU32, dll    | Multi  | Rendah   | No     | Nombor sahaja (RMW atomik ada kos)
 Rc<RefCell<T>>    | Single | Small    | Yes*   | Shared mutable (graph)
 Arc<Mutex<T>>     | Multi  | Medium   | No**   | Shared mutable threads
 
 * Panic bila borrow rules dilanggar (runtime check)
-** Panic kalau mutex poisoned atau deadlock
+** lock() pulangkan Err jika poisoned (panic hanya jika anda unwrap);
+   deadlock pula menyebabkan program TERGANTUNG, bukan panic
+†  Contoh: init yang memanggil dirinya sendiri (OnceCell panic, OnceLock
+   deadlock), atau init LazyLock yang panic menyebabkan akses seterusnya panic
 ```
 
 ---
@@ -1099,7 +1077,9 @@ where
             return v;
         }
 
-        // Perlu muat — ambil write lock
+        // Perlu muat. NOTA: muat() berjalan TANPA lock, jadi dua thread
+        // dengan kunci sama boleh mengira serentak dan simpanan terakhir
+        // menang. Untuk elak, semak semula selepas ambil write lock.
         let nilai = muat();
         self.simpan(kunci, nilai.clone());
         nilai
@@ -1211,7 +1191,7 @@ fn main() {
 
 ## Quick Selection Guide
 
-```rust
+```rust,ignore
 // Copy types, single thread, zero overhead
 let c = Cell::new(42u32);
 c.set(100);
@@ -1254,13 +1234,13 @@ static L: LazyLock<Type> = LazyLock::new(|| compute());
 ## Prinsip Penting
 
 ```
-1. Cell<T>  → T: Copy sahaja, zero overhead
+1. Cell<T>  → salin/ganti nilai (get perlukan Copy), tiada semakan
 2. RefCell  → PANIC kalau rules dilanggar (runtime!)
 3. Mutex    → DEADLOCK kalau tidak berhati-hati
 4. RwLock   → Lebih baik dari Mutex HANYA untuk read-heavy
 5. Arc/Rc   → Untuk shared ownership
 6. OnceCell/Lock → Init sekali, baca selalu
-7. Lazy     → Deferred init pada akses pertama
+7. LazyCell/LazyLock → Deferred init pada akses pertama
 ```
 
 ---

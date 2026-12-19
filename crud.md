@@ -1,5 +1,16 @@
 # 🦀 CRUD with SQLx + Askama using Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Axum Guide](axum_guide.md), [Askama Templating](askama_guide.md), [Prepared Statement (MySQLi → SQLx)](ps.md)
+>
+> 🎯 **Anda akan boleh:**
+> - bina aplikasi CRUD penuh dengan Axum + SQLx + Askama
+>
+> ➡️ **Seterusnya:** [Redis Integration](redis_integration.md) · 🔗 **Berkaitan:** [Struktur Aplikasi](struktur_aplikasi.md), [Prepared Statement (MySQLi → SQLx)](ps.md)
+<!-- meta:end -->
+
 > Versi Rust bagi tutorial: [CRUD with MySQLi Prepared Statement using PHP](https://phppot.com/php/crud-with-mysqli-prepared-statement-using-php/)
 > Stack: **Axum** (web) + **SQLx** (database) + **Askama** (template engine)
 
@@ -599,7 +610,7 @@ pub async fn delete_employee(
 
 ## src/main.rs
 
-```rust
+```rust,ignore
 use axum::{routing::{get, post}, Router};
 use sqlx::MySqlPool;
 use std::env;
@@ -615,8 +626,14 @@ async fn main() {
     // Setup logging (PHP: tiada equivalent — Rust encourage structured logging)
     tracing_subscriber::fmt::init();
 
-    // Load .env (PHP: nilai DB biasanya hardcode dalam db.php)
-    dotenvy::dotenv().ok();
+    // Load .env (PHP: nilai DB biasanya hardcode dalam db.php).
+    // Abaikan HANYA "tiada fail": .env yang rosak dimuat separuh tanpa amaran
+    // kalau ralatnya ditelan dengan .ok() (lihat Configuration Management › BAB 3).
+    if let Err(e) = dotenvy::dotenv() {
+        if !e.not_found() {
+            panic!("Fail .env rosak: {e}");
+        }
+    }
 
     let database_url = env::var("DATABASE_URL")
         .expect("DATABASE_URL mesti ada dalam .env");

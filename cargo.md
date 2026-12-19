@@ -1,5 +1,18 @@
 # 📦 Cargo — Panduan Lengkap Package Manager Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Mula di sini** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Tooling: Editor, fmt, clippy](tooling.md)
+>
+> 🎯 **Anda akan boleh:**
+> - cipta projek binary dan library
+> - baca dan tulis `Cargo.toml` (dependencies, features, profile)
+> - faham workspace, test, bench dan publish
+>
+> ➡️ **Seterusnya:** [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md) · 🔗 **Berkaitan:** [Modules & Struktur Projek](modules_project_structure.md), [Struktur Aplikasi](struktur_aplikasi.md)
+<!-- meta:end -->
+
 > Semua yang perlu tahu tentang Cargo: dari `cargo new` hingga workspace, benchmark, dan publish.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -178,7 +191,7 @@ authors     = ["Ali <ali@email.com>"]
 description = "KADA Mobile API Backend"
 license     = "MIT"               # atau "Apache-2.0" atau "MIT OR Apache-2.0"
 repository  = "https://github.com/user/kada-api"
-homepage    = "https://kada.gov.my"
+homepage    = "https://example.com"
 readme      = "README.md"
 keywords    = ["api", "mobile", "agriculture"]  # max 5, untuk crates.io
 categories  = ["web-programming"]               # dari list crates.io
@@ -288,7 +301,7 @@ strip     = true        # buang debug symbols
 # (dalam workspace root Cargo.toml)
 [workspace]
 members = ["crates/*", "apps/*"]
-resolver = "2"           # dependency resolver version
+resolver = "3"           # edition 2024 guna resolver 3; lihat Bahagian 7
 
 [workspace.dependencies]
 tokio  = { version = "1", features = ["full"] }
@@ -578,7 +591,7 @@ Popular crates mengikut kategori:
     dotenvy     = "0.15"    → .env file
 
   HTTP Client:
-    reqwest     = "0.11"    → HTTP client (tokio-based)
+    reqwest     = "0.12"    → HTTP client (tokio-based)
     ureq        = "2"       → simple sync HTTP
 
   Date/Time:
@@ -886,33 +899,71 @@ opt-level = 3             # image processing: opt level 3
 
 # BAHAGIAN 7: Workspace 🏢
 
+> **Ini halaman canonical untuk workspace.** Bab lain — [Modules & Struktur Projek](modules_project_structure.md#bab-8-workspace--projek-besar-) dan [Struktur Aplikasi](struktur_aplikasi.md#struktur-4-workspace-besar-) — memaut ke sini dan tidak menerangkan semula.
+
+## Apa Itu Workspace?
+
+```
+Projek biasa:  1 Cargo.toml = 1 crate (1 lib atau 1 bin)
+
+Workspace:     1 Cargo.toml root + banyak member crate
+
+kada-workspace/
+├── Cargo.toml        ← [workspace] members = [...]; TIADA [package]
+├── Cargo.lock        ← satu untuk semua member
+├── target/           ← satu folder build, cache dikongsi
+└── crates/
+    ├── kada-core/    ← library crate ([package] + src/lib.rs)
+    ├── kada-api/     ← binary crate, guna kada-core
+    ├── kada-cli/     ← binary crate, guna kada-core
+    └── kada-worker/  ← binary crate, guna kada-core
+
+Dikongsi:      Cargo.lock · target/ · [workspace.dependencies] · [workspace.lints]
+Tak dikongsi:  setiap crate masih ada [package], edition dan [dependencies] sendiri
+```
+
+Workspace sesuai bila:
+- projek besar perlu dipecahkan kepada crate kecil (core, api, cli, worker);
+- monorepo — semua kod dalam satu repo, satu `Cargo.lock`;
+- library + binary yang berkongsi types dan utilities.
+
+Untuk projek kecil satu binary, satu crate biasa sudah cukup.
+
+Dua bentuk workspace:
+- **Virtual manifest** (contoh di atas): `Cargo.toml` root hanya ada `[workspace]`, tiada `[package]` atau `src/`. Ini bentuk biasa untuk monorepo.
+- **Root package + member**: `Cargo.toml` root ada `[package]` dan `[workspace]` sekali; root sendiri satu crate, dan `members` menyenaraikan crate lain.
+
+> ⚠️ **Resolver:** Virtual manifest tiada `edition`, jadi Cargo tidak tahu versi resolver yang hendak dipakai. Untuk member edition 2024, tulis `resolver = "3"`; tanpa itu Cargo memberi amaran `virtual workspace defaulting to resolver = "1"`.
+
 ## Setup Workspace
 
 ```bash
-# Buat workspace baru
+# Buat folder workspace (JANGAN jalankan cargo new di root!)
 mkdir kada-workspace
 cd kada-workspace
 
-# Buat Cargo.toml workspace root (JANGAN cargo new!)
+# Buat member crates dahulu (--vcs none: jangan buat repo Git dalam setiap crate)
+cargo new crates/kada-core --lib --vcs none
+cargo new crates/kada-api --vcs none
+cargo new crates/kada-cli --vcs none
+cargo new crates/kada-worker --vcs none
+
+# Tulis Cargo.toml workspace root
 cat > Cargo.toml << 'EOF'
 [workspace]
 members = [
     "crates/kada-core",
     "crates/kada-api",
     "crates/kada-cli",
+    "crates/kada-worker",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.dependencies]
 tokio  = { version = "1", features = ["full"] }
 serde  = { version = "1", features = ["derive"] }
 thiserror = "2"
 EOF
-
-# Buat member crates
-cargo new crates/kada-core --lib
-cargo new crates/kada-api
-cargo new crates/kada-cli
 ```
 
 ---
@@ -929,7 +980,7 @@ members = [
     "crates/kada-cli",
     "crates/kada-worker",
 ]
-resolver = "2"
+resolver = "3"
 
 # Shared dependencies — member crates reference dengan workspace = true
 [workspace.dependencies]
@@ -948,10 +999,10 @@ anyhow    = "1"
 tracing   = "0.1"
 tracing-subscriber = "0.3"
 
-# Local crates
+# Local crates (path relatif kepada root manifest)
 kada-core = { path = "crates/kada-core" }
 
-# Shared linting rules
+# Shared linting rules — member opt in dengan [lints] workspace = true
 [workspace.lints.rust]
 unused_imports = "warn"
 
@@ -977,7 +1028,17 @@ kada-core = { workspace = true }  # depend on sibling crate!
 # Dependency khusus untuk api (tidak dikongsi)
 axum      = "0.8"
 tower     = "0.5"
+
+# Guna lint dari [workspace.lints]
+[lints]
+workspace = true
 ```
+
+**Perkara penting:**
+- `[workspace.dependencies]` hanyalah templat. Member tidak mewarisinya secara automatik; setiap member mesti tulis `{ workspace = true }` untuk dependency yang hendak dipakai.
+- `[workspace.lints]` juga perlu `[lints] workspace = true` dalam member; tanpanya lint workspace tidak digunakan.
+- Path dependency dalam root (`kada-core = { path = "crates/kada-core" }`) dikira relatif kepada root `Cargo.toml`.
+- Satu dependency crate hanya di-compile sekali walaupun beberapa member menggunakannya; versi disatukan oleh `Cargo.lock` root.
 
 ---
 
@@ -1240,6 +1301,7 @@ cargo nextest run           # lebih laju dari cargo test
 cargo nextest run -p modul  # test package tertentu
 
 # ─── Install cargo-flamegraph (profiling) ──────────────────────
+# (cara guna dan membaca hasil: bab Benchmarking & Profiling, benchmarking.md)
 cargo install flamegraph
 
 cargo flamegraph            # generate flamegraph SVG
@@ -1323,6 +1385,9 @@ cyclomatic-complexity-threshold = 25
 
 ## CI/CD dengan Cargo
 
+> Contoh asas. Pipeline penuh (matriks OS, artifact dengan sha256, GitLab, deploy manual dan
+> rollback): [Deployment › BAB 5](deployment.md#bab-5-cicd-).
+
 ```yaml
 # .github/workflows/ci.yml
 
@@ -1382,7 +1447,7 @@ members = [
     "crates/kada-api",
     "crates/kada-cli",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.dependencies]
 # Async runtime
@@ -1408,7 +1473,7 @@ TOML
 
 # ─── 2. Buat Core Library ──────────────────────────────────────
 
-cargo new crates/kada-core --lib
+cargo new crates/kada-core --lib --vcs none
 
 cat > crates/kada-core/Cargo.toml << 'TOML'
 [package]
@@ -1423,7 +1488,7 @@ TOML
 
 # ─── 3. Buat API Binary ────────────────────────────────────────
 
-cargo new crates/kada-api
+cargo new crates/kada-api --vcs none
 
 cat > crates/kada-api/Cargo.toml << 'TOML'
 [package]
@@ -1457,7 +1522,7 @@ TOML
 
 # ─── 4. Buat CLI Tool ──────────────────────────────────────────
 
-cargo new crates/kada-cli
+cargo new crates/kada-cli --vcs none
 
 cat > crates/kada-cli/Cargo.toml << 'TOML'
 [package]

@@ -1,5 +1,17 @@
 # 🗂️ Queue Operations dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Vector](vector.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna `VecDeque`, channel dan `BinaryHeap` sebagai queue
+> - bina worker pool dan rate limiter mudah
+>
+> ➡️ **Seterusnya:** [Nombor Besar & Overflow](large_numbers.md) · 🔗 **Berkaitan:** [Multithreading](multithreading.md), [Async/Await Asas](async.md)
+<!-- meta:end -->
+
 > VecDeque, mpsc channels, BinaryHeap, dan real-world job queues.
 > Dari FIFO asas hingga priority queue dan async work queues.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -1196,7 +1208,7 @@ async fn main() {
 
     ids.push(queue.hantar(Kerja::baru(
         JenisKerja::HantarEmel {
-            kepada: "ali@kada.gov.my".into(),
+            kepada: "ali@example.com".into(),
             subjek: "Laporan Gaji Januari".into(),
         }, 5
     )).await.unwrap());
@@ -1218,7 +1230,7 @@ async fn main() {
 
     ids.push(queue.hantar(Kerja::baru(
         JenisKerja::HantarEmel {
-            kepada: "ketua@kada.gov.my".into(),
+            kepada: "ketua@example.com".into(),
             subjek: "Ringkasan Bulanan".into(),
         }, 6
     )).await.unwrap());

@@ -1,5 +1,17 @@
 # 🔄 Type Conversions dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Trait System](trait_system.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tukar jenis dengan `as`, `From`/`Into` dan `TryFrom`
+> - parse string dengan `FromStr`
+>
+> ➡️ **Seterusnya:** [Closures & Iterators](closures_iterators.md) · 🔗 **Berkaitan:** [String vs &str](strings.md), [Nombor Besar & Overflow](large_numbers.md)
+<!-- meta:end -->
+
 > Semua cara untuk convert satu type ke type lain dalam Rust:
 > `as`, `From`, `Into`, `TryFrom`, `TryInto`, `ToString`, `FromStr`, dan lebih.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -670,6 +682,7 @@ fn main() {
 ## String → T: parse() dan FromStr
 
 ```rust
+use std::fmt;
 use std::str::FromStr;
 
 fn main() {

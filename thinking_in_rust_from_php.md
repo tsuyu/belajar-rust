@@ -1,5 +1,17 @@
 # 🧠 Thinking in Rust sebagai PHP Developer
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Mula di sini** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Head First Rust (Lawatan Pantas)](head-first.md)
+>
+> 🎯 **Anda akan boleh:**
+> - kenal pasti tabiat PHP yang tidak sesuai dalam Rust
+> - petakan konsep PHP (array, null, exception, class) ke setara Rust
+>
+> ➡️ **Seterusnya:** [Debugging & Baca Error Compiler](debugging_guide.md) · 🔗 **Berkaitan:** [Cheat Sheet (PHP → Rust)](cheat-sheet.md), [Null vs Rust](null_vs_rust.md)
+<!-- meta:end -->
+
 > "Masalah bukan belajar Rust. Masalah adalah UNLEARING PHP."
 > Panduan untuk tukar mental model dari PHP ke Rust —
 > bukan terjemahan, tapi cara fikir yang berbeza.
@@ -228,7 +240,7 @@ function bahagi_ketat(int $a, int $b): float {
 
 ## Rust — "Type adalah Kontrak"
 
-```rust
+```rust,ignore
 // Rust: type adalah kontrak yang WAJIB dipatuhi
 fn bahagi(a: f64, b: f64) -> f64 {
     a / b

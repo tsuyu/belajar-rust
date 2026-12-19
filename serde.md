@@ -1,5 +1,17 @@
 # 📦 Serde dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Derive](derive_guide.md), [Error Handling](error_handling.md)
+>
+> 🎯 **Anda akan boleh:**
+> - serialize dan deserialize JSON/TOML dengan derive
+> - ubah tingkah laku dengan atribut `#[serde]`
+>
+> ➡️ **Seterusnya:** [CSV Manipulation](csv_manipulation.md) · 🔗 **Berkaitan:** [CSV Manipulation](csv_manipulation.md), [Axum Guide](axum_guide.md)
+<!-- meta:end -->
+
 > Panduan lengkap serde: Serialize, Deserialize, JSON, TOML, custom dan lebih.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -999,7 +1011,7 @@ fn main() {
 # Cargo.toml
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-toml  = "0.8"
+toml  = "0.9"
 ```
 
 ```rust
@@ -1149,8 +1161,12 @@ impl<T: Serialize> ApiResponse<T> {
             ralat:   None,
         }
     }
+}
 
-    fn gagal(mesej: &str) -> ApiResponse<()> {
+// Respons gagal tiada data: letak dalam impl ApiResponse<()> supaya
+// `ApiResponse::gagal(..)` tak perlu teka jenis T (elak error E0283)
+impl ApiResponse<()> {
+    fn gagal(mesej: &str) -> Self {
         ApiResponse {
             berjaya: false,
             mesej:   mesej.into(),
@@ -1467,7 +1483,7 @@ fn dapatkan_senarai_pekerja() -> ApiResponse<Vec<Pekerja>> {
     let pekerja = vec![
         Pekerja {
             id: 1, nama: "Ali Ahmad".into(), no_pekerja: "KADA001".into(),
-            bahagian: "ICT".into(), emel: Some("ali@kada.gov.my".into()), aktif: true,
+            bahagian: "ICT".into(), emel: Some("ali@example.com".into()), aktif: true,
         },
         Pekerja {
             id: 2, nama: "Siti Hawa".into(), no_pekerja: "KADA002".into(),
@@ -1475,7 +1491,7 @@ fn dapatkan_senarai_pekerja() -> ApiResponse<Vec<Pekerja>> {
         },
         Pekerja {
             id: 3, nama: "Amin Razak".into(), no_pekerja: "KADA003".into(),
-            bahagian: "Kewangan".into(), emel: Some("amin@kada.gov.my".into()), aktif: false,
+            bahagian: "Kewangan".into(), emel: Some("amin@example.com".into()), aktif: false,
         },
     ];
     ApiResponse::ok(pekerja)
@@ -1537,7 +1553,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [keselamatan]
         jwt_rahsia   = "super_secret_key_production"
         token_tempoh = 86400
-        cors_asal    = ["https://app.kada.gov.my", "http://localhost:3000"]
+        cors_asal    = ["https://app.example.com", "http://localhost:3000"]
 
         [ciri]
         gps_aktif        = true
@@ -1611,7 +1627,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```toml
 serde      = { version = "1", features = ["derive"] }
 serde_json = "1"          # JSON
-toml       = "0.8"        # TOML
+toml       = "0.9"        # TOML
 serde_yaml = "0.9"        # YAML (deprecated — lihat nota di atas)
 csv        = "1"          # CSV
 bincode    = "1"          # Binary

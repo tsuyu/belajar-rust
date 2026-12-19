@@ -1,5 +1,18 @@
 # 🧩 Orphan Rule dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Trait System](trait_system.md)
+>
+> 🎯 **Anda akan boleh:**
+> - terangkan orphan rule dan coherence
+> - atasi dengan newtype, extension trait dan blanket impl
+> - baca dan betulkan ralat E0117 dan E0119
+>
+> ➡️ **Seterusnya:** [Macros Deklaratif](macros_declarative.md) · 🔗 **Berkaitan:** [Advanced Traits](advanced_traits.md), [Design Patterns](design_patterns.md)
+<!-- meta:end -->
+
 > "Kenapa saya tidak boleh implement trait untuk type orang lain?"
 > Faham Orphan Rule, kenapa ia wujud, dan cara kerja sekeliling dengan betul.
 
@@ -7,7 +20,7 @@
 
 ## Situasi Yang Biasa Berlaku
 
-```rust
+```rust,compile_fail,E0117
 // Anda ada crate luaran: `serde` dan `uuid`
 // Anda nak implement trait serde::Serialize untuk uuid::Uuid
 // dalam crate ANDA SENDIRI...
@@ -53,16 +66,18 @@ DEFINISI:
   Kalau KEDUA-DUANYA dari crate luar → DILARANG!
   (Ini dipanggil "orphan implementation")
 
-NAMA LAIN:
-  - Orphan Rule
-  - Coherence Rule
-  - "Blanket Implementation Constraint"
+KEDUDUKANNYA:
+  Orphan rule ialah SEPARUH daripada "coherence". Separuh lagi ialah
+  semakan pertindihan (overlap check, ralat E0119).
 
 FORMULA MUDAH:
   ✔ impl MyTrait   for ExternalType  → OK (trait kita)
   ✔ impl ExternalTrait for MyType    → OK (type kita)
   ✔ impl MyTrait   for MyType        → OK (kedua-dua kita)
-  ✘ impl ExternalTrait for ExternalType → DILARANG!
+  ✔ impl ExternalTrait<MyType> for ExternalType → OK! (RFC 2451:
+       jenis tempatan sebagai parameter trait sudah cukup —
+       contoh `impl From<MyType> for Vec<i32>`)
+  ✘ impl ExternalTrait for ExternalType → DILARANG (E0117)
 ```
 
 ---
@@ -136,7 +151,7 @@ Peraturan memastikan:
 
 Tanpa Orphan Rule, apa yang akan berlaku dengan kod ini?
 
-```rust
+```rust,ignore
 // crate-a (library):
 impl std::fmt::Display for std::vec::Vec<i32> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -164,7 +179,7 @@ fn main() {
 <details>
 <summary>👀 Jawapan</summary>
 
-**Ini adalah "impl conflict"** — program tidak akan compile (atau lebih teruk, behaviour bergantung pada urutan import yang tidak dijangka).
+**Ini adalah "impl conflict"** — program tidak akan compile (ralat E0119). Rust tiada konsep "urutan import" untuk memilih impl, jadi tanpa orphan rule, menambah satu crate boleh memecahkan kod yang dahulu compile.
 
 Dalam ekosistem yang besar dengan ribuan crates, ini adalah **mimpi ngeri**:
 - Program yang sama boleh berkelakuan berbeza bergantung pada crates mana yang di-import
@@ -220,6 +235,8 @@ impl LocalTrait for MyPoint {
 ## Generic Types — Lebih Kompleks
 
 ```rust
+use std::fmt;
+
 // Ada kes yang lebih halus dengan generics...
 
 // ❌ DILARANG: T adalah parameter, kedua-dua trait dan outer type dari luar
@@ -245,12 +262,14 @@ impl MyIter for Vec<i32> {
     }
 }
 
-// Peraturan Ketat (RFC 2451 — "Turbofish"):
-// Impl dibenarkan jika:
+// Peraturan sebenar (RFC 2451 — "re-rebalancing coherence"):
+// Untuk impl<P..> Trait<T1..Tn> for T0, impl dibenarkan jika:
 //   1. Trait adalah lokal, ATAU
-//   2. Type yang paling luar adalah lokal
-//   3. Semua parameter generic adalah "uncovered" types dari luar
-//      (ini bahagian yang rumit!)
+//   2. Sekurang-kurangnya satu Ti (T0, T1, ...) ialah jenis lokal, DAN
+//      tiada parameter generik "uncovered" (P yang berdiri sendiri, bukan
+//      di dalam jenis lain seperti Vec<P>) muncul SEBELUM Ti itu.
+// Contoh: impl<T> From<T> for Vec<Local>  → E0210 (T uncovered dahulu)
+//         impl<T> From<Local> for Vec<T>  → OK
 ```
 
 ---
@@ -258,9 +277,9 @@ impl MyIter for Vec<i32> {
 ## "Fundamental" Types — Pengecualian Khas
 
 ```rust
-// Beberapa types dalam std adalah "fundamental" dan
+// Beberapa types dalam std adalah "fundamental" (#[fundamental]) dan
 // mendapat pengecualian khas:
-//   &T, &mut T, Box<T>
+//   &T, &mut T, Box<T>, Pin<P>
 
 // ✔ Ini DIBENARKAN kerana & dan Box adalah "fundamental":
 use std::fmt;
@@ -279,8 +298,11 @@ impl fmt::Display for Box<MyType> {  // Box adalah fundamental
     }
 }
 
-// Sebab: &T dan Box<T> dianggap sebagai "extension" dari T,
-// bukan type yang sepenuhnya berasingan dalam konteks coherence.
+// Sebab: #[fundamental] menjadikan &Local dan Box<Local> dikira sebagai
+// jenis lokal dalam semakan coherence.
+// AWAS: impl Display for &MyType hanya compile kerana MyType sendiri TIADA
+// Display. Jika MyType melaksanakan Display, ia bertembung (E0119) dengan
+// impl<T: Display> Display for &T dalam core.
 ```
 
 ---
@@ -341,6 +363,10 @@ impl std::fmt::Display for MyUuid {
     }
 }
 
+// ⚠️ Deref di sini untuk DEMO. Rust API Guidelines (C-DEREF) menasihatkan
+// Deref hanya untuk smart pointer: ia "membocorkan" semua method jenis dalam
+// dan boleh memintas syarat (invariant) newtype. Dalam kod sebenar, delegasi
+// method yang perlu secara eksplisit. (Lihat juga Advanced Traits › Bab 4.)
 // Deref untuk akses mudah ke Uuid methods
 impl std::ops::Deref for MyUuid {
     type Target = Uuid;
@@ -439,11 +465,13 @@ impl<T> MyVec<T> {
     fn push(&mut self, item: T)    { self.0.push(item) }
     fn len(&self) -> usize         { self.0.len() }
     fn is_empty(&self) -> bool     { self.0.is_empty() }
-    fn iter(&self) -> std::slice::Iter<T> { self.0.iter() }
+    fn iter(&self) -> std::slice::Iter<'_, T> { self.0.iter() }
     // ... dan seterusnya — ini sangat membosankan!
 }
 
-// Penyelesaian: Deref → auto-expose semua methods!
+// "Penyelesaian": Deref → auto-expose semua methods.
+// ⚠️ Mudah, tetapi bercanggah dengan C-DEREF (lihat amaran di atas):
+// DerefMut khususnya membenarkan pemanggil memintas syarat newtype.
 use std::ops::{Deref, DerefMut};
 
 struct BetterVec<T>(Vec<T>);
@@ -715,6 +743,10 @@ fn main() {
 
 # BAB 6: Cara Kerja Sekeliling #4: Blanket Impl 🌐
 
+> Asas blanket impl (sintaks, bound, contoh `std`) ada di rumah canonical:
+> [Trait System › BAB 4: Blanket Implementations](trait_system.md#bab-4-blanket-implementations-).
+> Bab ini fokus pada sudut orphan rule: blanket impl hanya dibenarkan untuk trait **anda sendiri**.
+
 ## Implement untuk Semua Types yang Memenuhi Syarat
 
 ```rust
@@ -728,8 +760,10 @@ trait Ringkas {
 impl<T: std::fmt::Display> Ringkas for T {
     fn ringkas(&self) -> String {
         let s = format!("{}", self);
-        if s.len() > 20 {
-            format!("{}...", &s[..17])
+        // Kira aksara, bukan bait: &s[..17] panic pada aksara berbilang bait
+        if s.chars().count() > 20 {
+            let potong: String = s.chars().take(17).collect();
+            format!("{potong}...")
         } else {
             s
         }
@@ -743,7 +777,7 @@ fn main() {
     println!("{}", 3.14f64.ringkas());          // "3.14"
     println!("{}", "Hello, world!".ringkas());  // "Hello, world!"
     println!("{}", "Ini adalah teks yang sangat panjang sekali".ringkas());
-    // "Ini adalah teks yang..."
+    // "Ini adalah teks y..." (17 aksara pertama + "...")
 }
 ```
 
@@ -759,7 +793,7 @@ fn main() {
 // → Semua type yang ada Display boleh .to_string()
 
 // Contoh 2: Into dari From
-// impl<T, U: From<T>> Into<T> for U { ... }
+// impl<T, U> Into<U> for T where U: From<T> { ... }
 // → Implement From → dapat Into secara automatik!
 
 // Kita boleh buat serupa:
@@ -844,9 +878,10 @@ where T: Clone
 // where T: std::fmt::Display
 // { ... } // ERROR!
 
-// Kenapa T tidak "covered"?
-// T boleh jadi local type → implementation ini MUNGKIN conflict
-// dengan implementation crate lain bila T adalah type mereka.
+// Kenapa dilarang? Di sini T SEBENARNYA "covered" (ia di dalam Vec<T>).
+// Masalahnya: tiada jenis LOKAL langsung — Display dan Vec kedua-duanya
+// dari std — jadi ia E0117. (Ralat "uncovered" ialah E0210, contohnya
+// impl<T> Display for T, di mana T berdiri sendiri.)
 ```
 
 ---
@@ -871,7 +906,9 @@ struct NotSafe {
 }
 // NotSafe auto NOT Send + NOT Sync!
 
-// Explicit opt-out (unsafe):
+// `unsafe impl Send` ialah opt-IN (berjanji jenis ini selamat dihantar),
+// bukan opt-out. Untuk i32 ia tidak perlu (sudah Send). Opt-out stabil:
+// tambah PhantomData<*const ()> — `impl !Send` (negative impl) masih unstable.
 struct ManualOverride(i32);
 
 // unsafe kerana kita jamin ia selamat tapi compiler tidak boleh verify
@@ -886,44 +923,9 @@ unsafe impl Sync for ManualOverride {}
 
 ## Overlapping Impls — Bila Dua Impl Conflict
 
-```rust
-// Rust tidak benarkan dua impl yang boleh conflict:
-
-trait MyTrait {
-    fn kaedah(&self) -> String;
-}
-
-// Impl 1: untuk semua T yang implement Display
-// impl<T: std::fmt::Display> MyTrait for T { ... }
-
-// Impl 2: untuk i32 specifically
-// impl MyTrait for i32 { ... }
-
-// ERROR! i32 implement Display → kedua-dua impl boleh apply untuk i32!
-// Rust tidak tahu mana satu nak guna.
-
-// Penyelesaian: Specialization (nightly only, tidak stable lagi)
-// atau reka semula trait anda.
-
-// Cara selamat: Pilih SATU approach sahaja
-trait MyTraitSafe {
-    fn kaedah(&self) -> String;
-}
-
-// Approach A: Blanket impl (guna Display)
-// impl<T: std::fmt::Display> MyTraitSafe for T {
-//     fn kaedah(&self) -> String { format!("Display: {}", self) }
-// }
-
-// Approach B: Manual impl untuk setiap type
-impl MyTraitSafe for i32 {
-    fn kaedah(&self) -> String { format!("i32: {}", self) }
-}
-impl MyTraitSafe for String {
-    fn kaedah(&self) -> String { format!("String: {}", self) }
-}
-// (pilih A atau B, bukan kedua-dua!)
-```
+Semakan pertindihan (separuh lagi coherence): dua impl yang boleh terpakai pada jenis yang
+sama ditolak dengan E0119. Contoh sebenar dan pilihan penyelesaian:
+[Ralat 2 (E0119)](#ralat-2-e0119--dua-impl-bertindih).
 
 ---
 
@@ -994,7 +996,9 @@ impl<T: fmt::Display> fmt::Display for PaparVec<T> {
     }
 }
 
-// PENYELESAIAN 2: Helper function (tiada newtype overhead)
+// PENYELESAIAN 2: Helper function. (Newtype sendiri TIADA kos runtime;
+// fungsi ini malah membuat alokasi Vec<String> + String, manakala
+// newtype di atas menulis terus ke formatter. Bezanya kos ERGONOMIK.)
 fn format_vec<T: fmt::Display>(v: &[T]) -> String {
     let items: Vec<String> = v.iter().map(|x| x.to_string()).collect();
     format!("[{}]", items.join(", "))
@@ -1062,11 +1066,11 @@ impl<T: serde::Serialize> IntoResponse for ApiResponse<T> {
 
 # BAB 9: Pattern Lanjutan 🎯
 
-## Sealed Trait — Guna Orphan Rule sebagai Fitur!
+## Sealed Trait — Hadkan Siapa Boleh Implement
 
 ```rust
-// Sealed Trait = trait yang SENGAJA menggunakan Orphan Rule
-// untuk HADKAN siapa yang boleh implement!
+// Sealed Trait = trait yang menggunakan PRIVASI MODUL (bukan orphan rule)
+// untuk HADKAN crate lain daripada melaksanakannya!
 
 // Buat inner sealed trait yang private
 mod sealed {
@@ -1165,10 +1169,10 @@ impl serde::Serialize for Uuid {
 
 Apakah yang berlaku di sini, dan bagaimana betulkan?
 
-```rust
+```rust,compile_fail
 // crate saya: my-utils
 use std::fmt;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 
 // Saya nak semua NaiveDate boleh print dengan format Malaysia
 // Tapi ini Orphan Rule violation...
@@ -1194,7 +1198,7 @@ fn main() {
 
 ```rust
 // ── Cara 1: Newtype ──────────────────────────────────────────
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate}; // Datelike: untuk .day(), .month(), .year()
 use std::fmt;
 
 struct TarikhMalaysia(NaiveDate);
@@ -1234,6 +1238,107 @@ println!("{}", t.format("%d/%m/%Y")); // 15/01/2024
 // chrono dah ada format() — selalu check docs dulu!
 ```
 </details>
+
+---
+
+# 🧪 Dari Salah ke Betul: Ralat Orphan Rule & Coherence
+
+Output sebenar `cargo build` (rustc 1.100.1, edition 2024; pada Windows laluan dipapar
+`src\main.rs`).
+
+## Ralat 1: E0117 — trait luar untuk jenis luar
+
+```rust,compile_fail,E0117
+use std::fmt;
+
+impl fmt::Display for Vec<u32> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} item", self.len())
+    }
+}
+
+fn main() {
+    println!("{}", vec![1290u32, 650]);
+}
+```
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src/main.rs:3:1
+  |
+3 | impl fmt::Display for Vec<u32> {
+  | ^^^^^^^^^^^^^^^^^^^^^^--------
+  |                       |
+  |                       `Vec` is not defined in the current crate
+  |
+  = note: impl doesn't have any local type before any uncovered type parameters
+  = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+  = note: define and implement a trait or new type instead
+```
+
+`note` terakhir memberi dua jalan keluar: trait sendiri, atau **newtype**. Newtype
+membalut jenis luar dalam jenis tempatan — dan tiada kos saiz (diukur: `Vec<u32>` dan
+`struct S(Vec<u32>)` kedua-duanya 24 bait):
+
+```rust
+use std::fmt;
+
+/// Newtype: jenis TEMPATAN yang membalut Vec<u32> (jenis luar)
+struct SenaraiHarga(Vec<u32>);
+
+impl fmt::Display for SenaraiHarga {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let jumlah: u32 = self.0.iter().sum();
+        write!(f, "{} item, jumlah RM{}.{:02}", self.0.len(), jumlah / 100, jumlah % 100)
+    }
+}
+
+fn main() {
+    println!("{}", SenaraiHarga(vec![1290, 650]));
+}
+```
+
+Output sebenar: `2 item, jumlah RM19.40`
+
+## Ralat 2: E0119 — dua impl bertindih
+
+```rust,compile_fail,E0119
+trait Label {
+    fn label(&self) -> String;
+}
+
+impl<T: std::fmt::Display> Label for T {
+    fn label(&self) -> String {
+        format!("[{self}]")
+    }
+}
+
+impl Label for i32 {
+    fn label(&self) -> String {
+        format!("#{self}")
+    }
+}
+
+fn main() {
+    println!("{}", 5.label());
+}
+```
+
+```text
+error[E0119]: conflicting implementations of trait `Label` for type `i32`
+  --> src/main.rs:11:1
+   |
+ 5 | impl<T: std::fmt::Display> Label for T {
+   | -------------------------------------- first implementation here
+...
+11 | impl Label for i32 {
+   | ^^^^^^^^^^^^^^^^^^ conflicting implementation for `i32`
+```
+
+Blanket impl sudah meliputi `i32` (kerana `i32: Display`). Rust stabil tidak membenarkan
+"pengkhususan" (*specialization* masih unstable), jadi tiada impl kedua untuk jenis yang
+sama. Pilihan: buang blanket impl dan tulis impl untuk setiap jenis, atau balut `i32` dalam
+newtype yang mempunyai impl sendiri.
 
 ---
 
@@ -1420,15 +1525,38 @@ fn main() {
 
 ---
 
+# 📌 Intipati
+
+- Anda boleh `impl Trait for Jenis` hanya jika **trait atau jenis** itu ditakrif dalam
+  crate anda (dengan beberapa kes khas untuk parameter generik — lihat Bab 2).
+- Tujuannya *coherence*: setiap pasangan (trait, jenis) ada paling banyak satu impl di
+  seluruh program, jadi menambah crate baru tidak boleh memecahkan kod anda.
+- Jalan keluar: **newtype** (tiada kos saiz), **trait sendiri**, **extension trait**.
+- Blanket impl dan impl khusus untuk jenis yang sama bertindih (E0119); specialization
+  masih unstable.
+- Sealed trait menggunakan peraturan privasi modul untuk menghalang crate lain
+  melaksanakan trait anda.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Trait System](trait_system.md) | Blanket impl, dyn compatibility, coherence dalam Di Bawah Tabir |
+| [Advanced Traits](advanced_traits.md) | Operator overloading pada newtype anda |
+| [Design Patterns › Newtype](design_patterns.md#bahagian-5-newtype-pattern-) | Newtype untuk keselamatan jenis (bukan hanya untuk orphan rule) |
+| [Serde](serde.md) | Feature `serde` dalam crate luar sebagai penyelesaian orphan rule |
+
+---
+
 # 📋 Rujukan Pantas — Orphan Rule Cheat Sheet
 
 ## Formula Mudah
 
 ```
-✔ BOLEH: impl Trait<External>   for External   jika Trait KITA
-✔ BOLEH: impl External<Trait>   for External   jika Type KITA
-✔ BOLEH: impl Local             for Local
-✘ TIDAK: impl ExternalTrait     for ExternalType
+✔ BOLEH: impl LocalTrait               for ExternalType
+✔ BOLEH: impl ExternalTrait            for LocalType
+✔ BOLEH: impl ExternalTrait<LocalType> for ExternalType   (RFC 2451)
+✘ TIDAK: impl ExternalTrait            for ExternalType   (E0117)
 ```
 
 ## Penyelesaian Mengikut Senario
@@ -1450,12 +1578,13 @@ Library author nak sokong serde?     Cargo feature + cfg attribute
 
 ## Tiga Pendekatan Utama
 
-```rust
+```rust,ignore
 // 1. NEWTYPE PATTERN
 struct MyExt(ExternalType);
 impl ExternalTrait for MyExt { ... }
-// Pro: boleh implement external traits
-// Con: overhead wrapping/unwrapping, perlu expose methods
+// Pro: boleh implement external traits, TIADA kos runtime
+// Con: kos ergonomik — wrap/unwrap, perlu expose methods
+//      (guna #[repr(transparent)] jika perlu ABI sama untuk FFI/transmute)
 
 // 2. LOCAL TRAIT (EXTENSION TRAIT)
 trait MyTrait { fn tambah_method(&self); }
@@ -1465,7 +1594,7 @@ impl MyTrait for ExternalType { ... }
 
 // 3. HELPER FUNCTION
 fn helper(x: &ExternalType) -> String { ... }
-// Pro: paling mudah, tiada overhead
+// Pro: paling mudah
 // Con: tidak boleh chain method, kurang ergonomic
 ```
 

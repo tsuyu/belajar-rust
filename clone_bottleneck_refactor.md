@@ -1,10 +1,29 @@
-# 🧬 Clone: Bila OK, Bila Bottleneck, & Cara Refactor — Rust
+# 🧬 Clone dalam Hot Path: Kesan, Ukur & Refactor
+
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Clone vs Alternatif](clone_vs_alternatives.md)
+>
+> 🎯 **Anda akan boleh:**
+> - kenal pasti pola clone yang berbahaya dalam hot path
+> - ukur bilangan alokasi sebelum dan selepas refactor
+> - guna Entry API tanpa alokasi berlebihan
+>
+> ➡️ **Seterusnya:** [Unit Testing](unit_testing.md) · 🔗 **Berkaitan:** [Clone vs Alternatif](clone_vs_alternatives.md), [Cargo & Projek](cargo.md)
+<!-- meta:end -->
 
 > "Clone looks fine at first... but becomes a bottleneck."
 > Panduan lengkap: kenapa clone mengasyikkan, kenapa ia merbahaya, dan
 > bagaimana refactor dengan betul — di sinilah Rust benar-benar "clicks".
 
-> 🧭 **Pasangan bab:** Bab lanjutan. Kalau belum, baca [Clone vs Alternatives](clone_vs_alternatives.md) dahulu.
+> Bab ini rumah **canonical** untuk: pola clone yang berbahaya dalam hot path, cara
+> **mengesan dan mengukur** kosnya (profiler, pengira alokasi), Entry API tanpa alokasi
+> berlebihan, dan senarai semak refactor.
+
+> 🧭 **Pasangan bab:** *bila* clone wajar dan *apa* alternatifnya (`&str`, `&[T]`, lifetime,
+> `Arc`, `Cow`, move, `thread::scope`) diterangkan dalam
+> [Clone vs Alternatif](clone_vs_alternatives.md). Bab ini memaut ke sana, bukan mengulangnya.
 
 ---
 
@@ -37,110 +56,37 @@ Bulan 3:
 
 ## Apa Yang Akan Kita Belajar
 
-```
-Fasa 1: Clone — Asas & Bila OK
-Fasa 2: Clone Bottleneck — Bila Jadi Masalah
-Fasa 3: Refactor — Cara Betul Rust
+```text
+Fasa 1: Ulang kaji kos clone (+ latihan kira alokasi)
+Fasa 2: Clone Bottleneck — pola berbahaya dan cara mengesannya
+Fasa 3: Refactor — Entry API, pindah logik, senarai semak
+🏗️     Makmal: Ukur Sebelum Refactor (pengira alokasi)
+🏆     Cabaran · ✅ Semak Kefahaman · 📌 Intipati · 🔗 Sambung
 
 Selepas ini:
-  ✔ Faham kos sebenar clone()
-  ✔ Kenal pasti bila clone perlu vs tidak perlu
-  ✔ Refactor dengan &, &mut, lifetime, Cow<>, Arc<>
-  ✔ Tulis kod Rust yang betul-betul idiomatik
+  ✔ Kenal pasti clone dalam hot path
+  ✔ Ukur bilangan alokasi sebelum dan selepas refactor
+  ✔ Refactor tanpa mengubah tingkah laku
 ```
 
 ---
 
-# FASA 1: Clone — Asas & Bila OK 🌱
+# FASA 1: Ulang Kaji — Kos Clone 🌱
 
-## Apa Yang clone() Sebenarnya Buat
+> Penerangan penuh: [Clone vs Alternatif › Kos Clone](clone_vs_alternatives.md#bab-1-kos-clone--apa-yang-sebenarnya-berlaku-)
+> dan [Bila Clone ADALAH Jawapan Yang Betul](clone_vs_alternatives.md#bab-2-bila-clone-adalah-jawapan-yang-betul-).
 
-```rust
-fn main() {
-    let s1 = String::from("hello");
-    let s2 = s1.clone();
-
-    // Apa berlaku dalam memori:
-    //
-    // Stack:          Heap (A):        Heap (B):
-    // s1 → ptr ─────▶ h,e,l,l,o
-    // s2 → ptr ─────────────────────▶ h,e,l,l,o
-    //
-    // clone() = allocate heap BARU + salin semua data
-    // Mahal bila data besar!
-
-    println!("{} {}", s1, s2); // kedua-dua valid
-}
+```text
+Jenis Copy (i32, f64, bool…)   → salin beberapa bait, tiada alokasi
+String / Vec<u8>               → 1 alokasi + salin semua bait
+Vec<String> dengan n elemen     → 1 + n alokasi (setiap String disalin)
+Struct #[derive(Clone)]        → jumlah kos setiap field
+Arc<T>                         → naikkan kiraan rujukan; data TIDAK disalin
 ```
-
-```
-Kos clone():
-  String("hello")    → allocate 5 bytes heap + copy
-  Vec<i32>(1M items) → allocate 4MB heap + copy 4MB data!
-  HashMap<K,V>       → allocate + clone semua keys + values
-  Nested struct      → clone SETIAP field secara rekursif
-
-Copy (berbanding clone):
-  i32, f64, bool... → copy dalam STACK — hampir free!
-  Tiada heap allocation.
-```
-
----
-
-## Bila clone() MEMANG OK
-
-```rust
-// ✔ OK 1: Setup awal / one-time initialization
-fn main() {
-    let config_asal = Konfigurasi::muat_dari_env();
-    let config_thread1 = config_asal.clone(); // sekali je
-    let config_thread2 = config_asal.clone(); // sekali je
-
-    // Clone untuk hantar ke thread — wajar
-    std::thread::spawn(move || guna(config_thread1));
-    std::thread::spawn(move || guna(config_thread2));
-}
-
-// ✔ OK 2: Test / debugging
-#[cfg(test)]
-fn test_transform() {
-    let asal = buat_data_ujian();
-    let klon = asal.clone(); // OK dalam test — performance tidak kritikal
-    let hasil = transform(asal);
-    assert_ne!(hasil, klon);
-}
-
-// ✔ OK 3: Data kecil yang memang perlu owned
-fn buat_pesan(nama: &str) -> String {
-    let prefix = "Salam, ".to_string();
-    // Kena clone kalau perlu modify
-    let mut mesej = prefix.clone();
-    mesej.push_str(nama);
-    mesej
-    // Tapi cara lebih baik: format!("Salam, {}", nama)
-}
-
-// ✔ OK 4: Terpaksa kerana API pihak ketiga
-fn hantar_ke_api_luar(data: Data) {
-    // API ambil ownership — terpaksa clone kalau nak guna lagi
-    let salinan = data.clone();
-    api_luar::hantar(data);
-    simpan_log(salinan);
-}
-
-// ✔ OK 5: Nilai primitive yang "hampir free"
-fn main() {
-    let id: u32 = 42;
-    let id2 = id; // COPY — bukan clone, tiada overhead
-    // u32 implement Copy — .clone() pun sama cepat
-}
-```
-
----
 
 ## 🧠 Brain Teaser #1
 
-Clone yang mana lebih mahal?
+Clone yang mana paling mahal?
 
 ```rust
 let a = "hello".to_string();           // A
@@ -157,19 +103,20 @@ let _ = d.clone();
 <details>
 <summary>👀 Jawapan</summary>
 
-**Dari paling murah ke paling mahal:**
+Bilangan **alokasi** boleh dikira dengan tepat (diukur dengan pengira alokasi dalam
+[Makmal](#-makmal-ukur-sebelum-refactor)):
 
+```text
+D. 42u32            → 0 alokasi. Jenis Copy: salin 4 bait.
+A. "hello"          → 1 alokasi, salin 5 bait.
+B. vec![1u8; 1M]    → 1 alokasi, salin 1 000 000 bait.
+C. vec!["x"; 1000]  → 1001 alokasi (1 untuk Vec + 1000 untuk setiap String).
 ```
-D. 42u32       → Copy type! clone() = salin 4 bytes stack. Hampir free.
-A. "hello"     → allocate 5 bytes heap + copy. Murah.
-B. vec![1u8; 1M] → allocate 1MB heap + copy 1MB. MAHAL.
-C. vec!["x"; 1000] → allocate Vec + clone SETIAP String dalam vec.
-                     = 1000x String allocation + copy. PALING MAHAL.
-```
 
-`C` adalah yang paling berbahaya kerana **clone rekursif** — clone Vec bermaksud clone setiap elemen, dan setiap `String` pula memerlukan heap allocation sendiri.
-
-Kalau `c` adalah `vec![String::from("x".repeat(1000)); 1000]` — lebih teruk lagi: 1000 allocations × 1000 bytes = 1MB data!
+Mana yang lebih **lambat**, B atau C, tidak boleh diteka dengan selamat: B menyalin
+banyak bait dalam satu blok, C membuat banyak alokasi kecil. Jawapannya bergantung pada
+allocator dan mesin, jadi **ukur** dengan benchmark (criterion). Pengajaran sebenar:
+clone `Vec<String>` ialah clone *rekursif*, dan kosnya berganda dengan bilangan elemen.
 </details>
 
 ---
@@ -302,23 +249,24 @@ impl Laporan {
     }
 }
 
-struct BarisDat { nilai: f64 }
-struct Metadata { tarikh: String }
+#[derive(Clone)] struct BarisDat { nilai: f64 }     // derive(Clone) pada Laporan
+#[derive(Clone)] struct Metadata { tarikh: String } // perlukan SEMUA field Clone
 ```
 
 ---
 
 ## Cara Kesan Clone Bottleneck
 
+> Cara menulis benchmark criterion yang betul (`black_box`, persediaan di luar masa yang diukur)
+> dan menggunakan profiler: [Benchmarking & Profiling](benchmarking.md).
+
 ```bash
 # 1. Guna cargo flamegraph
 cargo install flamegraph
 cargo flamegraph --bin nama-program
 
-# 2. Guna criterion untuk benchmark
-# Cargo.toml:
-# [dev-dependencies]
-# criterion = "0.5"
+# 2. Guna criterion untuk benchmark (masa)
+cargo add --dev criterion
 
 # 3. Guna perf (Linux)
 cargo build --release
@@ -327,6 +275,9 @@ perf report
 
 # 4. Guna heaptrack (untuk track allocation)
 heaptrack ./target/release/nama-program
+
+# 5. Kira alokasi terus dalam kod: lihat Makmal di hujung bab
+#    (deterministik — nombor sama setiap larian, tidak seperti masa)
 
 # Tanda-tanda ada masalah:
 # ✗ Allocator dipanggil berkali-kali dalam loop
@@ -358,16 +309,14 @@ proses(data);
 <details>
 <summary>👀 Jawapan</summary>
 
-Untuk 3 nama:
-```
-1. n.clone()        → 3 allocations (satu per nama)
-2. n.to_uppercase() → 3 allocations (satu per nama yang lulus filter)
-   Note: "Ali" (3 chars, tidak > 3) → discard selepas clone
-         "Siti" (4 chars) → clone + uppercase
-         "Amin" (4 chars) → clone + uppercase
-3. collect()        → 1 allocation (untuk Vec baru)
+Untuk 3 nama (diukur dengan pengira alokasi: **6**):
+```text
+1. n.clone()        → 3 alokasi (satu setiap nama, sebelum ditapis!)
+2. n.to_uppercase() → 2 alokasi (hanya "Siti" dan "Amin" lulus filter;
+                       salinan "Ali" dibuang terus)
+3. collect()        → 1 alokasi (buffer Vec baru)
 
-Jumlah: ~7 allocations untuk 3 nama
+Jumlah: 6 alokasi untuk 3 nama
 ```
 
 **Versi lebih baik:**
@@ -378,8 +327,7 @@ fn proses_baik(nama_list: &[String]) -> Vec<String> {
         .map(|n| n.to_uppercase())  // to_uppercase() sudah allocate
         .collect()
 }
-// Hanya 3 allocations: 2 uppercase + 1 Vec
-// Kita elak clone() terus!
+// Diukur: 3 alokasi (2 uppercase + 1 Vec). Separuh daripada asal.
 ```
 </details>
 
@@ -387,257 +335,18 @@ fn proses_baik(nama_list: &[String]) -> Vec<String> {
 
 # FASA 3: Refactor — Cara Betul Rust ✅
 
-## Senjata Refactor #1: & dan &str
+## Senjata Refactor #1–#5: Ulang Kaji
 
-```rust,ignore
-// SEBELUM — clone mana-mana
-fn format_nama(nama: String) -> String {
-    format!("En. {}", nama)
-}
+Lima senjata pertama ialah alternatif kepada clone yang diterangkan penuh dalam
+[Clone vs Alternatif](clone_vs_alternatives.md):
 
-fn main() {
-    let nama = "Ali Ahmad".to_string();
-    let formatted = format_nama(nama.clone()); // clone!
-    println!("{}: {}", nama, formatted);
-}
-
-// SELEPAS — guna &str
-fn format_nama(nama: &str) -> String {
-    format!("En. {}", nama)
-}
-
-fn main() {
-    let nama = "Ali Ahmad".to_string();
-    let formatted = format_nama(&nama); // tiada clone!
-    println!("{}: {}", nama, formatted);
-}
-
-// Tip: Kalau fungsi hanya BACA string, guna &str bukan String.
-// &str boleh terima &String (auto-deref) DAN string literal.
-fn cetak(s: &str) { println!("{}", s); }
-cetak(&nama);              // ✔ dari String
-cetak("literal");          // ✔ dari literal
-cetak(nama.as_str());      // ✔ explicit convert
-```
-
----
-
-## Senjata Refactor #2: Return &str daripada String
-
-```rust
-struct Pekerja {
-    nama:     String,
-    bahagian: String,
-}
-
-// ❌ SEBELUM — return String (allocate + clone)
-impl Pekerja {
-    fn nama_buruk(&self) -> String {
-        self.nama.clone() // allocation tidak perlu!
-    }
-}
-
-// ✔ SELEPAS — return &str (borrow dari struct)
-impl Pekerja {
-    fn nama(&self) -> &str {
-        &self.nama  // reference ke data dalam struct
-    }
-
-    fn bahagian(&self) -> &str {
-        &self.bahagian
-    }
-
-    // Kalau return type perlu owned, baru guna String
-    fn nama_dengan_jabatan(&self) -> String {
-        format!("{} ({})", self.nama, self.bahagian)
-        // format! allocate — tapi ini memang perlu string baru
-    }
-}
-
-fn main() {
-    let p = Pekerja {
-        nama:     "Ali Ahmad".into(),
-        bahagian: "ICT".into(),
-    };
-
-    let n: &str = p.nama();       // tiada allocation!
-    let b: &str = p.bahagian();   // tiada allocation!
-    let np: String = p.nama_dengan_jabatan(); // allocation (perlu)
-
-    println!("{} dari {}", n, b);
-    println!("{}", np);
-}
-```
-
----
-
-## Senjata Refactor #3: Slice &[T] daripada Vec\<T\>
-
-```rust,ignore
-// ❌ SEBELUM — parameter Vec = ambil ownership atau clone
-fn jumlah_buruk(data: Vec<i32>) -> i32 {
-    data.iter().sum()
-}
-
-fn purata_buruk(data: Vec<i32>) -> f64 {
-    data.iter().sum::<i32>() as f64 / data.len() as f64
-}
-
-fn main() {
-    let v = vec![1, 2, 3, 4, 5];
-    println!("{}", jumlah_buruk(v.clone())); // clone!
-    println!("{}", purata_buruk(v.clone())); // clone lagi!
-    // v mungkin dah moved kalau tanpa clone
-}
-
-// ✔ SELEPAS — &[T] berfungsi untuk Vec DAN array
-fn jumlah(data: &[i32]) -> i32 {
-    data.iter().sum()
-}
-
-fn purata(data: &[i32]) -> f64 {
-    data.iter().sum::<i32>() as f64 / data.len() as f64
-}
-
-fn max_nilai(data: &[i32]) -> Option<i32> {
-    data.iter().copied().reduce(i32::max)
-}
-
-fn main() {
-    let v = vec![1, 2, 3, 4, 5];
-    let arr = [10, 20, 30, 40, 50];
-
-    println!("{}", jumlah(&v));         // tiada clone, tiada move
-    println!("{:.1}", purata(&v));      // tiada clone
-    println!("{:?}", max_nilai(&v));    // tiada clone
-    println!("{}", jumlah(&arr));       // sama fungsi, array pun ok!
-    println!("{}", jumlah(&v[1..4]));   // slice sebahagian
-}
-```
-
----
-
-## Senjata Refactor #4: Cow\<'a, str\> — Clone On Write
-
-```rust
-use std::borrow::Cow;
-
-// Cow = "Clone Only When You Need To Write"
-//
-// Cow<'a, str> ada dua keadaan:
-//   Borrowed(&'a str) → pinjam, tiada allocation
-//   Owned(String)     → milik sendiri, ada allocation
-//
-// Allocate HANYA bila perlu ubah!
-
-fn bersihkan_input(input: &str) -> Cow<str> {
-    if input.contains("  ") {
-        // Perlu ubah → return Owned (ada allocation)
-        Cow::Owned(input.replace("  ", " "))
-    } else {
-        // Tidak perlu ubah → return Borrowed (tiada allocation!)
-        Cow::Borrowed(input)
-    }
-}
-
-fn tambah_prefix<'a>(s: &'a str, perlu_prefix: bool) -> Cow<'a, str> {
-    if perlu_prefix {
-        Cow::Owned(format!("KADA: {}", s))  // allocation hanya bila perlu
-    } else {
-        Cow::Borrowed(s)  // tiada allocation!
-    }
-}
-
-fn main() {
-    let bersih   = "hello world";
-    let kotor    = "hello  world";  // ada double space
-
-    let hasil1 = bersihkan_input(bersih); // Borrowed — tiada alloc!
-    let hasil2 = bersihkan_input(kotor);  // Owned — ada alloc (perlu)
-
-    println!("{}", hasil1); // "hello world"
-    println!("{}", hasil2); // "hello world" (sudah bersih)
-
-    // Cow boleh guna seperti &str
-    fn panjang(s: &str) -> usize { s.len() }
-    println!("{}", panjang(&hasil1)); // deref Cow → &str
-    println!("{}", panjang(&hasil2));
-
-    // Cow<[T]> untuk Vec/slice
-    fn proses_senarai(data: Cow<[i32]>) -> i32 {
-        data.iter().sum()
-    }
-
-    let v = vec![1, 2, 3, 4, 5];
-    let hasil = proses_senarai(Cow::Borrowed(&v)); // tiada clone!
-    println!("Jumlah: {}", hasil);
-}
-```
-
----
-
-## Senjata Refactor #5: Arc\<T\> untuk Share Tanpa Clone
-
-```rust
-use std::sync::Arc;
-
-// Arc = Atomic Reference Counting
-// Kongsi data TANPA clone data itu sendiri!
-// Hanya pointer (8 bytes) yang diklon, bukan data.
-
-#[derive(Debug, Clone)] // Clone perlu untuk versi "buruk" di bawah
-struct KonfigBesar {
-    data:   Vec<String>,   // mungkin besar
-    rules:  Vec<String>,   // banyak rules
-    index:  std::collections::HashMap<String, usize>,
-}
-
-// ❌ SEBELUM — clone seluruh config
-fn proses_dengan_config_buruk(config: KonfigBesar, item: &str) -> String {
-    // config masuk sini, terpaksa clone kalau nak guna lagi
-    format!("{} dengan {} rules", item, config.rules.len())
-}
-
-fn main_buruk() {
-    let config = KonfigBesar {
-        data:  vec!["a".into(); 10000],
-        rules: vec!["rule".into(); 1000],
-        index: std::collections::HashMap::new(),
-    };
-
-    // Nak guna config dalam banyak tempat → terpaksa clone!
-    let r1 = proses_dengan_config_buruk(config.clone(), "item1"); // clone 11MB?
-    let r2 = proses_dengan_config_buruk(config.clone(), "item2"); // clone lagi!
-}
-
-// ✔ SELEPAS — Arc<T> untuk share
-fn proses_dengan_arc(config: Arc<KonfigBesar>, item: &str) -> String {
-    format!("{} dengan {} rules", item, config.rules.len())
-}
-
-fn main_baik() {
-    let config = Arc::new(KonfigBesar {
-        data:  vec!["a".into(); 10000],
-        rules: vec!["rule".into(); 1000],
-        index: std::collections::HashMap::new(),
-    });
-
-    // Arc::clone hanya copy POINTER (8 bytes), bukan data!
-    let r1 = proses_dengan_arc(Arc::clone(&config), "item1");
-    let r2 = proses_dengan_arc(Arc::clone(&config), "item2");
-
-    println!("{}", r1);
-    println!("{}", r2);
-    // Data KonfigBesar hanya ada SATU salinan dalam memori!
-}
-
-fn main() {
-    main_buruk();
-    main_baik();
-}
-```
-
----
+| # | Senjata | Contoh ringkas | Penerangan penuh |
+|---|---|---|---|
+| 1 | Parameter `&str` bukan `String` | `fn f(s: &str)` | [Borrowing](clone_vs_alternatives.md#bab-3-alternatif-1--borrowing--mut-) |
+| 2 | Getter pulangkan `&str` / `&[T]` | `fn nama(&self) -> &str` | [Pola #4 di atas](#pattern-berbahaya-4-clone-dalam-struct), [Ralat 1 (E0507)](clone_vs_alternatives.md#ralat-1-e0507--getter-yang-cuba-memindahkan-field) |
+| 3 | Parameter `&[T]` bukan `Vec<T>` | `fn jumlah(v: &[i32])` | [&\[T\] Bukan Vec](clone_vs_alternatives.md#t-bukan-vect) |
+| 4 | `Cow` — salin hanya bila perlu ubah | `fn f(s: &str) -> Cow<'_, str>` | [Cow](clone_vs_alternatives.md#bab-6-alternatif-4--cowt--clone-on-write-) |
+| 5 | `Arc` — kongsi tanpa salin data | `Arc::clone(&config)` | [Arc](clone_vs_alternatives.md#bab-5-alternatif-3--arct--shared-ownership-) |
 
 ## Senjata Refactor #6: Entry API — Elak Clone dalam HashMap
 
@@ -648,22 +357,33 @@ fn main() {
     let mut kiraan: HashMap<String, u32> = HashMap::new();
     let perkataan = vec!["hello", "world", "hello", "rust", "hello"];
 
-    // ❌ BURUK — clone key setiap kali
+    // ❌ BURUK — dua carian untuk setiap perkataan
     for kata in &perkataan {
         if kiraan.contains_key(*kata) {
-            *kiraan.get_mut(*kata).unwrap() += 1;
+            *kiraan.get_mut(*kata).unwrap() += 1; // carian kedua
         } else {
-            kiraan.insert(kata.to_string(), 1); // insert baru
+            kiraan.insert(kata.to_string(), 1);   // alokasi hanya untuk key baru
         }
-        // contains_key + get_mut = dua lookup!
     }
 
-    // ✔ BAIK — entry API, tiada double lookup, tiada clone yang sia-sia
+    // ⚠️ RINGKAS TAPI ADA PERANGKAP — entry() perlukan key OWNED,
+    // jadi kata.to_string() dinilai SETIAP kali, walaupun key sudah ada
+    // (String itu terus dibuang). Satu carian, tetapi alokasi setiap pusingan.
     let mut kiraan2: HashMap<String, u32> = HashMap::new();
     for kata in &perkataan {
         *kiraan2.entry(kata.to_string()).or_insert(0) += 1;
-        // Hanya allocate String kalau key belum ada!
     }
+
+    // ✔ BAIK — get_mut dulu; alokasi HANYA untuk key baru
+    let mut kiraan2b: HashMap<String, u32> = HashMap::new();
+    for kata in &perkataan {
+        if let Some(n) = kiraan2b.get_mut(*kata) {
+            *n += 1;
+        } else {
+            kiraan2b.insert(kata.to_string(), 1);
+        }
+    }
+    assert_eq!(kiraan2, kiraan2b);
 
     // ✔ LEBIH BAIK — elak clone key bila cari
     let mut kiraan3: HashMap<&str, u32> = HashMap::new();
@@ -723,6 +443,8 @@ fn statistik(data: &[f64]) -> Option<(f64, f64, f64)> {
 Refactor fungsi ini tanpa guna .clone():
 
 ```rust
+use std::collections::HashMap;
+
 // Ini adalah kod yang ada terlalu banyak clone
 fn proses_rekod(rekod: Vec<Rekod>) -> HashMap<String, Vec<String>> {
     let mut hasil: HashMap<String, Vec<String>> = HashMap::new();
@@ -749,7 +471,14 @@ struct Rekod {
 <summary>👀 Jawapan</summary>
 
 ```rust
-// Cara 1: Masih ada clone tapi lebih sedikit (unavoidable untuk HashMap<String, ..>)
+use std::collections::HashMap;
+
+struct Rekod {
+    nama:     String,
+    kategori: String,
+}
+
+// Cara 1: Pinjam sahaja — HashMap<&str, Vec<&str>>, sifar clone
 fn proses_rekod_v1(rekod: &[Rekod]) -> HashMap<&str, Vec<&str>> {
     let mut hasil: HashMap<&str, Vec<&str>> = HashMap::new();
 
@@ -769,10 +498,11 @@ fn proses_rekod_v2(rekod: &[Rekod]) -> HashMap<String, Vec<String>> {
     let mut hasil: HashMap<String, Vec<String>> = HashMap::new();
 
     for r in rekod {
-        hasil.entry(r.kategori.clone()) // clone kategori hanya bila key baru
-             .or_default()
-             .push(r.nama.clone());     // clone nama sekali je
-        // entry() tidak clone kalau key sudah ada!
+        hasil.entry(r.kategori.clone()) // ⚠️ clone SETIAP kali: hujah dinilai
+             .or_default()              //    sebelum entry() tahu key sudah ada
+             .push(r.nama.clone());     // clone nama: memang perlu (owned)
+        // Untuk clone kategori hanya bila key baru, guna get_mut dahulu
+        // (lihat Senjata #6).
     }
 
     hasil
@@ -797,162 +527,14 @@ fn proses_rekod_v3(rekod: Vec<Rekod>) -> HashMap<String, Vec<String>> {
 
 ---
 
-## Refactor Real-World: Sebelum & Selepas Penuh
+## Refactor Penuh & Carta Keputusan
 
-```rust
-use std::collections::HashMap;
+- Latihan refactor sistem penuh (versi "clone di mana-mana" → versi pinjaman, dengan
+  output yang sama): [Clone vs Alternatif › Makmal](clone_vs_alternatives.md#-makmal-refactor-sistem-pekerja).
+- Carta "clone atau tidak?": [Clone vs Alternatif › Decision Flowchart](clone_vs_alternatives.md#bab-9-decision-flowchart-).
 
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// VERSI 1: Clone mana-mana (beginner code)
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-#[derive(Clone, Debug)]
-struct PelajarV1 {
-    nama:     String,
-    markah:   Vec<f64>,
-    bahagian: String,
-}
-
-struct SistemV1 {
-    pelajar: Vec<PelajarV1>,
-}
-
-impl SistemV1 {
-    fn cari_nama(&self, nama: &str) -> Option<PelajarV1> {
-        self.pelajar
-            .iter()
-            .find(|p| p.nama == nama)
-            .map(|p| p.clone()) // ← clone kerana return owned
-    }
-
-    fn nama_semua(&self) -> Vec<String> {
-        self.pelajar
-            .iter()
-            .map(|p| p.nama.clone()) // ← clone dalam loop!
-            .collect()
-    }
-
-    fn ikut_bahagian(&self) -> HashMap<String, Vec<String>> {
-        // Jenis perlu ditulis: or_default() perlu tahu jenis nilai sebelum .push()
-        let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        for p in &self.pelajar {
-            map.entry(p.bahagian.clone())     // ← clone key
-               .or_default()
-               .push(p.nama.clone());          // ← clone value
-        }
-        map
-    }
-
-    fn purata_markah(&self, nama: &str) -> Option<f64> {
-        let p = self.cari_nama(nama)?; // ← clone pelajar!
-        if p.markah.is_empty() { return None; }
-        Some(p.markah.clone().iter().sum::<f64>() // ← clone Vec<f64>!
-             / p.markah.len() as f64)
-    }
-}
-
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-// VERSI 2: Refactor dengan references
-// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-#[derive(Debug)]
-struct PelajarV2 {
-    nama:     String,
-    markah:   Vec<f64>,
-    bahagian: String,
-}
-
-struct SistemV2 {
-    pelajar: Vec<PelajarV2>,
-}
-
-impl SistemV2 {
-    // Return &Pelajar — tiada clone!
-    fn cari_nama(&self, nama: &str) -> Option<&PelajarV2> {
-        self.pelajar.iter().find(|p| p.nama == nama)
-    }
-
-    // Return &str — tiada clone!
-    fn nama_semua(&self) -> Vec<&str> {
-        self.pelajar.iter().map(|p| p.nama.as_str()).collect()
-    }
-
-    // Key dan value adalah &str — tiada clone!
-    fn ikut_bahagian(&self) -> HashMap<&str, Vec<&str>> {
-        let mut map: HashMap<&str, Vec<&str>> = HashMap::new();
-        for p in &self.pelajar {
-            map.entry(&p.bahagian)  // &str — tiada clone
-               .or_default()
-               .push(&p.nama);      // &str — tiada clone
-        }
-        map
-    }
-
-    // Guna &Pelajar — tiada clone!
-    fn purata_markah(&self, nama: &str) -> Option<f64> {
-        let p = self.cari_nama(nama)?; // &PelajarV2 — tiada clone!
-        if p.markah.is_empty() { return None; }
-        // f64 adalah Copy — iter().sum() tiada allocation
-        Some(p.markah.iter().sum::<f64>() / p.markah.len() as f64)
-    }
-
-    // Kalau betul-betul perlu owned data (contoh: send to thread)
-    fn eksport_nama_owned(&self) -> Vec<String> {
-        self.pelajar.iter().map(|p| p.nama.clone()).collect()
-        // Clone here is INTENTIONAL — caller needs owned Strings
-    }
-}
-
-fn main() {
-    let sistem = SistemV2 {
-        pelajar: vec![
-            PelajarV2 { nama: "Ali".into(), markah: vec![85.0, 90.0], bahagian: "ICT".into() },
-            PelajarV2 { nama: "Siti".into(), markah: vec![78.0, 92.0], bahagian: "HR".into() },
-        ],
-    };
-
-    // Tiada clone berlaku dalam semua ini:
-    if let Some(p) = sistem.cari_nama("Ali") {
-        println!("Jumpa: {}", p.nama);
-    }
-
-    for nama in sistem.nama_semua() {
-        println!("- {}", nama);
-    }
-
-    if let Some(purata) = sistem.purata_markah("Siti") {
-        println!("Purata Siti: {:.1}", purata);
-    }
-}
-```
-
----
-
-## Panduan Keputusan — Clone atau Tidak?
-
-```
-Soal diri sendiri:
-
-1. "Adakah fungsi ini PERLU mengubah data?"
-   TIDAK → &T atau &[T]   (immutable reference)
-   YA    → &mut T          (mutable reference)
-   YA + PERLU OWNED → clone (terakhir!)
-
-2. "Adakah return value perlu hidup lebih lama dari input?"
-   TIDAK → return &T (reference dengan lifetime)
-   YA    → terpaksa return owned T (clone atau move)
-
-3. "Adakah data ini dikongsi antara thread?"
-   YA + immutable → Arc<T>          (shared ownership)
-   YA + mutable   → Arc<Mutex<T>>   (shared + mutable)
-
-4. "Adakah transformasi diperlukan KADANG-KADANG sahaja?"
-   YA → Cow<T>  (clone only when write)
-
-5. "Adakah ini dalam hot loop / performance-critical path?"
-   YA → Elak clone SEPENUHNYA. Guna &, iterator, Cow.
-   TIDAK → Clone mungkin OK (readability > micro-optimisation)
-```
+Bab ini fokus pada langkah yang datang **sebelum** refactor: membuktikan clone itu memang
+masalah, dengan nombor.
 
 ---
 
@@ -997,7 +579,7 @@ Tahap 3 — Belajar References:
 
 Tahap 4 — Master Lifetimes & Cow:
   fn f<'a>(s: &'a str) -> &'a str
-  fn f(s: &str) -> Cow<str>
+  fn f(s: &str) -> Cow<'_, str>
 
 Tahap 5 — Idiomatik Rust (pakar):
   Clone hanya bila genuinely perlu.
@@ -1015,6 +597,7 @@ Cuba refactor projek ini step by step:
 ```rust
 // Misi: Refactor ini tanpa ubah behaviour,
 //       kurangkan clone sebanyak mungkin.
+use std::collections::HashMap;
 
 #[derive(Clone)]
 struct Inventori {
@@ -1106,6 +689,305 @@ fn main() {
 }
 ```
 </details>
+
+---
+
+---
+
+# 🏗️ Makmal: Ukur Sebelum Refactor
+
+> 🎯 **Objektif:** buktikan dengan nombor bahawa refactor mengurangkan alokasi, tanpa
+> mengubah hasil. Masa boleh berubah antara larian; **bilangan alokasi tidak**.
+
+Kod di bawah memasang *pengira alokasi*: pembalut kecil di sekeliling allocator sistem
+yang menaikkan kaunter setiap kali program meminta memori heap. Fungsi `kira(|| ...)`
+memulangkan hasil dan bilangan alokasi semasa closure itu berjalan. Bahagian `unsafe`
+diterangkan dalam [Unsafe Rust](unsafe_rust.md); anda tidak perlu mengubahnya.
+
+**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga tiga `todo!()` diganti.
+
+```rust
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// ─── Pengira alokasi (kod sedia ada; tak perlu diubah) ───────────
+// Setiap kali program minta memori heap, kaunter dinaikkan.
+// `unsafe` diterangkan dalam bab Unsafe Rust; di sini ia hanya
+// membalut allocator sistem.
+struct PengiraAlokasi;
+static ALOKASI: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for PengiraAlokasi {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALOKASI.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: PengiraAlokasi = PengiraAlokasi;
+
+/// Jalankan `f` dan pulangkan (hasil, bilangan alokasi heap semasa `f`).
+fn kira<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let mula = ALOKASI.load(Ordering::Relaxed);
+    let hasil = f();
+    (hasil, ALOKASI.load(Ordering::Relaxed) - mula)
+}
+
+// ─── Versi asal (banyak clone) ──────────────────────────────────
+
+fn nama_panjang_v1(nama: &[String]) -> Vec<String> {
+    nama.iter()
+        .map(|n| n.clone())
+        .filter(|n| n.len() > 3)
+        .map(|n| n.to_uppercase())
+        .collect()
+}
+
+fn kira_kata_v1(teks: &str) -> HashMap<String, u32> {
+    let mut kiraan = HashMap::new();
+    for kata in teks.split_whitespace() {
+        *kiraan.entry(kata.to_string()).or_insert(0) += 1;
+    }
+    kiraan
+}
+
+// ─── Versi refactor (TUGASAN ANDA) ──────────────────────────────
+
+fn nama_panjang_v2(nama: &[String]) -> Vec<String> {
+    todo!("Tugasan 1")
+}
+
+fn kira_kata_v2(teks: &str) -> HashMap<String, u32> {
+    todo!("Tugasan 2")
+}
+
+fn kira_kata_v3(teks: &str) -> HashMap<&str, u32> {
+    todo!("Tugasan 3")
+}
+
+fn main() {
+    let nama: Vec<String> = ["Ali", "Siti", "Amin", "Bob", "Zainab"]
+        .iter().map(|s| s.to_string()).collect();
+    let teks = "beras gula beras minyak gula beras tepung beras gula garam";
+
+    let (a, n1) = kira(|| nama_panjang_v1(&nama));
+    let (b, n2) = kira(|| nama_panjang_v2(&nama));
+    assert_eq!(a, b);
+    println!("nama_panjang: v1 = {n1} alokasi, v2 = {n2} alokasi");
+
+    let (k1, m1) = kira(|| kira_kata_v1(teks));
+    let (k2, m2) = kira(|| kira_kata_v2(teks));
+    let (k3, m3) = kira(|| kira_kata_v3(teks));
+    assert_eq!(k1, k2);
+    assert_eq!(k1.len(), k3.len());
+    println!("kira_kata:    v1 = {m1} alokasi, v2 = {m2} alokasi, v3 = {m3} alokasi");
+    println!("beras muncul {} kali", k3["beras"]);
+}
+```
+
+**Tugasan:**
+
+1. `nama_panjang_v2`: hasil sama dengan v1, tanpa `.clone()`. (Petunjuk: susunan
+   `filter` dan `map`.)
+2. `kira_kata_v2`: `HashMap<String, u32>` yang sama, tetapi alokasi `String` **hanya**
+   untuk perkataan baru.
+3. `kira_kata_v3`: pulangkan `HashMap<&str, u32>` yang meminjam terus dari `teks`. Kenapa
+   ia boleh pulangkan pinjaman tanpa anotasi lifetime?
+4. Sebelum menjalankan, **teka** bilangan alokasi setiap versi. Kemudian semak.
+
+**Tingkah laku dijangka** (output sebenar penyelesaian; sama dalam mod debug dan release,
+dan setiap larian):
+
+```text
+nama_panjang: v1 = 9 alokasi, v2 = 4 alokasi
+kira_kata:    v1 = 12 alokasi, v2 = 7 alokasi, v3 = 2 alokasi
+beras muncul 4 kali
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- `nama.iter().filter(|n| n.len() > 3).map(|n| n.to_uppercase()).collect()`
+- `if let Some(n) = kiraan.get_mut(kata) { *n += 1 } else { kiraan.insert(kata.to_string(), 1); }`
+  — `get_mut` terima `&str` walaupun key ialah `String` (trait `Borrow`).
+- `HashMap<&str, u32>`: `kiraan.entry(kata)` — `kata` sudah `&str`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian dan penerangan nombor</summary>
+
+```rust
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// ─── Pengira alokasi (kod sedia ada; tak perlu diubah) ───────────
+// Setiap kali program minta memori heap, kaunter dinaikkan.
+// `unsafe` diterangkan dalam bab Unsafe Rust; di sini ia hanya
+// membalut allocator sistem.
+struct PengiraAlokasi;
+static ALOKASI: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for PengiraAlokasi {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALOKASI.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: PengiraAlokasi = PengiraAlokasi;
+
+/// Jalankan `f` dan pulangkan (hasil, bilangan alokasi heap semasa `f`).
+fn kira<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    let mula = ALOKASI.load(Ordering::Relaxed);
+    let hasil = f();
+    (hasil, ALOKASI.load(Ordering::Relaxed) - mula)
+}
+
+// ─── Versi asal (banyak clone) ──────────────────────────────────
+
+fn nama_panjang_v1(nama: &[String]) -> Vec<String> {
+    nama.iter()
+        .map(|n| n.clone())
+        .filter(|n| n.len() > 3)
+        .map(|n| n.to_uppercase())
+        .collect()
+}
+
+fn kira_kata_v1(teks: &str) -> HashMap<String, u32> {
+    let mut kiraan = HashMap::new();
+    for kata in teks.split_whitespace() {
+        *kiraan.entry(kata.to_string()).or_insert(0) += 1;
+    }
+    kiraan
+}
+
+// ─── Versi refactor ─────────────────────────────────────────────
+
+fn nama_panjang_v2(nama: &[String]) -> Vec<String> {
+    nama.iter()
+        .filter(|n| n.len() > 3)     // tapis DULU, tanpa salinan
+        .map(|n| n.to_uppercase())   // alokasi yang memang perlu
+        .collect()
+}
+
+fn kira_kata_v2(teks: &str) -> HashMap<String, u32> {
+    let mut kiraan: HashMap<String, u32> = HashMap::new();
+    for kata in teks.split_whitespace() {
+        if let Some(n) = kiraan.get_mut(kata) {
+            *n += 1;                              // key sudah ada: tiada alokasi
+        } else {
+            kiraan.insert(kata.to_string(), 1);   // key baru sahaja
+        }
+    }
+    kiraan
+}
+
+fn kira_kata_v3(teks: &str) -> HashMap<&str, u32> {
+    let mut kiraan = HashMap::new();
+    for kata in teks.split_whitespace() {
+        *kiraan.entry(kata).or_insert(0) += 1;    // key = pinjaman ke dalam teks
+    }
+    kiraan
+}
+
+fn main() {
+    let nama: Vec<String> = ["Ali", "Siti", "Amin", "Bob", "Zainab"]
+        .iter().map(|s| s.to_string()).collect();
+    let teks = "beras gula beras minyak gula beras tepung beras gula garam";
+
+    let (a, n1) = kira(|| nama_panjang_v1(&nama));
+    let (b, n2) = kira(|| nama_panjang_v2(&nama));
+    assert_eq!(a, b);
+    println!("nama_panjang: v1 = {n1} alokasi, v2 = {n2} alokasi");
+
+    let (k1, m1) = kira(|| kira_kata_v1(teks));
+    let (k2, m2) = kira(|| kira_kata_v2(teks));
+    let (k3, m3) = kira(|| kira_kata_v3(teks));
+    assert_eq!(k1, k2);
+    assert_eq!(k1.len(), k3.len());
+    println!("kira_kata:    v1 = {m1} alokasi, v2 = {m2} alokasi, v3 = {m3} alokasi");
+    println!("beras muncul {} kali", k3["beras"]);
+}
+```
+
+**Kenapa nombor itu:**
+
+| Fungsi | Pengiraan | Jumlah |
+|---|---|---|
+| `nama_panjang_v1` | 5 clone + 3 `to_uppercase` (Siti, Amin, Zainab) + 1 buffer `Vec` | 9 |
+| `nama_panjang_v2` | 3 `to_uppercase` + 1 buffer `Vec` | 4 |
+| `kira_kata_v1` | 10 `to_string` (setiap perkataan, termasuk yang berulang) + 2 untuk jadual hash membesar | 12 |
+| `kira_kata_v2` | 5 `to_string` (perkataan unik sahaja) + 2 untuk jadual | 7 |
+| `kira_kata_v3` | 0 `String` + 2 untuk jadual | 2 |
+
+**Soalan 3:** `kira_kata_v3(teks: &str) -> HashMap<&str, u32>` ada satu input reference,
+jadi peraturan *lifetime elision* memberi output lifetime yang sama dengan `teks`. Lihat
+[References & Lifetimes › Elision](references_lifetimes.md#bab-7-lifetime-elision-rules-).
+</details>
+
+---
+
+# ✅ Semak Kefahaman
+
+**1.** Kenapa `map.entry(kata.to_string())` beralokasi walaupun `kata` sudah ada dalam
+map?
+
+<details><summary>Jawapan</summary>
+
+Hujah fungsi dinilai **sebelum** fungsi dipanggil. `entry()` memerlukan key owned, jadi
+`String` dicipta dahulu; kalau key sudah ada, `String` itu terus dibuang.
+</details>
+
+**2.** Kenapa mengira alokasi lebih sesuai daripada mengukur masa untuk ujian unit?
+
+<details><summary>Jawapan</summary>
+
+Bilangan alokasi deterministik: sama setiap larian dan di setiap mesin. Masa bergantung
+pada beban mesin, cache dan allocator, jadi ujian berdasarkan masa mudah gagal secara
+rawak. Masa tetap penting, tetapi ukurlah dengan benchmark (criterion), bukan ujian unit.
+</details>
+
+**3.** Kod anda ada `.clone()` dalam fungsi yang dipanggil sekali semasa start-up. Patut
+direfactor?
+
+<details><summary>Jawapan</summary>
+
+Biasanya tidak. Refactor clone yang ada dalam **hot path** (loop, setiap permintaan) dan
+yang terbukti mahal melalui pengukuran. Clone sekali semasa start-up hampir tiada kos.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Clone dalam loop, getter yang pulangkan salinan, dan clone untuk "senyapkan" borrow
+  checker ialah tiga sumber alokasi tersembunyi yang paling biasa.
+- `to_string()`, `to_owned()`, `to_vec()` juga clone. Hujah ke `entry()` dinilai setiap
+  kali.
+- Tapis dahulu, salin kemudian. `get_mut` sebelum `insert` untuk key baru sahaja.
+- **Ukur**: pengira alokasi untuk nombor yang tepat, profiler (flamegraph, heaptrack) untuk
+  mencari hot path, criterion untuk masa.
+- Clone yang tinggal selepas refactor? Tulis komen kenapa ia perlu.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Clone vs Alternatif](clone_vs_alternatives.md) | Alternatif kepada clone dan carta keputusan |
+| [HashMap](hashmap.md) | Entry API dengan lebih terperinci |
+| [Closures & Iterators](closures_iterators.md) | Rantai `filter`/`map` tanpa salinan |
+| [Cargo & Projek](cargo.md) | Profile release dan benchmark |
+| [Unsafe Rust](unsafe_rust.md) | Cara pengira alokasi dibina (`GlobalAlloc`) |
 
 ---
 

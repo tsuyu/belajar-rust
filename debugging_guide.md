@@ -1,5 +1,17 @@
 # 🐛 Debugging dalam Rust — Panduan untuk Programmer Baru
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Mula di sini** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Tooling: Editor, fmt, clippy](tooling.md)
+>
+> 🎯 **Anda akan boleh:**
+> - baca mesej error compiler dan guna `rustc --explain`
+> - debug dengan `dbg!`, logging dan debugger
+>
+> ➡️ **Seterusnya:** [Asas Bahasa](asas_bahasa.md) · 🔗 **Berkaitan:** [Glosari](glosari.md), [Unit Testing](unit_testing.md)
+<!-- meta:end -->
+
 > "Semua orang boleh tulis kod yang compiler faham.
 >  Programmer baik tulis kod yang manusia faham."
 > Panduan lengkap cara debug Rust — dari println! hingga debugger penuh.

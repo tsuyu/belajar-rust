@@ -1,5 +1,16 @@
 # 🗺️ Rust Ownership Decision Tree
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Smart Pointers](smart_pointers.md)
+>
+> 🎯 **Guna halaman ini untuk:**
+> - pilih antara borrow, `Rc`, `Arc` dan gabungannya
+>
+> 🔗 **Berkaitan:** [Ownership](ownership.md), [Smart Pointers](smart_pointers.md), [Clone vs Alternatif](clone_vs_alternatives.md)
+<!-- meta:end -->
+
 > Panduan pilih jenis yang betul
 > berdasarkan bagaimana data anda digunakan.
 

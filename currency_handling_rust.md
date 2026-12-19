@@ -1,5 +1,17 @@
 # 💰 Pengendalian Wang & Kadar Tukaran dalam Rust
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Nombor Besar & Overflow](large_numbers.md), [Struct & Enum](struct_enum.md)
+>
+> 🎯 **Anda akan boleh:**
+> - simpan wang sebagai integer, bukan float
+> - tukar mata wang dan bundarkan dengan betul
+>
+> ➡️ **Seterusnya:** [Networking](network_programming.md) · 🔗 **Berkaitan:** [Nombor Besar & Overflow](large_numbers.md), [Serde (JSON/TOML)](serde.md)
+<!-- meta:end -->
+
 > Simpan wang sebagai integer (unit terkecil), bukan float.
 > Float = ralat pembulatan. Integer = tepat 100%.
 
@@ -1040,7 +1052,7 @@ mod edge_case_tests {
 
 # Bahagian 10: Contoh Lengkap — Sistem Invois
 
-```rust
+```rust,ignore
 use std::collections::HashMap;
 
 /// Item dalam invois

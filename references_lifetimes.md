@@ -1,176 +1,190 @@
 # 🔗 References & Lifetimes dalam Rust — Beginner to Advanced
 
-> Panduan lengkap: borrow, &T, &mut T, lifetime annotations, dan elision rules.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna slice `&str` dan `&[T]`
+> - tulis anotasi lifetime pada fungsi dan struct
+> - faham peraturan elision dan `'static`
+> - baca dan betulkan 5 ralat lifetime yang paling biasa
+>
+> ➡️ **Seterusnya:** [String vs &str](strings.md) · 🔗 **Berkaitan:** [Ownership](ownership.md), [Smart Pointers](smart_pointers.md)
+<!-- meta:end -->
+
+> Bab ini rumah **canonical** untuk: slice (`&str`, `&[T]`), anotasi lifetime `'a` pada
+> fungsi, struct dan `impl`, peraturan elision, `'static`, variance, HRTB dan NLL.
+> Asas borrow (`&` dan `&mut`, peraturan pinjam) diterangkan sekali sahaja dalam
+> [Ownership](ownership.md#bab-7-borrow--pinjam-dengan--); perbezaan `String` vs `&str`
+> dari sudut pemilikan teks ada dalam [String vs &str](strings.md). Bab ini menjawab
+> soalan seterusnya: **berapa lama sesuatu reference sah, dan bagaimana kita memberitahu
+> compiler?**
 
 ---
 
-## Kenapa References & Lifetimes Wujud?
+## 🎬 Senario: Laporan yang Menunjuk ke Fail yang Sudah Ditutup
 
+Sistem log audit membaca fail teks ke dalam `String`, kemudian mencari baris yang
+mengandungi `ERROR`. Versi pertama berfungsi sempurna dalam ujian kerana menggunakan
+literal:
+
+```rust,ignore
+let baris = cari_baris("ERROR: fail tiada", "ERROR");
 ```
-Masalah tanpa references:
 
-  fn cetak(s: String) {      // ambil ownership!
-      println!("{}", s);
-  }
+Kemudian data sebenar datang daripada fail:
 
-  let nama = String::from("Ali");
-  cetak(nama);               // nama DIPINDAH ke fungsi
-  println!("{}", nama);      // ← ERROR! nama dah gone
+```rust,ignore
+fn baca_laporan() -> String { ... }
 
-Penyelesaian — BORROW (pinjam) dengan &:
-
-  fn cetak(s: &String) {     // pinjam sahaja!
-      println!("{}", s);
-  }
-
-  let nama = String::from("Ali");
-  cetak(&nama);              // pinjam, tidak pindah
-  println!("{}", nama);      // ✔ nama masih ada!
+let baris = cari_baris(&baca_laporan(), "ERROR");
+println!("{baris}");
 ```
+
+Tiga perkara berlaku serentak:
+
+```text
+1. baca_laporan() memulangkan String sementara
+2. cari_baris meminjam &str daripada String itu dan memulangkan &str
+3. String sementara di-drop di hujung penyataan — baris kini dangling (E0716)
+```
+
+Versi struct pula cuba menyimpan `&str` ke `String` tempatan dalam `Dokumen` lalu
+memulangkannya keluar fungsi. Compiler menolak dengan E0515: nilai yang dipinjam tidak
+hidup selama struct itu.
+
+Bab ini menunjukkan cara membaca ralat tersebut dan memilih reka bentuk:
+
+- **pinjam** (`&'a str`) jika pemilik data hidup lebih lama daripada pembaca;
+- **simpan `String` sendiri** jika data perlu hidup lebih lama daripada pemanggil;
+- atau ubah tanda tangan supaya compiler tahu hubungan lifetime dengan `<'a>`.
+
+## 🤔 Fikir Dulu
+
+Cuba jawab sebelum membaca. Jawapan ada dalam bab ini.
+
+1. `fn terpanjang(a: &str, b: &str) -> &str` — kenapa compiler tidak boleh meneka sama ada
+   hasilnya meminjam `a` atau `b`?
+2. Jika fungsi ditulis `fn f<'a>(a: &'a str, b: &'a str) -> &'a str`, adakah `'a` bermaksud
+   `a` dan `b` mesti hidup selama tempoh yang **sama**?
+3. Bolehkah `fn f(s: &str) -> &str` ditulis tanpa `'a`? Kenapa?
+4. Kenapa `let r = &String::from("hello")` boleh compile, tetapi
+   `let r: &str = String::from("hello").as_str();` gagal dengan E0716?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Compiler tidak menjalankan `if` semasa compile; ia hanya nampak dua input yang mungkin.
+2. Fikir "sekurang-kurangnya selama `'a`", bukan "sama".
+3. Lihat [Peraturan Elision](#tiga-peraturan-elision).
+4. Satu melibatkan *temporary lifetime extension*; satu lagi meminjam sementara yang
+   di-drop pada akhir penyataan. Lihat [Di Bawah Tabir](#-di-bawah-tabir-apa-compiler-sebenarnya-buat).
+</details>
 
 ---
 
-## Apa Itu Lifetime?
+## 🗺️ Visual: Di Mana Reference Boleh Hidup
 
+```text
+SATU SCOPE, DUA LIFETIME:
+
+fn main() {                                  // ─┐
+    let a = String::from("panjang");         //  │ 'a (a hidup)
+    let hasil;                               //  │
+    {                                        //  │
+        let b = String::from("pendek");      //  │       ─┐ 'b (b hidup)
+        hasil = terpanjang(&a, &b);          //  │        │
+        println!("{hasil}");                 //  │        │ guna hasil
+    }                                        //  │       ─┘ b di-drop
+    // println!("{hasil}"); // ❌ E0597       //  │
+}                                            // ─┘ a di-drop
+
+Kenapa terpanjang perlu <'a>?
+  fn terpanjang<'a>(a: &'a str, b: &'a str) -> &'a str
+  'a = lifetime yang LEBIH PENDEK antara a dan b.
+  Bukan "a dan b hidup sama lama".
+
+TIGA SOALAN SEBELUM MENULIS LIFETIME:
+  1. Ada reference dalam output?           tidak → tiada anotasi perlu
+  2. Output meminjam daripada input mana?  satu → ikat output pada input itu
+  3. Ada &self?                            ya → output ikut lifetime self (Rule 3)
+
+JENIS REFERENCE → LIFETIME:
+  &T          → covariant dalam 'a dan T: reference lebih panjang boleh dipendekkan
+  &mut T      → covariant dalam 'a, INVARIANT dalam T: T tidak boleh ditukar jenis/lifetime
+  &'static T  → reference sah sepanjang program
+  T: 'static  → T tidak menyimpan pinjaman bukan-static (String ya; &String tempatan tidak)
 ```
-Lifetime = "tempoh hidup" sesuatu nilai dalam memori.
 
-  {                           ← scope mula
-      let nama = String::from("Ali");   ← nama lahir
-      let r = &nama;          ← r pinjam nama
-      println!("{}", r);      ← r guna nama
-  }                           ← nama mati, r pun mati
+## 📚 Analogi: Slip Pinjaman Perpustakaan
 
-Rust perlu pastikan:
-  Reference r TIDAK hidup lebih lama dari yang dipinjam (nama)!
-  Ini dipanggil "dangling reference" — sangat bahaya dalam C/C++!
-```
+| Dalam Rust | Dalam perpustakaan |
+|---|---|
+| Nilai `String` | Buku fizikal di rak |
+| Reference `&String` | Nombor rujukan buku: "buku di rak A3" |
+| Lifetime `'a` | Tempoh buku itu masih di rak; slip pinjaman sah selama itu |
+| `&'a str` | Slip yang bertulis "sah selama tempoh `'a`" |
+| `'static` | Buku rujukan yang tidak pernah dibuang sepanjang perpustakaan dibuka |
+| Struct `Dokumen<'a>` | Kad indeks yang menyimpan nombor rujukan buku, bukan menyalin bukunya |
+| `T: 'static` | Benda yang tidak mengandungi nombor rujukan buku pinjaman; boleh disimpan selama-lamanya walaupun kita sendiri yang membuangnya |
+
+Lifetime bukan "pemasa" yang berjalan semasa program. Ia **kontrak semasa compile**:
+compiler memastikan tiada slip pinjaman digunakan selepas buku dikembalikan ke rak.
+Kad indeks dengan dua buku berlainan (`Dokumen<'a, 'b>`) mencatat tempoh setiap buku;
+ia boleh dipinjam secara berasingan mengikut tempoh masing-masing, tetapi kad itu sendiri
+hanya boleh digunakan selagi kedua-dua tempoh masih aktif.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Borrow & References Asas
-Bab 2  → Peraturan Borrowing
+```text
+Bab 1  → Ulang Kaji: Borrow dalam 5 Minit
+Bab 2  → Dari Borrow ke Lifetime
 Bab 3  → Slice References
 Bab 4  → Lifetime Annotations Asas
 Bab 5  → Lifetime dalam Fungsi
 Bab 6  → Lifetime dalam Struct
 Bab 7  → Lifetime Elision Rules
-Bab 8  → Static Lifetime & 'static bound
+Bab 8  → Static Lifetime & 'static Bound
 Bab 9  → Advanced Lifetime Patterns
-Bab 10 → Mini Project: Text Analyser
+🔬     → Di Bawah Tabir: apa compiler sebenarnya buat
+🧪     → Dari Salah ke Betul: 5 ralat lifetime biasa
+❓     → Apa Jadi Kalau…?
+🏗️     → Makmal: Text Analyser — Pinjam, Jangan Salin
+🏆     → Cabaran · ✅ Semak Kefahaman · 📌 Intipati · 🔗 Sambung Pengetahuan
 ```
 
 ---
 
-# BAB 1: Borrow & References Asas 🔗
+# BAB 1: Ulang Kaji — Borrow dalam 5 Minit 🔗
 
-## & — Immutable Reference
+> Asas borrow diterangkan sekali sahaja dalam [Ownership](ownership.md):
+> [Borrow dengan &](ownership.md#bab-7-borrow--pinjam-dengan--),
+> [&mut](ownership.md#bab-8-mutable-borrow--mut-),
+> [Peraturan Borrow](ownership.md#peraturan-borrow) dan
+> [Dangling Reference](ownership.md#bab-9-dangling-reference-). Baca di sana dulu jika
+> konsep di bawah belum jelas.
 
-```rust
-fn main() {
-    let nombor = 42i32;
-    let teks   = String::from("Hello, Rust!");
+| Konsep | Ringkasan |
+|---|---|
+| `&T` | Pinjam untuk baca. Banyak `&T` boleh wujud serentak |
+| `&mut T` | Pinjam untuk ubah. Hanya satu, dan tiada `&T` lain serentak |
+| `*r` | Dereference: akses nilai di sebalik reference (selalunya automatik untuk method dan `println!`) |
+| NLL | Pinjaman tamat pada guna terakhir, bukan di hujung skop (sejak Rust 2018) |
+| Dangling | Reference tidak boleh hidup lebih lama daripada data: compiler tolak |
 
-    // & = buat reference (pinjam, tidak pindah ownership)
-    let r1 = &nombor;     // r1 adalah &i32
-    let r2 = &teks;       // r2 adalah &String
-
-    println!("nombor = {}", nombor);  // nombor masih boleh guna
-    println!("r1     = {}", r1);      // melalui reference
-
-    println!("teks = {}", teks);      // teks masih boleh guna
-    println!("r2   = {}", r2);        // melalui reference
-
-    // Guna reference dalam fungsi — TIDAK pindah ownership
-    fn panjang(s: &String) -> usize {
-        s.len()  // s dipinjam, tidak owned
-    }             // s di-drop DI SINI — tapi hanya reference yang drop, bukan data!
-
-    let p = panjang(&teks);
-    println!("Panjang: {}", p);
-    println!("teks masih ada: {}", teks);  // ✔ teks masih valid!
-
-    // * = dereference (ambil nilai dari reference)
-    let x = 5;
-    let rx = &x;
-    println!("rx = {}", rx);   // Rust auto-deref untuk println
-    println!("rx = {}", *rx);  // explicit deref — sama hasilnya
-    assert_eq!(x, *rx);        // compare nilai
-}
-```
-
----
-
-## &mut — Mutable Reference
-
-```rust
-fn main() {
-    let mut nilai = 10;
-
-    // &mut = pinjam DENGAN kebenaran untuk ubah
-    let r = &mut nilai;
-    *r += 5;             // ubah melalui mutable reference
-    println!("Selepas +5: {}", r); // 15
-
-    // Penting: selepas r selesai, nilai boleh guna semula
-    println!("nilai terus: {}", nilai); // 15
-
-    // Guna dalam fungsi
-    fn tambah_satu(n: &mut i32) {
-        *n += 1;
-    }
-
-    let mut a = 100;
-    tambah_satu(&mut a);
-    tambah_satu(&mut a);
-    tambah_satu(&mut a);
-    println!("a = {}", a); // 103
-
-    // Ubah String melalui &mut
-    fn tambah_seru(s: &mut String) {
-        s.push_str("!!!");
-    }
-
-    let mut kata = String::from("Hello");
-    tambah_seru(&mut kata);
-    println!("{}", kata); // Hello!!!
-}
-```
-
----
-
-## Visualisasi Borrow
-
-```
-IMMUTABLE BORROW (&T):
-
-  Nilai:   [ "Hello" ]
-             ↑     ↑     ↑
-            &s1   &s2   &s3    ← boleh banyak &T serentak!
-
-MUTABLE BORROW (&mut T):
-
-  Nilai:   [ "Hello" ]
-                ↑
-             &mut s           ← hanya SATU &mut T!
-                               tiada &T lain boleh wujud serentak
-
-Ini macam:
-  &T    = Buku perpustakaan — ramai boleh baca serentak
-  &mut T = Buku untuk edit — hanya satu editor pada satu masa
-```
-
----
+Bab ini bermula dari situ dan menjawab soalan seterusnya: **bagaimana compiler tahu
+berapa lama sesuatu reference sah**, dan bila anda perlu memberitahunya sendiri dengan
+lifetime `'a`.
 
 ## 🧠 Brain Teaser #1
 
 Mengapa kod ini tidak compile?
 
-```rust,compile_fail
+```rust,compile_fail,E0502
 fn main() {
     let mut s = String::from("hello");
 
@@ -199,7 +213,7 @@ Peraturan: Tidak boleh ada `&mut` borrow semasa ada `&` borrow yang masih aktif.
 
 **Penyelesaian:** Pastikan immutable borrows selesai sebelum buat mutable borrow:
 
-```rust
+```rust,ignore
 let mut s = String::from("hello");
 
 let r1 = &s;
@@ -210,59 +224,12 @@ s.push_str(", world");     // OK — tiada borrow aktif
 println!("{}", s);
 ```
 
-Rust 2021 edition: Non-Lexical Lifetimes (NLL) — borrow berakhir bila **last use**, bukan hujung scope!
+Sejak Rust 2018: Non-Lexical Lifetimes (NLL) — borrow berakhir pada **guna terakhir**, bukan hujung skop!
 </details>
 
 ---
 
-# BAB 2: Peraturan Borrowing 📏
-
-## Dua Peraturan Borrow Checker
-
-```
-PERATURAN 1 — Pada satu-satu masa:
-  ┌─────────────────────────────────────────────────┐
-  │  SAMA ADA:                                      │
-  │    Banyak & (immutable references)              │
-  │  ATAU:                                          │
-  │    Tepat SATU &mut (mutable reference)          │
-  │  TIDAK BOLEH kedua-dua serentak!                │
-  └─────────────────────────────────────────────────┘
-
-PERATURAN 2 — No dangling:
-  ┌─────────────────────────────────────────────────┐
-  │  Reference mesti sentiasa VALID                 │
-  │  (tidak boleh tunjuk ke data yang dah mati)     │
-  └─────────────────────────────────────────────────┘
-```
-
-```rust
-fn main() {
-    let mut s = String::from("hello");
-
-    // ✔ Banyak immutable borrow — OK
-    let r1 = &s;
-    let r2 = &s;
-    let r3 = &s;
-    println!("{} {} {}", r1, r2, r3); // semuanya selesai
-
-    // ✔ Satu mutable borrow — OK
-    let r4 = &mut s;
-    r4.push_str(" world");
-    println!("{}", r4); // r4 selesai
-
-    // ✔ Selepas r4 selesai, boleh buat borrow baru
-    let r5 = &s;
-    println!("{}", r5);
-
-    // ❌ Immutable + mutable serentak — ERROR
-    // let r6 = &s;
-    // let r7 = &mut s;     // ERROR! r6 masih aktif
-    // println!("{} {}", r6, r7);
-}
-```
-
----
+# BAB 2: Dari Borrow ke Lifetime 📏
 
 ## Dangling Reference — Rust Cegah!
 
@@ -293,6 +260,10 @@ fn main() {
     println!("{}", r); // r valid — teks masih hidup
 }
 ```
+
+> 💡 Perhatikan `ambil_ref<'a>` di atas: itulah **anotasi lifetime** pertama anda. Ia
+> berkata "reference yang dipulangkan hidup selama input `s`". Bab 4 menerangkannya
+> dengan terperinci.
 
 ---
 
@@ -329,6 +300,10 @@ fn main() {
 # BAB 3: Slice References 🍕
 
 ## String Slice — &str
+
+> `&str` ialah pinjaman kepada teks UTF-8 yang dimiliki orang lain (literal, `String`, atau
+> slice lain). Perbezaan penuh `String` vs `&str` dan kenapa `s[0]` tidak dibenarkan ada
+> dalam [String vs &str](strings.md).
 
 ```
 String:           [ H | e | l | l | o |   | W | o | r | l | d ]
@@ -414,10 +389,9 @@ fn main() {
 
 Kenapa fungsi ini tidak compile, dan bagaimana betulkan?
 
-```rust,compile_fail
-fn pertama_perkataan(s: &String) -> &str {
-    let perkataan = s.split_whitespace().next().unwrap_or("");
-    perkataan
+```rust,compile_fail,E0597
+fn pertama_perkataan(s: &str) -> &str {
+    s.split_whitespace().next().unwrap_or("")
 }
 
 fn main() {
@@ -433,11 +407,14 @@ fn main() {
 <details>
 <summary>👀 Jawapan</summary>
 
-**Error:** `teks` tidak hidup cukup lama — `hasil` digunakan selepas `teks` di-drop.
+**Error:** `teks` does not live long enough — `hasil` digunakan selepas `teks` di-drop.
 
-Walaupun fungsi `pertama_perkataan` adalah OK, masalahnya adalah dalam `main`: kita cuba guna `hasil` (yang tunjuk ke dalam `teks`) selepas `teks` keluar scope.
+Fungsi `pertama_perkataan` sendiri sah: elision mengikat output kepada input `s`. Masalahnya
+dalam `main`: `hasil` menyimpan pinjaman ke `teks`, tetapi `teks` di-drop sebelum `hasil`
+digunakan.
 
-**Penyelesaian 1:** Extend lifetime `teks` ke scope yang sama dengan `hasil`:
+**Penyelesaian 1:** Kekalkan `teks` dalam scope yang sama dengan penggunaan `hasil`:
+
 ```rust,ignore
 fn main() {
     let teks = String::from("hello world");
@@ -553,7 +530,7 @@ Bukan bermaksud s1 dan s2 mesti ada lifetime yang SAMA.
 Bermaksud return value tidak boleh hidup LEBIH LAMA dari mana-mana input.
 ```
 
-```rust,compile_fail
+```rust,compile_fail,E0597
 fn main() {
     let s1 = String::from("lama");  // lifetime: 'seluruh main'
 
@@ -582,30 +559,33 @@ fn terpanjang<'a>(s1: &'a str, s2: &'a str) -> &'a str {
 ## Pelbagai Lifetime Parameters
 
 ```rust
-// Dua lifetime berbeza — s1 dan s2 boleh ada lifetime berbeza
-// Return bergantung pada s1 sahaja
+// Dua input, dua lifetime berbeza — output hanya bergantung pada s1
 fn pilih_pertama<'a, 'b>(s1: &'a str, _s2: &'b str) -> &'a str {
-    s1  // return s1, so 'b tidak perlu match return type
+    s1 // sentiasa s1; 'b tidak perlu sama dengan 'a
 }
 
-// Tiga parameter, return dari dua kemungkinan
-fn pilih<'a, 'b: 'a>(s1: &'a str, s2: &'b str, guna_pertama: bool) -> &'a str {
-    // 'b: 'a bermaksud 'b hidup sekurang-kurangnya selama 'a
-    if guna_pertama { s1 } else { s2 }
+// Kalau output boleh datang dari s1 ATAU s2, kedua-duanya perlu hidup
+// selama lifetime output 'a. Bound 'b: 'a bermaksud s2 hidup sekurang-
+// kurangnya selama 'a (diterangkan dalam Bab 9).
+fn pilih<'a, 'b: 'a>(s1: &'a str, s2: &'b str, guna_s1: bool) -> &'a str {
+    if guna_s1 { s1 } else { s2 }
 }
 
 fn main() {
-    let lama  = String::from("ini lebih panjang");
+    let lama = String::from("ini lebih panjang");
     let hasil;
 
     {
         let pendek = String::from("ab");
+        // s1 = lama ('a), s2 = pendek ('b) — output &'a masih sah selepas blok
         hasil = pilih_pertama(lama.as_str(), pendek.as_str());
-        // 'a = lifetime lama, 'b = lifetime pendek
-        // hasil lifetime = 'a (lifetime lama)
-    } // pendek drop, tapi hasil masih valid kerana bergantung pada lama
 
-    println!("{}", hasil); // ✔ OK!
+        // pilih memulangkan s2 ('b) yang boleh dipendekkan ke 'a:
+        let pendekkan = pilih(pendek.as_str(), lama.as_str(), false);
+        println!("Dalam blok: {pendekkan}");
+    } // pendek drop, tetapi hasil meminjam lama — masih sah
+
+    println!("{}", hasil); // ✔ "ini lebih panjang"
 }
 ```
 
@@ -648,7 +628,7 @@ fn main() {
 
 Ada berapa banyak lifetime annotation yang diperlukan untuk fungsi ini? Kenapa?
 
-```rust
+```rust,compile_fail,E0106
 fn tiga_fungsi_berbeza() {
     // Fungsi 1: ambil satu &str, return &str
     fn satu(s: &str) -> &str {
@@ -682,7 +662,9 @@ fn tiga_fungsi_berbeza() {
   → Tiada reference dalam output, tiada ambiguiti.
   Compiler tidak perlu tahu hubungan lifetime.
 
-**Peraturan mudah:** Lifetime annotation HANYA perlu bila ada reference dalam output DAN ada lebih dari satu reference dalam input.
+**Peraturan mudah:** Lifetime annotation manual diperlukan bila output mengandungi reference
+yang tidak dapat dipautkan oleh elision — contohnya dua input reference tanpa `&self` atau
+`&mut self`. Kalau ada `&self`, Peraturan 3 sudah memautkan output kepada `self`.
 </details>
 
 ---
@@ -730,12 +712,18 @@ fn main() {
     petikan.papar();
     println!("Kata pertama: {}", petikan.kata_pertama());
 
-    // Petikan bergantung pada novel — tidak boleh outlive novel!
-    drop(novel); // 'novel' drop dulu, jadi 'petikan' pun tak boleh guna lagi
+    // Petikan meminjam novel. Selepas novel di-drop, petikan tidak boleh DIGUNAKAN lagi!
+    drop(novel);
 
-    // println!("{:?}", petikan); // ERROR! novel dah drop
+    // println!("{:?}", petikan); // ❌ ralat borrow: novel sudah di-drop
 }
 ```
+
+> 💡 **Kenapa `drop(novel)` sendiri dibenarkan?** `Petikan` tidak mempunyai `Drop` yang
+> membaca `novel`; pinjaman yang tersimpan dalam `petikan` tamat pada penggunaan terakhir
+> (NLL). Selepas `drop(novel)`, sebarang cubaan membaca `petikan.kata` akan ditolak kerana
+> ia akan menggunakan reference selepas pemiliknya mati. Compiler menyemak **penggunaan**,
+> bukan sekadar kewujudan pemboleh ubah dalam scope.
 
 ---
 
@@ -857,8 +845,8 @@ fn pertama_bait(s: &str) -> &str {
 // Peraturan 3: method dengan &self → output tied ke self
 struct Teks { isi: String }
 impl Teks {
-    fn perwakilan(&self, tambah: &str) -> &str {
-        // Output &str bergantung pada &self, bukan 'tambah'
+    fn perwakilan(&self, _tambah: &str) -> &str {
+        // Output &str bergantung pada &self, bukan _tambah
         // Compiler tahu ini kerana ada &self — Peraturan 3
         self.isi.as_str()
     }
@@ -939,6 +927,14 @@ fn main() {
 }
 ```
 
+> ⚠️ **Dua maksud `'static` yang sering dikelirukan:**
+> - `&'static T` — reference yang sah sepanjang program (literal, `static`, atau data yang
+>   di-*leak*).
+> - `T: 'static` — **bound** yang bermaksud `T` tidak menyimpan pinjaman daripada lifetime
+>   yang lebih pendek. `String` memenuhi `T: 'static` walaupun ia dimiliki dan di-drop pada
+>   runtime; `&s` tempatan tidak memenuhinya. Bound ini tidak bermaksud nilai hidup
+>   selama-lamanya.
+
 ---
 
 ## 🧠 Brain Teaser #4
@@ -986,32 +982,57 @@ Panduan:
 
 ## Variance — Covariant vs Contravariant vs Invariant
 
+Variance menjawab soalan: bila reference dengan lifetime **lebih panjang** boleh
+digunakan di tempat yang meminta lifetime **lebih pendek**?
+
+| Jenis | Variance | Maksud ringkas |
+|---|---|---|
+| `&'a T` | covariant dalam `'a` dan `T` | `&'static T` boleh dipendekkan kepada `&'short T` |
+| `&'a mut T` | covariant dalam `'a`, **invariant dalam `T`** | `T` di sebalik `&mut` tidak boleh ditukar lifetime/ jenis |
+| `fn(&'a str)` | contravariant dalam `'a` | fungsi yang menerima reference lebih pendek boleh menggantikan fungsi yang dijangka menerima reference lebih panjang |
+
 ```rust
-// COVARIANT: &'a T — boleh guna 'longer bagi tempat yang jangka 'shorter
-fn demo_covariant() {
-    let s: &'static str = "hello";   // 'static (paling panjang)
-    let r: &str = s;                  // ✔ OK — 'static coerce ke lifetime pendek
+// &'static str boleh dipendekkan kepada &'short str (covariant dalam 'a)
+fn panjang(s: &str) -> usize {
+    s.len()
 }
 
-// INVARIANT: &'a mut T — MESTI sama persis!
-fn demo_invariant() {
-    let mut s1 = String::from("hello");
-    let mut s2 = String::from("world");
+fn main() {
+    let s: &'static str = "hello";
+    println!("{}", panjang(s)); // &'static str → &str
 
-    let r1: &mut String = &mut s1;
-    // r1 = &mut s2; // ← Ini OK (reassign reference)
+    let milik = String::from("world");
+    let r: &str = milik.as_str();
+    println!("{r}");
+}
+```
 
-    // Tapi dalam fungsi, &mut T adalah invariant pada T:
-    fn ubah(s: &mut &str) {
-        *s = "lain";
+**Invariant dalam `T`:** `&mut &'static str` tidak boleh ditukar menjadi `&mut &'short str`.
+Kalau dibenarkan, fungsi boleh menulis `&'short str` ke dalam pemboleh ubah yang diisytiharkan
+`'static`, lalu meninggalkan reference dangling selepas nilai pendek di-drop:
+
+```rust,compile_fail,E0597
+fn simpan<'a>(slot: &mut &'a str, nilai: &'a str) {
+    *slot = nilai;
+}
+
+fn main() {
+    let mut aman: &'static str = "selamanya";
+    {
+        let sains = String::from("sementara");
+        simpan(&mut aman, sains.as_str());
     }
-    // Invariant kerana boleh "menyimpan" reference berbeza lifetime
+    println!("{aman}");
 }
 ```
 
 ---
 
 ## Higher-Ranked Trait Bounds (HRTB)
+
+`for<'a>` dibaca "untuk **setiap** lifetime `'a`". Ia diperlukan bila fungsi atau closure
+mesti berfungsi untuk sebarang pinjaman yang diberikan pemanggil, bukan terikat pada satu
+lifetime tertentu.
 
 ```rust
 // for<'a> — "untuk SEMUA lifetime 'a"
@@ -1044,7 +1065,7 @@ fn main() {
 // 'b: 'a — 'b hidup sekurang-kurangnya selama 'a
 // Baca: "'b outlives 'a"
 
-fn pertama_atau_kedua<'a, 'b: 'a>(
+fn pilih<'a, 'b: 'a>(
     s1: &'a str,
     s2: &'b str,
     guna_s1: bool,
@@ -1052,23 +1073,23 @@ fn pertama_atau_kedua<'a, 'b: 'a>(
     if guna_s1 {
         s1
     } else {
-        s2  // ✔ OK: 'b: 'a bermaksud s2 hidup sekurang-kurangnya selama s1
+        s2 // ✔ OK: &'b str boleh dipendekkan ke &'a str kerana 'b: 'a
     }
 }
 
 fn main() {
-    let s1 = String::from("hello");
+    let lama = String::from("ini hidup paling lama");
     let hasil;
 
     {
-        let s2 = String::from("world");
-        // s2 hidup lebih pendek dari s1 — 'b: 'a terpenuhi jika s2 >= s1 lifetime
-        // Dalam kes ini, kita perlu s2 hidup selama kita guna hasil
-        hasil = pertama_atau_kedua(&s1, &s2, false);
-        println!("{}", hasil); // ✔ dalam scope s2
+        let pendek = String::from("pendek");
+        // s1 = pendek ('a), s2 = lama ('b), dan 'b: 'a kerana lama outlives pendek.
+        // Nilai pulangan bertipe &'a (terikat pada pendek), walaupun datanya dari lama.
+        hasil = pilih(pendek.as_str(), lama.as_str(), false);
+        println!("{hasil}");
     }
 
-    // println!("{}", hasil); // ✘ s2 dah drop
+    // println!("{hasil}"); // ❌ E0597: 'a (pendek) sudah tamat
 }
 ```
 
@@ -1101,18 +1122,578 @@ fn main() {
 
 ---
 
-# BAB 10: Mini Project — Text Analyser 📊
+# 🔬 Di Bawah Tabir: Apa Compiler Sebenarnya Buat
+
+Lifetime annotations **hanya wujud semasa semakan**. Tiada nilai masa, tiada bendera, dan
+tiada semakan semasa runtime disimpan dalam reference. Selepas borrow checker selesai,
+compiler melupuskan anotasi itu; `fn f<'a>(s: &'a str) -> &'a str` dan `fn f(s: &str) -> &str`
+menghasilkan kod mesin yang sama.
+
+| Bila | Apa berlaku |
+|---|---|
+| **Laluan compile** | Elision menukar `fn f(s: &str) -> &str` menjadi `fn f<'a>(s: &'a str) -> &'a str` secara sintaksis, kemudian borrow checker menyemak setiap penggunaan |
+| **Borrow checker (NLL)** | Pinjaman dianggap aktif dari penciptaan hingga **penggunaan terakhir**, bukan sehingga hujung blok. Susunan `Drop` tetap mengikut skop; NLL hanya memendekkan *pinjaman* |
+| **`&T` biasa** | Satu pointer (8 bait pada 64-bit), contohnya `&String` atau `&i32` |
+| **`&str` dan `&[T]`** | *Fat pointer*: pointer + panjang (16 bait). Panjang itulah sebab slice tahu saiznya tanpa menjejak allocation |
+| **`String`** | Pemilik buffer heap: pointer + panjang + kapasiti (24 bait) |
+| **Slicing `&s[a..b]`** | Semakan sempadan dan sempadan aksara UTF-8 berlaku **semasa runtime** (panic jika tidak sah); `&str` sendiri sentiasa UTF-8 sah |
+| **`'static`** | Data teks literal diletakkan dalam bahagian read-only binari; `static` item dan `Box::leak` juga memberi rujukan `'static` |
+| **`T: 'static`** | Bound trait: `T` tidak mengandungi pinjaman bukan-`'static`. `String` memenuhinya; `&s` tempatan tidak. Ia tidak bermaksud nilai itu kekal |
+| **Variance** | Dikira oleh compiler: `&'a T` covariant dalam `'a` dan `T`; `&'a mut T` covariant dalam `'a` tetapi **invariant dalam `T`**; `fn(&'a T)` contravariant dalam `'a` |
+| **HRTB `for<'a>`** | Menerangkan bahawa fungsi/closure boleh menerima **sebarang** lifetime yang dipilih pemanggil; tiada satu `'a` tetap disimpan |
+
+Saiz sebenar (diukur dengan `std::mem::size_of`, rustc 1.100.1, 64-bit):
+
+```rust
+use std::mem::size_of;
+
+fn main() {
+    println!("&str = {} bait", size_of::<&str>());
+    println!("&[i32] = {} bait", size_of::<&[i32]>());
+    println!("String = {} bait", size_of::<String>());
+    println!("Option<&str> = {} bait", size_of::<Option<&str>>());
+}
+```
+
+```text
+&str = 16 bait
+&[i32] = 16 bait
+String = 24 bait
+Option<&str> = 16 bait
+```
+
+Tiga implikasi praktikal:
+
+1. **Anotasi tidak "memanjangkan" apa-apa.** Menulis `<'a>` hanya memberitahu compiler
+   hubungan yang anda maksudkan; ia tidak boleh menjadikan reference kepada tempatan sah
+   selepas pemiliknya di-drop.
+2. **Lifetime bukan pemasa.** `&'a str` tidak menyimpan tarikh luput. Ia kontrak compile:
+   pemanggil tidak boleh menggunakan nilai yang mungkin menunjuk ke memori yang sudah bebas.
+3. **Elision tidak mengubah maksud.** Peraturan elision hanya menulis semula tanda tangan;
+   lifetime tersembunyi itu tetap disemak sepenuhnya oleh borrow checker.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Output di bawah ialah output sebenar `cargo check` dengan rustc 1.100.1, edition 2024, pada
+Windows. Setiap contoh ialah fail `src\main.rs` dalam projek ujian.
+
+## Ralat 1: E0106 — missing lifetime specifier
+
+```rust,compile_fail,E0106
+fn terpanjang(s1: &str, s2: &str) -> &str {
+    if s1.len() >= s2.len() { s1 } else { s2 }
+}
+
+fn main() {
+    println!("{}", terpanjang("padi", "getah"));
+}
+```
+
+```text
+error[E0106]: missing lifetime specifier
+ --> src\main.rs:1:38
+  |
+1 | fn terpanjang(s1: &str, s2: &str) -> &str {
+  |                   ----      ----     ^ expected named lifetime parameter
+  |
+  = help: this function's return type contains a borrowed value, but the signature does not say whether it is borrowed from `s1` or `s2`
+help: consider introducing a named lifetime parameter
+  |
+1 | fn terpanjang<'a>(s1: &'a str, s2: &'a str) -> &'a str {
+  |              ++++      ++           ++          ++
+```
+
+**Kenapa:** ada dua input `&str`, jadi Peraturan 2 (satu input) tidak boleh digunakan dan
+compiler enggan meneka sama ada output meminjam `s1` atau `s2`. Tambah lifetime bernama:
+
+```rust
+fn terpanjang<'a>(s1: &'a str, s2: &'a str) -> &'a str {
+    if s1.len() >= s2.len() { s1 } else { s2 }
+}
+
+fn main() {
+    println!("{}", terpanjang("padi", "getah"));
+}
+```
+
+Ini bermaksud output sah selama **lifetime yang lebih pendek** antara kedua-dua input —
+bukan bermaksud kedua-dua input hidup sama lama.
+
+## Ralat 2: E0515 — cannot return value referencing local variable
+
+```rust,compile_fail,E0515
+fn salinan_besar(s: &str) -> &str {
+    let salinan = s.to_uppercase();
+    &salinan[..]
+}
+
+fn main() {
+    println!("{}", salinan_besar("padi"));
+}
+```
+
+```text
+error[E0515]: cannot return value referencing local variable `salinan`
+ --> src\main.rs:3:5
+  |
+3 |     &salinan[..]
+  |     ^-------^^^^
+  |     ||
+  |     |`salinan` is borrowed here
+  |     returns a value referencing data owned by the current function
+```
+
+**Kenapa:** `salinan` ialah `String` tempatan yang di-drop di hujung `salinan_besar`. tiada
+anotasi lifetime boleh menyelamatkannya: memulangkan pinjaman kepada nilai tempatan sentiasa
+dilarang. Pulangkan nilai yang dimiliki:
+
+```rust
+fn salinan_besar(s: &str) -> String {
+    s.to_uppercase()
+}
+
+fn main() {
+    println!("{}", salinan_besar("padi"));
+}
+```
+
+## Ralat 3: E0716 — temporary value dropped while borrowed
+
+```rust,compile_fail,E0716
+fn main() {
+    let r: &str = String::from("hello").as_str();
+    println!("{r}");
+}
+```
+
+```text
+error[E0716]: temporary value dropped while borrowed
+ --> src\main.rs:2:19
+  |
+2 |     let r: &str = String::from("hello").as_str();
+  |                   ^^^^^^^^^^^^^^^^^^^^^         - temporary value is freed at the end of this statement
+  |                   |
+  |                   creates a temporary value which is freed while still in use
+3 |     println!("{r}");
+  |                - borrow later used here
+  |
+help: consider using a `let` binding to create a longer lived value
+  |
+2 ~     let binding = String::from("hello");
+3 ~     let r: &str = binding.as_str();
+  |
+```
+
+**Kenapa:** `String::from("hello")` ialah nilai sementara dalam penyataan `let`; ia di-drop
+pada penghujung penyataan itu juga, sedangkan `r` digunakan pada baris seterusnya. Ikat
+pemiliknya dahulu:
+
+```rust
+fn main() {
+    let milik = String::from("hello");
+    let r: &str = milik.as_str();
+    println!("{r}");
+}
+```
+
+## Ralat 4: E0597 — `s2` does not live long enough
+
+```rust,compile_fail,E0597
+fn terpanjang<'a>(s1: &'a str, s2: &'a str) -> &'a str {
+    if s1.len() >= s2.len() { s1 } else { s2 }
+}
+
+fn main() {
+    let s1 = String::from("panjang");
+    let hasil;
+    {
+        let s2 = String::from("pendek");
+        hasil = terpanjang(&s1, &s2);
+    }
+    println!("{hasil}");
+}
+```
+
+```text
+error[E0597]: `s2` does not live long enough
+  --> src\main.rs:10:33
+   |
+ 9 |         let s2 = String::from("pendek");
+   |             -- binding `s2` declared here
+10 |         hasil = terpanjang(&s1, &s2);
+   |                                 ^^^ borrowed value does not live long enough
+11 |     }
+   |     - `s2` dropped here while still borrowed
+12 |     println!("{hasil}");
+   |                ----- borrow later used here
+```
+
+**Kenapa:** `terpanjang` menyatukan `'a` untuk `s1` dan `s2`, jadi `'a` terikat pada yang
+lebih pendek, iaitu `s2`. `hasil` kemudiannya digunakan selepas `s2` di-drop. Kekalkan
+kedua-dua pemilik dalam skop yang sama (atau pulangkan `String` jika hasil mesti hidup lebih
+lama daripada input):
+
+```rust
+fn terpanjang<'a>(s1: &'a str, s2: &'a str) -> &'a str {
+    if s1.len() >= s2.len() { s1 } else { s2 }
+}
+
+fn main() {
+    let s1 = String::from("panjang");
+    let s2 = String::from("pendek");
+    let hasil = terpanjang(&s1, &s2);
+    println!("{hasil}");
+}
+```
+
+## Ralat 5: E0597 — bound `'static` menolak pinjaman tempatan
+
+```rust,compile_fail,E0597
+fn perlu_statik<T: 'static>(_: T) {}
+
+fn main() {
+    let s = String::from("tempatan");
+    perlu_statik(&s);
+}
+```
+
+```text
+error[E0597]: `s` does not live long enough
+ --> src\main.rs:5:18
+  |
+4 |     let s = String::from("tempatan");
+  |         - binding `s` declared here
+5 |     perlu_statik(&s);
+  |     -------------^^-
+  |     |            |
+  |     |            borrowed value does not live long enough
+  |     argument requires that `s` is borrowed for `'static`
+6 | }
+  | - `s` dropped here while still borrowed
+  |
+note: requirement that the value outlives `'static` introduced here
+ --> src\main.rs:1:20
+  |
+1 | fn perlu_statik<T: 'static>(_: T) {}
+  |                    ^^^^^^^
+```
+
+**Kenapa:** `T = &String` yang dipinjam daripada `s` tempatan tidak memenuhi `T: 'static`.
+Perhatikan bahawa `String` **sendiri** memenuhi bound itu kerana ia memiliki datanya; yang
+gagal ialah pinjaman kepada `s`. Hantar pemilik (pindah) atau literal `&'static str`:
+
+```rust
+fn perlu_statik<T: 'static>(_: T) {}
+
+fn main() {
+    let s = String::from("tempatan");
+    perlu_statik(s);          // String dimiliki — memenuhi T: 'static
+    perlu_statik(42);         // i32 juga
+    perlu_statik("literal");  // &'static str
+}
+```
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …pulangkan `&str` yang menunjuk ke `String` tempatan | E0515 (Ralat 2); tiada anotasi boleh menyelamatkan | Pulangkan `String` yang dimiliki, atau terima pemilik dari pemanggil |
+| …campakkan `String::from(...).as_str()` terus ke dalam `let` | E0716 (Ralat 3): sementara di-drop pada penghujung penyataan | Ikat `String` dalam `let` dahulu, kemudian ambil `&str` |
+| …simpan `&'a str` dalam struct tetapi pemilik teks di-drop awal | E0597: struct tidak boleh digunakan selepas pemilik mati | Hidupkan pemilik dalam skop yang cukup panjang, atau simpan `String` dalam struct |
+| …anggap `T: 'static` bermaksud nilai kekal selama-lamanya | Salah faham: `String` memenuhi bound tetapi tetap di-drop | Baca `T: 'static` sebagai "tiada pinjaman bukan-`'static` dalam `T`" |
+| …beri satu `'a` pada struct yang dua medannya dari sumber berbeza | Struct terikat pada lifetime yang paling pendek; medan lain pun tidak boleh dipinjam keluar | Guna `struct S<'a, 'b>` supaya setiap medan membawa lifetime sendiri |
+| …menulis `<'a>` pada fungsi yang memulangkan rujukan kepada tempatan | Tetap E0515/E0597; anotasi hanya menerangkan kontrak, bukan memanjangkan hayat | Return `String`, atau ubah siapa yang memiliki data |
+| …salin `.clone()` untuk senyapkan ralat borrow | Compile, tetapi kos allocation dan salinan tersembunyi | Cuba pinjam dahulu; lihat [Clone vs Alternatives](clone_vs_alternatives.md) |
+| …gunakan `&mut` semasa `&` masih digunakan | E0502 (tidak boleh pinjam mutable kerana sudah dipinjam immutable) | Selesaikan penggunaan `&` dahulu; NLL menamatkan pinjaman pada guna terakhir |
+| …anggap `&'static str` boleh diisi dengan teks runtime | Hanya dari literal, `static`, atau `Box::leak`; bukan dari `String` biasa | Guna `String` atau `Cow<'static, str>` |
+
+---
+
+# 🏗️ Makmal: Text Analyser — Pinjam, Jangan Salin
+
+> 🎯 **Objektif:** bina `Analyser<'a>` yang menyimpan pinjaman `&'a str` kepada teks dokumen
+> tanpa menyalin kandungan, memulangkan rujukan kepada dokumen di dalam `Vec`, dan membina
+> peta frekuensi perkataan yang kuncinya ialah slice ke dalam teks asal. Hanya `std`; tiada
+> crate.
+
+**Peraturan:**
+
+| Bahagian | Peraturan |
+|---|---|
+| `Dokumen<'a>` | Tiga medan `&'a str`: `tajuk`, `kandungan`, `penulis`. Tiada medan `String` |
+| `Analyser<'a>` | Menyimpan `Vec<Dokumen<'a>>`. `tambah` menerima `Dokumen<'a>` tanpa menyalin |
+| `terpanjang` / `cari_oleh_penulis` | Pulangkan **rujukan** ke dokumen dalam `self`, bukan salinan (`&Dokumen<'a>`) |
+| `frekuensi_perkataan` | `HashMap<&'a str, usize>`: buang tanda baca bukan alfanumerik di hujung kata, kekalkan huruf asal, abaikan kata kosong |
+| `top_perkataan(n)` | Susun ikut kiraan menurun; jika sama, ikut abjad menaik; pulangkan paling banyak `n` pasangan |
+| `cari_ayat_dengan` | Pulangkan baris yang mengandungi `cari`; output mesti dipinjam dari `teks` (`'a`), bukan dari `cari` |
+| Output | Guna format `laporan_ringkas` dan cetakan `main` seperti output dijangka |
+
+**Kod permulaan.** Kod ini compile, tetapi panic apabila dijalankan sehingga setiap `todo!()`
+diganti.
 
 ```rust
 use std::collections::HashMap;
 
-// ─── Struct dengan Lifetimes ─────────────────────────────────
+#[derive(Debug)]
+struct Dokumen<'a> {
+    tajuk: &'a str,
+    kandungan: &'a str,
+    penulis: &'a str,
+}
+
+impl<'a> Dokumen<'a> {
+    fn baru(tajuk: &'a str, kandungan: &'a str, penulis: &'a str) -> Self {
+        // Tugasan 1: bina Dokumen tanpa menyalin teks
+        let _ = (tajuk, kandungan, penulis);
+        todo!()
+    }
+
+    fn bilangan_perkataan(&self) -> usize {
+        // Tugasan 1
+        todo!()
+    }
+
+    fn bilangan_aksara(&self) -> usize {
+        // Tugasan 1
+        todo!()
+    }
+
+    fn bilangan_baris(&self) -> usize {
+        // Tugasan 1
+        todo!()
+    }
+}
+
+struct Analyser<'a> {
+    dokumen: Vec<Dokumen<'a>>,
+}
+
+impl<'a> Analyser<'a> {
+    fn baru() -> Self {
+        Analyser { dokumen: Vec::new() }
+    }
+
+    fn tambah(&mut self, dok: Dokumen<'a>) {
+        // Tugasan 2
+        let _ = dok;
+        todo!()
+    }
+
+    fn terpanjang(&self) -> Option<&Dokumen<'a>> {
+        // Tugasan 2: pulangkan pinjaman kepada elemen dalam self
+        todo!()
+    }
+
+    fn cari_oleh_penulis(&self, penulis: &str) -> Vec<&Dokumen<'a>> {
+        // Tugasan 3: perhatikan dua lifetime: &self dan 'a
+        let _ = penulis;
+        todo!()
+    }
+
+    fn frekuensi_perkataan(&self) -> HashMap<&'a str, usize> {
+        // Tugasan 4: kunci HashMap ialah slice ke dalam kandungan
+        todo!()
+    }
+
+    fn top_perkataan(&self, n: usize) -> Vec<(&'a str, usize)> {
+        // Tugasan 4
+        let _ = n;
+        todo!()
+    }
+
+    fn laporan_ringkas(&self) {
+        // Tugasan 5: cetak jadual mengikut format output dijangka
+        todo!()
+    }
+}
+
+fn cari_ayat_dengan<'a>(teks: &'a str, cari: &str) -> Vec<&'a str> {
+    // Tugasan 6: output dipinjam dari teks, bukan dari cari
+    let _ = cari;
+    todo!()
+}
+
+fn perkataan_terpanjang_dalam<'a>(teks: &'a str) -> Option<&'a str> {
+    teks.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
+        .max_by_key(|w| w.len())
+}
+
+fn main() {
+    let kandungan1 = "\
+KADA telah meningkatkan pengeluaran padi tahun ini.
+Program bantuan benih dan baja membantu petani tempatan.
+Jumlah keluasan tanaman meningkat kepada dua puluh ribu hektar.
+Kerjasama dengan petani di Kemubu terus diperkukuhkan.
+KADA komited membangunkan sektor pertanian padi negara.";
+
+    let kandungan2 = "\
+Penanaman padi memerlukan persiapan tanah yang rapi dan teliti.
+Petani perlu memastikan sistem pengairan berfungsi dengan baik.
+Benih padi berkualiti tinggi perlu dipilih untuk hasil maksimum.
+Pembajaan dilakukan mengikut jadual yang ditetapkan pakar KADA.
+Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
+
+    let kandungan3 = String::from(
+        "Semua kakitangan KADA perlu menggunakan sistem KADA Mobile App.\n\
+         Sistem GPS digunakan untuk pengesahan lokasi kehadiran harian.\n\
+         Gambar selfie diperlukan untuk pengesahan identiti pekerja ICT.\n\
+         ICT Unit menyediakan sokongan teknikal untuk semua pengguna sistem.\n\
+         Sebarang masalah teknikal perlu dilaporkan melalui sistem tiket.",
+    );
+
+    let tajuk1 = "Laporan Tahunan KADA 2024";
+    let tajuk2 = "Panduan Penanaman Padi";
+    let tajuk3 = "Pekeliling ICT Terbaru";
+
+    let mut analyser = Analyser::baru();
+    analyser.tambah(Dokumen::baru(tajuk1, kandungan1, "Jabatan Perancangan"));
+    analyser.tambah(Dokumen::baru(tajuk2, kandungan2, "Jabatan Pertanian"));
+    analyser.tambah(Dokumen::baru(tajuk3, kandungan3.as_str(), "ICT Unit"));
+
+    analyser.laporan_ringkas();
+
+    println!("\n=== Terpanjang ===");
+    if let Some(d) = analyser.terpanjang() {
+        println!("{} — {} patah kata", d.tajuk, d.bilangan_perkataan());
+    }
+
+    println!("\n=== Dokumen oleh ICT Unit ===");
+    for d in analyser.cari_oleh_penulis("ICT Unit") {
+        println!("{} — {} baris", d.tajuk, d.bilangan_baris());
+    }
+
+    println!("\n=== Top 5 perkataan ===");
+    for (kata, kali) in analyser.top_perkataan(5) {
+        println!("  {kata:<12} {kali}x");
+    }
+
+    println!("\n=== Ayat mengandungi 'KADA' ===");
+    for baris in cari_ayat_dengan(kandungan1, "KADA") {
+        println!("  → {baris}");
+    }
+
+    println!("\n=== Perkataan terpanjang ===");
+    for (tajuk, kandungan) in [
+        (tajuk1, kandungan1),
+        (tajuk2, kandungan2),
+        (tajuk3, kandungan3.as_str()),
+    ] {
+        if let Some(kata) = perkataan_terpanjang_dalam(kandungan) {
+            println!("  {tajuk}: '{kata}'");
+        }
+    }
+}
+```
+
+**Tugasan:**
+
+1. Lengkapkan `Dokumen`: `baru` hanya membina struct; `bilangan_perkataan` guna
+   `split_whitespace().count()`, `bilangan_aksara` guna `chars().count()`, dan
+   `bilangan_baris` guna `lines().count()`.
+2. `tambah`: `self.dokumen.push(dok)`. `terpanjang`: cari elemen dengan kiraan perkataan
+   maksimum melalui iterator; perhatikan output ialah `Option<&Dokumen<'a>>` yang dipinjam
+   dari `&self`, jadi jangan pulangkan nilai dimiliki.
+3. `cari_oleh_penulis`: **dua** lifetime terlibat — `&self` menentukan berapa lama `Vec`
+   rujukan sah, `'a` menentukan berapa lama teks yang dirujuk sah. Tapis `self.dokumen`
+   dengan `d.penulis == penulis`, kemudian `collect()`.
+4. `frekuensi_perkataan`: lihat [BAB 7](#bab-7-lifetime-elision-rules-) — output
+   `HashMap<&'a str, usize>` membolehkan kunci menunjuk terus ke dalam kandungan.
+   `trim_matches` tanda baca bukan alfanumerik; abaikan kata kosong. `top_perkataan`:
+   kumpul ke `Vec`, susun `b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0))`, `truncate(n)`.
+5. `laporan_ringkas`: cetak tajuk, jumlah dokumen, jumlah perkataan, dan jadual dengan
+   lajur `Bil`, `Tajuk` (maksimum 26 aksara), `Perkataan`, `Aksara`, `Baris` seperti output
+   dijangka. Guna `"═".repeat(62)` dan `"-".repeat(62)`.
+6. `cari_ayat_dengan`: `teks.lines().filter(|baris| baris.contains(cari)).collect()`.
+   Fikirkan kenapa `cari: &str` tidak perlu dikaitkan dengan `'a`: hasil hanya menyimpan
+   slice daripada `teks`.
+
+**Output yang dijangka:**
+
+```text
+══════════════════════════════════════════════════════════════
+                    LAPORAN ANALISIS TEKS                     
+══════════════════════════════════════════════════════════════
+Jumlah dokumen: 3
+Jumlah perkataan: 124
+--------------------------------------------------------------
+Bil  Tajuk                         Perkataan    Aksara   Baris
+--------------------------------------------------------------
+1    Laporan Tahunan KADA 2024            38       283       5
+2    Panduan Penanaman Padi               44       322       5
+3    Pekeliling ICT Terbaru               42       323       5
+--------------------------------------------------------------
+
+=== Terpanjang ===
+Panduan Penanaman Padi — 44 patah kata
+
+=== Dokumen oleh ICT Unit ===
+Pekeliling ICT Terbaru — 5 baris
+
+=== Top 5 perkataan ===
+  KADA         5x
+  padi         4x
+  perlu        4x
+  sistem       4x
+  untuk        4x
+
+=== Ayat mengandungi 'KADA' ===
+  → KADA telah meningkatkan pengeluaran padi tahun ini.
+  → KADA komited membangunkan sektor pertanian padi negara.
+
+=== Perkataan terpanjang ===
+  Laporan Tahunan KADA 2024: 'diperkukuhkan'
+  Panduan Penanaman Padi: 'ditetapkan'
+  Pekeliling ICT Terbaru: 'menyediakan'
+```
+
+<details>
+<summary>💡 Petunjuk 1 — pulangkan rujukan, bukan salinan</summary>
+
+`fn terpanjang(&self) -> Option<&Dokumen<'a>>` boleh ditulis tanpa anotasi pada `&self`
+kerana Peraturan Elision 3 mengikat lifetime output kepada `self`:
+
+```rust,ignore
+self.dokumen.iter().max_by_key(|d| d.bilangan_perkataan())
+```
+
+`Option<&Dokumen<'a>>` bermaksud "pilihan rujukan kepada `Dokumen` yang kandungannya
+dipinjam untuk `'a`, dan rujukan itu sendiri sah selama `self` dipinjam". Jangan pulangkan
+`Dokumen<'a>` secara nilai (itu memerlukan salinan/clone).
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — `HashMap<&'a str, usize>`</summary>
+
+`frekuensi_perkataan` membaca dokumen melalui `&self`, tetapi kunci yang dikembalikan mesti
+mempunyai lifetime `'a` teks asal, bukan lifetime pinjaman `&self` yang lebih pendek. Itu
+berfungsi kerana medan `kandungan: &'a str` disalin (reference ialah `Copy`) keluar dari
+`dok`: `dok.kandungan.split_whitespace()` menghasilkan slice `&'a str`.
+
+```rust,ignore
+let bersih = kata.trim_matches(|c: char| !c.is_alphanumeric());
+if !bersih.is_empty() {
+    *freq.entry(bersih).or_insert(0) += 1;
+}
+```
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+```rust
+use std::collections::HashMap;
 
 #[derive(Debug)]
 struct Dokumen<'a> {
-    tajuk:     &'a str,
+    tajuk: &'a str,
     kandungan: &'a str,
-    penulis:   &'a str,
+    penulis: &'a str,
 }
 
 impl<'a> Dokumen<'a> {
@@ -1133,8 +1714,6 @@ impl<'a> Dokumen<'a> {
     }
 }
 
-// ─── Analyser dengan references ──────────────────────────────
-
 struct Analyser<'a> {
     dokumen: Vec<Dokumen<'a>>,
 }
@@ -1152,22 +1731,15 @@ impl<'a> Analyser<'a> {
         self.dokumen.iter().max_by_key(|d| d.bilangan_perkataan())
     }
 
-    fn terpendek(&self) -> Option<&Dokumen<'a>> {
-        self.dokumen.iter().min_by_key(|d| d.bilangan_perkataan())
-    }
-
     fn cari_oleh_penulis(&self, penulis: &str) -> Vec<&Dokumen<'a>> {
-        self.dokumen.iter()
-            .filter(|d| d.penulis == penulis)
-            .collect()
+        self.dokumen.iter().filter(|d| d.penulis == penulis).collect()
     }
 
-    fn frekuensi_perkataan(&self) -> HashMap<&str, usize> {
-        let mut freq: HashMap<&str, usize> = HashMap::new();
+    fn frekuensi_perkataan(&self) -> HashMap<&'a str, usize> {
+        let mut freq: HashMap<&'a str, usize> = HashMap::new();
         for dok in &self.dokumen {
-            for perkataan in dok.kandungan.split_whitespace() {
-                // Trim tanda baca
-                let bersih = perkataan.trim_matches(|c: char| !c.is_alphabetic());
+            for kata in dok.kandungan.split_whitespace() {
+                let bersih = kata.trim_matches(|c: char| !c.is_alphanumeric());
                 if !bersih.is_empty() {
                     *freq.entry(bersih).or_insert(0) += 1;
                 }
@@ -1176,149 +1748,334 @@ impl<'a> Analyser<'a> {
         freq
     }
 
-    fn laporan_ringkas(&self) {
-        println!("\n{}", "═".repeat(55));
-        println!("{:^55}", "LAPORAN ANALISIS TEKS");
-        println!("{}", "═".repeat(55));
-        println!("Jumlah dokumen: {}", self.dokumen.len());
-
-        let jumlah_kata: usize = self.dokumen.iter()
-            .map(|d| d.bilangan_perkataan())
-            .sum();
-        println!("Jumlah perkataan: {}", jumlah_kata);
-
-        println!("\n{:-<55}", "");
-        println!("{:<5} {:<20} {:<10} {:<10}",
-            "Bil", "Tajuk", "Perkataan", "Aksara");
-        println!("{:-<55}", "");
-
-        for (i, d) in self.dokumen.iter().enumerate() {
-            println!("{:<5} {:<20} {:<10} {:<10}",
-                i + 1,
-                &d.tajuk[..d.tajuk.len().min(20)],
-                d.bilangan_perkataan(),
-                d.bilangan_aksara());
-        }
-        println!("{:-<55}", "");
+    fn top_perkataan(&self, n: usize) -> Vec<(&'a str, usize)> {
+        let mut senarai: Vec<(&'a str, usize)> =
+            self.frekuensi_perkataan().into_iter().collect();
+        senarai.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        senarai.truncate(n);
+        senarai
     }
 
-    fn top_perkataan(&self, n: usize) {
-        // Simpan HashMap dalam variable dulu — kalau tidak, ia "temporary" yang
-        // dibuang di hujung statement sedangkan `freq` masih meminjamnya (E0716)
-        let peta = self.frekuensi_perkataan();
-        let mut freq: Vec<(&&str, &usize)> = peta
-            .iter()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect();
-
-        // Sort by frequency descending
-        freq.sort_by(|a, b| b.1.cmp(a.1));
-
-        println!("\nTop {} perkataan:", n);
-        for (perkataan, kali) in freq.iter().take(n) {
-            println!("  {:<20} {}x", perkataan, kali);
+    fn laporan_ringkas(&self) {
+        println!("\n{}", "═".repeat(62));
+        println!("{:^62}", "LAPORAN ANALISIS TEKS");
+        println!("{}", "═".repeat(62));
+        println!("Jumlah dokumen: {}", self.dokumen.len());
+        let jumlah_kata: usize =
+            self.dokumen.iter().map(|d| d.bilangan_perkataan()).sum();
+        println!("Jumlah perkataan: {jumlah_kata}");
+        println!("{}", "-".repeat(62));
+        println!(
+            "{:<4} {:<28} {:>10} {:>9} {:>7}",
+            "Bil", "Tajuk", "Perkataan", "Aksara", "Baris"
+        );
+        println!("{}", "-".repeat(62));
+        for (i, d) in self.dokumen.iter().enumerate() {
+            let tajuk: String = d.tajuk.chars().take(26).collect();
+            println!(
+                "{:<4} {:<28} {:>10} {:>9} {:>7}",
+                i + 1,
+                tajuk,
+                d.bilangan_perkataan(),
+                d.bilangan_aksara(),
+                d.bilangan_baris()
+            );
         }
+        println!("{}", "-".repeat(62));
     }
 }
 
-// ─── Helper function dengan lifetime ─────────────────────────
-
 fn cari_ayat_dengan<'a>(teks: &'a str, cari: &str) -> Vec<&'a str> {
-    teks.lines()
-        .filter(|baris| baris.contains(cari))
-        .collect()
+    teks.lines().filter(|baris| baris.contains(cari)).collect()
 }
 
 fn perkataan_terpanjang_dalam<'a>(teks: &'a str) -> Option<&'a str> {
     teks.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| !w.is_empty())
         .max_by_key(|w| w.len())
 }
 
-// ─── Main ─────────────────────────────────────────────────────
-
 fn main() {
-    // Data — simpan dalam variables dengan lifetime yang cukup panjang
-    let tajuk1  = "Laporan Tahunan KADA 2024";
-    let tajuk2  = "Panduan Penanaman Padi";
-    let tajuk3  = "Pekeliling ICT Terbaru";
-
     let kandungan1 = "\
-        KADA telah berjaya meningkatkan pengeluaran padi tahun ini. \
-        Program bantuan benih dan baja telah membantu petani tempatan. \
-        Jumlah keluasan tanaman meningkat kepada dua puluh ribu hektar. \
-        Kerjasama dengan petani di Kemubu terus diperkukuhkan. \
-        KADA komited untuk membangunkan sektor pertanian padi negara.";
+KADA telah meningkatkan pengeluaran padi tahun ini.
+Program bantuan benih dan baja membantu petani tempatan.
+Jumlah keluasan tanaman meningkat kepada dua puluh ribu hektar.
+Kerjasama dengan petani di Kemubu terus diperkukuhkan.
+KADA komited membangunkan sektor pertanian padi negara.";
 
     let kandungan2 = "\
-        Penanaman padi memerlukan persiapan tanah yang rapi dan teliti. \
-        Petani perlu memastikan sistem pengairan berfungsi dengan baik. \
-        Benih padi berkualiti tinggi perlu dipilih untuk hasil maksimum. \
-        Pembajaan dilakukan mengikut jadual yang ditetapkan pakar KADA. \
-        Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
+Penanaman padi memerlukan persiapan tanah yang rapi dan teliti.
+Petani perlu memastikan sistem pengairan berfungsi dengan baik.
+Benih padi berkualiti tinggi perlu dipilih untuk hasil maksimum.
+Pembajaan dilakukan mengikut jadual yang ditetapkan pakar KADA.
+Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
 
-    let kandungan3 = "\
-        Semua kakitangan KADA perlu menggunakan sistem KADA Mobile App. \
-        Sistem GPS digunakan untuk pengesahan lokasi kehadiran harian. \
-        Gambar selfie diperlukan untuk pengesahan identiti pekerja ICT. \
-        ICT Unit menyediakan sokongan teknikal untuk semua pengguna sistem. \
-        Sebarang masalah teknikal perlu dilaporkan melalui sistem tiket.";
+    let kandungan3 = String::from(
+        "Semua kakitangan KADA perlu menggunakan sistem KADA Mobile App.\n\
+         Sistem GPS digunakan untuk pengesahan lokasi kehadiran harian.\n\
+         Gambar selfie diperlukan untuk pengesahan identiti pekerja ICT.\n\
+         ICT Unit menyediakan sokongan teknikal untuk semua pengguna sistem.\n\
+         Sebarang masalah teknikal perlu dilaporkan melalui sistem tiket.",
+    );
 
-    let penulis1 = "Jabatan Perancangan";
-    let penulis2 = "Jabatan Pertanian";
-    let penulis3 = "ICT Unit";
+    let tajuk1 = "Laporan Tahunan KADA 2024";
+    let tajuk2 = "Panduan Penanaman Padi";
+    let tajuk3 = "Pekeliling ICT Terbaru";
 
-    // Buat analyser dan tambah dokumen
     let mut analyser = Analyser::baru();
+    analyser.tambah(Dokumen::baru(tajuk1, kandungan1, "Jabatan Perancangan"));
+    analyser.tambah(Dokumen::baru(tajuk2, kandungan2, "Jabatan Pertanian"));
+    analyser.tambah(Dokumen::baru(tajuk3, kandungan3.as_str(), "ICT Unit"));
 
-    analyser.tambah(Dokumen::baru(tajuk1, kandungan1, penulis1));
-    analyser.tambah(Dokumen::baru(tajuk2, kandungan2, penulis2));
-    analyser.tambah(Dokumen::baru(tajuk3, kandungan3, penulis3));
-
-    // Laporan
     analyser.laporan_ringkas();
-    analyser.top_perkataan(5);
 
-    // Cari dokumen
-    println!("\n=== Terpanjang & Terpendek ===");
+    println!("\n=== Terpanjang ===");
     if let Some(d) = analyser.terpanjang() {
-        println!("Terpanjang: {} ({} patah kata)",
-            d.tajuk, d.bilangan_perkataan());
-    }
-    if let Some(d) = analyser.terpendek() {
-        println!("Terpendek: {} ({} patah kata)",
-            d.tajuk, d.bilangan_perkataan());
+        println!("{} — {} patah kata", d.tajuk, d.bilangan_perkataan());
     }
 
-    // Cari oleh penulis
     println!("\n=== Dokumen oleh ICT Unit ===");
     for d in analyser.cari_oleh_penulis("ICT Unit") {
-        println!("  {} — {} baris",
-            d.tajuk, d.bilangan_baris());
+        println!("{} — {} baris", d.tajuk, d.bilangan_baris());
     }
 
-    // Guna helper functions dengan lifetime
+    println!("\n=== Top 5 perkataan ===");
+    for (kata, kali) in analyser.top_perkataan(5) {
+        println!("  {kata:<12} {kali}x");
+    }
+
     println!("\n=== Ayat mengandungi 'KADA' ===");
-    let ayat_kada = cari_ayat_dengan(kandungan1, "KADA");
-    for a in &ayat_kada {
-        println!("  → {}", a.trim());
+    for baris in cari_ayat_dengan(kandungan1, "KADA") {
+        println!("  → {baris}");
     }
 
     println!("\n=== Perkataan terpanjang ===");
-    for (tajuk, kandungan) in &[
+    for (tajuk, kandungan) in [
         (tajuk1, kandungan1),
         (tajuk2, kandungan2),
-        (tajuk3, kandungan3),
+        (tajuk3, kandungan3.as_str()),
     ] {
-        if let Some(panjang) = perkataan_terpanjang_dalam(kandungan) {
-            println!("  {}: '{}'", tajuk, panjang);
+        if let Some(kata) = perkataan_terpanjang_dalam(kandungan) {
+            println!("  {tajuk}: '{kata}'");
         }
     }
+}
 
-    println!("\n{}", "═".repeat(55));
-    println!("Analisis selesai!");
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terpanjang_meminjam_dokumen() {
+        let mut a = Analyser::baru();
+        a.tambah(Dokumen::baru("A", "satu dua", "X"));
+        a.tambah(Dokumen::baru("B", "satu dua tiga", "Y"));
+        assert_eq!(a.terpanjang().map(|d| d.tajuk), Some("B"));
+    }
+
+    #[test]
+    fn frekuensi_menggunakan_slice_kandungan() {
+        let mut a = Analyser::baru();
+        a.tambah(Dokumen::baru("A", "padi, padi! getah", "X"));
+        let f = a.frekuensi_perkataan();
+        assert_eq!(f.get("padi"), Some(&2));
+        assert_eq!(f.get("getah"), Some(&1));
+    }
+
+    #[test]
+    fn cari_ayat_dipinjam_dari_teks() {
+        let teks = "baris satu\nbaris dua\nbaris tiga";
+        let hasil = cari_ayat_dengan(teks, "dua");
+        assert_eq!(hasil, vec!["baris dua"]);
+    }
 }
 ```
+
+`cargo run` menghasilkan output di atas; `cargo test` → `test result: ok. 3 passed`.
+</details>
+
+**Kenapa begini:**
+
+- `Dokumen<'a>` dan `Analyser<'a>` tidak menyalin satu bait pun teks: ketiga-tiga kandungan
+  (termasuk `kandungan3: String` yang bukan `'static`) hanya dipinjam.
+- `terpanjang` dan `cari_oleh_penulis` memulangkan `&Dokumen<'a>` yang dipinjam dari
+  `self`; lifetime `'a` dalam `Vec<Dokumen<'a>>` kekal berasingan daripada lifetime pinjaman
+  `&self`.
+- `frekuensi_perkataan` menggunakan `&'a str` sebagai kunci `HashMap`, jadi kunci menunjuk
+  terus ke dalam kandungan tanpa `String` baharu.
+- `cari_ayat_dengan` dan `perkataan_terpanjang_dalam` mengikat output kepada `teks`; parameter
+  carian tidak perlu hidup selama hasilnya.
+- Jika pemilik teks (contohnya `kandungan3`) di-drop sebelum `analyser`, compiler menolak
+  penggunaan `analyser` dengan E0597 — itulah kontrak yang dilindungi.
+
+## 🏆 Cabaran
+
+1. **Kunci tanpa `clone`.** Tambah method `senarai_penulis(&self) -> Vec<&'a str>` yang
+   memulangkan nama penulis unik tanpa menduplikasi `String`. Mengapa `HashSet<&'a str>`
+   boleh digunakan di sini?
+2. **Struct dua lifetime.** Bina `Petikan<'a, 'b> { baris: &'a str, label: &'b str }` di mana
+   `baris` datang daripada `analyser` dan `label` daripada pemboleh ubah tempatan. Buktikan
+   ia boleh dipinjam keluar walaupun `label` di-drop kemudian.
+3. **`Cow<'a, str>`.** Ubah `Dokumen<'a>` supaya `tajuk` boleh sama ada `&'a str` atau
+   `String` dimiliki. Bila `Cow` lebih sesuai daripada `&'a str` atau `String` sahaja?
+4. **Analisis keratan.** Tambah `fn antara<'a>(teks: &'a str, mula: usize, tamat: usize) ->
+   Option<&'a str>` yang memulangkan `None` jika julat di luar sempadan atau bukan sempadan
+   aksara UTF-8. Uji dengan teks mengandungi aksara berbilang bait.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Untuk `fn f(&self, s: &str) -> &str`, peraturan elision mana yang
+menentukan lifetime output?
+
+- A) Peraturan 1  B) Peraturan 2  C) Peraturan 3  D) Tiada — perlu anotasi manual
+
+<details><summary>Jawapan</summary>
+
+**C.** Peraturan 3: output terikat kepada lifetime `&self`, bukan kepada `s`.
+</details>
+
+**2. Ramal output.** Apa yang dicetak, dan kenapa ia compile?
+
+```rust
+fn main() {
+    let mut data = vec![1, 2, 3];
+    let r = &data[0];
+    println!("{r}");
+    data.push(4);
+    println!("{data:?}");
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+1
+[1, 2, 3, 4]
+```
+
+Borrow immutable `r` berakhir pada penggunaannya dalam `println!("{r}")` (NLL), jadi
+`data.push(4)` dibenarkan selepas itu walaupun `r` masih dalam skop secara leksikal.
+</details>
+
+**3. Cari bug.** Kenapa kod ini gagal, dan apakah pembetulan paling kecil?
+
+```rust,compile_fail,E0515
+fn awal(s: &str) -> &str {
+    let bersih = s.trim();
+    let salinan = bersih.to_uppercase();
+    &salinan[..3]
+}
+
+fn main() {
+    println!("{}", awal("  padi  "));
+}
+```
+
+<details><summary>Jawapan</summary>
+
+Ralat E0515: `salinan` ialah `String` tempatan; `&salinan[..3]` meminjam nilai yang di-drop
+pada hujung `awal`. Pembetulan terkecil: pulangkan `String`,
+`fn awal(s: &str) -> String { s.trim().to_uppercase() }` (dan ambil `[..3]` di pemanggil jika
+perlu).
+</details>
+
+**4. Terangkan.** Apakah beza `&'static str` dengan `T: 'static`? Beri satu contoh `T`
+yang memenuhi `T: 'static` tetapi tetap di-drop pada penghujung skop.
+
+<details><summary>Jawapan</summary>
+
+`&'static str` ialah reference yang sah selama program berjalan (literal, `static`, atau
+`Box::leak`). `T: 'static` ialah bound yang bermaksud `T` tidak mengandungi pinjaman bukan-
+`'static`. `String` (atau `Vec<i32>`) memenuhi `T: 'static` walaupun ia dimiliki dan di-drop
+pada penghujung skop; tiada nilai hidup "selama-lamanya".
+</details>
+
+**5. Ramal output.** Adakah kod ini compile? Jika ya, cetak outputnya.
+
+```rust,compile_fail,E0597
+fn petik<'a>(teks: &'a str, cari: &str) -> &'a str {
+    let awal = 0;
+    let _ = cari;
+    &teks[awal..1]
+}
+
+fn main() {
+    let hasil;
+    {
+        let cari = String::from("x");
+        let teks = String::from("padi");
+        hasil = petik(&teks, &cari);
+    }
+    println!("{hasil}");
+}
+```
+
+<details><summary>Jawapan</summary>
+
+**Tidak compile — E0597.** Walaupun `cari` tidak berkaitan dengan output, `teks` juga
+tempatan dan `hasil` menyimpan `&'a str` yang dipinjam daripada `teks`. Kedua-dua `cari` dan
+`teks` di-drop pada penghujung blok, jadi `hasil` tidak boleh digunakan selepasnya. (Jika
+`cari` sahaja yang di-drop dan `teks` kekal, ia compile kerana `cari` tidak diikat kepada
+`'a`.)
+</details>
+
+**6. Senario.** Anda perlu menyimpan baris log yang dipilih daripada fail besar dalam struct
+`Laporan<'a>` dan memaparkannya kemudian dalam `main`. Bila anda patut simpan `&'a str` dan
+bila anda patut simpan `String`?
+
+<details><summary>Jawapan</summary>
+
+Simpan `&'a str` bila pemilik teks (contohnya `String` fail atau `&'static str`) hidup lebih
+lama daripada `Laporan` dan semua penggunaannya — ini mengelak salinan. Simpan `String` bila
+baris perlu hidup melepasi pemilik asal (contohnya `Laporan` dipulangkan dari fungsi yang
+membaca fail, atau disimpan dalam struct yang hidup lebih lama daripada buffer input). Jika
+kedua-dua mungkin, `Cow<'a, str>` memberi pilihan tanpa mengunci satu reka bentuk.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Reference tidak boleh hidup lebih lama daripada pemilik data. Lifetime ialah cara compiler
+  menguatkuasakannya **semasa compile**; tiada kos runtime.
+- `&T` dan `&mut T` mengikut peraturan borrow: banyak `&T` **atau** satu `&mut T`, tidak
+  bercampur serentak. NLL menamatkan pinjaman pada penggunaan terakhir.
+- `&str` dan `&[T]` ialah slice (fat pointer: pointer + panjang) yang meminjam data tanpa
+  menyalin. `String` memiliki teks heap; `&str` boleh datang daripada literal, `String`, atau
+  slice lain.
+- Anotasi lifetime pada fungsi memberitahu hubungan input-output. `'a` bermaksud "sekurang-
+  kurangnya selama `'a`", iaitu lifetime input yang paling pendek, bukan tempoh yang sama.
+- Elision: Peraturan 1 (setiap input dapat lifetime sendiri), Peraturan 2 (satu input →
+  output), Peraturan 3 (`&self`/`&mut self` → output). Tulis anotasi manual apabila elision
+  tidak dapat menentukan hubungan.
+- Struct, enum dan `impl` yang menyimpan reference perlu parameter lifetime (`struct S<'a>`).
+  Guna `<'a, 'b>` bila medan datang daripada sumber berbeza.
+- `&'static T` menunjuk data selama program; `T: 'static` hanyalah bound "tiada pinjaman
+  bukan-`'static`". Kedua-duanya tidak sama dengan "nilai hidup selamanya".
+- `&'a T` covariant dalam `'a` dan `T`; `&'a mut T` invariant dalam `T`. HRTB `for<'a>`
+  menyatakan fungsi/closure sah untuk sebarang lifetime; `'b: 'a` bermaksud `'b` outlives
+  `'a`.
+- Bila merawat ralat lifetime: tanya (1) siapa pemilik data, (2) berapa lama hasil perlu
+  hidup, (3) adakah pinjaman boleh diikat kepada pemilik yang cukup panjang. Jika tidak,
+  pulangkan nilai dimiliki atau ubah reka bentuk.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Ownership](ownership.md) | Peraturan borrow, move, `Drop`, dan dangling reference — asas kepada semua lifetime |
+| [Move vs Copy](move_vs_copy.md) | Kenapa reference ialah `Copy` tetapi `String` tidak; kesan pada struct ber-lifetime |
+| [String vs &str](strings.md) | UTF-8, slicing teks, dan pilihan antara `String` dengan `&str` |
+| [Struct & Enum](struct_enum.md) | Struct ber-medan reference dan `impl<'a>` |
+| [Generics](generics.md) | Parameter jenis bersama parameter lifetime; bound `where` |
+| [Trait System](trait_system.md) | HRTB `for<'a>`, `Fn` dan generic lifetime dalam trait |
+| [Smart Pointers](smart_pointers.md) | `Box::leak`, `Rc`/`Weak`, dan pemilikan kongsi |
+| [Clone vs Alternatives](clone_vs_alternatives.md) | Bila `.clone()` boleh diganti dengan borrow atau `Cow` |
+| [Clone Bottleneck Refactor](clone_bottleneck_refactor.md) | Mengenal pasti clone yang tidak perlu dalam hot path |
+| [Glosari](glosari.md) | Istilah lifetime, elision, variance, HRTB dan NLL |
 
 ---
 
@@ -1326,84 +2083,88 @@ fn main() {
 
 ## References
 
-```rust
+```rust,ignore
 &T           // immutable reference — baca sahaja
 &mut T       // mutable reference — baca dan tulis
 
-*r           // dereference (ambil nilai)
-&val         // buat reference
-&mut val     // buat mutable reference
+*r           // dereference (akses nilai di sebalik reference)
+&val         // pinjam val secara immutable
+&mut val     // pinjam val secara mutable
 
-// Peraturan:
-// 1. Banyak &T ATAU satu &mut T (tidak boleh campur, tidak serentak)
-// 2. Reference mesti valid (tidak dangling)
+// Peraturan borrow:
+// 1. Banyak &T ATAU satu &mut T — tidak boleh bercampur serentak
+// 2. Reference mesti sah — tidak boleh outlive pemilik data
+// 3. NLL: pinjaman berakhir pada penggunaan terakhir
 ```
 
 ## Lifetime Annotations
 
-```rust
+```rust,ignore
 // Fungsi
 fn f<'a>(s: &'a str) -> &'a str { s }
-fn f<'a>(s1: &'a str, s2: &'a str) -> &'a str { .. }
-fn f<'a, 'b: 'a>(s1: &'a str, s2: &'b str) -> &'a str { .. }
+fn f<'a>(s1: &'a str, s2: &'a str) -> &'a str { ... }
+fn f<'a, 'b: 'a>(s1: &'a str, s2: &'b str) -> &'a str { ... }
 
-// Struct
+// Struct, enum dan impl
 struct S<'a> { s: &'a str }
-impl<'a> S<'a> { fn method(&self) -> &str { .. } }
+impl<'a> S<'a> { fn method(&self) -> &str { ... } }
 
-// Lifetime subtyping: 'b: 'a = 'b outlives 'a
+// Lifetime subtyping: 'b: 'a = 'b outlives 'a (hidup sekurang-kurangnya selama 'a)
 
-// 'static = hidup selama program
+// 'static
 let s: &'static str = "literal";
+// T: 'static = tiada pinjaman bukan-'static dalam T (bukan "hidup selamanya")
+
+// HRTB
+fn guna<F>(f: F) where F: for<'a> Fn(&'a str) -> &'a str { ... }
 ```
 
 ## Elision Rules (Bila Tidak Perlu Annotate)
 
-```
+```text
 Rule 1: Setiap input reference → lifetime berbeza
-Rule 2: Satu input ref → output dapat lifetime yang sama
+Rule 2: Satu input reference → output dapat lifetime input itu
 Rule 3: &self atau &mut self → output dapat lifetime self
+        (mengatasi Rule 2)
 
-Perlu annotate bila:
-  - Lebih satu input reference + ada output reference
-  - Dan bukan method (&self rule tidak apply)
+Perlu anotasi manual bila:
+  - Fungsi ada >1 input reference (tanpa &self) dan output reference → pilih input
+  - Struct/enum/union menyimpan reference → <'a>
+  - impl<'a> untuk struct ber-lifetime
+  - Bound silang antara lifetime: 'b: 'a
+Tidak perlu bila:
+  - Tiada reference dalam output
+  - Satu input reference (Rule 2) atau method &self (Rule 3)
 ```
 
 ## Slice Types
 
-```rust
-&str         // string slice
-&[T]         // array/vec slice
+```rust,ignore
+&str         // string slice (pointer + panjang, UTF-8)
+&[T]         // array/vec slice (pointer + panjang)
 &mut [T]     // mutable slice
 
 s.as_str()   // String → &str
 v.as_slice() // Vec<T> → &[T]
+&s[a..b]     // slice dengan semakan sempadan + aksara UTF-8 semasa runtime
 ```
 
 ## Cara Fikir Lifetime
 
-```
+```text
 "Adakah reference ini mungkin outlive nilai yang dipinjam?"
-  Ya  → compiler akan ERROR, perlu refactor
+  Ya  → compiler akan ERROR; ubah reka bentuk atau hidupkan pemilik lebih lama
   Tidak → OK
 
 "Return reference bergantung pada input mana?"
-  Semua input sama lifetime → satu 'a cukup
-  Bergantung pada satu input → annotate dengan lifetime input tersebut
-  Tidak bergantung pada input → return owned value
+  Semua input sama-sama terlibat → satu 'a pada semua + output
+  Bergantung pada satu input → ikat output pada input itu sahaja
+  Tidak bergantung pada input → pulangkan nilai dimiliki (String/Vec)
+
+"Adakah saya benar-benar perlu memiliki data ini?"
+  Tidak → &'a str / &'a [T] / Cow<'a, str>
+  Ya    → String / Vec<T>
 ```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu:
-
-1. **String Pool** — struct yang cache &str dan return reference ke dalam pool
-2. **Chain Iterator** — struct `Chain<'a>` yang iterate dua slice serentak
-3. **Memoize** — cache function results menggunakan reference ke input sebagai key
-4. **Diff Tool** — bandingkan dua `&str` dan return `Vec<&str>` baris yang berbeza
-5. **Mini Regex** — simple pattern matching yang return `Option<&str>` slice yang match
 
 ---
 

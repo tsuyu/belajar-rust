@@ -1,4 +1,16 @@
 # 🦀 Head First Rust (Lite Edition)
+
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Mula di sini** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 🎯 **Anda akan boleh:**
+> - pasang Rust dan jalankan program pertama
+> - nampak gambaran besar semua konsep utama sebelum mendalami
+> - bina mini projek CLI Todo
+>
+> ➡️ **Seterusnya:** [Tooling: Editor, fmt, clippy](tooling.md) · 🔗 **Berkaitan:** [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md), [Ownership](ownership.md)
+<!-- meta:end -->
+
 > *Belajar Rust cara fun — visual, hands-on, dan tak bosan!*
 
 ---
@@ -125,6 +137,8 @@ fn main() {
 
 # BAB 2: Variables & Types 📦
 
+> 📘 Lawatan pantas. Versi penuh dengan ralat sebenar dan makmal: [Asas Bahasa](asas_bahasa.md).
+
 ## Variables — Kotak Untuk Simpan Data
 
 ```rust
@@ -222,6 +236,8 @@ fn main() {
 ---
 
 # BAB 3: Functions & Control Flow 🔀
+
+> 📘 Lawatan pantas. Versi penuh dengan ralat sebenar dan makmal: [Asas Bahasa](asas_bahasa.md).
 
 ## Functions
 
@@ -462,7 +478,7 @@ fn main() {
 
 ---
 
-## Option<T> — Nilai Yang Mungkin Tiada
+## Option\<T\> — Nilai Yang Mungkin Tiada
 
 ```rust
 // Tiada null dalam Rust! Guna Option<T>
@@ -493,7 +509,7 @@ fn main() {
 
 # BAB 6: Error Handling ⚠️
 
-## Result<T, E> — Cara Rust Handle Error
+## Result\<T, E\> — Cara Rust Handle Error
 
 ```rust
 use std::fs;
@@ -554,7 +570,7 @@ enum AppError {
 
 # BAB 7: Collections 📚
 
-## Vec<T> — Dynamic Array
+## Vec\<T\> — Dynamic Array
 
 ```rust
 fn main() {

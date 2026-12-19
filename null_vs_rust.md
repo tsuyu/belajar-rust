@@ -1,9 +1,22 @@
 # 🚫 Null vs Rust — "The Billion Dollar Mistake"
 
-> "I call it my billion-dollar mistake. It was the invention of the null reference."
-> — Tony Hoare, pencipta null, 1965
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
-> Rust tidak ada null. Tapi ia ada sesuatu yang jauh lebih baik.
+> 📋 **Prasyarat:** [Struct & Enum](struct_enum.md)
+>
+> 🎯 **Anda akan boleh:**
+> - terangkan kenapa null berbahaya (termasuk dalam PHP 8)
+> - terjemah corak null PHP (`??`, `?->`) ke Rust
+> - kenal pasti anti-pattern penggunaan Option
+>
+> ➡️ **Seterusnya:** [Option & Result](option_result.md) · 🔗 **Berkaitan:** [Option & Result](option_result.md), [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md)
+<!-- meta:end -->
+
+> "I call it my billion-dollar mistake. It was the invention of the null reference."
+> — Tony Hoare, QCon London 2009 (beliau memperkenalkan *null reference* dalam ALGOL W pada 1965)
+>
+> Safe Rust tiada null reference. Tapi ia ada sesuatu yang jauh lebih baik.
 > Faham kenapa, dan cara Rust handle "tiada nilai".
 
 ---
@@ -19,8 +32,10 @@ Java:
   // Siapa tahu nama boleh null? Programmer kena "ingat"
 
 PHP:
-  $nilai = $data['kunci']; // Warning: Undefined index
-  echo strlen($nilai);     // Fatal error: null passed to strlen
+  $nilai = $data['kunci']; // Warning: Undefined array key "kunci"  → $nilai = null
+  echo strlen($nilai);     // PHP 8.1+: Deprecated: Passing null to parameter #1…
+                           // dan strlen() pulangkan 0 — program TERUS berjalan
+                           // dengan nilai salah! (TypeError hanya jika strict_types=1)
 
 JavaScript:
   const n = obj.pekerja.nama; // Cannot read property 'nama' of undefined
@@ -43,8 +58,9 @@ Masalah utama:
 
 ## Penyelesaian Rust: Option\<T\>
 
-```rust
-// Rust TIADA null.
+```rust,ignore
+// Safe Rust TIADA null reference.
+// (Null pointer hanya wujud sebagai raw pointer, *const T, dalam unsafe/FFI.)
 // Sebaliknya ada Option<T>:
 
 enum Option<T> {
@@ -73,12 +89,7 @@ let tiada: Option<String> = None;              // Tiada nilai
 
 ```
 Bab 1  → Kenapa Null Bahaya
-Bab 2  → Option<T> — Pengganti Null yang Selamat
-Bab 3  → Cara Handle Option
-Bab 4  → Option Methods yang Penting
-Bab 5  → Option dalam Struct & Fungsi
-Bab 6  → Option Chaining
-Bab 7  → Option vs Result — Bila Guna Mana
+Bab 2–7 → Option<T>: rujukan ke Option & Result + terjemahan PHP
 Bab 8  → Pattern Dunia Sebenar
 Bab 9  → Anti-patterns — Jangan Buat Ini
 Bab 10 → Mini Project: Perbandingan PHP vs Rust
@@ -110,14 +121,13 @@ public class Contoh {
 
 ```php
 // PHP — null boleh datang dari mana-mana
-function dapatPekerja($id) {
-    // Mungkin return null kalau tidak jumpa!
-    return $this->db->find($id); // null?
+function dapatPekerja(Db $db, int $id): ?Pekerja {
+    return $db->find($id); // null kalau tidak jumpa — tapi siapa ingat?
 }
 
-$p = dapatPekerja(1001);
-echo $p->getNama(); // Fatal error: Call to a member on null
-echo strlen($p['nama']); // Warning: Argument must be string
+$p = dapatPekerja($db, 1001);
+echo $p->getNama(); // Fatal error: Uncaught Error: Call to a member function
+                    // getNama() on null  ← hanya bila $p memang null, semasa RUNTIME
 ```
 
 ```javascript
@@ -172,7 +182,7 @@ Error:
   }
 
 JAVA: Compile OK, tapi crash bila run:
-  String nama = carіPekerja(99); // return null
+  String nama = cariPekerja(99); // return null
   System.out.println(nama);       // "null" (print perkataan null)
   nama.length();                  // NullPointerException! Crash!
 
@@ -187,441 +197,29 @@ PERBEZAAN FUNDAMENTAL:
 
 ---
 
-# BAB 2: Option\<T\> — Pengganti Null yang Selamat ✅
-
-## Definisi dan Konsep
-
-```rust
-// Option<T> adalah enum standard Rust:
-// (sudah dalam prelude — tidak perlu import!)
-
-// enum Option<T> {
-//     Some(T),
-//     None,
-// }
-
-// ── Buat Option ───────────────────────────────────────────────
-let ada:   Option<i32>    = Some(42);
-let tiada: Option<i32>    = None;
-let teks:  Option<String> = Some("hello".into());
-let kosong: Option<String> = None;
-
-// ── Kenapa lebih baik dari null? ──────────────────────────────
-
-// 1. TYPE SYSTEM encode kemungkinan "tiada"
-fn cari_gaji(id: u32) -> f64 {
-    // Return type f64 → PASTI ada nilai
-    4500.0
-}
-
-fn cari_bonus(id: u32) -> Option<f64> {
-    // Return type Option<f64> → MUNGKIN tiada bonus
-    if id == 1 { Some(500.0) } else { None }
-}
-
-// 2. Compiler PAKSA handle
-fn main() {
-    let gaji  = cari_gaji(1);
-    let bonus = cari_bonus(1);
-
-    // gaji: boleh terus guna (pasti ada)
-    println!("Gaji: {}", gaji);
-
-    // bonus: MESTI handle
-    // println!("Bonus: {}", bonus); // ERROR! Tidak compile!
-
-    // Betul:
-    if let Some(b) = bonus {
-        println!("Bonus: {}", b);
-    } else {
-        println!("Tiada bonus");
-    }
-}
-
-// 3. Dokumentasi yang hidup (self-documenting)
-struct Pekerja {
-    nama:         String,           // PASTI ada
-    bahagian:     String,           // PASTI ada
-    emel:         Option<String>,   // MUNGKIN tiada (baru join)
-    no_telefon:   Option<String>,   // MUNGKIN tiada
-    tarikh_keluar: Option<String>,  // MUNGKIN tiada (masih bekerja)
-}
-// Tidak perlu baca dokumentasi — type sudah cakap!
-```
-
----
-
-## Option dalam Standard Library
-
-```rust
-// Option digunakan MELUAS dalam Rust stdlib
-
-// HashMap::get → Option kerana key mungkin tidak ada
-use std::collections::HashMap;
-let mut map = HashMap::new();
-map.insert("kunci", 42);
-let nilai: Option<&i32> = map.get("kunci");   // Some(&42)
-let tiada: Option<&i32> = map.get("tiada");   // None
-
-// Vec::first/last → Option kerana Vec mungkin kosong
-let v = vec![1, 2, 3];
-let pertama: Option<&i32> = v.first();  // Some(&1)
-let kosong: Vec<i32> = vec![];
-let tiada: Option<&i32> = kosong.first(); // None — Vec kosong!
-
-// str::find → Option kerana mungkin tidak jumpa
-let s = "hello world";
-let kedudukan: Option<usize> = s.find('w'); // Some(6)
-let tiada: Option<usize> = s.find('z');     // None
-
-// Iterator::next → Option kerana iterator mungkin habis
-let mut iter = vec![1, 2].into_iter();
-let pertama: Option<i32> = iter.next(); // Some(1)
-let kedua:   Option<i32> = iter.next(); // Some(2)
-let habis:   Option<i32> = iter.next(); // None — habis!
-
-// String::parse → Result (boleh fail dengan error)
-// tapi ada methods yang return Option:
-let nombor: Option<i32> = "42".parse().ok();  // Some(42)
-let gagal:  Option<i32> = "abc".parse().ok(); // None
-```
-
----
-
-# BAB 3: Cara Handle Option 🎛️
-
-## Semua Cara dari Asas ke Lanjutan
-
-```rust
-fn main() {
-    let opt: Option<i32> = Some(42);
-    let tiada: Option<i32> = None;
-
-    // ══════════════════════════════════════════════════════════
-    // CARA 1: match — kawalan penuh
-    // ══════════════════════════════════════════════════════════
-    match opt {
-        Some(n) => println!("Ada: {}", n),
-        None    => println!("Tiada"),
-    }
-
-    // ══════════════════════════════════════════════════════════
-    // CARA 2: if let — bila hanya kes Some yang penting
-    // ══════════════════════════════════════════════════════════
-    if let Some(n) = opt {
-        println!("Ada: {}", n);
-        // tiada else — None diabaikan
-    }
-
-    if let Some(n) = opt {
-        println!("Ada: {}", n);
-    } else {
-        println!("Tiada");
-    }
-
-    // ══════════════════════════════════════════════════════════
-    // CARA 3: while let — loop sehingga None
-    // ══════════════════════════════════════════════════════════
-    let mut iter = vec![1, 2, 3].into_iter();
-    while let Some(n) = iter.next() {
-        println!("Item: {}", n);
-    }
-
-    // ══════════════════════════════════════════════════════════
-    // CARA 4: ? operator — propagate None
-    // ══════════════════════════════════════════════════════════
-    // Nota: fn dalam fn TIDAK boleh guna variable luar (bukan closure) — hantar sebagai parameter
-    fn proses(opt: Option<i32>, tiada: Option<i32>) -> Option<i32> {
-        let a = opt?;      // kalau None, return None
-        let b = tiada?;    // ini akan return None dari proses()
-        Some(a + b)
-    }
-
-    println!("{:?}", proses(opt, tiada)); // None
-
-    // ══════════════════════════════════════════════════════════
-    // CARA 5: let else — early return kalau None (Rust 1.65+)
-    // ══════════════════════════════════════════════════════════
-    fn dengan_let_else(opt: Option<i32>) -> String {
-        let Some(n) = opt else {
-            return "Tiada nilai!".into();
-        };
-        // n tersedia di sini
-        format!("Nilai: {}", n)
-    }
-
-    println!("{}", dengan_let_else(Some(42)));  // Nilai: 42
-    println!("{}", dengan_let_else(None));       // Tiada nilai!
-}
-```
-
----
-
-# BAB 4: Option Methods yang Penting 🔧
-
-## Method Lengkap dengan Contoh
-
-```rust
-fn main() {
-    let ada:   Option<i32> = Some(42);
-    let tiada: Option<i32> = None;
-
-    // ── Semak ─────────────────────────────────────────────────
-    println!("{}", ada.is_some());       // true
-    println!("{}", ada.is_none());       // false
-    println!("{}", tiada.is_some());     // false
-    println!("{}", tiada.is_none());     // true
-
-    // ── Ambil nilai (HATI-HATI!) ──────────────────────────────
-    // .unwrap() — PANIC kalau None!
-    let n = ada.unwrap();                // 42 — OK
-    // tiada.unwrap();                   // PANIC!
-
-    // .expect() — PANIC dengan mesej
-    let n = ada.expect("Mestilah ada nilai");  // OK
-    // tiada.expect("Ini akan panic!");          // PANIC + mesej
-
-    // .unwrap_or() — nilai default kalau None
-    println!("{}", ada.unwrap_or(0));    // 42
-    println!("{}", tiada.unwrap_or(0));  // 0
-
-    // .unwrap_or_else() — compute default lazily
-    println!("{}", tiada.unwrap_or_else(|| 99));  // 99 (dikira bila None)
-
-    // .unwrap_or_default() — guna Default::default()
-    let s: Option<String> = None;
-    println!("{}", s.unwrap_or_default()); // "" (String::default())
-
-    let n: Option<i32> = None;
-    println!("{}", n.unwrap_or_default()); // 0
-
-    // ── Transform ─────────────────────────────────────────────
-    // .map() — ubah nilai kalau Some, kekalkan None
-    let double = ada.map(|n| n * 2);         // Some(84)
-    let double_tiada = tiada.map(|n| n * 2); // None
-
-    // .map_or() — transform dengan default
-    println!("{}", ada.map_or(0, |n| n * 2));    // 84
-    println!("{}", tiada.map_or(0, |n| n * 2));  // 0
-
-    // .map_or_else() — lazy version
-    println!("{}", tiada.map_or_else(|| 99, |n| n * 2)); // 99
-
-    // .and_then() — chain yang mungkin return None (flatmap)
-    fn separuh(n: i32) -> Option<i32> {
-        if n % 2 == 0 { Some(n / 2) } else { None }
-    }
-
-    println!("{:?}", ada.and_then(separuh));           // Some(21)
-    println!("{:?}", Some(3).and_then(separuh));       // None (3 ganjil)
-    println!("{:?}", tiada.and_then(separuh));         // None
-
-    // .filter() — None jika tidak lulus predikat
-    let besar = ada.filter(|&n| n > 100);  // None (42 tidak > 100)
-    let kecil = ada.filter(|&n| n > 10);   // Some(42)
-
-    // ── Combine ───────────────────────────────────────────────
-    // .or() — gunakan fallback kalau None
-    println!("{:?}", tiada.or(Some(99))); // Some(99)
-    println!("{:?}", ada.or(Some(99)));   // Some(42) — ada sudah ada nilai
-
-    // .or_else() — lazy fallback
-    println!("{:?}", tiada.or_else(|| Some(kira_default()))); // Some(?)
-
-    // .zip() — combine dua Option
-    let a: Option<i32> = Some(1);
-    let b: Option<&str> = Some("hello");
-    println!("{:?}", a.zip(b));           // Some((1, "hello"))
-    println!("{:?}", a.zip(tiada));       // None (salah satu None)
-
-    // ── Convert ───────────────────────────────────────────────
-    // Option → Result
-    let r: Result<i32, &str> = ada.ok_or("tiada nilai"); // Ok(42)
-    let r: Result<i32, &str> = tiada.ok_or("tiada nilai"); // Err("tiada nilai")
-
-    // Result → Option
-    let r: Result<i32, &str> = Ok(42);
-    let o: Option<i32> = r.ok();   // Some(42) — buang error
-    let e: Option<&str> = r.err(); // None — buang Ok
-
-    // Option<Option<T>> → Option<T>
-    let nested: Option<Option<i32>> = Some(Some(42));
-    let flat: Option<i32> = nested.flatten(); // Some(42)
-}
-
-fn kira_default() -> i32 { 99 }
-```
-
----
-
-# BAB 5: Option dalam Struct & Fungsi 🏗️
-
-## Design Pattern dengan Option
-
-```rust
-use std::collections::HashMap;
-
-// ── Struct dengan optional fields ────────────────────────────
-#[derive(Debug, Clone)]
-struct ProfilPekerja {
-    // Field WAJIB — bukan Option
-    id:           u32,
-    nama:         String,
-    no_pekerja:   String,
-    bahagian:     String,
-
-    // Field PILIHAN — menggunakan Option
-    emel:         Option<String>,     // belum dikemaskini
-    no_telefon:   Option<String>,     // optional
-    supervisor:   Option<u32>,        // ID supervisor (mungkin tiada)
-    tarikh_keluar: Option<String>,    // None = masih bekerja
-    nota:         Option<String>,     // nota pentadbiran
-}
-
-impl ProfilPekerja {
-    fn baru(id: u32, nama: &str, no_pekerja: &str, bahagian: &str) -> Self {
-        ProfilPekerja {
-            id, nama: nama.into(), no_pekerja: no_pekerja.into(),
-            bahagian: bahagian.into(),
-            // Semua optional bermula sebagai None
-            emel: None, no_telefon: None, supervisor: None,
-            tarikh_keluar: None, nota: None,
-        }
-    }
-
-    fn dengan_emel(mut self, emel: &str) -> Self {
-        self.emel = Some(emel.into());
-        self
-    }
-
-    fn dengan_supervisor(mut self, supervisor_id: u32) -> Self {
-        self.supervisor = Some(supervisor_id);
-        self
-    }
-
-    fn masih_bekerja(&self) -> bool {
-        self.tarikh_keluar.is_none()
-    }
-
-    fn nama_supervisor<'a>(&self, db: &'a HashMap<u32, ProfilPekerja>)
-        -> Option<&'a str>
-    {
-        // Option chaining — kalau tiada supervisor, return None
-        self.supervisor
-            .and_then(|id| db.get(&id))
-            .map(|s| s.nama.as_str())
-    }
-}
-
-fn main() {
-    let mut db: HashMap<u32, ProfilPekerja> = HashMap::new();
-
-    let ali = ProfilPekerja::baru(1, "Ali Ahmad", "KADA001", "ICT")
-        .dengan_emel("ali@email.com")
-        .dengan_supervisor(99);
-
-    let ketua = ProfilPekerja::baru(99, "Dr. Hassan", "KADA099", "Pengurusan");
-
-    db.insert(1, ali);
-    db.insert(99, ketua);
-
-    let ali = db.get(&1).unwrap();
-
-    // Optional field — safe access
-    match &ali.emel {
-        Some(e) => println!("Emel: {}", e),
-        None    => println!("Tiada emel"),
-    }
-
-    println!("Masih bekerja: {}", ali.masih_bekerja()); // true
-
-    // Chaining untuk supervisor
-    match ali.nama_supervisor(&db) {
-        Some(nama) => println!("Supervisor: {}", nama),
-        None       => println!("Tiada supervisor"),
-    }
-}
-```
-
----
-
-# BAB 6: Option Chaining 🔗
-
-## Gantikan Null Check Berganda
-
-```rust
-// Masalah dalam bahasa lain — nested null checks:
-//
-// Java/C# (sebelum optional chaining):
-// if (syarikat != null
-//     && syarikat.getPejabat() != null
-//     && syarikat.getPejabat().getAlamat() != null) {
-//     return syarikat.getPejabat().getAlamat().getPoscode();
-// }
-// return null;
-
-// Rust dengan Option chaining:
-
-#[derive(Debug)]
-struct Alamat { jalan: String, bandar: String, poscode: String }
-
-#[derive(Debug)]
-struct Pejabat { nama: String, alamat: Option<Alamat> }
-
-#[derive(Debug)]
-struct Syarikat { nama: String, pejabat_utama: Option<Pejabat> }
-
-fn main() {
-    let syarikat = Some(Syarikat {
-        nama: "KADA".into(),
-        pejabat_utama: Some(Pejabat {
-            nama: "Ibu Pejabat".into(),
-            alamat: Some(Alamat {
-                jalan:   "Jalan Kemubu".into(),
-                bandar:  "Kota Bharu".into(),
-                poscode: "15200".into(),
-            }),
-        }),
-    });
-
-    // ── Cara 1: and_then chaining (idiomatik Rust) ────────────
-    let poscode = syarikat
-        .as_ref()
-        .and_then(|s| s.pejabat_utama.as_ref())
-        .and_then(|p| p.alamat.as_ref())
-        .map(|a| a.poscode.as_str());
-
-    println!("{:?}", poscode); // Some("15200")
-
-    // ── Cara 2: ? dalam fungsi ────────────────────────────────
-    fn dapatkan_poscode(syarikat: &Option<Syarikat>) -> Option<&str> {
-        let s = syarikat.as_ref()?;
-        let p = s.pejabat_utama.as_ref()?;
-        let a = p.alamat.as_ref()?;
-        Some(&a.poscode)
-    }
-
-    println!("{:?}", dapatkan_poscode(&syarikat)); // Some("15200")
-
-    // ── Cara 3: Nested None ───────────────────────────────────
-    let syarikat_tanpa_alamat = Some(Syarikat {
-        nama: "Syarikat B".into(),
-        pejabat_utama: Some(Pejabat {
-            nama: "Pejabat".into(),
-            alamat: None,  // ← tiada alamat
-        }),
-    });
-
-    let p2 = dapatkan_poscode(&syarikat_tanpa_alamat);
-    println!("{:?}", p2); // None — selamat! tiada crash!
-
-    let tiada: Option<Syarikat> = None;
-    let p3 = dapatkan_poscode(&tiada);
-    println!("{:?}", p3); // None — selamat!
-}
-```
-
----
+# BAB 2–7: Option\<T\> — Rujukan ke Bab Canonical ✅
+
+Bab ini fokus pada **kenapa** null berbahaya dan cara menterjemah corak null PHP ke Rust.
+Butiran `Option<T>` sendiri diterangkan sekali sahaja dalam
+[Option & Result](option_result.md):
+
+| Topik | Di mana |
+|---|---|
+| Definisi `Option<T>`, `Some`/`None` | [A1: Apa Itu Option?](option_result.md#a1-apa-itu-option) |
+| Cara membaca nilai: `match`, `if let`, `let else`, `unwrap_or`… | [A3: Baca Nilai dari Option](option_result.md#a3-baca-nilai-dari-option) |
+| Method: `map`, `and_then`, `filter`, `ok_or`, `zip`… | [A4: Method-method Option Penting](option_result.md#a4-method-method-option-penting) |
+| Option dalam struct dan fungsi | [A5: Option dalam Struct & Fungsi](option_result.md#a5-option-dalam-struct--fungsi) |
+| Rantaian Option (ganti semakan null berganda) | [C2: Pattern Idiomatik](option_result.md#c2-pattern-idiomatik), [Chaining & Idiomatic](chaining_idiomatic.md#bab-3-optionresult-chaining-) |
+| Option atau Result? | [C3: Perbandingan](option_result.md#c3-perbandingan--bila-guna-option-vs-result) |
+
+Terjemahan pantas corak PHP:
+
+| PHP | Rust |
+|---|---|
+| `$x ?? 'lalai'` | `x.unwrap_or("lalai")` |
+| `$p?->alamat?->bandar` | `p.as_ref()?.alamat.as_ref()?.bandar` (dalam fungsi yang pulangkan `Option`) |
+| `if ($x !== null) { … }` | `if let Some(x) = x { … }` |
+| `return null;` | `return None;` |
 
 ## 🧠 Brain Teaser #2
 
@@ -678,66 +276,6 @@ Berbanding Java:
 
 ---
 
-# BAB 7: Option vs Result — Bila Guna Mana ⚖️
-
-## Perbezaan Fundamental
-
-```rust
-// Option<T> — soalan: "Ada atau tidak ada?"
-// Tiada maklumat KENAPA tiada
-// Guna: cari dalam koleksi, nilai pilihan, perhitungan mungkin gagal secara logik
-
-// Result<T, E> — soalan: "Berjaya atau gagal? Kalau gagal, kenapa?"
-// Ada maklumat ralat dalam Err(E)
-// Guna: operasi I/O, parsing, network, sebarang operasi yang boleh fail
-
-fn demo_bila_guna() {
-    use std::collections::HashMap;
-    use std::num::ParseIntError;
-
-    // ── Option: cari dalam HashMap ─────────────────────────────
-    let mut map = HashMap::new();
-    map.insert("kunci", 42);
-
-    let nilai: Option<&i32> = map.get("kunci");
-    // None bermaksud: "tiada dalam map" — bukan ralat!
-
-    // ── Result: parse string ───────────────────────────────────
-    let r: Result<i32, ParseIntError> = "42".parse();
-    // Err bermaksud: "gagal, dan ini sebabnya"
-
-    // ── Option: first element ─────────────────────────────────
-    let v = vec![1, 2, 3];
-    let pertama: Option<&i32> = v.first();
-    // None bermaksud: "Vec kosong" — bukan ralat!
-
-    // ── Result: baca fail ─────────────────────────────────────
-    let r: Result<String, std::io::Error> = std::fs::read_to_string("fail.txt");
-    // Err bermaksud: fail tidak ada, permission denied, dll
-
-    // ── Tukar antara Option dan Result ───────────────────────
-    let opt: Option<i32> = Some(42);
-
-    // Option → Result (bila perlu tahu kenapa None)
-    let r: Result<i32, &str> = opt.ok_or("nilai tiada");
-    let r: Result<i32, String> = opt.ok_or_else(|| "dikira: tiada".into());
-
-    // Result → Option (buang maklumat error)
-    let r: Result<i32, &str> = Ok(42);
-    let o: Option<i32> = r.ok(); // Some(42), atau None kalau Err
-
-    // ── Panduan ringkas ───────────────────────────────────────
-    // "Adakah ini ralat atau hanya 'tiada'?"
-    //
-    // HashMap::get → Option (tiada dalam map = normal, bukan ralat)
-    // File::open   → Result (gagal buka = ralat dengan sebab)
-    // Vec::first   → Option (kosong = normal, bukan ralat)
-    // str::parse   → Result (format salah = ralat dengan sebab)
-}
-```
-
----
-
 # BAB 8: Pattern Dunia Sebenar 🌍
 
 ## Pattern yang Selalu Muncul
@@ -787,7 +325,7 @@ fn parse_semua(input: &[&str]) -> Option<Vec<i32>> {
 
 fn main() {
     // Collect — semua mesti Some
-    println!("{:?}", parse_semua(&["1", "2", "3"]));    // Some([1,2,3])
+    println!("{:?}", parse_semua(&["1", "2", "3"]));    // Some([1, 2, 3])
     println!("{:?}", parse_semua(&["1", "abc", "3"]));  // None (ada yang gagal)
 }
 
@@ -810,8 +348,8 @@ impl LazyData {
 
 fn demo_lazy() {
     let mut ld = LazyData::baru();
-    println!("{:?}", ld.data()); // (mengira data...) [1,2,3,4,5]
-    println!("{:?}", ld.data()); // [1,2,3,4,5] ← tidak kira semula!
+    println!("{:?}", ld.data()); // (mengira data...) [1, 2, 3, 4, 5]
+    println!("{:?}", ld.data()); // [1, 2, 3, 4, 5] ← tidak kira semula!
 }
 
 // ── Pattern 5: Option dalam HashMap ──────────────────────────
@@ -884,10 +422,12 @@ fn main() {
     }
 
     // ══════════════════════════════════════════════════════════
-    // ❌ ANTI-PATTERN 4: Nested Option
+    // ⚠️ SELALUNYA ANTI-PATTERN 4: Nested Option
     // ══════════════════════════════════════════════════════════
     let nested: Option<Option<i32>> = Some(Some(42));
-    // Pelik — kenapa ada dua lapisan?
+    // Selalunya tanda reka bentuk perlu disemak. (Ada kes sah: contohnya
+    // HashMap<K, Option<V>>::get pulangkan Option<&Option<V>>, dan serde
+    // guna Option<Option<T>> untuk beza "field tiada" vs "field null".)
 
     // ✔ BETUL: flatten atau reka semula
     let flat = nested.flatten(); // Some(42)
@@ -904,11 +444,12 @@ fn main() {
     let hasil = opt.map_or(0, |n| n * 2);
 
     // ══════════════════════════════════════════════════════════
-    // ❌ ANTI-PATTERN 6: Option<bool> (gunakan bool sahaja!)
+    // ⚠️ SELALUNYA ANTI-PATTERN 6: Option<bool>
     // ══════════════════════════════════════════════════════════
-    let aktif: Option<bool> = Some(true); // Kenapa bukan bool?!
-    // Option<bool> = tiga keadaan: Some(true), Some(false), None
-    // Kalau ini yang dikehendaki, perlu reka enum!
+    let aktif: Option<bool> = Some(true);
+    // Option<bool> = tiga keadaan: Some(true), Some(false), None.
+    // Untuk kolum DB nullable atau JSON, ini memang biasa. Dalam logik
+    // aplikasi sendiri, enum bernama selalunya lebih jelas:
 
     enum StatusAktif { Aktif, TidakAktif, BelumDiketahui }
     // Ini lebih jelas!
@@ -1057,14 +598,14 @@ fn main() {
 
     // Tambah pekerja
     sistem.tambah(1, Pekerja::baru("Ali Ahmad", "ICT", 4500.0)
-        .dengan_emel("ali@kada.gov.my")
+        .dengan_emel("ali@example.com")
         .dengan_supervisor(99)
     );
     sistem.tambah(2, Pekerja::baru("Siti Hawa", "HR", 3800.0)
         // Sengaja tiada emel — ini OK!
     );
     sistem.tambah(99, Pekerja::baru("Dr. Hassan", "Pengurusan", 8000.0)
-        .dengan_emel("hassan@kada.gov.my")
+        .dengan_emel("hassan@example.com")
     );
 
     println!("=== Cari Pekerja ===\n");
@@ -1129,7 +670,7 @@ fn main() {
 
 ## Buat Option
 
-```rust
+```rust,ignore
 let ada:   Option<i32>    = Some(42);
 let tiada: Option<i32>    = None;
 let dari_kondisi          = if syarat { Some(nilai) } else { None };
@@ -1137,7 +678,7 @@ let dari_kondisi          = if syarat { Some(nilai) } else { None };
 
 ## Handle Option
 
-```rust
+```rust,ignore
 match opt { Some(v) => ..., None => ... }   // kawalan penuh
 if let Some(v) = opt { ... }                 // bila hanya Some penting
 if let Some(v) = opt { ... } else { ... }   // dengan else
@@ -1148,7 +689,7 @@ opt?                                         // propagate None (dalam fungsi ret
 
 ## Methods Penting
 
-```rust
+```rust,ignore
 // Semak
 opt.is_some()               // → bool
 opt.is_none()               // → bool

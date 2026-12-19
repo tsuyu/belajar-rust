@@ -1,5 +1,17 @@
 # 🌐 Axum — Web Framework Rust yang Moden
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Async/Await Asas](async.md), [Error Handling](error_handling.md), [Serde (JSON/TOML)](serde.md)
+>
+> 🎯 **Anda akan boleh:**
+> - bina REST API dengan router, extractor dan state
+> - tulis error yang `IntoResponse` dan middleware Tower
+>
+> ➡️ **Seterusnya:** [Askama Templating](askama_guide.md) · 🔗 **Berkaitan:** [Askama Templating](askama_guide.md), [Web Security](web_security.md), [Struktur Aplikasi](struktur_aplikasi.md)
+<!-- meta:end -->
+
 > Panduan lengkap Axum: routing, extractors, middleware,
 > state management, error handling, dan real-world patterns.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -1265,8 +1277,13 @@ struct ApiResponse<T: Serialize> {
 
 impl<T: Serialize> ApiResponse<T> {
     fn ok(data: T)       -> Self { ApiResponse { berjaya: true, data: Some(data), mesej: None } }
-    fn mesej(m: &str)    -> ApiResponse<()> { ApiResponse { berjaya: true, data: None, mesej: Some(m.into()) } }
-    fn ralat(m: &str)    -> ApiResponse<()> { ApiResponse { berjaya: false, data: None, mesej: Some(m.into()) } }
+}
+
+// Respons tanpa data: letak dalam impl ApiResponse<()> supaya
+// `ApiResponse::mesej(..)` tak perlu teka jenis T (elak error E0283)
+impl ApiResponse<()> {
+    fn mesej(m: &str)    -> Self { ApiResponse { berjaya: true, data: None, mesej: Some(m.into()) } }
+    fn ralat(m: &str)    -> Self { ApiResponse { berjaya: false, data: None, mesej: Some(m.into()) } }
 }
 
 // ─── Error ────────────────────────────────────────────────────

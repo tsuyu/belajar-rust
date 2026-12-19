@@ -9,48 +9,50 @@ Panduan pembelajaran Rust dalam Bahasa Melayu, ditulis dari perspektif programme
 - **Versi:** contoh asas ditulis untuk **Rust 1.85+ dengan `edition = "2024"`**. Bab web ditulis untuk axum 0.8, askama 0.16, sqlx 0.9, redis 1.x dan rand 0.10. Crate ini perlukan Rust yang lebih baru (sqlx 0.9 perlukan **Rust 1.94+**), jadi jalankan `rustup update` dahulu. Bab berkaitan ada nota bila API versi lama berbeza.
 - **Istilah asing?** Rujuk [Glosari](glosari.md).
 
+## Cara Guna Buku Ini
+
+Setiap bab dibuka dengan **kad maklumat**: tahap, anggaran masa, prasyarat, apa yang anda
+akan boleh buat, dan bab seterusnya. Dalam bab, anda akan jumpa:
+
+- 🧠 **Brain Teaser**: berhenti dan fikir dulu sebelum buka jawapan (klik untuk buka).
+- 🏗️ **Mini Project**: makmal yang gabungkan konsep bab itu. Semua projek dikumpul dalam [Projek & Makmal](projects.md).
+- 🏆 **Cabaran Akhir**: masalah yang perlukan konsep dari beberapa bab.
+
+Satu konsep diterangkan penuh di **satu bab sahaja**. Bab lain memaut ke situ. Tak pasti
+konsep sesuatu ada di mana? Lihat [Indeks Topik](topic-index.md).
+
+> 💡 **Tentang kod contoh:** setiap blok lengkap (ada `fn main`) disemak compile dengan
+> edition 2024 dan versi crate yang ditunjuk dalam bab. Butang ▶ (Rust Playground) hanya
+> berfungsi untuk contoh yang guna `std` dan crate popular. Contoh web, pangkalan data dan
+> Redis perlukan projek tempatan dengan `Cargo.toml` bab itu, dan kadang-kadang servis
+> yang sedang berjalan (MySQL, Redis). Blok yang sengaja gagal compile ditanda, dan
+> serpihan kod tidak boleh dijalankan sendirian.
+
 ## Laluan Pembelajaran
 
-Tak perlu baca semua bab mengikut turutan. Ikut laluan yang sesuai dengan tahap anda:
+Susunan sidebar = laluan yang disyorkan. Tak perlu baca semua bab mengikut turutan:
+lompat ke tahap yang sesuai.
 
-### 🟢 Pemula (minggu 1–3)
+| Tahap | Fokus | Mula dengan |
+|---|---|---|
+| 🧭 **Mula Di Sini** | Setup, Cargo, cara fikir Rust, baca error | [Head First Rust](head-first.md) |
+| 🟢 **Tahap 1 · Asas** | Pembolehubah, jenis, fungsi, kawalan aliran, ownership, borrow, string, struct/enum, pattern, module | [Asas Bahasa](asas_bahasa.md), kemudian [Ownership](ownership.md) (**topik paling penting**) |
+| 🟡 **Tahap 2 · Pertengahan** | Koleksi, ralat, generics & trait, closure, smart pointer, ujian | [Collections](collection.md) |
+| 🔴 **Tahap 3 · Lanjutan** | Advanced trait, macro, unsafe, thread, async | [Advanced Traits](advanced_traits.md) / [Multithreading](multithreading.md) |
+| 🌐 **Tahap 4 · Production** | Fail & data, HTTP, Axum, SQLx, Redis, keselamatan, logging | [Axum Guide](axum_guide.md) (selepas [Async](async.md)) |
 
-1. [Head First Rust](head-first.md): gambaran keseluruhan dan mini projek Todo
-2. [Tooling](tooling.md): setup editor, `cargo fmt`, `cargo clippy`
-3. [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md)
-4. [Ownership](ownership.md), kemudian [Move vs Copy](move_vs_copy.md): **topik paling penting**
-5. [String vs &str](strings.md)
-6. [Option & Result](option_result.md), kemudian [Unwrap vs ?](unwrap_vs_question_mark.md)
-7. [Vector](vector.md) dan [HashMap](hashmap.md)
-8. [Struct & Enum](struct_enum.md)
-9. [Closures & Iterators](closures_iterators.md)
-10. [Debugging Guide](debugging_guide.md): cara baca mesej error compiler
+**Laluan pantas untuk programmer web (PHP):**
+[Head First](head-first.md) → [Cara Berfikir Rust](thinking_in_rust_from_php.md) →
+[Asas Bahasa](asas_bahasa.md) → [Ownership](ownership.md) → [String vs &str](strings.md) → [Struct & Enum](struct_enum.md) →
+[Option & Result](option_result.md) → [Error Handling](error_handling.md) →
+[Async](async.md) → [Axum](axum_guide.md) → [CRUD](crud.md) → [Web Security](web_security.md)
 
 > 💡 Bila tersekat dengan error compiler, jalankan `rustc --explain EXXXX`. Compiler Rust ialah guru yang paling sabar.
 
-### 🟡 Pertengahan
-
-- [References & Lifetimes](references_lifetimes.md), [Generics](generics.md), [Trait System](trait_system.md), [Derive Guide](derive_guide.md)
-- [if let](if_let.md), [Destructuring](destructuring.md), [Match Advanced](match_advanced.md)
-- [Error Handling](error_handling.md), [Struktur Modul & Projek](modules_project_structure.md), [Unit Testing](unit_testing.md)
-- [Smart Pointers](smart_pointers.md), [Clone vs Alternatives](clone_vs_alternatives.md)
-- [Cargo & Projek](cargo.md)
-
-### 🔴 Lanjutan
-
-- Concurrency: [Multithreading](multithreading.md), [Async/Await](async.md), [Async Rust Guide](async_rust_guide.md)
-- [Advanced Traits](advanced_traits.md), [Interior Mutability](interior_mutability.md), [Macros](macros_declarative.md), [Unsafe Rust](unsafe_rust.md)
-
-### 🌐 Pembangunan Web (selepas tahap Pemula + Async)
-
-1. [Axum Guide](axum_guide.md)
-2. [Askama Templating](askama_guide.md)
-3. [Prepared Statement (MySQLi → SQLx)](ps.md), kemudian [CRUD](crud.md)
-4. [Web Security](web_security.md), [Redis Integration](redis_integration.md)
-5. [Struktur Aplikasi](struktur_aplikasi.md): menyusun projek production
-
 ## Rujukan Pantas
 
+- [Indeks Topik](topic-index.md): konsep → bab canonical
+- [Projek & Makmal](projects.md): semua Mini Project mengikut tahap
 - [Cheat Sheet PHP → Rust](cheat-sheet.md)
 - [Rust Quick Reference](rust_quick_reference.md)
 - [Rust Ownership Decision Tree](rust_ownership_tree.md)

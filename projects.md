@@ -1,0 +1,120 @@
+# 🛠️ Projek & Makmal
+
+Setiap bab berakhir dengan **Mini Project** (makmal) dan kebanyakannya ada **Cabaran Akhir**.
+Halaman ini kumpulkan semuanya mengikut tahap, supaya anda boleh pilih projek yang sesuai
+dengan apa yang sudah dipelajari. Projek tidak diulang di sini: pautan membawa anda terus ke
+makmal dalam bab asal.
+
+## 🪜 Laluan Projek Bersambung
+
+Projek di bawah sengaja dipilih supaya setiap satu **guna semula** apa yang dibina
+sebelumnya. Ikut turutan ini jika anda mahu satu laluan praktikal dari CLI hingga
+aplikasi web production:
+
+| # | Projek | Konsep baru | Bina atas |
+|---|---|---|---|
+| 1 | [CLI Todo App › BAB 9: Mini Project  CLI Todo App](head-first.md#bab-9-mini-project--cli-todo-app-) | struct, enum, `Vec`, `match` | — |
+| 2 | [Sistem Markah Pelajar › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API | 1 |
+| 3 | [File Config Reader › BAB 10: Mini Project  File Config Reader](error_handling.md#bab-10-mini-project--file-config-reader-) | jenis ralat, `?`, fail | 1–2 |
+| 4 | [Config & API › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde, konfigurasi | 3 |
+| 5 | [Parallel File Processor › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel | 3 |
+| 6 | [Pemproses Pesanan Serentak › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | async, `spawn`, Semaphore, timeout | 4–5 |
+| 7 | [REST API (Axum) › BAHAGIAN 10: Mini Project  KADA REST API](axum_guide.md#bahagian-10-mini-project--kada-rest-api-) | Axum, state, error HTTP | 4, 6 |
+| 8 | [CRUD Axum + SQLx + Askama](crud.md) | SQLx, template | 7 |
+| 9 | [Caching Layer › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, cache | 7 |
+| 10 | [Secure API › BAHAGIAN 10: Mini Project  Secure KADA API](web_security.md#bahagian-10-mini-project--secure-kada-api-) | auth, hash, rate limit | 7–9 |
+| 11 | [Sistem Audit › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit | 7–10 |
+
+| 12 | [Pelayan yang Berhenti dengan Sopan › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | health check, graceful shutdown, deploy | 7, 11 |
+
+
+## Tahap 1 · Asas
+
+| Projek | Di mana | Konsep yang digabung |
+|---|---|---|
+| Kalkulator Bil Elektrik | [Asas Bahasa › Makmal: Kalkulator Bil Elektrik](asas_bahasa.md#-makmal-kalkulator-bil-elektrik) | `const`, fungsi, `if` expression, `for` |
+| CLI Todo App | [Head First Rust (Lawatan Pantas) › BAB 9: Mini Project  CLI Todo App](head-first.md#bab-9-mini-project--cli-todo-app-) | struct, enum, `Vec`, `match`, Result |
+| Inventory System | [Ownership › Makmal: Sistem Inventori Kedai](ownership.md#-makmal-sistem-inventori-kedai) | ownership, move, borrow |
+| Fahami Setiap Kes Move/Copy | [Move vs Copy (Pendalaman) › BAB 10: Mini Project  Fahami Setiap Kes](move_vs_copy.md#bab-10-mini-project--fahami-setiap-kes-) | move, copy, clone |
+| Text Analyser | [References & Lifetimes › Makmal: Text Analyser  Pinjam, Jangan Salin](references_lifetimes.md#-makmal-text-analyser--pinjam-jangan-salin) | slice, lifetime |
+| Sistem Pengurusan Staf | [Struct & Enum › Makmal: Sistem Pengurusan Staf  Struct, Enum dan impl](struct_enum.md#-makmal-sistem-pengurusan-staf--struct-enum-dan-impl) | struct, enum, Option, Result |
+| Interpreter Ekspresi (kalkulator) | [Match & Pattern Matching › Makmal: Interpreter Ekspresi](match_advanced.md#-makmal-interpreter-ekspresi) | enum rekursif, `match`, `Box` |
+| Sistem Log Parser | [if let, while let, let else › BAB 10: Mini Project  Sistem Log Parser](if_let.md#bab-10-mini-project--sistem-log-parser-) | `if let`, `let else`, pattern |
+| Config Parser | [Destructuring › BAB 10: Mini Project  Config Parser](destructuring.md#bab-10-mini-project--config-parser-) | destructuring, `match` |
+| Susun Projek API | [Modules & Struktur Projek › BAB 10: Mini Project  Susun Projek KADA API](modules_project_structure.md#bab-10-mini-project--susun-projek-kada-api-) | module, `pub`, crate lib + bin |
+
+
+## Tahap 2 · Pertengahan
+
+| Projek | Di mana | Konsep yang digabung |
+|---|---|---|
+| Senarai Tugasan CLI | [Vector › BAB 10: Mini Project  Senarai Tugasan CLI](vector.md#bab-10-mini-project--senarai-tugasan-cli-) | `Vec`, iterator, sort |
+| Papan Catur Mini | [Array › BAB 10: Mini Project  Papan Catur Mini](array.md#bab-10-mini-project--papan-catur-mini-) | array 2D, enum |
+| Sistem Markah Pelajar | [HashMap › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API |
+| Sistem Kehadiran | [HashSet › BAB 10: Mini Project  Sistem Kehadiran](hashsets.md#bab-10-mini-project--sistem-kehadiran-) | `HashSet`, operasi set |
+| Task Scheduler | [BinaryHeap › BAB 10: Mini Project  Task Scheduler](binaryheap.md#bab-10-mini-project--task-scheduler-) | `BinaryHeap`, `Ord` |
+| Browser History | [Linked List › BAB 8: Mini Project  Browser History](linkedlists.md#bab-8-mini-project--browser-history-) | `VecDeque`/linked list |
+| Sistem Inventori Kedai | [Collections: Peta Besar › BAB 10: Mini Project  Sistem Inventori Kedai](collection.md#bab-10-mini-project--sistem-inventori-kedai-) | pelbagai collection |
+| Job Queue | [Queue › BAHAGIAN 10: Mini Project  KADA Job Queue](queue_operations.md#bahagian-10-mini-project--kada-job-queue-) | `VecDeque`, channel, worker |
+| Kalkulator Presisi Tinggi | [Nombor Besar & Overflow › BAHAGIAN 10: Mini Project  Kalkulator Presisi Tinggi](large_numbers.md#bahagian-10-mini-project--kalkulator-presisi-tinggi-) | overflow, bigint, decimal |
+| PHP vs Rust: null | [Null vs Rust › BAB 10: Mini Project  PHP vs Rust](null_vs_rust.md#bab-10-mini-project--php-vs-rust-) | Option |
+| Sistem Markah (Option & Result) | [Option & Result › Makmal: Sistem Markah Pelajar](option_result.md#-makmal-sistem-markah-pelajar) | Option, Result, `?`, `ok_or_else` |
+| File Config Reader | [Error Handling › BAB 10: Mini Project  File Config Reader](error_handling.md#bab-10-mini-project--file-config-reader-) | jenis ralat, `thiserror`, `?` |
+| Error Handling yang Betul | [unwrap vs ? › BAB 10: Mini Project  Error Handling yang Betul](unwrap_vs_question_mark.md#bab-10-mini-project--error-handling-yang-betul-) | strategi ralat ikut lapisan |
+| Plugin System & Type-Safe Builder | [Trait System › Makmal: Plugin System & Type-Safe Builder](trait_system.md#-makmal-plugin-system--type-safe-builder) | trait, `dyn`, `PhantomData` |
+| Type-Safe Unit System | [Type Conversions › BAB 10: Mini Project  Type-Safe Unit System](type_conversions.md#bab-10-mini-project--type-safe-unit-system-) | `From`, newtype |
+| Graf Berarah | [Smart Pointers › Makmal: Graf Berarah dengan Rc dan Weak](smart_pointers.md#-makmal-graf-berarah-dengan-rc-dan-weak) | `Rc`, `RefCell`, `Weak` |
+| Cache System | [Interior Mutability › BAB 10: Mini Project  Cache System](interior_mutability.md#bab-10-mini-project--cache-system-) | interior mutability |
+| Resource Manager | [Drop & Lifecycle › BAB 10: Mini Project  Resource Manager](drop_lifecycle.md#bab-10-mini-project--resource-manager-) | RAII, `Drop`, guard |
+| Refactor Sistem Pekerja | [Clone vs Alternatif › Makmal: Refactor Sistem Pekerja](clone_vs_alternatives.md#-makmal-refactor-sistem-pekerja) | pinjaman sebagai jenis pulangan |
+| Ukur Sebelum Refactor | [Clone dalam Hot Path (Ukur & Refactor) › Makmal: Ukur Sebelum Refactor](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor) | pengira alokasi, Entry API |
+| TDD Service | [Unit Testing › BAHAGIAN 10: Mini Project  TDD KADA Service](unit_testing.md#bahagian-10-mini-project--tdd-kada-service-) | unit test, mock, TDD |
+| Ukur Sebelum Pilih (Vec vs HashSet) | [Benchmarking & Profiling › Makmal: Ukur Sebelum Pilih](benchmarking.md#-makmal-ukur-sebelum-pilih) | criterion, `black_box`, titik silang |
+
+
+## Tahap 3 · Lanjutan
+
+| Projek | Di mana | Konsep yang digabung |
+|---|---|---|
+| Jenis Wang (operator & supertrait) | [Advanced Traits › Makmal: Jenis Wang dengan Operator & Supertrait](advanced_traits.md#-makmal-jenis-wang-dengan-operator--supertrait) | `Add`, `Mul<i64>`, `Sum`, supertrait, E0034 |
+| Wrapper Library | [Orphan Rule › BAB 10: Mini Project  Wrapper Library](orphan_rule.md#bab-10-mini-project--wrapper-library-) | newtype, extension trait |
+| Undo/Redo (Command Pattern) | [Design Patterns › Makmal: Undo/Redo dengan Command Pattern](design_patterns.md#-makmal-undoredo-dengan-command-pattern) | trait object, `Box<dyn>`, undo/redo |
+| Bina Testing Framework | [Macros Deklaratif › BAB 11: Mini Project  Bina Testing Framework](macros_declarative.md#bab-11-mini-project--bina-testing-framework-) | `macro_rules!` |
+| Safe Wrapper untuk C Library | [Unsafe Rust › BAB 10: Mini Project  Safe Wrapper untuk C Library](unsafe_rust.md#bab-10-mini-project--safe-wrapper-untuk-c-library-) | FFI, `unsafe`, RAII |
+| Parallel File Processor | [Multithreading › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel, Rayon |
+| Audit Data Race | [Data Race Detection › BAB 10: Mini Project  Audit Data Race](data_race_detection.md#bab-10-mini-project--audit-data-race-) | Send/Sync, atomic, TSan |
+| High-Performance Counter | [Atomic & Cache › B5: Mini Project  High-Performance Counter](atomic_cache.md#b5-mini-project--high-performance-counter-) | atomic, false sharing |
+| Pemproses Pesanan Serentak | [Async/Await Asas › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | `spawn`, `Arc`, `Semaphore`, `timeout` |
+| Async Web Scraper (perlu internet) | [Async/Await Asas › Projek Sebenar: Async Web Scraper (perlu internet)](async.md#-projek-sebenar-async-web-scraper-perlu-internet) | Tokio, `reqwest`, cache, `join_all` |
+
+
+## Tahap 4 · Production
+
+| Projek | Di mana | Konsep yang digabung |
+|---|---|---|
+| Sistem Pengurusan Fail | [File Operations › BAHAGIAN 10: Mini Project  Sistem Pengurusan Fail](file_operations.md#bahagian-10-mini-project--sistem-pengurusan-fail-) | fail, direktori, walkdir |
+| Config & API | [Serde (JSON/TOML) › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde JSON/TOML |
+| Pemuat Config | [Configuration Management › Makmal: Pemuat Config yang Mengumpul Semua Ralat](config_management.md#-makmal-pemuat-config-yang-mengumpul-semua-ralat) | env, validasi, rahsia, ujian tanpa `set_var` |
+| Sistem Laporan Gaji | [CSV Manipulation › BAHAGIAN 10: Mini Project  Sistem Laporan Gaji](csv_manipulation.md#bahagian-10-mini-project--sistem-laporan-gaji-) | CSV + serde |
+| Sistem Jadual | [DateTime & Timezone › BAHAGIAN 10: Mini Project  Sistem Jadual KADA](datetime_timezone.md#bahagian-10-mini-project--sistem-jadual-kada-) | chrono, zon waktu |
+| Sistem Invois | [Currency Handling › Bahagian 10: Contoh Lengkap  Sistem Invois](currency_handling_rust.md#bahagian-10-contoh-lengkap--sistem-invois) | wang integer, rounding |
+| API Server (TCP → HTTP) | [Networking › BAHAGIAN 10: Mini Project  KADA API Server](network_programming.md#bahagian-10-mini-project--kada-api-server-) | Tokio, axum |
+| REST API (Axum) | [Axum Guide › BAHAGIAN 10: Mini Project  KADA REST API](axum_guide.md#bahagian-10-mini-project--kada-rest-api-) | router, state, `IntoResponse` |
+| Web Portal (Askama) | [Askama Templating › BAHAGIAN 10: Mini Project  KADA Web Portal](askama_guide.md#bahagian-10-mini-project--kada-web-portal-) | template, Axum |
+| REST API (Actix-web) | [Actix Web Guide › BAHAGIAN 10: Mini Project  KADA REST API](actix_web_guide.md#bahagian-10-mini-project--kada-rest-api-) | Actix |
+| CRUD Axum + SQLx + Askama | [CRUD](crud.md) | MySQL, template, form |
+| Caching Layer | [Redis Integration › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, pool, cache-aside |
+| Secure API | [Web Security › BAHAGIAN 10: Mini Project  Secure KADA API](web_security.md#bahagian-10-mini-project--secure-kada-api-) | JWT, Argon2, RBAC, rate limit |
+| Login, Profil, Logout (sesi) | [Session Management › Makmal: Login, Profil, Logout  Diuji Tanpa Rangkaian](session_management.md#-makmal-login-profil-logout--diuji-tanpa-rangkaian) | tower-sessions, `cycle_id`, `flush`, `oneshot` |
+| Sistem Audit | [Audit Trail & Logging › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit middleware |
+| Pelayan yang Berhenti dengan Sopan | [Deployment, CI/CD & Troubleshooting › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | liveness/readiness, graceful shutdown |
+| Setup Projek API | [Cargo & Projek › BAHAGIAN 10: Mini Project  Setup Projek KADA API](cargo.md#bahagian-10-mini-project--setup-projek-kada-api-) | Cargo, features, profile |
+
+## ✅ Senarai Semak Diri
+
+Selepas setiap projek, tanya diri anda:
+
+- [ ] Kod compile tanpa amaran `cargo clippy`?
+- [ ] Ada sekurang-kurangnya satu ujian (`cargo test`)?
+- [ ] Tiada `unwrap()` pada laluan yang boleh gagal kerana input pengguna?
+- [ ] Boleh terangkan kepada orang lain kenapa setiap `clone()` diperlukan?

@@ -1,5 +1,16 @@
 # ⚖️ Trade-off Syntax dalam Rust — Panduan Jujur
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Generics](generics.md)
+>
+> 🎯 **Guna halaman ini untuk:**
+> - faham kos dan faedah sintaks Rust yang terasa berat
+>
+> 🔗 **Berkaitan:** [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md), [Idiomatic Rust](idiomatic_rust.md)
+<!-- meta:end -->
+
 > "Rust bukan bahasa yang mudah untuk ditulis,
 >  tapi ia bahasa yang mudah untuk dibaca bila anda faham kenapa."
 > Setiap sintaks yang terasa 'berat' ada sebab yang konkrit.

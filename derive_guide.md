@@ -1,5 +1,17 @@
 # 🔧 Derive dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Trait System](trait_system.md)
+>
+> 🎯 **Anda akan boleh:**
+> - guna `#[derive]` untuk trait standard
+> - tahu bila tulis impl manual
+>
+> ➡️ **Seterusnya:** [Type Conversions](type_conversions.md) · 🔗 **Berkaitan:** [Trait System](trait_system.md), [Serde (JSON/TOML)](serde.md)
+<!-- meta:end -->
+
 > Semua tentang `#[derive(...)]`: trait standard, crate popular,
 > cara ia berfungsi, dan bila tulis manual.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -250,7 +262,8 @@ fn main() {
 // #[derive(Copy, Clone)] → implement Copy trait
 // Copy mesti disertai Clone!
 // Membolehkan: assignment auto-copy (tiada move)
-// HANYA untuk data stack-only (tiada heap allocation)
+// Syarat: SEMUA field mesti Copy, dan jenis itu tiada Drop.
+// (Jenis yang memiliki heap, seperti String/Vec, ada Drop, jadi tak boleh Copy.)
 
 // ✔ Boleh derive Copy — semua field adalah Copy types
 #[derive(Debug, Clone, Copy)]
@@ -950,8 +963,8 @@ fn main() {
 
 ```toml
 [dependencies]
-strum        = "0.26"
-strum_macros = "0.26"
+strum        = "0.27"
+strum_macros = "0.27"
 ```
 
 ```rust
@@ -999,7 +1012,7 @@ fn main() {
 
 ```toml
 [dependencies]
-typed-builder = "0.18"
+typed-builder = "0.21"
 ```
 
 ```rust
@@ -1082,6 +1095,8 @@ fn main() {
 
 # BAHAGIAN 10: Custom Derive 🔨
 
+> Sebelum ini: [Macros Deklaratif — BAB 10: Procedural Macro](macros_declarative.md#bab-10-procedural-macro-) membandingkan `macro_rules!` dengan tiga jenis proc macro (derive, attribute, function-like). Bahagian ini fokus kepada custom derive.
+
 ## Buat Derive Macro Sendiri
 
 ```toml
@@ -1122,7 +1137,7 @@ pub fn derive_ringkasan(input: TokenStream) -> TokenStream {
 }
 ```
 
-```rust
+```rust,ignore
 // Dalam crate lain yang guna macro kita:
 use my_derive_crate::Ringkasan;
 

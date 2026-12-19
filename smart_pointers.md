@@ -1,5 +1,19 @@
 # 🧠 Smart Pointers dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Trait System](trait_system.md)
+>
+> 🎯 **Anda akan boleh:**
+> - pilih antara `Box`, `Rc`, `Arc` dan `Weak` berdasarkan bilangan pemilik dan thread
+> - putuskan kitaran `Rc` dengan `Weak` dan kesan kebocoran
+> - faham `Cow`, `Deref` dan `Drop`
+> - baca dan betulkan 5 ralat smart pointer yang paling biasa
+>
+> ➡️ **Seterusnya:** [Interior Mutability](interior_mutability.md) · 🔗 **Berkaitan:** [Interior Mutability](interior_mutability.md), [Rust Ownership Decision Tree](rust_ownership_tree.md)
+<!-- meta:end -->
+
 > Panduan lengkap Box, Rc, Arc, RefCell, Cell, Weak dan lebih lagi.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -14,12 +28,13 @@ Pointer biasa (raw pointer):
   └─────┘          └──────────┘
   Tunjuk ke alamat. Tiada info lain. Boleh dangling!
 
-Smart Pointer:
-  ┌──────────────────────────┐    ┌──────────┐
-  │  ptr  │  metadata        │───▶│  data    │
-  │       │  (len, cap, dll) │    └──────────┘
-  └──────────────────────────┘
-  Ada data tambahan. Ada ownership. Auto-cleanup!
+Smart Pointer (contoh Box, Rc):
+  ┌───────┐    ┌─────────────────────────────┐
+  │  ptr  │───▶│ [kiraan rujukan, untuk Rc]  │
+  └───────┘    │  data                       │
+               └─────────────────────────────┘
+  Ada ownership. Auto-cleanup! (Box hanya simpan pointer; Rc/Arc
+  simpan kiraan rujukan dalam blok heap, bukan dalam pointer.)
 ```
 
 Smart pointer adalah struct yang **berkelakuan seperti pointer** tapi ada keupayaan tambahan — seperti mengira rujukan, membolehkan mutability dalaman, atau memastikan thread-safety.
@@ -35,14 +50,14 @@ Smart pointer adalah struct yang **berkelakuan seperti pointer** tapi ada keupay
 │  Box<T>          │  Heap allocation, recursive types          │
 │  Rc<T>           │  Multiple owners, single-thread            │
 │  Arc<T>          │  Multiple owners, multi-thread             │
-│  RefCell<T>      │  Interior mutability, single-thread        │
-│  Cell<T>         │  Interior mutability, Copy types           │
 │  Weak<T>         │  Non-owning reference (elak cycle)         │
-│  Mutex<T>        │  Thread-safe mutable access                │
-│  RwLock<T>       │  Many readers OR one writer                │
 │  Cow<T>          │  Clone-on-write (lazy clone)               │
 └──────────────────┴────────────────────────────────────────────┘
 ```
+
+> `Cell`, `RefCell`, `Mutex` dan `RwLock` bukan smart pointer (ia *bekas* untuk interior
+> mutability; guard mereka — `Ref`, `RefMut`, `MutexGuard` — yang berkelakuan seperti
+> pointer). Mereka dibincang dalam [Interior Mutability](interior_mutability.md).
 
 ---
 
@@ -52,18 +67,19 @@ Smart pointer adalah struct yang **berkelakuan seperti pointer** tapi ada keupay
 Bab 1  → Box<T> — Heap Allocation
 Bab 2  → Rc<T> — Reference Counting
 Bab 3  → Arc<T> — Atomic Reference Counting
-Bab 4  → RefCell<T> — Interior Mutability
-Bab 5  → Cell<T> — Simple Interior Mutability
+Bab 4–5 → RefCell & Cell (rujukan ke Interior Mutability)
 Bab 6  → Weak<T> — Elak Reference Cycle
-Bab 7  → Gabungan — Rc<RefCell<T>>, Arc<Mutex<T>>
+Bab 7  → Gabungan (ringkasan)
 Bab 8  → Cow<T> — Clone on Write
 Bab 9  → Custom Smart Pointer
-Bab 10 → Mini Project: Graf Direkted
+🔬 Di Bawah Tabir · 🧪 Dari Salah ke Betul · ❓ Apa Jadi Kalau
+🏗️     → Makmal: Graf Berarah
+✅     → Semak Kefahaman · 📌 Intipati · 🔗 Sambung Pengetahuan
 ```
 
 ---
 
-# BAB 1: Box<T> — Heap Allocation 📦
+# BAB 1: Box\<T\> — Heap Allocation 📦
 
 ## Apa Itu Box?
 
@@ -75,7 +91,7 @@ Tanpa Box (stack):              Dengan Box (heap):
   │  data: 42   │                 │  ptr  │───▶│  data: 42   │
   └─────────────┘                 └───────┘    └─────────────┘
   Data terus dalam stack          Box dalam stack, data dalam heap
-  Saiz mesti tahu masa compile    Saiz Box tetap = 8 bytes (pointer)
+  Saiz mesti tahu masa compile    Saiz Box tetap = 8 bytes (pointer, 64-bit, T bersaiz tetap)
 ```
 
 ```rust
@@ -210,12 +226,12 @@ enum Pokok {
 
 Tanpa `Box`, `Pokok` akan mengandungi `Pokok` secara langsung dalam dirinya — ini bermakna saiznya tak terhingga (`sizeof(Pokok) = sizeof(Pokok) + ...`).
 
-`Box<Pokok>` mempunyai saiz tetap (8 bytes — saiz pointer), tidak kira seberapa besar pokok yang ada dalam heap.
+`Box<Pokok>` mempunyai saiz tetap (8 bait pada 64-bit — saiz pointer), tidak kira seberapa besar pokok yang ada dalam heap. (`Box<dyn Trait>` dan `Box<[T]>` pula 16 bait: fat pointer.)
 
 ```
 Dengan Box:
-  sizeof(Pokok::Nod) = sizeof(Box) + sizeof(i32) + sizeof(Box)
-                     = 8 + 4 + 8 = 20 bytes  ← tetap!
+  size_of::<Pokok>() = 24 bait (diukur)  ← tetap!
+  (8 + 4 + 8 = 20, tetapi dibundarkan ke gandaan alignment 8 → 24)
 
 Tanpa Box:
   sizeof(Pokok::Nod) = sizeof(Pokok) + 4 + sizeof(Pokok)
@@ -225,7 +241,7 @@ Tanpa Box:
 
 ---
 
-# BAB 2: Rc<T> — Reference Counting 🔢
+# BAB 2: Rc\<T\> — Reference Counting 🔢
 
 ## Apa Itu Rc?
 
@@ -277,8 +293,9 @@ fn main() {
     println!("b: {}", b); // "hello"
     println!("Sama? {}", Rc::ptr_eq(&a, &b)); // true — sama pointer!
 
-    // ⚠ Rc hanya IMMUTABLE! Tiada &mut melalui Rc
-    // a.push_str(" world"); // ← ERROR!
+    // ⚠ Rc biasanya hanya beri &T! a.push_str(" world") → ERROR E0596
+    // (Pengecualian: Rc::get_mut bila hanya ada satu Rc, dan Rc::make_mut
+    //  yang clone data jika dikongsi. Untuk ubah data dikongsi: RefCell.)
 }
 ```
 
@@ -339,13 +356,15 @@ use std::rc::Rc;
 
 ---
 
-# BAB 3: Arc<T> — Atomic Reference Counting ⚛️
+# BAB 3: Arc\<T\> — Atomic Reference Counting ⚛️
 
 ## Arc = Rc + Thread Safe
 
 ```
 Rc<T>  → Reference count pakai operasi biasa → cepat, single-thread sahaja
 Arc<T> → Reference count pakai atomic ops    → sedikit lambat, multi-thread OK
+         (tetapi Arc<T> hanya Send/Sync bila T: Send + Sync — jadi
+          Arc<RefCell<T>> tetap tidak boleh merentas thread)
 
 Guna Arc bila:
   ✔ Data dikongsi antara threads
@@ -384,6 +403,9 @@ fn main() {
 ---
 
 ## Arc dengan Mutex untuk Mutable Shared State
+
+> Butiran `Mutex` (deadlock, poisoning, bila guna `RwLock`):
+> [Interior Mutability › Mutex](interior_mutability.md#bab-5-mutext--thread-safe-mutability-).
 
 ```rust
 use std::sync::{Arc, Mutex};
@@ -447,202 +469,23 @@ Compiler akan beritahu kalau salah! Rc tidak implement `Send` + `Sync`.
 
 ---
 
-# BAB 4: RefCell<T> — Interior Mutability 🔄
+# BAB 4–5: RefCell & Cell → Interior Mutability 🔄
 
-## Masalah: Nak Ubah Tapi Tiada &mut
+`Rc` dan `Arc` hanya beri `&T`. Untuk **mengubah** data yang dikongsi, letak bekas interior
+mutability di dalamnya. Diterangkan sekali sahaja dalam [Interior Mutability](interior_mutability.md):
 
-```
-Peraturan borrow Rust (compile-time):
-  ✔ Banyak &T (immutable borrow) serentak
-  ✔ ATAU satu &mut T (mutable borrow)
-  ✘ Tidak boleh kedua-dua serentak
+| Perlu | Bekas | Di mana |
+|---|---|---|
+| Nilai kecil, satu thread (`get` perlukan `Copy`; `set`/`replace`/`take` untuk semua T) | `Cell<T>` | [Bab 1](interior_mutability.md#bab-1-cellt--paling-ringan-) |
+| Pinjam `&`/`&mut` dengan semakan runtime, satu thread | `RefCell<T>` | [Bab 2–3](interior_mutability.md#bab-2-refcellt--runtime-borrow-check-) |
+| Banyak pemilik + ubah, satu thread | `Rc<RefCell<T>>` | [Bab 4](interior_mutability.md#bab-4-rcrefcellt--shared-mutable-data-) |
+| Banyak pemilik + ubah, banyak thread | `Arc<Mutex<T>>` / `Arc<RwLock<T>>` | [Bab 5–6](interior_mutability.md#bab-5-mutext--thread-safe-mutability-) |
 
-RefCell<T> — borrow checking pada RUNTIME:
-  .borrow()     → dapat Ref<T>    (macam &T)
-  .borrow_mut() → dapat RefMut<T> (macam &mut T)
-
-  Kalau langgar peraturan → PANIC pada runtime (bukan compile error)
-```
-
-```rust
-use std::cell::RefCell;
-
-fn main() {
-    // RefCell membenarkan mutability walaupun binding immutable
-    let data = RefCell::new(vec![1, 2, 3]);
-
-    // Baca (borrow)
-    {
-        let baca = data.borrow(); // Ref<Vec<i32>>
-        println!("Data: {:?}", *baca);
-    } // Ref di-drop di sini
-
-    // Ubah (borrow_mut)
-    {
-        let mut tulis = data.borrow_mut(); // RefMut<Vec<i32>>
-        tulis.push(4);
-        tulis.push(5);
-    } // RefMut di-drop di sini
-
-    println!("Selepas ubah: {:?}", data.borrow()); // [1,2,3,4,5]
-
-    // try_borrow / try_borrow_mut — return Result, tidak panic
-    match data.try_borrow() {
-        Ok(v)  => println!("Berjaya borrow: {:?}", *v),
-        Err(e) => println!("Gagal borrow: {}", e),
-    }
-}
-```
+Mesej panic sebenar bila peraturan `RefCell` dilanggar: [Ralat 4](#ralat-4-panic-runtime--refcell-sudah-dipinjam).
 
 ---
 
-## RefCell Panic pada Runtime
-
-```rust
-use std::cell::RefCell;
-
-fn main() {
-    let data = RefCell::new(5);
-
-    let _borrow1 = data.borrow();
-    let _borrow2 = data.borrow();       // OK — dua immutable OK
-    // let _tulis = data.borrow_mut();  // ← PANIC! sudah ada borrow aktif
-
-    println!("Dua borrow OK: {}", *_borrow1);
-}
-```
-
-```
-RefCell runtime borrow rules:
-  ┌──────────────────────────────────────────────────┐
-  │  State Semasa   │  borrow()  │  borrow_mut()     │
-  ├──────────────────────────────────────────────────┤
-  │  Tiada borrow   │    OK ✔    │    OK ✔           │
-  │  Ada borrow     │    OK ✔    │    PANIC ✘        │
-  │  Ada borrow_mut │    PANIC ✘ │    PANIC ✘        │
-  └──────────────────────────────────────────────────┘
-```
-
----
-
-## RefCell dalam Struct — Pattern Biasa
-
-```rust
-use std::cell::RefCell;
-
-#[derive(Debug)]
-struct Cache {
-    data:        RefCell<Option<String>>, // boleh ubah walaupun &self
-    hits:        RefCell<u32>,
-}
-
-impl Cache {
-    fn baru() -> Self {
-        Cache {
-            data: RefCell::new(None),
-            hits: RefCell::new(0),
-        }
-    }
-
-    // &self — immutable receiver, tapi boleh ubah dalaman!
-    fn ambil(&self) -> String {
-        // Periksa cache
-        if let Some(ref cached) = *self.data.borrow() {
-            *self.hits.borrow_mut() += 1;
-            return cached.clone();
-        }
-
-        // Cache miss — kira nilai
-        let nilai = "data mahal yang dikira...".to_string();
-        *self.data.borrow_mut() = Some(nilai.clone());
-        nilai
-    }
-
-    fn hits(&self) -> u32 {
-        *self.hits.borrow()
-    }
-}
-
-fn main() {
-    let cache = Cache::baru(); // tiada mut!
-
-    println!("{}", cache.ambil()); // kira
-    println!("{}", cache.ambil()); // dari cache
-    println!("{}", cache.ambil()); // dari cache
-    println!("Hits: {}", cache.hits()); // 2
-}
-```
-
----
-
-# BAB 5: Cell<T> — Simple Interior Mutability 🔋
-
-## Cell vs RefCell
-
-```
-Cell<T>:
-  ✔ Lebih cepat (tiada borrow tracking)
-  ✔ Selamat — tidak ada borrow, hanya get/set
-  ✘ Hanya untuk T yang implement Copy
-  ✘ Tidak boleh dapat reference ke data dalam Cell
-
-RefCell<T>:
-  ✔ Untuk semua T (termasuk non-Copy)
-  ✔ Boleh dapat reference ke data dalam
-  ✘ Ada borrow tracking overhead
-  ✘ Boleh panic jika salah guna
-```
-
-```rust
-use std::cell::Cell;
-
-fn main() {
-    let nilai = Cell::new(42);
-
-    // get — dapat salinan (Copy sahaja)
-    println!("Nilai: {}", nilai.get()); // 42
-
-    // set — tukar nilai
-    nilai.set(100);
-    println!("Nilai baru: {}", nilai.get()); // 100
-
-    // update — ubah berdasarkan nilai lama
-    nilai.update(|x| x + 1);
-    println!("Selepas +1: {}", nilai.get()); // 101
-
-    // Dalam struct — field boleh "mutable" tanpa mut binding
-    struct Kiraan {
-        nilai: Cell<u32>,
-        nama:  String,
-    }
-
-    let k = Kiraan { nilai: Cell::new(0), nama: "test".into() };
-    k.nilai.set(k.nilai.get() + 1); // update tanpa `mut k`!
-    k.nilai.set(k.nilai.get() + 1);
-    println!("Kiraan '{}': {}", k.nama, k.nilai.get()); // 2
-}
-```
-
----
-
-## Perbandingan Cell, RefCell, Mutex
-
-```
-┌────────────────┬──────────────┬────────────────┬─────────────────┐
-│                │  Cell<T>     │  RefCell<T>    │  Mutex<T>       │
-├────────────────┼──────────────┼────────────────┼─────────────────┤
-│  Thread safe   │  ✘ No        │  ✘ No          │  ✔ Yes          │
-│  Type req.     │  Copy        │  Any           │  Send           │
-│  Borrow check  │  None        │  Runtime       │  Lock (runtime) │
-│  Overhead      │  Sangat kecil│  Kecil         │  Sederhana      │
-│  Panic?        │  Tidak       │  Boleh         │  Boleh (poison) │
-│  Get reference │  ✘ Tidak     │  ✔ Ya          │  ✔ Ya (guard)   │
-└────────────────┴──────────────┴────────────────┴─────────────────┘
-```
-
----
-
-# BAB 6: Weak<T> — Elak Reference Cycle 🔗
+# BAB 6: Weak\<T\> — Elak Reference Cycle 🔗
 
 ## Masalah: Reference Cycle dengan Rc
 
@@ -726,7 +569,8 @@ fn main() {
     // Upgrade weak → Option<Rc<T>>
     println!("weak1 valid: {}", weak1.upgrade().is_some()); // true
 
-    drop(strong); // strong count → 0, data dibersihkan!
+    drop(strong); // strong count → 0: nilai di-drop (blok heap kekal
+                  // sehingga weak count juga 0)
 
     // Selepas strong drop, weak tidak valid lagi
     println!("weak1 valid: {}", weak1.upgrade().is_some()); // false!
@@ -783,6 +627,10 @@ fn main() {
     b.borrow_mut().seterusnya = Some(Rc::downgrade(&a)); // Weak!
 
     // Tiada cycle! Drop berfungsi dengan betul.
+    // (Di sini kedua-dua pautan Weak kerana kedua-dua nod sudah dimiliki
+    //  oleh pembolehubah a dan b. Dalam struktur sebenar seperti senarai
+    //  berganda atau pokok, pautan "ke depan/ke anak" ialah Rc dan hanya
+    //  pautan "ke belakang/ke induk" ialah Weak — lihat Makmal.)
     println!("a count: {}", Rc::strong_count(&a)); // 1
     println!("b count: {}", Rc::strong_count(&b)); // 1
 }
@@ -791,111 +639,18 @@ fn main() {
 
 ---
 
-# BAB 7: Gabungan — Pattern Berkuasa 💪
+# BAB 7: Gabungan — Ringkasan 💪
 
-## Rc<RefCell<T>> — Share + Mutate (Single Thread)
-
-```
-Rc<T>       → share ownership, immutable
-RefCell<T>  → interior mutability, runtime borrow check
-Rc<RefCell<T>> → share + mutate dalam single thread!
-```
-
-```rust
-use std::rc::Rc;
-use std::cell::RefCell;
-
-#[derive(Debug)]
-struct Pelajar {
-    nama:   String,
-    markah: f64,
-}
-
-fn main() {
-    // Senarai yang dikongsi dan boleh diubah
-    let senarai: Rc<RefCell<Vec<Pelajar>>> = Rc::new(RefCell::new(vec![]));
-
-    let senarai_a = Rc::clone(&senarai); // bahagian A guna
-    let senarai_b = Rc::clone(&senarai); // bahagian B guna
-
-    // Bahagian A tambah pelajar
-    senarai_a.borrow_mut().push(Pelajar { nama: "Ali".into(),  markah: 85.0 });
-    senarai_a.borrow_mut().push(Pelajar { nama: "Siti".into(), markah: 92.0 });
-
-    // Bahagian B baca dan ubah
-    {
-        let mut guard = senarai_b.borrow_mut();
-        for p in guard.iter_mut() {
-            p.markah += 5.0; // bonus 5 markah
-        }
-    }
-
-    // Semua perubahan nampak melalui mana-mana clone
-    for p in senarai.borrow().iter() {
-        println!("{}: {}", p.nama, p.markah);
-    }
-    // Ali: 90, Siti: 97
-}
-```
+| Kombinasi | Maksud | Butiran |
+|---|---|---|
+| `Rc<RefCell<T>>` | Kongsi + ubah, satu thread | [Interior Mutability › Bab 4](interior_mutability.md#bab-4-rcrefcellt--shared-mutable-data-) |
+| `Arc<Mutex<T>>` | Kongsi + ubah, banyak thread | [Interior Mutability › Bab 5](interior_mutability.md#bab-5-mutext--thread-safe-mutability-) |
+| `Arc<RwLock<T>>` | Banyak pembaca / satu penulis | [Interior Mutability › Bab 6](interior_mutability.md#bab-6-rwlockt--readerswriter-lock-) |
+| `Rc<T>` + `Weak<T>` | Pokok/graf tanpa kitaran | [Bab 6](#bab-6-weakt--elak-reference-cycle-), [Makmal](#-makmal-graf-berarah-dengan-rc-dan-weak) |
 
 ---
 
-## Arc<Mutex<T>> — Share + Mutate (Multi Thread)
-
-```
-Arc<T>     → share ownership merentasi threads
-Mutex<T>   → thread-safe mutability
-Arc<Mutex<T>> → share + mutate merentasi threads!
-```
-
-```rust
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::collections::HashMap;
-
-fn main() {
-    let direktori: Arc<Mutex<HashMap<String, u32>>> =
-        Arc::new(Mutex::new(HashMap::new()));
-
-    let mut handles = vec![];
-
-    // 5 thread, setiap satu tambah beberapa entries
-    for i in 0..5 {
-        let dir = Arc::clone(&direktori);
-        handles.push(thread::spawn(move || {
-            let mut guard = dir.lock().unwrap();
-            guard.insert(format!("thread_{}_a", i), i * 10);
-            guard.insert(format!("thread_{}_b", i), i * 20);
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-
-    let final_dir = direktori.lock().unwrap();
-    println!("Jumlah entries: {}", final_dir.len()); // 10
-
-    let mut keys: Vec<&String> = final_dir.keys().collect();
-    keys.sort();
-    for k in keys { println!("  {} = {}", k, final_dir[k]); }
-}
-```
-
----
-
-## Ringkasan Kombinasi
-
-```
-Single-thread, immutable share:   Rc<T>
-Single-thread, mutable share:     Rc<RefCell<T>>
-Multi-thread, immutable share:    Arc<T>
-Multi-thread, mutable share:      Arc<Mutex<T>>
-Multi-thread, many read/one write: Arc<RwLock<T>>
-Pointer ke parent (tree/graph):   Weak<T> atau Arc::downgrade
-```
-
----
-
-# BAB 8: Cow<T> — Clone on Write 🐄
+# BAB 8: Cow\<T\> — Clone on Write 🐄
 
 ## Apa Itu Cow?
 
@@ -915,7 +670,7 @@ Cow = Clone on Write
 ```rust
 use std::borrow::Cow;
 
-fn elak_pemindahan_huruf(s: &str) -> Cow<str> {
+fn elak_pemindahan_huruf(s: &str) -> Cow<'_, str> {
     if s.chars().any(|c| !c.is_alphanumeric() && c != ' ') {
         // Perlu ubah — kena clone
         let bersih: String = s.chars()
@@ -1020,7 +775,9 @@ Contoh penggunaan Cow yang baik:
    → Custom value:  Cow::Owned(nilai_dari_env)
 
 3. Serialization/Deserialization:
-   → serde guna Cow<str> untuk elak allocation bila tidak perlu
+   → serde boleh deserialize Cow<str> sebagai Borrowed (tiada alokasi),
+     tetapi hanya dengan atribut #[serde(borrow)] pada field itu;
+     tanpanya Cow sentiasa jadi Owned
 
 Peraturan mudah:
   "Aku perlu return string, tapi tak tahu sama ada
@@ -1127,7 +884,10 @@ Tamat
 
 ---
 
-## Smart Pointer Ringkas — Scoped Timer
+## RAII Guard Ringkas — Scoped Timer
+
+> Ini bukan smart pointer (tiada `Deref`), tetapi *guard* RAII: `Drop` yang melakukan kerja
+> bila skop tamat. Corak yang sama digunakan oleh `MutexGuard`.
 
 ```rust
 use std::time::Instant;
@@ -1173,9 +933,473 @@ fn main() {
 
 ---
 
-# BAB 10: Mini Project — Graf Direkted 🕸️
+# 🔬 Di Bawah Tabir: Saiz dan Susun Atur
 
-> Projek ini gabungkan `Rc`, `RefCell`, `Weak`, dan custom display.
+Diukur dengan `std::mem::size_of` (sistem 64-bit, rustc 1.100.1):
+
+| Jenis | Saiz pointer | Kenapa |
+|---|---|---|
+| `Box<u64>` | 8 | Satu pointer ke heap |
+| `Box<dyn Display>` | 16 | Fat pointer: data + vtable |
+| `Box<[u8]>` | 16 | Fat pointer: data + panjang |
+| `Rc<u64>`, `Arc<u64>` | 8 | Satu pointer ke blok heap yang menyimpan **kiraan strong + kiraan weak + nilai** |
+| `Option<Rc<u64>>` | 8 | Pointer tidak pernah null, jadi `None` percuma |
+
+Apa yang berlaku semasa runtime:
+
+| Operasi | Kos |
+|---|---|
+| `Box::new(x)` | Satu alokasi; `drop` membebaskannya |
+| `Rc::clone(&rc)` | Naikkan kiraan strong (operasi biasa) |
+| `Arc::clone(&arc)` | Naikkan kiraan strong secara **atomik** (lebih mahal sedikit; selamat antara thread) |
+| Kiraan strong jadi 0 | Nilai di-drop. Blok heap dibebaskan bila kiraan weak juga 0 |
+| `Weak::upgrade()` | Semak kiraan strong > 0; pulangkan `Option<Rc<T>>` |
+
+`Rc`/`Arc` **tidak** mengesan kitaran. Dua `Rc` yang saling menunjuk tidak pernah sampai
+kiraan 0 — memori bocor dan `Drop` tidak pernah berjalan (lihat soalan 5). Itu sebab `Weak`
+wujud.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat Smart Pointer Biasa
+
+Output di bawah ialah output sebenar (rustc 1.100.1, edition 2024; pada Windows laluan
+dipapar `src\main.rs`; laluan ke sumber `std` dipendekkan).
+
+## Ralat 1: E0072 — jenis rekursif tanpa indirection
+
+```rust,compile_fail,E0072
+enum Kategori {
+    Daun(String),
+    Cabang(String, Kategori),
+}
+
+fn main() {
+    let _k = Kategori::Daun(String::from("Beras"));
+}
+```
+
+```text
+error[E0072]: recursive type `Kategori` has infinite size
+ --> src/main.rs:1:1
+  |
+1 | enum Kategori {
+  | ^^^^^^^^^^^^^
+2 |     Daun(String),
+3 |     Cabang(String, Kategori),
+  |                    -------- recursive without indirection
+  |
+help: insert some indirection (e.g., a `Box`, `Rc`, or `&`) to break the cycle
+  |
+3 |     Cabang(String, Box<Kategori>),
+  |                    ++++        +
+```
+
+Compiler perlu tahu saiz setiap jenis. `Kategori` yang mengandungi `Kategori` akan bersaiz
+tak terhingga. `Box` saiznya tetap (8 bait), jadi ia memutuskan rekursi:
+
+```rust
+enum Kategori {
+    Daun(String),
+    Cabang(String, Box<Kategori>),
+}
+
+fn main() {
+    let k = Kategori::Cabang("Makanan".into(), Box::new(Kategori::Daun("Beras".into())));
+    if let Kategori::Cabang(nama, anak) = &k {
+        if let Kategori::Daun(d) = anak.as_ref() {
+            println!("{nama} > {d}"); // Makanan > Beras
+        }
+    }
+}
+```
+
+## Ralat 2: E0596 — cuba ubah data dalam `Rc`
+
+```rust,compile_fail,E0596
+use std::rc::Rc;
+
+fn main() {
+    let troli = Rc::new(vec![String::from("beras")]);
+    let troli2 = Rc::clone(&troli);
+    troli2.push(String::from("gula"));
+    println!("{:?}", troli);
+}
+```
+
+```text
+error[E0596]: cannot borrow data in an `Rc` as mutable
+ --> src/main.rs:6:5
+  |
+6 |     troli2.push(String::from("gula"));
+  |     ^^^^^^ cannot borrow as mutable
+  |
+  = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `Rc<Vec<String>>`
+```
+
+`Rc` = banyak pemilik, jadi tiada siapa boleh dapat `&mut` (itu akan melanggar
+"aliasing XOR mutation"). Untuk berkongsi **dan** mengubah dalam satu thread, letak
+`RefCell` di dalam: `Rc<RefCell<Vec<String>>>`. Butiran:
+[Interior Mutability › Rc\<RefCell\<T\>\>](interior_mutability.md#bab-4-rcrefcellt--shared-mutable-data-).
+
+## Ralat 3: E0277 — `Rc` dihantar ke thread lain
+
+```rust,compile_fail,E0277
+use std::rc::Rc;
+use std::thread;
+
+fn main() {
+    let harga = Rc::new(vec![1290, 650]);
+    let salinan = Rc::clone(&harga);
+    let h = thread::spawn(move || {
+        println!("{:?}", salinan);
+    });
+    h.join().unwrap();
+}
+```
+
+```text
+error[E0277]: `Rc<Vec<i32>>` cannot be sent between threads safely
+   --> src/main.rs:7:27
+    |
+  7 |       let h = thread::spawn(move || {
+    |               ------------- ^------
+    |               |             |
+    |  _____________|_____________within this `{closure@src/main.rs:7:27: 7:34}`
+    | |             |
+    | |             required by a bound introduced by this call
+  8 | |         println!("{:?}", salinan);
+  9 | |     });
+    | |_____^ `Rc<Vec<i32>>` cannot be sent between threads safely
+    |
+    = help: within `{closure@src/main.rs:7:27: 7:34}`, the trait `Send` is not implemented for `Rc<Vec<i32>>`
+note: required because `salinan` is used within this closure
+   --> src/main.rs:8:26
+    |
+  8 |         println!("{:?}", salinan);
+    |                          ^^^^^^^
+note: required by a bound in `spawn`
+   --> …/std/src/thread/functions.rs:128:8
+    |
+125 | pub fn spawn<F, T>(f: F) -> JoinHandle<T>
+...
+128 |     F: Send + 'static,
+    |        ^^^^ required by this bound in `spawn`
+```
+
+Kiraan rujukan `Rc` bukan atomik: dua thread yang menaikkannya serentak boleh merosakkan
+kiraan. Compiler menghalangnya melalui `Send`. Gantikan `Rc` dengan `Arc`:
+
+```rust
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let harga = Arc::new(vec![1290, 650]);
+    let salinan = Arc::clone(&harga);
+    let h = thread::spawn(move || {
+        println!("{:?}", salinan); // [1290, 650]
+    });
+    h.join().unwrap();
+}
+```
+
+## Ralat 4: panic runtime — `RefCell` sudah dipinjam
+
+Kod ini **compile**, kerana `RefCell` memindahkan semakan pinjaman ke runtime:
+
+```rust
+use std::cell::RefCell;
+
+fn main() {
+    let troli = RefCell::new(vec![String::from("beras")]);
+    let baca = troli.borrow();
+    troli.borrow_mut().push(String::from("gula"));
+    println!("{:?}", baca);
+}
+```
+
+```text
+thread 'main' (…) panicked at src/main.rs:6:11:
+RefCell already borrowed
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+```
+
+(Nombor dalam kurungan ialah ID thread, dan berbeza setiap larian.) `baca` masih hidup
+semasa `borrow_mut()`. Inilah harga `RefCell`: peraturan pinjaman yang sama, tetapi
+dilanggar = **panic**, bukan ralat compile. Tamatkan pinjaman lebih awal, atau guna
+`try_borrow_mut()` yang memulangkan `Result`.
+
+## Ralat 5: E0040 — memanggil `.drop()` secara terus
+
+```rust,compile_fail,E0040
+struct Sambungan;
+
+impl Drop for Sambungan {
+    fn drop(&mut self) {
+        println!("Sambungan ditutup");
+    }
+}
+
+fn main() {
+    let s = Sambungan;
+    s.drop();
+}
+```
+
+```text
+error[E0040]: explicit use of destructor method
+  --> src/main.rs:11:7
+   |
+11 |     s.drop();
+   |       ^^^^ explicit destructor calls not allowed
+   |
+help: consider using `drop` function
+   |
+11 -     s.drop();
+11 +     drop(s);
+   |
+```
+
+`Drop::drop` dipanggil oleh compiler sahaja (sekali). Untuk drop awal, guna fungsi
+`std::mem::drop(s)` — ia mengambil ownership, jadi `s` tidak boleh digunakan lagi.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …guna `Rc<RefCell<T>>` di mana-mana "supaya senang" | Semakan pinjaman di runtime (panic), kod sukar diikuti | Reka ownership yang jelas; guna kombinasi ini hanya bila benar-benar ada banyak pemilik |
+| …guna `Arc` dalam program satu thread | Kos atomik tanpa faedah | `Rc` |
+| …buat dua `Rc` yang saling menunjuk | Kebocoran memori; `Drop` tidak berjalan | Satu arah `Weak` (contoh anak → induk) |
+| …`Box` setiap nilai kecil | Alokasi heap tanpa sebab | Simpan terus di stack; `Box` untuk jenis rekursif, `dyn Trait`, atau data sangat besar |
+| …panggil `Weak::upgrade().unwrap()` | Panic jika nilai sudah di-drop | `if let Some(rc) = weak.upgrade()` |
+
+---
+
+# 🏗️ Makmal: Graf Berarah dengan `Rc` dan `Weak`
+
+> 🎯 **Objektif:** bina graf di mana `Graf` memiliki nod (`Rc`), tepi menunjuk ke nod
+> lain tanpa memiliki (`Weak`), dan tepi boleh ditambah melalui `&self` (`RefCell`).
+
+**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga tiga `todo!()` diganti.
+
+```rust
+use std::rc::{Rc, Weak};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+
+// ─── Node Graf ────────────────────────────────────────────────
+
+#[derive(Debug)]
+struct Nod {
+    id:      u32,
+    label:   String,
+    tepi:    RefCell<Vec<Tepi>>,  // boleh tambah tepi tanpa &mut
+}
+
+#[derive(Debug, Clone)]
+struct Tepi {
+    ke:     Weak<Nod>,   // Weak — elak cycle!
+    berat:  f64,
+}
+
+impl Nod {
+    fn baru(id: u32, label: &str) -> Rc<Self> {
+        Rc::new(Nod {
+            id,
+            label:  label.to_string(),
+            tepi:   RefCell::new(vec![]),
+        })
+    }
+
+    fn sambung(&self, ke: &Rc<Nod>, berat: f64) {
+        todo!("Tugasan 1")
+    }
+
+    fn jiran(&self) -> Vec<(String, f64)> {
+        todo!("Tugasan 2")
+    }
+}
+
+// ─── Graf ─────────────────────────────────────────────────────
+
+struct Graf {
+    nod: HashMap<u32, Rc<Nod>>,
+    id_seterusnya: u32,
+}
+
+impl Graf {
+    fn baru() -> Self {
+        Graf { nod: HashMap::new(), id_seterusnya: 1 }
+    }
+
+    fn tambah_nod(&mut self, label: &str) -> u32 {
+        let id = self.id_seterusnya;
+        self.id_seterusnya += 1;
+        self.nod.insert(id, Nod::baru(id, label));
+        println!("  + Nod [{}] '{}'", id, label);
+        id
+    }
+
+    fn sambung(&self, dari_id: u32, ke_id: u32, berat: f64) {
+        if let (Some(dari), Some(ke)) = (self.nod.get(&dari_id), self.nod.get(&ke_id)) {
+            dari.sambung(ke, berat);
+            println!("  → Tepi [{}]──{:.1}──▶[{}]",
+                dari.label, berat, ke.label);
+        }
+    }
+
+    fn cari_nod(&self, id: u32) -> Option<&Rc<Nod>> {
+        self.nod.get(&id)
+    }
+
+    // BFS — cari laluan terpendek (bilangan tepi)
+    fn bfs(&self, mula_id: u32, tamat_id: u32) -> Option<Vec<String>> {
+        todo!("Tugasan 3")
+    }
+
+    fn papar(&self) {
+        println!("\n{}", "─".repeat(40));
+        println!("Graf ({} nod):", self.nod.len());
+        let mut ids: Vec<u32> = self.nod.keys().copied().collect();
+        ids.sort();
+        for id in ids {
+            if let Some(nod) = self.nod.get(&id) {
+                let jiran = nod.jiran();
+                if jiran.is_empty() {
+                    println!("  [{}] {} → (tiada tepi keluar)", id, nod.label);
+                } else {
+                    print!("  [{}] {} → ", id, nod.label);
+                    for (label, berat) in &jiran {
+                        print!("{}({:.1}) ", label, berat);
+                    }
+                    println!();
+                }
+            }
+        }
+        println!("{}", "─".repeat(40));
+    }
+}
+
+// ─── Main ──────────────────────────────────────────────────────
+
+fn main() {
+    let mut g = Graf::baru();
+
+    println!("=== Bina Graf ===");
+    let kl  = g.tambah_nod("KL");
+    let pg  = g.tambah_nod("Penang");
+    let jb  = g.tambah_nod("JB");
+    let kch = g.tambah_nod("Kuching");
+    let sb  = g.tambah_nod("Sabah");
+    let iph = g.tambah_nod("Ipoh");
+
+    println!("\n=== Tambah Tepi (jarak km) ===");
+    g.sambung(kl,  pg,  330.0);
+    g.sambung(kl,  jb,  330.0);
+    g.sambung(kl,  iph, 200.0);
+    g.sambung(pg,  kl,  330.0);
+    g.sambung(pg,  iph, 160.0);
+    g.sambung(iph, kl,  200.0);
+    g.sambung(iph, pg,  160.0);
+    g.sambung(jb,  kl,  330.0);
+    g.sambung(kch, sb,  900.0); // Malaysia Timur — tiada sambungan terus ke Semenanjung
+
+    g.papar();
+
+    println!("\n=== Cari Laluan (BFS) ===");
+    for (dari, ke) in [(kl, jb), (pg, jb), (kch, pg), (kl, sb)] {
+        let nama_dari = &g.nod[&dari].label;
+        let nama_ke   = &g.nod[&ke].label;
+        match g.bfs(dari, ke) {
+            Some(laluan) => println!("  {} → {}: {:?}", nama_dari, nama_ke, laluan),
+            None         => println!("  {} → {}: Tiada laluan!", nama_dari, nama_ke),
+        }
+    }
+
+    println!("\n=== Semak Weak Reference ===");
+    let kl_nod = g.cari_nod(kl).unwrap();
+    let weak_kl: Weak<Nod> = Rc::downgrade(kl_nod);
+    println!("KL strong count: {}", Rc::strong_count(kl_nod));
+    println!("KL weak   count: {}", Rc::weak_count(kl_nod));
+    println!("Weak valid: {}", weak_kl.upgrade().is_some()); // true
+
+    // Drop seluruh graf
+    drop(g);
+    println!("Selepas drop graf:");
+    println!("Weak valid: {}", weak_kl.upgrade().is_some()); // false!
+}
+```
+
+**Tugasan:**
+
+1. `Nod::sambung`: tambah `Tepi` ke `self.tepi` (perlukan `borrow_mut`). Simpan `ke`
+   sebagai `Weak` dengan `Rc::downgrade`.
+2. `Nod::jiran`: senaraikan `(label, berat)` jiran yang masih wujud (`upgrade()`).
+3. `Graf::bfs`: carian luas-dahulu dengan `VecDeque` dan `HashSet` nod yang dilawati;
+   pulangkan laluan label pertama yang dijumpai.
+4. **Soalan:** kenapa tepi guna `Weak` dan bukan `Rc`? Apa yang berlaku pada output
+   "Semak Weak Reference" jika anda menukarnya kepada `Rc`?
+
+**Tingkah laku dijangka** (output sebenar penyelesaian; sama setiap larian):
+
+```text
+=== Bina Graf ===
+  + Nod [1] 'KL'
+  + Nod [2] 'Penang'
+  + Nod [3] 'JB'
+  + Nod [4] 'Kuching'
+  + Nod [5] 'Sabah'
+  + Nod [6] 'Ipoh'
+
+=== Tambah Tepi (jarak km) ===
+  → Tepi [KL]──330.0──▶[Penang]
+  → Tepi [KL]──330.0──▶[JB]
+  → Tepi [KL]──200.0──▶[Ipoh]
+  → Tepi [Penang]──330.0──▶[KL]
+  → Tepi [Penang]──160.0──▶[Ipoh]
+  → Tepi [Ipoh]──200.0──▶[KL]
+  → Tepi [Ipoh]──160.0──▶[Penang]
+  → Tepi [JB]──330.0──▶[KL]
+  → Tepi [Kuching]──900.0──▶[Sabah]
+
+────────────────────────────────────────
+Graf (6 nod):
+  [1] KL → Penang(330.0) JB(330.0) Ipoh(200.0) 
+  [2] Penang → KL(330.0) Ipoh(160.0) 
+  [3] JB → KL(330.0) 
+  [4] Kuching → Sabah(900.0) 
+  [5] Sabah → (tiada tepi keluar)
+  [6] Ipoh → KL(200.0) Penang(160.0) 
+────────────────────────────────────────
+
+=== Cari Laluan (BFS) ===
+  KL → JB: ["KL", "JB"]
+  Penang → JB: ["Penang", "KL", "JB"]
+  Kuching → Penang: Tiada laluan!
+  KL → Sabah: Tiada laluan!
+
+=== Semak Weak Reference ===
+KL strong count: 1
+KL weak   count: 4
+Weak valid: true
+Selepas drop graf:
+Weak valid: false
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- `self.tepi.borrow_mut().push(Tepi { ke: Rc::downgrade(ke), berat })`
+- `.filter_map(|t| t.ke.upgrade().map(|nod| (nod.label.clone(), t.berat)))`
+- BFS: masukkan `(id, laluan)` ke `VecDeque`; bila `id == tamat_id`, pulangkan laluan.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
 
 ```rust
 use std::rc::{Rc, Weak};
@@ -1361,6 +1585,190 @@ fn main() {
 }
 ```
 
+**Soalan 4:** Penang → KL dan KL → Penang membentuk kitaran. Dengan `Rc` pada tepi, nod
+saling memiliki dan kiraan strong tidak pernah jatuh ke 0 bila `Graf` di-drop: memori
+bocor, dan baris terakhir akan mencetak `Weak valid: true` kerana KL masih hidup. Dengan
+`Weak`, hanya `Graf` yang memiliki nod.
+</details>
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Bila anda **mesti** guna `Box`?
+
+- A) Untuk setiap struct  B) Untuk jenis rekursif seperti `enum Pokok { Nod(Box<Pokok>) }`  C) Untuk `i32`  D) Untuk mempercepat kod
+
+<details><summary>Jawapan</summary>
+
+**B.** (Juga untuk `dyn Trait` yang dimiliki, dan memindahkan data besar ke heap.)
+</details>
+
+**2. Pilihan berganda.** `Rc<T>` vs `Arc<T>`:
+
+- A) `Arc` untuk satu thread  B) `Arc` guna kiraan atomik dan boleh dikongsi antara thread  C) Sama sahaja  D) `Rc` lebih selamat
+
+<details><summary>Jawapan</summary>
+
+**B.** `Arc<T>` ialah `Send + Sync` bila `T: Send + Sync`.
+</details>
+
+**3. Pilihan berganda.** Saiz `Box<dyn Display>` pada 64-bit?
+
+- A) 8  B) 16  C) 24  D) Bergantung pada jenis sebenar
+
+<details><summary>Jawapan</summary>
+
+**B.** Fat pointer: data + vtable (diukur).
+</details>
+
+**4. Ramal output.**
+
+```rust
+use std::rc::Rc;
+
+fn main() {
+    let a = Rc::new(String::from("beras"));
+    println!("{}", Rc::strong_count(&a));
+    {
+        let b = Rc::clone(&a);
+        let c = a.clone();
+        println!("{}", Rc::strong_count(&b));
+        drop(c);
+        println!("{}", Rc::strong_count(&a));
+    }
+    println!("{}", Rc::strong_count(&a));
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+1
+3
+2
+1
+```
+
+`b` dan `c` menaikkan kiraan kepada 3; `drop(c)` menurunkannya ke 2; `b` di-drop di
+hujung blok, jadi kembali 1.
+</details>
+
+**5. Cari bug.** Program ini compile dan mencetak `strong A = 2, strong B = 2` dan
+`hujung main` — tetapi `drop A` / `drop B` **tidak pernah** dicetak. Kenapa?
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+struct Nod {
+    nama: &'static str,
+    jiran: RefCell<Option<Rc<Nod>>>,
+}
+
+impl Drop for Nod {
+    fn drop(&mut self) {
+        println!("drop {}", self.nama);
+    }
+}
+
+fn main() {
+    let a = Rc::new(Nod { nama: "A", jiran: RefCell::new(None) });
+    let b = Rc::new(Nod { nama: "B", jiran: RefCell::new(Some(Rc::clone(&a))) });
+    *a.jiran.borrow_mut() = Some(Rc::clone(&b)); // A → B → A : kitaran!
+    println!("strong A = {}, strong B = {}", Rc::strong_count(&a), Rc::strong_count(&b));
+    println!("hujung main");
+}
+```
+
+<details><summary>Jawapan</summary>
+
+A dan B saling memegang `Rc` (kitaran). Di hujung `main`, `a` dan `b` di-drop, tetapi
+kiraan setiap nod hanya jatuh ke 1, kerana nod yang satu lagi masih memegangnya. Kiraan
+tidak pernah sampai 0: kebocoran memori, dan `Drop` tidak berjalan. Putuskan kitaran
+dengan `Weak`:
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+struct Nod {
+    nama: &'static str,
+    jiran: RefCell<Option<Weak<Nod>>>, // Weak: tidak menambah strong count
+}
+
+impl Drop for Nod {
+    fn drop(&mut self) {
+        println!("drop {}", self.nama);
+    }
+}
+
+fn main() {
+    let a = Rc::new(Nod { nama: "A", jiran: RefCell::new(None) });
+    let b = Rc::new(Nod { nama: "B", jiran: RefCell::new(Some(Rc::downgrade(&a))) });
+    *a.jiran.borrow_mut() = Some(Rc::downgrade(&b));
+    println!("strong A = {}, strong B = {}", Rc::strong_count(&a), Rc::strong_count(&b));
+    if let Some(j) = a.jiran.borrow().as_ref().and_then(|w| w.upgrade()) {
+        println!("jiran A = {}", j.nama);
+    }
+    println!("hujung main");
+}
+```
+
+Output sebenar:
+
+```text
+strong A = 1, strong B = 1
+jiran A = B
+hujung main
+drop B
+drop A
+```
+</details>
+
+**6. Terangkan ralat compiler.** Dalam [Ralat 3](#ralat-3-e0277--rc-dihantar-ke-thread-lain),
+apakah hubungan antara "bukan atomik" dan `Send`?
+
+<details><summary>Jawapan</summary>
+
+`Rc::clone` menaikkan kiraan dengan operasi baca-ubah-tulis biasa. Jika dua thread buat
+serentak, satu kemas kini boleh hilang, dan nilai di-drop terlalu awal (use-after-free).
+Oleh itu `Rc` sengaja tidak melaksanakan `Send`, dan `thread::spawn` menuntut `Send`.
+</details>
+
+**7. Senario.** Anda membina pokok kategori produk: setiap kategori ada senarai anak, dan
+setiap anak perlu tahu induknya. Jenis apa untuk "anak" dan untuk "induk"?
+
+<details><summary>Jawapan</summary>
+
+Anak: `Vec<Rc<Kategori>>` (induk memiliki anak). Induk: `RefCell<Weak<Kategori>>` (anak
+merujuk induk tanpa memiliki, supaya tiada kitaran). `RefCell` kerana induk ditetapkan
+selepas nod dicipta.
+</details>
+
+---
+
+# 📌 Intipati
+
+- `Box<T>`: satu pemilik, data di heap. Untuk jenis rekursif, `dyn Trait`, data besar.
+- `Rc<T>`: banyak pemilik dalam satu thread. `Arc<T>`: banyak pemilik antara thread.
+- `Rc`/`Arc` hanya beri akses `&T`. Untuk mengubah: `RefCell`/`Mutex` di dalam.
+- Kitaran `Rc` = kebocoran. Putuskan dengan `Weak`; `upgrade()` pulangkan `Option`.
+- `Cow`: pinjam bila boleh, salin bila perlu ubah.
+- `Deref` untuk jenis yang benar-benar "pointer"; `Drop` untuk pembersihan; panggil
+  `drop(x)`, bukan `x.drop()`.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Interior Mutability](interior_mutability.md) | `Cell`, `RefCell`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock` |
+| [Ownership](ownership.md) | Satu pemilik — dan bila ia tidak cukup |
+| [Drop & Lifecycle](drop_lifecycle.md) | RAII, susunan drop, guard |
+| [Multithreading](multithreading.md) | `Arc<Mutex<T>>` antara thread |
+| [Clone vs Alternatif](clone_vs_alternatives.md) | `Arc` dan `Cow` sebagai ganti clone |
+| [Rust Ownership Decision Tree](rust_ownership_tree.md) | Carta memilih borrow, `Rc` atau `Arc` |
+
 ---
 
 # 📋 Rujukan Pantas — Smart Pointers Cheat Sheet
@@ -1399,20 +1807,20 @@ Nak shared + mutable:
 ┌──────────────────┬─────────────────────────────────────────┐
 │  Smart Pointer   │  Overhead                               │
 ├──────────────────┼─────────────────────────────────────────┤
-│  Box<T>          │  Satu pointer (8 bytes)                 │
-│  Rc<T>           │  Dua counter (strong + weak, 16 bytes)  │
-│  Arc<T>          │  Dua atomic counter (16 bytes)          │
+│  Box<T>          │  Satu pointer (8 bait; dyn/slice: 16)   │
+│  Rc<T>           │  Pointer 8 bait; heap + 2 counter (16)  │
+│  Arc<T>          │  Seperti Rc, counter atomik             │
 │  RefCell<T>      │  Satu borrow counter                    │
 │  Cell<T>         │  Hampir tiada (wrapper sahaja)          │
 │  Weak<T>         │  Pointer + tiada ownership              │
-│  Mutex<T>        │  OS mutex + poison flag                 │
+│  Mutex<T>        │  Kunci futex/SRWLOCK + poison flag      │
 │  Cow<T>          │  Enum overhead (Borrowed/Owned)         │
 └──────────────────┴─────────────────────────────────────────┘
 ```
 
 ## Kaedah Penting
 
-```rust
+```rust,ignore
 // Box
 Box::new(val)              // allocate dalam heap
 *boxed                     // dereference / move keluar

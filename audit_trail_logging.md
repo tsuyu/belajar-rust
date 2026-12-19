@@ -1,5 +1,18 @@
 # 📋 Strategi Audit Trail & Log dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Axum Guide](axum_guide.md)
+>
+> 🎯 **Anda akan boleh:**
+> - log berstruktur dengan `tracing`
+> - reka dan laksana audit trail
+> - pasang middleware audit
+>
+> ➡️ **Seterusnya:** [Struktur Aplikasi](struktur_aplikasi.md) · 🔗 **Berkaitan:** [Web Security](web_security.md), [Debugging & Baca Error Compiler](debugging_guide.md)
+<!-- meta:end -->
+
 > Dari `println!` asas hingga audit trail production-grade:
 > structured logging, tracing, audit database, dan compliance.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -564,6 +577,9 @@ pub fn setup_fail_logging() -> Vec<tracing_appender::non_blocking::WorkerGuard> 
 ---
 
 ## systemd / Docker Log Configuration
+
+> Fail unit penuh (akaun khas, `WorkingDirectory`, hardening, restart):
+> [Deployment › BAB 3](deployment.md#bab-3-jalankan-sebagai-servis-).
 
 ```
 # /etc/systemd/system/kada-api.service

@@ -1,10 +1,78 @@
 # 🧬 Clone: Bila Betul, Bila Salah, & Alternatifnya
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Ownership](ownership.md), [Smart Pointers](smart_pointers.md)
+>
+> 🎯 **Anda akan boleh:**
+> - anggar kos sesuatu `clone()` dan tentukan bila ia wajar
+> - ganti clone dengan borrow, lifetime, `Arc`, `Cow`, move atau `thread::scope`
+> - nilai cadangan `.clone()` dalam mesej compiler sebelum mengikutnya
+>
+> ➡️ **Seterusnya:** [Clone dalam Hot Path (Ukur & Refactor)](clone_bottleneck_refactor.md) · 🔗 **Berkaitan:** [Clone dalam Hot Path (Ukur & Refactor)](clone_bottleneck_refactor.md), [Rust Ownership Decision Tree](rust_ownership_tree.md)
+<!-- meta:end -->
+
 > "Sometimes the correct Rust solution is just cloning the value and moving on."
 > Panduan pragmatik: bila clone adalah jawapan yang tepat,
 > bila ia adalah masalah, dan apa alternatifnya.
 
-> 🧭 **Pasangan bab:** Baca bab ini **dahulu** — ia terangkan bila `clone()` OK dan alternatif asas (`&`, `&str`, `Rc`). Kemudian [Clone Bottleneck Refactor](clone_bottleneck_refactor.md) untuk kes prestasi & teknik refactor lanjutan.
+> Bab ini rumah **canonical** untuk: kos `clone()`, bila clone memang jawapan yang betul,
+> dan alternatifnya (`&`/`&str`/`&[T]`, lifetime, `Arc`, `Cow`, reka bentuk semula data,
+> move, `thread::scope`), serta carta keputusan.
+
+> 🧭 **Pasangan bab:** cara *mengesan dan mengukur* clone dalam hot path, pola clone yang
+> berbahaya, dan Entry API tanpa alokasi berlebihan ada dalam
+> [Clone Bottleneck & Refactor](clone_bottleneck_refactor.md). Asas move/Copy/clone pula
+> dalam [Ownership](ownership.md#bab-5-clone--salin-explicit-).
+
+---
+
+## 🎬 Senario: Satu Konfigurasi, 50 Pengendali
+
+Pelayan web anda memuat konfigurasi besar (senarai harga, peraturan diskaun, terjemahan)
+sekali semasa mula. Ada 50 pengendali permintaan yang perlu *membaca* konfigurasi itu.
+
+```text
+Pilihan A: setiap pengendali dapat config.clone()
+           → 50 salinan penuh dalam memori; setiap permintaan mungkin clone lagi.
+Pilihan B: setiap pengendali dapat &config
+           → compiler menolak jika pengendali hidup lebih lama (thread, task).
+Pilihan C: Arc<Config>
+           → satu salinan data; setiap pengendali hanya menyalin pointer.
+```
+
+Dan bila konfigurasi perlu dikemas kini semasa berjalan? Bila pula clone memang pilihan
+yang paling munasabah? Bab ini ialah peta untuk keputusan itu.
+
+## 🤔 Fikir Dulu
+
+1. Adakah `Arc::clone(&data)` menyalin `data`?
+2. Compiler cadangkan `.clone()` dalam mesej ralat. Patutkah anda sentiasa ikut?
+3. Bila clone **lebih baik** daripada alternatifnya?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Tidak: ia hanya naikkan kiraan rujukan (operasi atomik) dan salin pointer. Lihat [Bab 5](#bab-5-alternatif-3--arct--shared-ownership-).
+2. Tidak semestinya. Lihat [Dari Salah ke Betul](#-dari-salah-ke-betul-bila-compiler-cadangkan-clone).
+3. Bila datanya kecil, tidak dalam hot path, atau alternatif menjadikan kod jauh lebih
+   rumit. Lihat [Bab 2](#bab-2-bila-clone-adalah-jawapan-yang-betul-).
+</details>
+
+## 📄 Analogi: Dokumen di Pejabat
+
+| Konsep | Analogi | Dalam Rust |
+|---|---|---|
+| `clone()` | Fotostat seluruh dokumen | `data.clone()` |
+| Borrow `&T` | Tunjuk dokumen asal kepada rakan, dia baca di meja anda | `&data` |
+| `Arc<T>` | Kongsi pautan ke satu dokumen dalam talian: ramai baca, satu salinan | `Arc::clone(&data)` |
+| `Cow<T>` | Baca dokumen asal; fotostat **hanya** bila perlu menconteng | `Cow::Borrowed` → `Cow::Owned` |
+| Move | Serah dokumen asal; anda tak simpan salinan | `fungsi(data)` |
+
+Fotostat satu halaman murah. Fotostat 500 halaman untuk setiap orang yang hanya mahu
+membaca ialah pembaziran.
+
 
 ---
 
@@ -39,7 +107,11 @@ Bab 6  → Alternatif #4: Cow<T> — Clone On Write
 Bab 7  → Alternatif #5: Redesign Struktur Data
 Bab 8  → Alternatif #6: Move Instead of Clone
 Bab 9  → Decision Flowchart
-Bab 10 → Mini Project: Refactor Clone ke Idiomatic
+🔬     → Di Bawah Tabir: apa yang clone() sebenarnya buat
+🧪     → Dari Salah ke Betul: bila compiler cadangkan .clone()
+❓     → Apa Jadi Kalau…?
+🏗️     → Makmal: Refactor Sistem Pekerja
+✅     → Semak Kefahaman · 📌 Intipati · 🔗 Sambung Pengetahuan
 ```
 
 ---
@@ -72,10 +144,10 @@ let v2 = v.clone();
 
 // ── Clone yang SANGAT MAHAL (dalam loop = disaster) ──────────
 let data: Vec<Vec<u8>> = vec![vec![0u8; 1000]; 100];
-// → 100 * 1000 bytes = 100KB, plus overhead
+// → 100 × 1000 bait = 100 KB data
 for _ in 0..1000 {
-    let _salinan = data.clone(); // 100MB allocation setiap iterasi!
-}
+    let _salinan = data.clone(); // 101 alokasi + salin 100 KB SETIAP pusingan
+}                                // = 101 000 alokasi dan 100 MB disalin keseluruhan
 
 // ── Summary: kos clone bergantung pada APA yang di-clone ──────
 // Copy types (i32, f64, bool, char, &T):  clone ≈ assignment (free)
@@ -91,6 +163,8 @@ for _ in 0..1000 {
 Yang mana lebih mahal?
 
 ```rust
+use std::sync::Arc;
+
 // A
 let a: Arc<Vec<String>> = Arc::new(vec!["panjang".repeat(1000); 100]);
 let a2 = a.clone();
@@ -119,8 +193,8 @@ A (Arc::clone()):
 
 B (Vec<String>.clone()):
   → Allocate Vec baru
-  → Clone SETIAP String: 100 × "panjang" × 1000 chars = ~100KB allocation
-  → Salin 100KB data
+  → Clone SETIAP String: 100 alokasi, setiap satu 7 000 bait ("panjang" × 1000)
+  → Salin ~700 KB data
   → PALING MAHAL walaupun terlihat "biasa"
 
 Dari murah ke mahal: C < A <<< B
@@ -155,12 +229,17 @@ fn main() {
     });
 
     // ✔ Clone Arc untuk thread — ini BETUL dan murah
+    let mut handles = Vec::new();
     for i in 0..config.pekerja {
         let cfg = Arc::clone(&config); // ← BETUL! clone Arc, bukan data
-        std::thread::spawn(move || {
+        handles.push(std::thread::spawn(move || {
             println!("Thread {} mendengar pada {}:{}",
                 i, cfg.host, cfg.port);
-        });
+        }));
+    }
+    // Tunggu semua thread; tanpa join, main mungkin tamat sebelum mereka mencetak
+    for h in handles {
+        h.join().unwrap();
     }
 }
 ```
@@ -208,7 +287,7 @@ fn main() {
 
 ## Kes 3: Test & Debugging
 
-```rust
+```rust,ignore
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,7 +311,7 @@ mod tests {
 
 ## Kes 4: Prototype & Early Development
 
-```rust
+```rust,ignore
 // Semasa prototype — CLONE DAHULU, optimize kemudian
 // "Make it work, make it right, make it fast"
 
@@ -482,24 +561,28 @@ use std::sync::Arc;
 fn dengan_clone() {
     let data: Vec<u8> = vec![0u8; 1_000_000]; // 1MB
 
+    let mut handles = Vec::new();
     for i in 0..4 {
         let salinan = data.clone(); // clone 1MB setiap kali!
-        std::thread::spawn(move || {
+        handles.push(std::thread::spawn(move || {
             println!("Thread {}: {} bytes", i, salinan.len());
-        });
+        }));
     }
+    for h in handles { h.join().unwrap(); }
 }
 
 // ✔ Arc — share data tanpa clone
 fn dengan_arc() {
     let data: Arc<Vec<u8>> = Arc::new(vec![0u8; 1_000_000]); // 1MB
 
+    let mut handles = Vec::new();
     for i in 0..4 {
         let d = Arc::clone(&data); // hanya clone POINTER (atomic increment)
-        std::thread::spawn(move || {
+        handles.push(std::thread::spawn(move || {
             println!("Thread {}: {} bytes", i, d.len()); // baca data kongsi
-        });
+        }));
     }
+    for h in handles { h.join().unwrap(); }
     // Data 1MB hanya SATU salinan dalam memory!
 }
 
@@ -571,7 +654,7 @@ use std::borrow::Cow;
 
 // ── Guna: Fungsi yang mungkin atau tidak perlu ubah ──────────
 
-fn bersihkan(input: &str) -> Cow<str> {
+fn bersihkan(input: &str) -> Cow<'_, str> {
     if input.contains("  ") {
         // Perlu ubah → Owned (allocation berlaku)
         Cow::Owned(input.replace("  ", " "))
@@ -599,7 +682,7 @@ fn demo_teks() {
 
 // ── Cow<[T]> untuk Vec ────────────────────────────────────────
 
-fn tambah_kalau_perlu(data: &[i32], tambah: i32) -> Cow<[i32]> {
+fn tambah_kalau_perlu(data: &[i32], tambah: i32) -> Cow<'_, [i32]> {
     if data.contains(&tambah) {
         Cow::Borrowed(data)    // sudah ada, tidak perlu clone!
     } else {
@@ -756,7 +839,7 @@ struct Pekerja {
 
 fn main() {
     let konfig = Arc::new(KonfigApp {
-        host_api: "api.kada.gov.my".into(),
+        host_api: "api.example.com".into(),
         port_api: 443,
         timeout:  30,
     });
@@ -852,7 +935,7 @@ struct Permintaan { url: String, headers: Vec<(String, String)>, body: Option<St
 
 fn main() {
     // Move chain — tiada clone!
-    let req = PembinaPermintaan::baru("https://api.kada.gov.my")
+    let req = PembinaPermintaan::baru("https://api.example.com")
         .header("Authorization", "Bearer token")
         .header("Content-Type", "application/json")
         .body(r#"{"id": 1}"#)
@@ -884,6 +967,7 @@ Compiler kata tidak boleh borrow/move? Tanya:
    └─ Large Vec/HashMap/nested?      → teruskan...
 
 4. Adakah data dikongsi antara beberapa pemilik?
+   └─ YA, thread yang tamat dalam fungsi yang sama → thread::scope (pinjam terus!)
    └─ YA, multi-thread → guna Arc<T> (clone pointer, bukan data)
    └─ YA, single-thread → guna Rc<T> atau restructure
 
@@ -924,11 +1008,233 @@ Performance critical path        Profile dulu, optimize kemudian
 
 ---
 
-# BAB 10: Mini Project — Refactor Clone ke Idiomatic 🔧
+# 🔬 Di Bawah Tabir: Apa Yang `clone()` Sebenarnya Buat
+
+| Ungkapan | Apa berlaku | Kos |
+|---|---|---|
+| `#[derive(Clone)]` | Compiler jana `clone()` yang memanggil `clone()` pada **setiap field** | Jumlah kos semua field |
+| `String::clone`, `to_string()`, `to_owned()` pada `&str` | Alokasi heap baru + salin semua bait | Ikut panjang teks |
+| `Vec<T>::clone`, `to_vec()` | Alokasi buffer baru + `clone()` setiap elemen | 1 alokasi + kos setiap elemen (`Vec<String>` = 1 + n alokasi) |
+| `.iter().cloned()` / `.copied()` | Clone/Copy setiap item yang lalu | `copied()` untuk jenis Copy: tiada alokasi |
+| `Rc::clone(&rc)` | Naikkan kiraan rujukan (biasa) + salin pointer | Sangat murah, satu thread sahaja |
+| `Arc::clone(&arc)` | Naikkan kiraan rujukan secara **atomik** + salin pointer | Murah; sedikit lebih mahal daripada `Rc` |
+| `Cow::Borrowed(x)` | Simpan pinjaman, tiada salinan | Tiada |
+| `cow.to_mut()` / `into_owned()` | Clone **hanya** jika masih `Borrowed` | Kos clone, sekali sahaja |
+
+Perkara yang sering terlepas pandang:
+
+- **`to_string()`, `to_owned()`, `to_vec()`, `collect()` juga "clone"**, cuma tidak
+  bernama `clone`. Mencari `.clone()` sahaja dalam kod tidak cukup.
+- **`#[derive(Clone)]` pada struct yang memegang `Arc<T>`** menjadikan clone struct itu
+  murah: yang disalin hanya pointer. Inilah corak `AppState` dalam Axum.
+- **Compiler tidak memberi amaran** tentang clone yang tidak perlu. Clippy ada beberapa
+  lint (contohnya `redundant_clone`), tetapi cara pasti ialah mengukur. Lihat
+  [Clone Bottleneck › Ukur](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor).
+
+---
+
+# 🧪 Dari Salah ke Betul: Bila Compiler Cadangkan `.clone()`
+
+Banyak mesej ralat berakhir dengan `help: consider cloning the value if the performance
+cost is acceptable`. Cadangan itu selalunya **compile**, tetapi bukan selalunya terbaik.
+Output di bawah ialah output sebenar `cargo build` (rustc 1.100.1, edition 2024; pada
+Windows laluan dipapar `src\main.rs`). Ralat klasik E0382 dan E0505 dibincang dalam
+[Ownership › Dari Salah ke Betul](ownership.md#-dari-salah-ke-betul-5-error-ownership-paling-biasa).
+
+## Ralat 1: E0507 — getter yang cuba memindahkan field
+
+```rust,compile_fail,E0507
+struct Pekerja {
+    nama: String,
+}
+
+impl Pekerja {
+    fn nama(&self) -> String {
+        self.nama
+    }
+}
+
+fn main() {
+    let p = Pekerja { nama: String::from("Aminah") };
+    println!("{}", p.nama());
+}
+```
+
+```text
+error[E0507]: cannot move out of `self.nama` which is behind a shared reference
+ --> src/main.rs:7:9
+  |
+7 |         self.nama
+  |         ^^^^^^^^^ move occurs because `self.nama` has type `String`, which does not implement the `Copy` trait
+  |
+help: consider cloning the value if the performance cost is acceptable
+  |
+7 |         self.nama.clone()
+  |                  ++++++++
+```
+
+`self.nama.clone()` berfungsi, tetapi setiap panggilan getter = satu alokasi. Getter
+biasanya hanya perlu memberi pinjaman:
 
 ```rust
-// ── VERSI 1: Clone everywhere (beginner) ──────────────────────
+struct Pekerja {
+    nama: String,
+}
 
+impl Pekerja {
+    fn nama(&self) -> &str {
+        &self.nama
+    }
+}
+
+fn main() {
+    let p = Pekerja { nama: String::from("Aminah") };
+    println!("{}", p.nama());
+}
+```
+
+**Prinsip:** getter pulangkan `&str`/`&[T]`/`&T`. Biar pemanggil yang memutuskan sama ada
+mahu `.to_string()`.
+
+## Ralat 2: E0373 — thread meminjam data tempatan
+
+```rust,compile_fail,E0373
+use std::thread;
+
+fn main() {
+    let senarai = vec![String::from("beras"), String::from("gula")];
+    let h = thread::spawn(|| {
+        println!("{} item", senarai.len());
+    });
+    h.join().unwrap();
+    println!("{:?}", senarai);
+}
+```
+
+```text
+error[E0373]: closure may outlive the current function, but it borrows `senarai`, which is owned by the current function
+ --> src/main.rs:5:27
+  |
+5 |     let h = thread::spawn(|| {
+  |                           ^^ may outlive borrowed value `senarai`
+6 |         println!("{} item", senarai.len());
+  |                             ------- `senarai` is borrowed here
+  |
+note: function requires argument type to outlive `'static`
+ --> src/main.rs:5:13
+  |
+5 |       let h = thread::spawn(|| {
+  |  _____________^
+6 | |         println!("{} item", senarai.len());
+7 | |     });
+  | |______^
+help: to force the closure to take ownership of `senarai` (and any other referenced variables), use the `move` keyword
+  |
+5 |     let h = thread::spawn(move || {
+  |                           ++++
+```
+
+Ikut cadangan `move`, dan anda dapat **E0382** kerana `senarai` masih digunakan selepas
+thread (baris 9), dan compiler kini pula cadangkan "consider cloning the value before
+moving it into the closure". Dua jalan keluar tanpa clone:
+
+- **`Arc`**: bila thread memang perlu hidup bebas.
+- **`thread::scope`** (std, sejak Rust 1.63): bila semua thread selesai sebelum fungsi
+  ini meneruskan. Thread dalam skop **boleh meminjam** data tempatan:
+
+```rust
+use std::thread;
+
+fn main() {
+    let senarai = vec![String::from("beras"), String::from("gula")];
+    thread::scope(|s| {
+        s.spawn(|| println!("{} item", senarai.len()));
+        s.spawn(|| println!("pertama: {}", senarai[0]));
+    }); // semua thread dalam skop dijamin tamat di sini
+    println!("{:?}", senarai);
+}
+```
+
+Output (susunan dua baris pertama boleh bertukar kerana dua thread berjalan serentak):
+
+```text
+2 item
+pertama: beras
+["beras", "gula"]
+```
+
+**Prinsip:** `'static` datang daripada `thread::spawn`, bukan daripada thread itu sendiri.
+Kalau kerja selesai dalam fungsi yang sama, `thread::scope` membolehkan pinjaman.
+
+## Ralat 3: E0502 — baca nilai `HashMap` kemudian ubah map
+
+```rust,compile_fail,E0502
+use std::collections::HashMap;
+
+fn main() {
+    let mut harga: HashMap<String, u32> = HashMap::new();
+    harga.insert("beras".into(), 1290);
+    let lama = harga.get("beras").unwrap();
+    harga.insert("beras".into(), *lama + 100);
+    println!("{lama}");
+}
+```
+
+```text
+error[E0502]: cannot borrow `harga` as mutable because it is also borrowed as immutable
+ --> src/main.rs:7:5
+  |
+6 |     let lama = harga.get("beras").unwrap();
+  |                ----- immutable borrow occurs here
+7 |     harga.insert("beras".into(), *lama + 100);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+8 |     println!("{lama}");
+  |                ---- immutable borrow later used here
+```
+
+Godaannya ialah meng-`clone` seluruh map, atau meng-`clone` nilai. Untuk jenis `Copy`
+seperti `u32`, salin nilainya (bukan pinjam), atau ubah terus melalui `get_mut`:
+
+```rust
+use std::collections::HashMap;
+
+fn main() {
+    let mut harga: HashMap<String, u32> = HashMap::new();
+    harga.insert("beras".into(), 1290);
+
+    let lama = harga["beras"];            // u32 ialah Copy: salinan, bukan pinjaman
+    if let Some(h) = harga.get_mut("beras") {
+        *h += 100;                        // ubah di tempat: tiada key baru, tiada clone
+    }
+    println!("{lama} → {}", harga["beras"]);
+}
+```
+
+**Prinsip:** ambil nilai `Copy` sebagai salinan; ubah di tempat dengan `get_mut` atau
+Entry API.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …`derive(Clone)` pada `AppState` yang memegang `Vec` besar | Setiap pengendali Axum clone seluruh `Vec` | Balut data dalam `Arc` |
+| …ganti setiap clone dengan lifetime `'a` | Tandatangan jadi rumit; struct merebak `'a` ke mana-mana | Lifetime untuk struct jangka pendek; data jangka panjang guna owned/`Arc` |
+| …guna `Rc<T>` dan cuba hantar ke thread | Ralat compile: `Rc` bukan `Send` | `Arc<T>` |
+| …`Arc<Mutex<T>>` untuk data yang tidak pernah berubah | Kos lock tanpa faedah | `Arc<T>` sahaja |
+| …clone di laluan yang dipanggil sekali semasa start-up | Tiada kesan yang boleh diukur | Biarkan: kod yang jelas lebih penting |
+
+---
+
+# 🏗️ Makmal: Refactor Sistem Pekerja
+
+> 🎯 **Objektif:** buang clone yang tidak perlu dengan menukar **jenis pulangan** kepada
+> pinjaman, tanpa mengubah tingkah laku.
+
+**Kod permulaan** (versi "clone di mana-mana"). Ia compile dan berjalan:
+
+```rust
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -939,163 +1245,354 @@ struct Pekerja {
     tag:      Vec<String>,
 }
 
-struct SistemV1 {
+struct Sistem {
     pekerja: Vec<Pekerja>,
 }
 
-impl SistemV1 {
+impl Sistem {
     fn cari_nama(&self, nama: &str) -> Option<Pekerja> {
         self.pekerja.iter()
             .find(|p| p.nama == nama)
-            .map(|p| p.clone()) // ← clone untuk return owned
+            .map(|p| p.clone()) // ← clone seluruh Pekerja untuk return owned
     }
 
     fn nama_semua(&self) -> Vec<String> {
         self.pekerja.iter()
-            .map(|p| p.nama.clone()) // ← clone dalam loop!
+            .map(|p| p.nama.clone()) // ← clone setiap nama
             .collect()
     }
 
     fn ikut_bahagian(&self) -> HashMap<String, Vec<String>> {
-        // Jenis perlu ditulis: or_default() perlu tahu jenis nilai sebelum .push()
         let mut peta: HashMap<String, Vec<String>> = HashMap::new();
         for p in &self.pekerja {
-            peta.entry(p.bahagian.clone())     // ← clone key
+            peta.entry(p.bahagian.clone()) // ← clone key (setiap kali!)
                 .or_default()
-                .push(p.nama.clone());          // ← clone value
+                .push(p.nama.clone());     // ← clone value
         }
         peta
     }
 
-    fn purata_tag_per_pekerja(&self) -> f64 {
-        let jumlah_tag: usize = self.pekerja.iter()
-            .map(|p| p.tag.clone().len()) // ← clone Vec untuk .len()!
+    fn purata_tag(&self) -> f64 {
+        let jumlah: usize = self.pekerja.iter()
+            .map(|p| p.tag.clone().len()) // ← clone Vec hanya untuk .len()!
             .sum();
-        jumlah_tag as f64 / self.pekerja.len() as f64
+        jumlah as f64 / self.pekerja.len() as f64
     }
 }
 
-// ── VERSI 2: Idiomatic (tiada clone yang tidak perlu) ─────────
+fn main() {
+    let sistem = Sistem {
+        pekerja: vec![
+            Pekerja { id: 1, nama: "Ali Ahmad".into(),  bahagian: "ICT".into(), tag: vec!["rust".into(), "python".into()] },
+            Pekerja { id: 2, nama: "Siti Hawa".into(),  bahagian: "HR".into(),  tag: vec!["excel".into()] },
+            Pekerja { id: 3, nama: "Amin Razak".into(), bahagian: "ICT".into(), tag: vec!["rust".into(), "go".into(), "java".into()] },
+        ],
+    };
 
-struct SistemV2 {
+    if let Some(p) = sistem.cari_nama("Ali Ahmad") {
+        println!("Jumpa: {} (#{}, {})", p.nama, p.id, p.bahagian);
+    }
+    println!("Nama: {:?}", sistem.nama_semua());
+
+    let mut ikut: Vec<_> = sistem.ikut_bahagian().into_iter().collect();
+    ikut.sort(); // HashMap tiada susunan tetap
+    for (bahagian, nama) in ikut {
+        println!("{bahagian}: {nama:?}");
+    }
+    println!("Purata tag: {:.1}", sistem.purata_tag());
+}
+```
+
+**Tugasan:** ubah `impl Sistem` sahaja. `main` mesti kekal sama dan mencetak output yang
+sama.
+
+1. `cari_nama`: pulangkan pinjaman. Jenis apa?
+2. `nama_semua`: pulangkan `Vec` pinjaman kepada nama.
+3. `ikut_bahagian`: key dan value jadi `&str`.
+4. `purata_tag`: buang clone yang hanya digunakan untuk `.len()`.
+5. Berapa `.clone()` (dan `.to_string()`) yang tinggal dalam `impl Sistem` selepas
+   refactor?
+6. **Bonus:** tambah `fn proses_latar(&self, nama: &str) -> Option<std::thread::JoinHandle<()>>`
+   yang menghantar seorang pekerja ke thread lain. Apa yang perlu berubah pada
+   `Vec<Pekerja>` supaya ia tidak perlu clone `Pekerja`?
+
+**Tingkah laku dijangka** (output sebenar; sama sebelum dan selepas refactor):
+
+```text
+Jumpa: Ali Ahmad (#1, ICT)
+Nama: ["Ali Ahmad", "Siti Hawa", "Amin Razak"]
+HR: ["Siti Hawa"]
+ICT: ["Ali Ahmad", "Amin Razak"]
+Purata tag: 2.0
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- `iter().find(...)` sudah pulangkan `Option<&Pekerja>`.
+- `p.nama.as_str()` beri `&str` tanpa alokasi.
+- `HashMap<&str, Vec<&str>>`: `peta.entry(&p.bahagian).or_default().push(&p.nama)`.
+- Kenapa `main` tidak perlu berubah? `{:?}` mencetak `Vec<String>` dan `Vec<&str>`
+  dengan cara yang sama, dan medan boleh dibaca melalui `&Pekerja`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+```rust
+use std::collections::HashMap;
+
+#[derive(Clone, Debug)]
+struct Pekerja {
+    id:       u32,
+    nama:     String,
+    bahagian: String,
+    tag:      Vec<String>,
+}
+
+struct Sistem {
     pekerja: Vec<Pekerja>,
 }
 
-impl SistemV2 {
-    // Return &Pekerja — tiada clone!
+impl Sistem {
+    // Pulangkan PINJAMAN. Caller boleh .clone() sendiri jika perlu owned.
     fn cari_nama(&self, nama: &str) -> Option<&Pekerja> {
         self.pekerja.iter().find(|p| p.nama == nama)
-        // Caller boleh clone kalau mereka perlukan owned
     }
 
-    // Return &str — tiada clone!
     fn nama_semua(&self) -> Vec<&str> {
         self.pekerja.iter().map(|p| p.nama.as_str()).collect()
     }
 
-    // Key dan value sebagai &str — tiada clone!
+    // Key dan value meminjam dari self.pekerja: tiada String baru
     fn ikut_bahagian(&self) -> HashMap<&str, Vec<&str>> {
         let mut peta: HashMap<&str, Vec<&str>> = HashMap::new();
         for p in &self.pekerja {
-            peta.entry(&p.bahagian)  // &str — tiada clone
-                .or_default()
-                .push(&p.nama);      // &str — tiada clone
+            peta.entry(&p.bahagian).or_default().push(&p.nama);
         }
         peta
     }
 
-    // .len() pada reference — tiada clone!
-    fn purata_tag_per_pekerja(&self) -> f64 {
-        let jumlah_tag: usize = self.pekerja.iter()
-            .map(|p| p.tag.len()) // &Vec.len() — tiada clone!
-            .sum();
-        jumlah_tag as f64 / self.pekerja.len() as f64
-    }
-
-    // Kalau betul-betul perlu owned → clone secara eksplisit di satu tempat
-    fn eksport(&self) -> Vec<Pekerja> {
-        self.pekerja.clone() // ← clone SATU KALI, jelas dan intentional
+    fn purata_tag(&self) -> f64 {
+        let jumlah: usize = self.pekerja.iter().map(|p| p.tag.len()).sum();
+        jumlah as f64 / self.pekerja.len() as f64
     }
 }
-
-// ── VERSI 3: Arc untuk sharing ────────────────────────────────
-
-use std::sync::Arc;
-
-struct SistemV3 {
-    pekerja: Vec<Arc<Pekerja>>,
-}
-
-impl SistemV3 {
-    // Return Arc<Pekerja> — clone pointer sahaja, bukan data!
-    fn cari_nama(&self, nama: &str) -> Option<Arc<Pekerja>> {
-        self.pekerja.iter()
-            .find(|p| p.nama == nama)
-            .map(|p| Arc::clone(p)) // murah — clone pointer sahaja
-    }
-
-    // Boleh beri salinan ke thread lain tanpa clone data
-    fn hantar_ke_thread(&self, nama: &str) {
-        if let Some(p) = self.cari_nama(nama) {
-            // p adalah Arc<Pekerja> — boleh move ke thread
-            std::thread::spawn(move || {
-                println!("Thread proses: {}", p.nama);
-                // p.data tidak di-clone! Hanya pointer dikongsi
-            });
-        }
-    }
-}
-
-// ── Demo: Bandingkan ──────────────────────────────────────────
 
 fn main() {
-    let data = vec![
-        Pekerja {
-            id: 1, nama: "Ali Ahmad".into(),
-            bahagian: "ICT".into(),
-            tag: vec!["rust".into(), "python".into()],
-        },
-        Pekerja {
-            id: 2, nama: "Siti Hawa".into(),
-            bahagian: "HR".into(),
-            tag: vec!["excel".into()],
-        },
-        Pekerja {
-            id: 3, nama: "Amin Razak".into(),
-            bahagian: "ICT".into(),
-            tag: vec!["rust".into(), "go".into(), "java".into()],
-        },
-    ];
+    let sistem = Sistem {
+        pekerja: vec![
+            Pekerja { id: 1, nama: "Ali Ahmad".into(),  bahagian: "ICT".into(), tag: vec!["rust".into(), "python".into()] },
+            Pekerja { id: 2, nama: "Siti Hawa".into(),  bahagian: "HR".into(),  tag: vec!["excel".into()] },
+            Pekerja { id: 3, nama: "Amin Razak".into(), bahagian: "ICT".into(), tag: vec!["rust".into(), "go".into(), "java".into()] },
+        ],
+    };
 
-    println!("=== Versi Idiomatic ===\n");
-    let sistem = SistemV2 { pekerja: data.clone() }; // clone sekali untuk demo
-
-    // cari_nama() — return reference
     if let Some(p) = sistem.cari_nama("Ali Ahmad") {
-        println!("Jumpa: {} (bahagian: {})", p.nama, p.bahagian);
-        // Caller decide sama ada nak clone atau tidak
-        let salinan = p.clone(); // kalau perlu owned, clone di sini
+        println!("Jumpa: {} (#{}, {})", p.nama, p.id, p.bahagian);
     }
+    println!("Nama: {:?}", sistem.nama_semua());
 
-    // nama_semua() — Vec<&str>
-    let nama: Vec<&str> = sistem.nama_semua();
-    println!("Nama: {:?}", nama);
-
-    // ikut_bahagian() — tiada clone
-    let ikut_bah = sistem.ikut_bahagian();
-    for (bah, pekerja) in &ikut_bah {
-        println!("{}: {:?}", bah, pekerja);
+    let mut ikut: Vec<_> = sistem.ikut_bahagian().into_iter().collect();
+    ikut.sort(); // HashMap tiada susunan tetap
+    for (bahagian, nama) in ikut {
+        println!("{bahagian}: {nama:?}");
     }
-
-    // Statistik
-    println!("Purata tag: {:.1}", sistem.purata_tag_per_pekerja());
-
-    println!("\n=== Perbandingan ===");
-    println!("V1: Clone dalam setiap operasi = banyak allocation");
-    println!("V2: Reference — tiada clone yang tidak perlu");
-    println!("V3: Arc — kongsi data tanpa clone data");
+    println!("Purata tag: {:.1}", sistem.purata_tag());
 }
 ```
+
+**Jawapan:**
+
+- **Clone yang tinggal:** sifar. Semua jenis pulangan meminjam dari `self.pekerja`.
+- **Kenapa `main` sama:** jenis pulangan berubah, tetapi cara ia digunakan
+  (`p.nama`, `{:?}`, `sort()`) sah untuk kedua-dua versi.
+- **Bonus:** simpan `Vec<Arc<Pekerja>>`. Kemudian `Arc::clone(p)` boleh di-`move` ke
+  dalam `thread::spawn` tanpa menyalin data pekerja.
+</details>
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** `let b = Arc::clone(&a);` di mana `a: Arc<Vec<String>>` dengan
+10 000 elemen. Berapa alokasi heap berlaku?
+
+- A) 10 001  B) 1  C) 0  D) Bergantung pada saiz String
+
+<details><summary>Jawapan</summary>
+
+**C.** `Arc::clone` hanya menaikkan kiraan rujukan dan menyalin pointer.
+</details>
+
+**2. Pilihan berganda.** Fungsi yang **kadang-kadang** perlu mengubah teks input,
+selalunya tidak. Jenis pulangan terbaik?
+
+- A) `String`  B) `&str`  C) `Cow<'_, str>`  D) `Arc<str>`
+
+<details><summary>Jawapan</summary>
+
+**C.** `Cow::Borrowed` bila tiada perubahan (tiada alokasi), `Cow::Owned` bila berubah.
+`&str` tak boleh memulangkan teks baru; `String` sentiasa beralokasi.
+</details>
+
+**3. Pilihan berganda.** Bila clone ialah pilihan **terbaik**?
+
+- A) Dalam loop 1 juta pusingan  B) Kod setup yang dipanggil sekali  C) Getter struct  D) Untuk hantar ke 8 thread
+
+<details><summary>Jawapan</summary>
+
+**B.** Kosnya tidak boleh diukur, dan kod jadi lebih ringkas. A dan C patut meminjam; D
+patut guna `Arc` (atau `thread::scope`).
+</details>
+
+**4. Ramal output.**
+
+```rust
+use std::borrow::Cow;
+
+fn bersih(s: &str) -> Cow<'_, str> {
+    if s.contains(' ') {
+        Cow::Owned(s.replace(' ', "_"))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+fn main() {
+    for s in ["beras", "gula pasir"] {
+        let c = bersih(s);
+        let jenis = match &c {
+            Cow::Borrowed(_) => "Borrowed",
+            Cow::Owned(_) => "Owned",
+        };
+        println!("{c} → {jenis}");
+    }
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+beras → Borrowed
+gula_pasir → Owned
+```
+
+Hanya input yang perlu diubah dialokasi semula.
+</details>
+
+**5. Cari bug.** Program dijangka mencetak `Jumlah: 4`, tetapi mencetak `Jumlah: 0`.
+
+```rust
+use std::thread;
+
+#[derive(Clone)]
+struct Kaunter {
+    nilai: u32,
+}
+
+fn main() {
+    let k = Kaunter { nilai: 0 };
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let mut salinan = k.clone();
+        handles.push(thread::spawn(move || {
+            salinan.nilai += 1;
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("Jumlah: {}", k.nilai); // dijangka 4
+}
+```
+
+<details><summary>Jawapan</summary>
+
+Compiler sebenarnya sudah memberi petunjuk (output sebenar, dipendekkan):
+
+```text
+warning: value captured by `salinan.nilai` is never read
+  --> src/main.rs:14:13
+   |
+14 |             salinan.nilai += 1;
+   |             ^^^^^^^^^^^^^
+   |
+   = help: did you mean to capture by reference instead?
+```
+
+Setiap thread menambah **salinannya sendiri**, dan salinan itu hilang bila thread tamat.
+Clone memberi data **bebas**, bukan data **dikongsi**. Untuk berkongsi dan mengubah, guna
+`Arc` dengan jenis yang selamat diubah serentak:
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::thread;
+
+fn main() {
+    let nilai = Arc::new(AtomicU32::new(0));
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let nilai = Arc::clone(&nilai); // salin POINTER, data dikongsi
+        handles.push(thread::spawn(move || {
+            nilai.fetch_add(1, Ordering::Relaxed);
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    println!("Jumlah: {}", nilai.load(Ordering::Relaxed)); // 4
+}
+```
+</details>
+
+**6. Terangkan ralat compiler.** Dalam [Ralat 2](#ralat-2-e0373--thread-meminjam-data-tempatan),
+kenapa compiler mahu `'static` untuk `thread::spawn`, tetapi tidak untuk `thread::scope`?
+
+<details><summary>Jawapan</summary>
+
+Thread daripada `thread::spawn` mungkin terus berjalan selepas fungsi yang menciptanya
+pulang, jadi ia tidak boleh meminjam pemboleh ubah tempatan. `thread::scope` menunggu
+semua thread di dalamnya tamat sebelum keluar dari skop, jadi pinjaman sentiasa sah.
+</details>
+
+**7. Senario.** Aplikasi Axum anda ada `AppState { config: Config, pool: Pool }` dengan
+`#[derive(Clone)]`, dan `Config` mengandungi `Vec<String>` 5 000 elemen. Apa yang berlaku
+pada setiap permintaan, dan apa cadangan anda?
+
+<details><summary>Jawapan</summary>
+
+Axum meng-clone state untuk pengendali, jadi `Vec` 5 000 elemen itu disalin (5 001
+alokasi) pada setiap permintaan. Tukar kepada `config: Arc<Config>` supaya clone state
+hanya menyalin pointer. (Pool sambungan biasanya sudah `Arc` di dalamnya.)
+</details>
+
+---
+
+# 📌 Intipati
+
+- Clone bukan musuh: ia **alat** yang ada kos. Kosnya bergantung pada *apa* yang
+  disalin, dan *berapa kerap*.
+- Fungsi yang hanya membaca: `&str`/`&[T]`/`&T`. Getter: pulangkan pinjaman.
+- Ramai pemilik: `Arc` (antara thread) atau `Rc` (satu thread). Clone-nya menyalin pointer.
+- Kadang-kadang ubah, selalunya tidak: `Cow`.
+- Tak perlu nilai asal lagi: **move**, jangan clone.
+- Thread yang selesai dalam fungsi sama: `thread::scope` membolehkan pinjaman.
+- Cadangan `.clone()` dalam mesej compiler ialah pilihan terakhir, bukan pertama.
+- Ragu-ragu tentang prestasi? **Ukur**, jangan teka.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Clone Bottleneck & Refactor](clone_bottleneck_refactor.md) | Mengesan dan mengukur clone dalam hot path |
+| [Ownership](ownership.md) | Move, Copy, Clone, dan peraturan pinjaman |
+| [References & Lifetimes](references_lifetimes.md) | Bila memulangkan pinjaman memerlukan `'a` |
+| [Smart Pointers](smart_pointers.md) | `Rc`, `Arc`, `Weak`, `Cow` |
+| [Multithreading](multithreading.md) | `Arc`, `Mutex`, `thread::scope` |
+| [Axum Guide](axum_guide.md) | `AppState` yang murah di-clone dengan `Arc` |
+| [Rust Ownership Decision Tree](rust_ownership_tree.md) | Carta memilih borrow, `Rc` atau `Arc` |
 
 ---
 

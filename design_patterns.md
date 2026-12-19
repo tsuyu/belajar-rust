@@ -1,5 +1,18 @@
 # 🏛️ Design Patterns dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 📋 **Prasyarat:** [Trait System](trait_system.md)
+>
+> 🎯 **Guna halaman ini untuk:**
+> - guna builder, newtype, type state dan state machine dalam Rust
+> - laksana undo/redo dengan Command pattern (`Box<dyn Arahan>`)
+> - tahu pattern OOP yang tidak perlu dalam Rust
+>
+> 🔗 **Berkaitan:** [Idiomatic Rust](idiomatic_rust.md), [Orphan Rule](orphan_rule.md)
+<!-- meta:end -->
+
 > Rust bukan sahaja terjemah patterns klasik — ia mencipta patterns baru.
 > Ownership, traits, dan type system menghasilkan patterns yang tidak wujud
 > dalam Java atau PHP.
@@ -41,7 +54,7 @@ Bahagian 6  → Type State Pattern
 Bahagian 7  → Command Pattern
 Bahagian 8  → State Machine
 Bahagian 9  → Extension Trait
-Bahagian 10 → Mini Project: Plugin System
+🏗️          → Makmal: Undo/Redo dengan Command Pattern
 ```
 
 ---
@@ -50,18 +63,19 @@ Bahagian 10 → Mini Project: Plugin System
 
 ## Masalah yang Diselesaikan
 
-```
+```text
 Masalah:
-  Struct dengan banyak field optional
-  Constructor dengan 10+ parameter → sukar baca dan guna
-  Berbeza dari PHP: tiada named parameters (sebelum PHP 8)
+  Struct dengan banyak medan pilihan
+  Constructor dengan 10+ parameter → sukar dibaca, mudah tersilap susunan
 
-Rust tiada:
-  fn baru(nama: str, gaji: float, bahagian: str = "ICT", ...) // PHP
-  new Pekerja(nama, gaji, bahagian=ICT, ...) // Python
+Bahasa lain ada parameter bernama / nilai lalai:
+  PHP 8:   new Pekerja(nama: "Ali", gaji: 5000.0, bahagian: "ICT");
+  Python:  Pekerja(nama="Ali", gaji=5000.0, bahagian="ICT")
 
-Rust mesti:
-  Guna Builder pattern untuk optional fields
+Rust tiada kedua-duanya. Pilihan biasa:
+  - Builder (bahagian ini) — banyak medan pilihan, atau perlu validasi semasa bina
+  - struct + Default:  Konfig { port: 8080, ..Default::default() }
+  - beberapa constructor bernama: Pekerja::baru(..), Pekerja::kontrak(..)
 ```
 
 ## Cara 1: Builder Mudah
@@ -130,7 +144,7 @@ impl PembinaRequest {
 }
 
 fn main() {
-    let req = PembinaRequest::baru("https://api.kada.gov.my/pekerja")
+    let req = PembinaRequest::baru("https://api.example.com/pekerja")
         .kaedah("POST")
         .header("Authorization", "Bearer token123")
         .header("Content-Type", "application/json")
@@ -259,7 +273,7 @@ Builder biasa:
   PembinaBiasa::baru().bina() // Err("Nama diperlukan") — RUNTIME!
 
 Type-Safe Builder (PhantomData):
-  Masalah: Error pada COMPILE TIME!
+  Kelebihan: ralat dikesan pada COMPILE TIME!
   PembinaPekerja::baru().bina() // ERROR! method .bina() tidak wujud!
                                  // untuk state TiadaNama, TiadaGaji
 
@@ -395,7 +409,6 @@ fn main() {
 ## Event System dengan Traits
 
 ```rust
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 // Event types
@@ -428,6 +441,9 @@ impl BusAcara {
     }
 
     pub fn siar(&self, acara: Acara) {
+        // ⚠️ Kunci dipegang sepanjang gelung. Kalau tangani() memanggil bas.daftar()
+        //    atau bas.siar() semula, thread yang sama cuba lock Mutex yang sama →
+        //    deadlock atau panic (std::sync::Mutex tidak reentrant).
         let list = self.pemerhati.lock().unwrap();
         for p in list.iter() {
             p.tangani(&acara);
@@ -480,10 +496,10 @@ fn main() {
     let audit = Arc::new(PemerhatiAudit::baru());
 
     bas.daftar(Box::new(PemerhatiLog));
-    bas.daftar(Box::new(PemerhatiEmel { emel_admin: "admin@kada.gov.my".into() }));
+    bas.daftar(Box::new(PemerhatiEmel { emel_admin: "admin@example.com".into() }));
 
-    // Perhatian: PemerhatiAudit perlu Arc supaya boleh akses rekod
-    // Guna closure sebagai adapter
+    // Perhatian: PemerhatiAudit perlu Arc supaya kita masih boleh baca rekod
+    // selepas mendaftarkannya. Bungkus dalam newtype adapter:
     let audit_klon = Arc::clone(&audit);
     struct AuditAdapter(Arc<PemerhatiAudit>);
     impl Pemerhati for AuditAdapter {
@@ -600,7 +616,8 @@ fn hantar_emel(kepada: String, dari: String, subjek: String) {
     // Senang tersilap parameter!
     println!("Kepada: {}", kepada);
 }
-// hantar_emel("Subjek", "kepada@email.com", "dari@email.com") — SILAP tapi compile!
+// hantar_emel("Subjek".into(), "kepada@email.com".into(), "dari@email.com".into());
+// ↑ susunan SILAP (subjek di tempat penerima), tetapi tetap compile — semuanya String
 
 // Dengan Newtype — type safety!
 #[derive(Debug, Clone, PartialEq)]
@@ -765,7 +782,6 @@ fn main() {
 ## Operasi sebagai Objek
 
 ```rust
-use std::collections::VecDeque;
 
 // Command trait
 trait Arahan: std::fmt::Debug {
@@ -809,19 +825,19 @@ impl Arahan for PadamKarakter {
 struct GantiTeks {
     cari: String,
     ganti: String,
-    berlaku: bool,
+    asal: Option<String>, // salinan teks sebelum diganti
 }
 
 impl Arahan for GantiTeks {
     fn laksana(&mut self, teks: &mut String) {
-        if teks.contains(&self.cari) {
-            *teks = teks.replace(&self.cari, &self.ganti);
-            self.berlaku = true;
-        }
+        // Simpan salinan: replace(ganti → cari) BUKAN songsangan sebenar —
+        // ia juga akan menukar "Rust" yang memang sudah ada sebelum arahan ini.
+        self.asal = Some(teks.clone());
+        *teks = teks.replace(&self.cari, &self.ganti);
     }
     fn batal(&mut self, teks: &mut String) {
-        if self.berlaku {
-            *teks = teks.replace(&self.ganti, &self.cari);
+        if let Some(asal) = self.asal.take() {
+            *teks = asal;
         }
     }
 }
@@ -871,7 +887,7 @@ fn main() {
     println!("{}", editor.kandungan()); // "Hello, World!"
 
     editor.laksana(Box::new(GantiTeks {
-        cari: "World".into(), ganti: "Rust".into(), berlaku: false,
+        cari: "World".into(), ganti: "Rust".into(), asal: None,
     }));
     println!("{}", editor.kandungan()); // "Hello, Rust!"
 
@@ -996,338 +1012,349 @@ fn main() {
 
 ## Tambah Method ke Type Sedia Ada
 
+Rust tiada inheritance, jadi untuk "menambah" method pada `Vec`, `str` atau `i32` kita takrif
+trait sendiri dan implement trait itu untuk jenis tersebut. Konvensyen nama: `XxxExt`.
+
 ```rust
-// Masalah: Nak tambah method ke Vec, String, i32 dari stdlib
-// Rust tidak boleh guna inheritance, tapi ada extension traits!
-
-// Extension trait untuk Vec
-pub trait VecExtensions<T> {
-    fn bahagi_sama(&self, n: usize) -> Vec<Vec<&T>>;
-    fn kedua_dua<F: Fn(&T) -> bool>(&self, predikat: F) -> bool;
-    fn tiada<F: Fn(&T) -> bool>(&self, predikat: F) -> bool;
-    fn statistik(&self) -> Option<(&T, &T)> where T: Ord;
+pub trait PurataExt {
+    fn purata(&self) -> Option<f64>;
 }
 
-impl<T> VecExtensions<T> for Vec<T> {
-    fn bahagi_sama(&self, n: usize) -> Vec<Vec<&T>> {
-        self.chunks(n).map(|c| c.iter().collect()).collect()
-    }
-
-    fn kedua_dua<F: Fn(&T) -> bool>(&self, predikat: F) -> bool {
-        self.iter().all(predikat)
-    }
-
-    fn tiada<F: Fn(&T) -> bool>(&self, predikat: F) -> bool {
-        !self.iter().any(predikat)
-    }
-
-    fn statistik(&self) -> Option<(&T, &T)> where T: Ord {
-        if self.is_empty() { return None; }
-        let min = self.iter().min().unwrap();
-        let max = self.iter().max().unwrap();
-        Some((min, max))
-    }
-}
-
-// Extension trait untuk String
-pub trait StringExtensions {
-    fn adalah_nombor(&self) -> bool;
-    fn potong_kiri(&self, n: usize) -> &str;
-    fn potong_kanan(&self, n: usize) -> &str;
-    fn perkataan(&self) -> Vec<&str>;
-    fn mask_emel(&self) -> String;
-}
-
-impl StringExtensions for str {
-    fn adalah_nombor(&self) -> bool {
-        !self.is_empty() && self.chars().all(|c| c.is_ascii_digit())
-    }
-
-    fn potong_kiri(&self, n: usize) -> &str {
-        let n = n.min(self.len());
-        &self[..n]
-    }
-
-    fn potong_kanan(&self, n: usize) -> &str {
-        let panjang = self.len();
-        let mula = panjang.saturating_sub(n);
-        &self[mula..]
-    }
-
-    fn perkataan(&self) -> Vec<&str> {
-        self.split_whitespace().collect()
-    }
-
-    fn mask_emel(&self) -> String {
-        if let Some(pos) = self.find('@') {
-            let (nama, domain) = self.split_at(pos);
-            if nama.len() <= 2 {
-                return format!("{}***{}", &nama[..1], domain);
-            }
-            format!("{}***{}", &nama[..2], domain)
+impl PurataExt for [f64] {
+    fn purata(&self) -> Option<f64> {
+        if self.is_empty() {
+            None
         } else {
-            "*".repeat(self.len())
-        }
-    }
-}
-
-// Extension untuk i32
-pub trait IntExtensions {
-    fn dalam_julat(&self, min: i32, max: i32) -> bool;
-    fn cerita(&self) -> String;
-}
-
-impl IntExtensions for i32 {
-    fn dalam_julat(&self, min: i32, max: i32) -> bool {
-        *self >= min && *self <= max
-    }
-
-    fn cerita(&self) -> String {
-        match *self {
-            0          => "sifar".into(),
-            1..=9      => ["satu","dua","tiga","empat","lima","enam","tujuh","lapan","sembilan"][*self as usize - 1].into(),
-            10         => "sepuluh".into(),
-            _          => format!("{}", self),
+            Some(self.iter().sum::<f64>() / self.len() as f64)
         }
     }
 }
 
 fn main() {
-    let v = vec![3, 1, 4, 1, 5, 9, 2, 6];
+    let markah = vec![80.0, 90.0, 70.0];
+    println!("{:?}", markah.purata()); // Some(80.0) — Vec<f64> auto-deref ke [f64]
 
-    // Vec extensions
-    let bahagian = v.bahagi_sama(3);
-    println!("Bahagian: {:?}", bahagian);
-
-    if let Some((min, max)) = v.statistik() {
-        println!("Min: {}, Max: {}", min, max);
-    }
-
-    println!("Semua positif: {}", v.kedua_dua(|&n| n > 0));
-    println!("Tiada negatif: {}", v.tiada(|&n| n < 0));
-
-    // String extensions
-    let emel = "ali.ahmad@email.com";
-    println!("{}", emel.mask_emel()); // "al***@email.com"
-
-    let nombor = "12345";
-    println!("Adalah nombor: {}", nombor.adalah_nombor()); // true
-
-    let ayat = "Ini adalah ayat";
-    println!("Perkataan: {:?}", ayat.perkataan());
-    println!("Kiri 3: '{}'", ayat.potong_kiri(3));
-    println!("Kanan 4: '{}'", ayat.potong_kanan(4));
-
-    // Int extensions
-    println!("5 dalam julat 1-10: {}", 5i32.dalam_julat(1, 10));
-    println!("{}", 7i32.cerita()); // "tujuh"
+    let kosong: [f64; 0] = [];
+    println!("{:?}", kosong.purata()); // None
 }
 ```
+
+Trait itu mesti di-`use` di tempat method dipanggil. Kenapa pattern ini dibenarkan oleh orphan
+rule, `ResultExt`, dan contoh lebih besar: [Orphan Rule › Extension Trait](orphan_rule.md#bab-5-cara-kerja-sekeliling-3-extension-trait-).
 
 ---
 
-# BAHAGIAN 10: Mini Project — Plugin System 🔌
+# 🏗️ Makmal: Undo/Redo dengan Command Pattern
+
+> 🎯 **Objektif:** jadikan setiap operasi sebagai objek (`Box<dyn Arahan>`) yang tahu cara
+> melaksanakan **dan** membatalkan dirinya, kemudian bina undo/redo di atasnya.
+>
+> (Makmal *Plugin System* yang dahulu ada di sini kini berada dalam
+> [Trait System › Makmal](trait_system.md#-makmal-plugin-system--type-safe-builder).)
+
+**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga empat `todo!()` diganti.
 
 ```rust
-use std::collections::HashMap;
-use std::sync::Arc;
-
-// ─── Plugin API ─────────────────────────────────────────────
-
-pub trait Plugin: Send + Sync {
-    fn nama(&self) -> &str;
-    fn versi(&self) -> &str;
-    fn perihal(&self) -> &str;
-    fn boleh_tangani(&self, jenis: &str) -> bool;
-    fn proses(&self, input: &str, tetapan: &HashMap<String, String>) -> Result<String, String>;
+/// Troli kedai: item (nama, kuantiti)
+#[derive(Debug, Default)]
+struct Troli {
+    item: Vec<(String, u32)>,
 }
 
-// ─── Registry ────────────────────────────────────────────────
-
-pub struct RegistriPlugin {
-    plugins: HashMap<String, Arc<dyn Plugin>>,
+/// Command pattern: setiap operasi ialah objek yang tahu cara
+/// melaksanakan DAN membatalkan dirinya sendiri.
+trait Arahan {
+    fn laksana(&mut self, troli: &mut Troli);
+    fn batal(&mut self, troli: &mut Troli);
+    fn huraian(&self) -> String;
 }
 
-impl RegistriPlugin {
-    pub fn baru() -> Self {
-        RegistriPlugin { plugins: HashMap::new() }
+struct Tambah {
+    nama: String,
+    kuantiti: u32,
+}
+
+impl Arahan for Tambah {
+    fn laksana(&mut self, troli: &mut Troli) {
+        troli.item.push((self.nama.clone(), self.kuantiti));
+    }
+    fn batal(&mut self, troli: &mut Troli) {
+        troli.item.pop();
+    }
+    fn huraian(&self) -> String {
+        format!("tambah {} x{}", self.nama, self.kuantiti)
+    }
+}
+
+/// Buang item pada indeks tertentu. Simpan item yang dibuang supaya
+/// batal() boleh memulihkannya di tempat yang sama.
+struct Buang {
+    indeks: usize,
+    dibuang: Option<(String, u32)>,
+}
+
+impl Arahan for Buang {
+    fn laksana(&mut self, troli: &mut Troli) {
+        todo!("Tugasan 1")
+    }
+    fn batal(&mut self, troli: &mut Troli) {
+        todo!("Tugasan 1")
+    }
+    fn huraian(&self) -> String {
+        format!("buang indeks {}", self.indeks)
+    }
+}
+
+#[derive(Default)]
+struct Pengurus {
+    troli: Troli,
+    sejarah: Vec<Box<dyn Arahan>>,
+    ulang: Vec<Box<dyn Arahan>>,
+}
+
+impl Pengurus {
+    fn jalankan(&mut self, mut arahan: Box<dyn Arahan>) {
+        arahan.laksana(&mut self.troli);
+        println!("  ▶ {}", arahan.huraian());
+        self.sejarah.push(arahan);
+        self.ulang.clear(); // arahan baru membatalkan senarai "redo"
     }
 
-    pub fn daftar(&mut self, plugin: Arc<dyn Plugin>) {
-        println!("Plugin '{}' v{} didaftarkan", plugin.nama(), plugin.versi());
-        self.plugins.insert(plugin.nama().to_string(), plugin);
+    fn undo(&mut self) {
+        todo!("Tugasan 2")
     }
 
-    pub fn dapatkan(&self, nama: &str) -> Option<&Arc<dyn Plugin>> {
-        self.plugins.get(nama)
+    fn redo(&mut self) {
+        todo!("Tugasan 2")
     }
 
-    pub fn cari_untuk(&self, jenis: &str) -> Vec<&Arc<dyn Plugin>> {
-        self.plugins.values()
-            .filter(|p| p.boleh_tangani(jenis))
-            .collect()
-    }
-
-    pub fn proses_dengan(
-        &self,
-        nama_plugin: &str,
-        input: &str,
-        tetapan: &HashMap<String, String>,
-    ) -> Result<String, String> {
-        self.dapatkan(nama_plugin)
-            .ok_or_else(|| format!("Plugin '{}' tidak dijumpai", nama_plugin))?
-            .proses(input, tetapan)
-    }
-
-    pub fn senarai(&self) -> Vec<String> {
-        let mut list: Vec<String> = self.plugins.values()
-            .map(|p| format!("{} v{} — {}", p.nama(), p.versi(), p.perihal()))
+    fn papar(&self) {
+        let senarai: Vec<String> = self.troli.item.iter()
+            .map(|(n, k)| format!("{n} x{k}"))
             .collect();
-        list.sort();
-        list
+        println!("  troli: [{}]", senarai.join(", "));
     }
 }
-
-// ─── Concrete Plugins ─────────────────────────────────────────
-
-struct PluginBesarkan;
-impl Plugin for PluginBesarkan {
-    fn nama(&self) -> &str { "besarkan" }
-    fn versi(&self) -> &str { "1.0.0" }
-    fn perihal(&self) -> &str { "Tukar teks ke huruf besar" }
-    fn boleh_tangani(&self, jenis: &str) -> bool { jenis == "teks" }
-    fn proses(&self, input: &str, _: &HashMap<String, String>) -> Result<String, String> {
-        Ok(input.to_uppercase())
-    }
-}
-
-struct PluginPotong;
-impl Plugin for PluginPotong {
-    fn nama(&self) -> &str { "potong" }
-    fn versi(&self) -> &str { "1.2.0" }
-    fn perihal(&self) -> &str { "Potong teks kepada panjang tertentu" }
-    fn boleh_tangani(&self, jenis: &str) -> bool { jenis == "teks" }
-    fn proses(&self, input: &str, tetapan: &HashMap<String, String>) -> Result<String, String> {
-        let panjang: usize = tetapan.get("panjang")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(50);
-        if input.len() <= panjang {
-            Ok(input.to_string())
-        } else {
-            Ok(format!("{}...", &input[..panjang]))
-        }
-    }
-}
-
-struct PluginHitungKata;
-impl Plugin for PluginHitungKata {
-    fn nama(&self) -> &str { "hitung-kata" }
-    fn versi(&self) -> &str { "1.0.0" }
-    fn perihal(&self) -> &str { "Hitung bilangan kata dalam teks" }
-    fn boleh_tangani(&self, jenis: &str) -> bool { matches!(jenis, "teks" | "analitik") }
-    fn proses(&self, input: &str, _: &HashMap<String, String>) -> Result<String, String> {
-        let kata = input.split_whitespace().count();
-        let aksara = input.chars().count();
-        let baris = input.lines().count();
-        Ok(format!("Kata: {}, Aksara: {}, Baris: {}", kata, aksara, baris))
-    }
-}
-
-struct PluginJSONFormat;
-impl Plugin for PluginJSONFormat {
-    fn nama(&self) -> &str { "json-format" }
-    fn versi(&self) -> &str { "2.0.1" }
-    fn perihal(&self) -> &str { "Format dan sahkan JSON" }
-    fn boleh_tangani(&self, jenis: &str) -> bool { jenis == "json" }
-    fn proses(&self, input: &str, tetapan: &HashMap<String, String>) -> Result<String, String> {
-        let nilai: serde_json::Value = serde_json::from_str(input)
-            .map_err(|e| format!("JSON tidak sah: {}", e))?;
-        let cantik = tetapan.get("cantik").map_or(false, |v| v == "true");
-        if cantik {
-            Ok(serde_json::to_string_pretty(&nilai).unwrap())
-        } else {
-            Ok(serde_json::to_string(&nilai).unwrap())
-        }
-    }
-}
-
-// ─── Pipeline ────────────────────────────────────────────────
-
-struct PipelinePlugin<'a> {
-    registry: &'a RegistriPlugin,
-    langkah:  Vec<(String, HashMap<String, String>)>,
-}
-
-impl<'a> PipelinePlugin<'a> {
-    fn baru(registry: &'a RegistriPlugin) -> Self {
-        PipelinePlugin { registry, langkah: Vec::new() }
-    }
-
-    fn tambah(mut self, nama: &str, tetapan: HashMap<String, String>) -> Self {
-        self.langkah.push((nama.into(), tetapan));
-        self
-    }
-
-    fn laksana(&self, input: &str) -> Result<String, String> {
-        let mut data = input.to_string();
-        for (nama, tetapan) in &self.langkah {
-            println!("  → Plugin '{}'", nama);
-            data = self.registry.proses_dengan(nama, &data, tetapan)?;
-        }
-        Ok(data)
-    }
-}
-
-// ─── Demo ──────────────────────────────────────────────────
 
 fn main() {
-    println!("{}", "═".repeat(55));
-    println!("{:^55}", "KADA Plugin System");
-    println!("{}\n", "═".repeat(55));
+    let mut p = Pengurus::default();
+    p.jalankan(Box::new(Tambah { nama: "beras".into(), kuantiti: 2 }));
+    p.jalankan(Box::new(Tambah { nama: "gula".into(), kuantiti: 1 }));
+    p.jalankan(Box::new(Tambah { nama: "minyak".into(), kuantiti: 3 }));
+    p.papar();
 
-    let mut registry = RegistriPlugin::baru();
+    p.jalankan(Box::new(Buang { indeks: 0, dibuang: None }));
+    p.papar();
 
-    registry.daftar(Arc::new(PluginBesarkan));
-    registry.daftar(Arc::new(PluginPotong));
-    registry.daftar(Arc::new(PluginHitungKata));
-    registry.daftar(Arc::new(PluginJSONFormat));
+    p.undo();
+    p.papar();
+    p.undo();
+    p.papar();
 
-    println!("\n📦 Plugin tersedia:");
-    for p in registry.senarai() { println!("  {}", p); }
+    p.redo();
+    p.papar();
 
-    // Guna plugin tunggal
-    println!("\n🔧 Guna plugin tunggal:");
-    let hasil = registry.proses_dengan(
-        "besarkan", "hello dunia", &HashMap::new()
-    ).unwrap();
-    println!("  Hasil: {}", hasil);
-
-    // Cari plugin yang boleh tangani "teks"
-    println!("\n🔍 Plugin untuk 'teks':");
-    for p in registry.cari_untuk("teks") {
-        println!("  - {}", p.nama());
-    }
-
-    // Pipeline
-    println!("\n⛓️ Pipeline:");
-    let pipeline = PipelinePlugin::baru(&registry)
-        .tambah("besarkan", HashMap::new())
-        .tambah("potong", [("panjang".into(), "20".into())].into());
-
-    let output = pipeline.laksana("Ini adalah teks yang agak panjang untuk diproses").unwrap();
-    println!("  Output: {}", output);
-
-    // JSON plugin
-    println!("\n📄 JSON formatting:");
-    let json_tetapan: HashMap<String, String> = [("cantik".into(), "true".into())].into();
-    let output_json = registry.proses_dengan(
-        "json-format",
-        r#"{"nama":"Ali","gaji":4500}"#,
-        &json_tetapan
-    ).unwrap();
-    println!("{}", output_json);
+    p.jalankan(Box::new(Tambah { nama: "tepung".into(), kuantiti: 1 }));
+    p.redo(); // tiada: arahan baru telah mengosongkan senarai redo
+    p.papar();
 }
 ```
+
+**Tugasan:**
+
+1. `Buang::laksana` — buang item pada `indeks` (jika wujud) dan **simpan** item itu dalam
+   `self.dibuang`. `Buang::batal` — masukkan semula item ke indeks yang sama. Kenapa
+   `batal` perlu `take()`?
+2. `Pengurus::undo` — ambil arahan terakhir dari `sejarah`, panggil `batal`, cetak
+   `  ↶ undo: <huraian>`, dan tolak ke `ulang`. `redo` ialah sebaliknya (`  ↷ redo: …`).
+   Bila tiada arahan, cetak `  (tiada apa untuk undo)` / `  (tiada apa untuk redo)`.
+3. **Soalan:** kenapa `jalankan()` mengosongkan senarai `ulang`?
+4. **Bonus:** tambah arahan `TukarKuantiti { indeks, baru, lama: Option<u32> }`.
+
+**Tingkah laku dijangka** (output sebenar penyelesaian):
+
+```text
+  ▶ tambah beras x2
+  ▶ tambah gula x1
+  ▶ tambah minyak x3
+  troli: [beras x2, gula x1, minyak x3]
+  ▶ buang indeks 0
+  troli: [gula x1, minyak x3]
+  ↶ undo: buang indeks 0
+  troli: [beras x2, gula x1, minyak x3]
+  ↶ undo: tambah minyak x3
+  troli: [beras x2, gula x1]
+  ↷ redo: tambah minyak x3
+  troli: [beras x2, gula x1, minyak x3]
+  ▶ tambah tepung x1
+  (tiada apa untuk redo)
+  troli: [beras x2, gula x1, minyak x3, tepung x1]
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- `self.dibuang = Some(troli.item.remove(self.indeks));`
+- `if let Some(item) = self.dibuang.take() { troli.item.insert(self.indeks, item); }`
+- `if let Some(mut arahan) = self.sejarah.pop() { … self.ulang.push(arahan); }`
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+```rust
+/// Troli kedai: item (nama, kuantiti)
+#[derive(Debug, Default)]
+struct Troli {
+    item: Vec<(String, u32)>,
+}
+
+/// Command pattern: setiap operasi ialah objek yang tahu cara
+/// melaksanakan DAN membatalkan dirinya sendiri.
+trait Arahan {
+    fn laksana(&mut self, troli: &mut Troli);
+    fn batal(&mut self, troli: &mut Troli);
+    fn huraian(&self) -> String;
+}
+
+struct Tambah {
+    nama: String,
+    kuantiti: u32,
+}
+
+impl Arahan for Tambah {
+    fn laksana(&mut self, troli: &mut Troli) {
+        troli.item.push((self.nama.clone(), self.kuantiti));
+    }
+    fn batal(&mut self, troli: &mut Troli) {
+        troli.item.pop();
+    }
+    fn huraian(&self) -> String {
+        format!("tambah {} x{}", self.nama, self.kuantiti)
+    }
+}
+
+/// Buang item pada indeks tertentu. Simpan item yang dibuang supaya
+/// batal() boleh memulihkannya di tempat yang sama.
+struct Buang {
+    indeks: usize,
+    dibuang: Option<(String, u32)>,
+}
+
+impl Arahan for Buang {
+    fn laksana(&mut self, troli: &mut Troli) {
+        if self.indeks < troli.item.len() {
+            self.dibuang = Some(troli.item.remove(self.indeks));
+        }
+    }
+    fn batal(&mut self, troli: &mut Troli) {
+        if let Some(item) = self.dibuang.take() {
+            troli.item.insert(self.indeks, item);
+        }
+    }
+    fn huraian(&self) -> String {
+        format!("buang indeks {}", self.indeks)
+    }
+}
+
+#[derive(Default)]
+struct Pengurus {
+    troli: Troli,
+    sejarah: Vec<Box<dyn Arahan>>,
+    ulang: Vec<Box<dyn Arahan>>,
+}
+
+impl Pengurus {
+    fn jalankan(&mut self, mut arahan: Box<dyn Arahan>) {
+        arahan.laksana(&mut self.troli);
+        println!("  ▶ {}", arahan.huraian());
+        self.sejarah.push(arahan);
+        self.ulang.clear(); // arahan baru membatalkan senarai "redo"
+    }
+
+    fn undo(&mut self) {
+        if let Some(mut arahan) = self.sejarah.pop() {
+            arahan.batal(&mut self.troli);
+            println!("  ↶ undo: {}", arahan.huraian());
+            self.ulang.push(arahan);
+        } else {
+            println!("  (tiada apa untuk undo)");
+        }
+    }
+
+    fn redo(&mut self) {
+        if let Some(mut arahan) = self.ulang.pop() {
+            arahan.laksana(&mut self.troli);
+            println!("  ↷ redo: {}", arahan.huraian());
+            self.sejarah.push(arahan);
+        } else {
+            println!("  (tiada apa untuk redo)");
+        }
+    }
+
+    fn papar(&self) {
+        let senarai: Vec<String> = self.troli.item.iter()
+            .map(|(n, k)| format!("{n} x{k}"))
+            .collect();
+        println!("  troli: [{}]", senarai.join(", "));
+    }
+}
+
+fn main() {
+    let mut p = Pengurus::default();
+    p.jalankan(Box::new(Tambah { nama: "beras".into(), kuantiti: 2 }));
+    p.jalankan(Box::new(Tambah { nama: "gula".into(), kuantiti: 1 }));
+    p.jalankan(Box::new(Tambah { nama: "minyak".into(), kuantiti: 3 }));
+    p.papar();
+
+    p.jalankan(Box::new(Buang { indeks: 0, dibuang: None }));
+    p.papar();
+
+    p.undo();
+    p.papar();
+    p.undo();
+    p.papar();
+
+    p.redo();
+    p.papar();
+
+    p.jalankan(Box::new(Tambah { nama: "tepung".into(), kuantiti: 1 }));
+    p.redo(); // tiada: arahan baru telah mengosongkan senarai redo
+    p.papar();
+}
+```
+
+**Jawapan:**
+
+1. `take()` mengosongkan `dibuang` sambil memindahkan item keluar. Tanpa itu, kita perlu
+   `clone`, dan `batal` dua kali akan memasukkan item yang sama dua kali.
+3. Selepas undo, senarai `ulang` mewakili "masa depan alternatif". Arahan baru mencipta
+   masa depan lain, jadi arahan lama tidak lagi bermakna — sama seperti undo/redo dalam
+   penyunting teks.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Banyak pattern OOP menjadi lebih ringkas dalam Rust: *Strategy* = trait atau closure,
+  *Visitor* = `match` pada enum, *Singleton* = `OnceLock`/`LazyLock`.
+- **Builder** untuk struct dengan banyak medan pilihan; **type state** bila susunan langkah
+  mesti dikuatkuasakan oleh compiler.
+- **Newtype** untuk keselamatan jenis (contoh `IdPekerja(u32)` vs `IdJabatan(u32)`), tanpa
+  kos saiz.
+- **Command** menjadikan operasi sebagai nilai: boleh disimpan, dibatalkan, diulang.
+- **State machine** dengan enum: compiler memastikan setiap keadaan ditangani.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Trait System](trait_system.md) | `dyn Trait` untuk Strategy/Command; type-state builder dalam Makmal |
+| [Orphan Rule](orphan_rule.md) | Newtype dan extension trait sebagai penyelesaian orphan rule |
+| [Match & Pattern Matching](match_advanced.md) | State machine berasaskan enum |
+| [Idiomatic Rust](idiomatic_rust.md) | Penamaan, reka bentuk fungsi, anti-pattern |
+| [Interior Mutability](interior_mutability.md) | `OnceLock`/`LazyLock` sebagai ganti Singleton |
 
 ---
 
@@ -1355,7 +1382,8 @@ RAII                  impl Drop               Resource cleanup
 
 ```
 Singleton:
-  Guna lazy_static! atau OnceLock<T>
+  Guna std::sync::LazyLock<T> (stabil sejak 1.80) atau OnceLock<T> (sejak 1.70);
+  crate lazy_static / once_cell tidak lagi diperlukan untuk kod baru
   (tiada perlu class-based singleton)
 
 Prototype:

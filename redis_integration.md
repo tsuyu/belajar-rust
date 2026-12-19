@@ -1,5 +1,18 @@
 # 🔴 Redis Integration dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Async/Await Asas](async.md), [Serde (JSON/TOML)](serde.md)
+>
+> 🎯 **Anda akan boleh:**
+> - sambung ke Redis dan guna jenis datanya
+> - guna connection pool, pipeline dan pub/sub
+> - bina cache, session dan rate limit
+>
+> ➡️ **Seterusnya:** [Configuration Management](config_management.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md), [Web Security](web_security.md)
+<!-- meta:end -->
+
 > Dari sambungan asas hingga connection pooling, pub/sub,
 > caching pattern, dan session management.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -1057,6 +1070,10 @@ async fn kemaskini_pekerja(
 ---
 
 ## Pattern 2: Session Management
+
+> Corak di bawah menunjukkan apa yang berlaku di sebalik tabir. Untuk aplikasi Axum, guna
+> `tower-sessions` dengan `RedisStore`: [Session Management](session_management.md)
+> (flag cookie, `cycle_id` semasa login, `flush` semasa logout, tamat tempoh).
 
 ```rust
 use redis::AsyncCommands;

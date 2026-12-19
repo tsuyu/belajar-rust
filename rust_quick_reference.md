@@ -1,4 +1,14 @@
 # ⚡ Rust — Quick Reference Cheatsheet
+
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 🎯 **Guna halaman ini untuk:**
+> - cari sintaks Rust mengikut topik
+>
+> 🔗 **Berkaitan:** [Cheat Sheet (PHP → Rust)](cheat-sheet.md), [Special Symbols](special_symbols.md)
+<!-- meta:end -->
+
 > Rujukan pantas Rust.
 > Cari topik, salin syntax, teruskan kerja.
 
@@ -1469,7 +1479,7 @@ if let Some(val) = weak.upgrade() { println!("{}", val); }
 
 // Cow<'a, B> — clone on write
 use std::borrow::Cow;
-fn process(s: &str) -> Cow<str> {
+fn process(s: &str) -> Cow<'_, str> {
     if s.contains(' ') {
         Cow::Owned(s.replace(' ', "_"))
     } else {

@@ -1,0 +1,176 @@
+# 🗂️ Indeks Topik — Satu Konsep, Satu Rumah
+
+Halaman ini petakan setiap konsep kepada **satu bab canonical**: tempat penerangan penuh
+konsep itu. Bab lain boleh menyebutnya, tetapi sepatutnya memaut ke sini dan bukan
+menerangkan semula dari awal.
+
+- **Bab canonical** = baca di sini dulu.
+- **Lihat juga** = sudut pandang lain, pendalaman atau aplikasi.
+- 🚧 *bab/seksyen dirancang* = topik dalam kurikulum yang belum ada bab sendiri. Sementara itu, ikut pautan
+  "Lihat juga".
+
+> 💡 Cari cepat: tekan `S` (atau ikon 🔍) di bahagian atas halaman untuk carian penuh buku.
+
+## Tahap 1 · Asas
+
+| Konsep | Bab canonical | Lihat juga |
+|---|---|---|
+| Pasang Rust & program pertama | [Head First Rust (Lawatan Pantas) › Setup Dalam 3 Minit](head-first.md#setup-dalam-3-minit) | [Tooling: Editor, fmt, clippy › BAB 1: rustup  Urus Versi Rust](tooling.md#bab-1-rustup--urus-versi-rust-) |
+| Editor, `cargo fmt`, `cargo clippy` | [Tooling: Editor, fmt, clippy › BAB 3: Trio Harian  check, fmt, clippy](tooling.md#bab-3-trio-harian--check-fmt-clippy-) | — |
+| Cargo & `Cargo.toml` | [Cargo & Projek › Anatomy Cargo.toml](cargo.md#anatomy-cargotoml) | [Tooling: Editor, fmt, clippy](tooling.md) |
+| Edition 2021 vs 2024 | [Tooling: Editor, fmt, clippy › BAB 4: Edition  2021 vs 2024](tooling.md#bab-4-edition--2021-vs-2024-) | — |
+| Variables, mutability & shadowing | [Asas Bahasa › BAB 1: Pembolehubah](asas_bahasa.md#bab-1-pembolehubah-) | [Head First Rust (Lawatan Pantas) › Variables  Kotak Untuk Simpan Data](head-first.md#variables--kotak-untuk-simpan-data) |
+| Jenis data asas (integer, float, bool, char, tuple) | [Asas Bahasa › BAB 2: Jenis Skalar](asas_bahasa.md#bab-2-jenis-skalar-) | [Asas Bahasa › BAB 3: Jenis Majmuk](asas_bahasa.md#bab-3-jenis-majmuk-), [Nombor Besar & Overflow › Semua Integer Types](large_numbers.md#semua-integer-types) |
+| Fungsi, statement vs expression | [Asas Bahasa › BAB 4: Fungsi](asas_bahasa.md#bab-4-fungsi-) | [Head First Rust (Lawatan Pantas) › BAB 3: Functions & Control Flow](head-first.md#bab-3-functions--control-flow-) |
+| Control flow (`if`, `loop`, `while`, `for`, label) | [Asas Bahasa › BAB 5: Aliran Kawalan](asas_bahasa.md#bab-5-aliran-kawalan-) | [Match & Pattern Matching](match_advanced.md) |
+| Baca mesej error compiler | [Debugging & Baca Error Compiler › TAHAP 2: Baca Mesej Error Compiler](debugging_guide.md#tahap-2-baca-mesej-error-compiler-) | [Glosari](glosari.md) |
+| Stack vs heap | [Ownership › BAB 1: Memory Asas  Stack vs Heap](ownership.md#bab-1-memory-asas--stack-vs-heap-) | [Move vs Copy (Pendalaman) › BAB 1: Ulang Kaji  Stack vs Heap](move_vs_copy.md#bab-1-ulang-kaji--stack-vs-heap-) |
+| 3 peraturan ownership | [Ownership › BAB 2: Ownership Rules (3 Peraturan)](ownership.md#bab-2-ownership-rules-3-peraturan-) | — |
+| Move, Copy & Clone | [Ownership › BAB 3: Move  Pindah Ownership](ownership.md#bab-3-move--pindah-ownership-) | [Move vs Copy (Pendalaman)](move_vs_copy.md), [Clone vs Alternatif](clone_vs_alternatives.md) |
+| Partial move | [Move vs Copy (Pendalaman) › BAB 9: Partial Move & Workarounds](move_vs_copy.md#bab-9-partial-move--workarounds-) | — |
+| Borrowing: `&` dan `&mut` | [Ownership › BAB 7: Borrow  Pinjam dengan &](ownership.md#bab-7-borrow--pinjam-dengan--) | [References & Lifetimes › BAB 2: Dari Borrow ke Lifetime](references_lifetimes.md#bab-2-dari-borrow-ke-lifetime-) |
+| Dangling reference | [Ownership › BAB 9: Dangling Reference](ownership.md#bab-9-dangling-reference-) | — |
+| Slice (`&str`, `&[T]`) | [References & Lifetimes › BAB 3: Slice References](references_lifetimes.md#bab-3-slice-references-) | [Array › BAB 4: Slice  Jambatan Array & Vec](array.md#bab-4-slice--jambatan-array--vec-), [Vector › BAB 5: Slice  Pandang Dalam Vec](vector.md#bab-5-slice--pandang-dalam-vec-) |
+| String vs `&str`, UTF-8 | [String vs &str](strings.md) | [Type Conversions › BAB 4: String Conversions](type_conversions.md#bab-4-string-conversions-) |
+| Struct, `impl`, method | [Struct & Enum › BAB 2: Struct Methods dengan impl](struct_enum.md#bab-2-struct-methods-dengan-impl-) | — |
+| Enum dengan data | [Struct & Enum › BAB 5: Enum dengan Data](struct_enum.md#bab-5-enum-dengan-data-) | — |
+| `match` & exhaustiveness | [Match & Pattern Matching › BAB 1: match Asas & Exhaustive](match_advanced.md#bab-1-match-asas--exhaustive-) | — |
+| Guard & binding `@` | [Match & Pattern Matching › BAB 4: Guards  if dalam match](match_advanced.md#bab-4-guards--if-dalam-match-) | [Match & Pattern Matching › BAB 5: Binding   Operator](match_advanced.md#bab-5-binding---operator-) |
+| `if let`, `while let`, `let else`, if-let chain | [if let, while let, let else](if_let.md) | [Match & Pattern Matching › Dari Salah ke Betul: 6 Ralat Pattern Biasa](match_advanced.md#-dari-salah-ke-betul-6-ralat-pattern-biasa) |
+| Destructuring | [Destructuring](destructuring.md) | — |
+| Module, `pub`, `use` | [Modules & Struktur Projek](modules_project_structure.md) | — |
+| Cargo workspace | [Cargo & Projek › BAHAGIAN 7: Workspace](cargo.md#bahagian-7-workspace-) | [Modules & Struktur Projek › BAB 8: Workspace  Projek Besar](modules_project_structure.md#bab-8-workspace--projek-besar-), [Struktur Aplikasi › STRUKTUR 4: Workspace Besar](struktur_aplikasi.md#struktur-4-workspace-besar-) |
+
+## Tahap 2 · Pertengahan
+
+| Konsep | Bab canonical | Lihat juga |
+|---|---|---|
+| Pilih collection yang sesuai | [Collections: Peta Besar › Carta Pilihan Pantas](collection.md#carta-pilihan-pantas) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
+| `Vec<T>`, `len` vs `capacity` | [Vector](vector.md) | [Vector › len vs capacity](vector.md#len-vs-capacity) |
+| Array & const generic | [Array](array.md) | [Array › Const Generic  Fungsi Universal](array.md#const-generic--fungsi-universal) |
+| Teknik array PHP → Rust | [Teknik Array PHP → Rust](array_techniques.md) | [Cheat Sheet (PHP → Rust) › 9. Arrays](cheat-sheet.md#9-arrays) |
+| `HashMap` & Entry API | [HashMap › BAB 5: Entry API  Pattern Paling Power](hashmap.md#bab-5-entry-api--pattern-paling-power-) | — |
+| `HashSet` & operasi set | [HashSet › BAB 5: Set Operations  Union, Intersection, Difference](hashsets.md#bab-5-set-operations--union-intersection-difference-) | — |
+| `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap<K,V>  Kamus Tersusun](collection.md#bab-4-btreemapkv--kamus-tersusun-) | [HashSet › BAB 7: HashSet vs BTreeSet](hashsets.md#bab-7-hashset-vs-btreeset-) |
+| `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: VecDeque<T>  Dua Hujung](collection.md#bab-2-vecdequet--dua-hujung-) |
+| `BinaryHeap` & priority queue | [BinaryHeap](binaryheap.md) | — |
+| Linked list | [Linked List](linkedlists.md) | — |
+| Integer overflow (checked/saturating/wrapping) | [Nombor Besar & Overflow › BAHAGIAN 2: Integer Overflow  Apa Berlaku?](large_numbers.md#bahagian-2-integer-overflow--apa-berlaku-) | [Asas Bahasa › Overflow: Bila Nombor Melebihi Had](asas_bahasa.md#overflow-bila-nombor-melebihi-had) |
+| Ketepatan float | [Nombor Besar & Overflow › BAHAGIAN 8: Float Precision Issues](large_numbers.md#bahagian-8-float-precision-issues-) | [Currency Handling](currency_handling_rust.md) |
+| Kenapa tiada null | [Null vs Rust](null_vs_rust.md) | — |
+| `Option<T>` & method-methodnya | [Option & Result › A4: Method-method Option Penting](option_result.md#a4-method-method-option-penting) | [Null vs Rust › BAB 27: Option<T>  Rujukan ke Bab Canonical](null_vs_rust.md#bab-27-optiont--rujukan-ke-bab-canonical-) |
+| Saiz `Option<&T>` & `#[must_use]` | [Option & Result › Di Bawah Tabir](option_result.md#-di-bawah-tabir) | — |
+| `Result<T, E>` | [Option & Result › Option & Result dalam Rust  Nota Lengkap & Dikembangkan](option_result.md#-option--result-dalam-rust--nota-lengkap--dikembangkan) | — |
+| Operator `?` | [Option & Result › B4: Operator ?  Cara Idiomatik](option_result.md#b4-operator---cara-idiomatik) | [Error Handling › From Trait untuk Error Conversion](error_handling.md#from-trait-untuk-error-conversion), [Option & Result › Ralat 5: E0277  ? tidak dapat menukar jenis ralat](option_result.md#ralat-5-e0277---tidak-dapat-menukar-jenis-ralat) |
+| Bila `unwrap`/`expect` boleh diterima | [unwrap vs ? › BAB 2: unwrap(), expect(), dan panic!](unwrap_vs_question_mark.md#bab-2-unwrap-expect-dan-panic-) | — |
+| `panic!` | [Error Handling › BAB 1: panic! & Unrecoverable Errors](error_handling.md#bab-1-panic--unrecoverable-errors-) | — |
+| Jenis ralat sendiri, `thiserror` & `anyhow` | [Error Handling › BAB 7: thiserror & anyhow](error_handling.md#bab-7-thiserror--anyhow-) | [Error Handling › BAB 6: Custom Error Types](error_handling.md#bab-6-custom-error-types-) |
+| Strategi ralat mengikut lapisan | [unwrap vs ? › BAB 9: Strategi Mengikut Layer](unwrap_vs_question_mark.md#bab-9-strategi-mengikut-layer-) | — |
+| Generics & trait bound | [Generics](generics.md) | [Generics › BAB 3: Trait Bound  T Mesti Boleh...](generics.md#bab-3-trait-bound--t-mesti-boleh-) |
+| Trait & default method | [Trait System › BAB 1: Trait Asas & Default Methods](trait_system.md#bab-1-trait-asas--default-methods-) | [Advanced Traits](advanced_traits.md) |
+| Associated type | [Trait System › BAB 2: Associated Types vs Generic Parameters](trait_system.md#bab-2-associated-types-vs-generic-parameters-) | — |
+| Blanket implementation | [Trait System › BAB 4: Blanket Implementations](trait_system.md#bab-4-blanket-implementations-) | — |
+| Static vs dynamic dispatch, `dyn Trait` | [Trait System › BAB 5: Static Dispatch vs Dynamic Dispatch](trait_system.md#bab-5-static-dispatch-vs-dynamic-dispatch-) | — |
+| Object safety | [Trait System › BAB 6: Object Safety](trait_system.md#bab-6-object-safety-) | — |
+| `#[derive]` | [Derive](derive_guide.md) | — |
+| `as`, `From`/`Into`, `TryFrom` | [Type Conversions](type_conversions.md) | — |
+| `FromStr` & `parse()` | [Type Conversions › BAB 4: String Conversions](type_conversions.md#bab-4-string-conversions-) | — |
+| Deref coercion | [Type Conversions › BAB 5: Deref Coercions](type_conversions.md#bab-5-deref-coercions-) | — |
+| Closure & `move` | [Closures & Iterators › BAB 2: Closure Menangkap Variable](closures_iterators.md#bab-2-closure-menangkap-variable-) | [Syntax Tradeoffs › BAB 9: Closures  Tiga Jenis yang Mengelirukan](syntax_tradeoffs.md#bab-9-closures--tiga-jenis-yang-mengelirukan-) |
+| Iterator & sifat malas (lazy) | [Closures & Iterators › BAB 6: Iterator Itu Malas (Lazy)](closures_iterators.md#bab-6-iterator-itu-malas-lazy-) | [Chaining & Idiomatic](chaining_idiomatic.md) |
+| `Box`, `Rc`, `Arc`, `Weak` | [Smart Pointers](smart_pointers.md) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
+| `Cow` (clone on write) | [Smart Pointers › BAB 8: Cow<T>  Clone on Write](smart_pointers.md#bab-8-cowt--clone-on-write-) | [Clone vs Alternatif › BAB 6: Alternatif 4  Cow<T>  Clone On Write](clone_vs_alternatives.md#bab-6-alternatif-4--cowt--clone-on-write-) |
+| `Cell` & `RefCell` | [Interior Mutability](interior_mutability.md) | — |
+| `OnceLock` & `LazyLock` | [Interior Mutability › BAB 7: OnceCell & OnceLock](interior_mutability.md#bab-7-oncecell--oncelock-) | [Interior Mutability › BAB 8: LazyCell & LazyLock](interior_mutability.md#bab-8-lazycell--lazylock-) |
+| RAII & trait `Drop` | [Drop & Lifecycle](drop_lifecycle.md) | — |
+| Kos `clone()` & alternatifnya | [Clone vs Alternatif](clone_vs_alternatives.md) | [Clone dalam Hot Path (Ukur & Refactor)](clone_bottleneck_refactor.md) |
+| Unit test | [Unit Testing](unit_testing.md) | — |
+| Integration test | [Unit Testing › BAHAGIAN 7: Integration Tests](unit_testing.md#bahagian-7-integration-tests-) | — |
+| Doc test | [Unit Testing › BAHAGIAN 8: Doc Tests](unit_testing.md#bahagian-8-doc-tests-) | [Cargo & Projek › Doc Tests](cargo.md#doc-tests) |
+| Dokumentasi (`///`, `cargo doc`) | [Cargo & Projek › Tulis Docs yang Baik](cargo.md#tulis-docs-yang-baik) | [Cargo & Projek › Buat Dokumentasi](cargo.md#buat-dokumentasi) |
+| Mock & test double | [Unit Testing › BAHAGIAN 9: Mocking & Test Doubles](unit_testing.md#bahagian-9-mocking--test-doubles-) | — |
+| Debugging (`dbg!`, debugger) | [Debugging & Baca Error Compiler](debugging_guide.md) | — |
+
+## Tahap 3 · Lanjutan
+
+| Konsep | Bab canonical | Lihat juga |
+|---|---|---|
+| Operator overloading | [Advanced Traits › BAB 4: Operator Overloading (std::ops)](advanced_traits.md#bab-4-operator-overloading-stdops-) | — |
+| Supertrait & fully qualified syntax | [Advanced Traits › BAB 6: Supertraits & Inheritance](advanced_traits.md#bab-6-supertraits--inheritance-) | — |
+| GAT & RPITIT | [Trait System › BAB 9: Advanced Trait Patterns](trait_system.md#bab-9-advanced-trait-patterns-) | [Advanced Traits › Bab 78: Blanket Impl, impl Trait, RPITIT  Trait System](advanced_traits.md#bab-78-blanket-impl-impl-trait-rpitit--trait-system-) |
+| `PhantomData` & marker trait | [Trait System › PhantomData  Ghost Type Parameters](trait_system.md#phantomdata--ghost-type-parameters) | [Trait System › BAB 8: Marker Traits](trait_system.md#bab-8-marker-traits-) |
+| Orphan rule & newtype | [Orphan Rule](orphan_rule.md) | [Design Patterns › BAHAGIAN 5: Newtype Pattern](design_patterns.md#bahagian-5-newtype-pattern-) |
+| Extension trait | [Orphan Rule › BAB 5: Cara Kerja Sekeliling 3: Extension Trait](orphan_rule.md#bab-5-cara-kerja-sekeliling-3-extension-trait-) | [Design Patterns › BAHAGIAN 9: Extension Trait](design_patterns.md#bahagian-9-extension-trait-) |
+| Sealed trait | [Orphan Rule › Sealed Trait  Hadkan Siapa Boleh Implement](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement) | [Trait System › BAB 8: Marker Traits](trait_system.md#bab-8-marker-traits-) |
+| `macro_rules!` | [Macros Deklaratif](macros_declarative.md) | [Macros Deklaratif › BAB 10: Procedural Macro](macros_declarative.md#bab-10-procedural-macro-) |
+| Procedural macro & custom derive | [Derive › BAHAGIAN 10: Custom Derive](derive_guide.md#bahagian-10-custom-derive-) | [Macros Deklaratif › BAB 10: Procedural Macro](macros_declarative.md#bab-10-procedural-macro-) |
+| `unsafe` & raw pointer | [Unsafe Rust](unsafe_rust.md) | — |
+| FFI (panggil C) | [Unsafe Rust › BAB 6: FFI  Foreign Function Interface](unsafe_rust.md#bab-6-ffi--foreign-function-interface-) | — |
+| Thread, `spawn`, `join` | [Multithreading](multithreading.md) | — |
+| `Arc<Mutex<T>>` & `RwLock` | [Multithreading › BAB 5: Mutex  Thread-Safe Mutability](multithreading.md#bab-5-mutex--thread-safe-mutability-) | [Interior Mutability › BAB 5: Mutex<T>  Thread-safe Mutability](interior_mutability.md#bab-5-mutext--thread-safe-mutability-) |
+| Channel (`std::sync::mpsc`) | [Multithreading › BAB 7: Channels  Komunikasi Antara Thread](multithreading.md#bab-7-channels--komunikasi-antara-thread-) | [Queue › BAHAGIAN 3: mpsc Channel  Thread-safe Queue](queue_operations.md#bahagian-3-mpsc-channel--thread-safe-queue-) |
+| Rayon (data parallelism) | [Multithreading › BAB 9: Thread Pool & Rayon](multithreading.md#bab-9-thread-pool--rayon-) | — |
+| `Send` & `Sync` | [Data Race Detection › BAB 1: Garanti Compiler  Send & Sync](data_race_detection.md#bab-1-garanti-compiler--send--sync-) | [Trait System › BAB 7: Auto Traits  Send & Sync](trait_system.md#bab-7-auto-traits--send--sync-) |
+| Atomic & memory ordering | [Atomic & Cache › A3: Memory Ordering  Yang Paling Mengelirukan](atomic_cache.md#a3-memory-ordering--yang-paling-mengelirukan-) | — |
+| False sharing & cache line | [Atomic & Cache › B2: Cache Line & False Sharing](atomic_cache.md#b2-cache-line--false-sharing-) | — |
+| ThreadSanitizer, Miri, Loom | [Data Race Detection › BAB 7: ThreadSanitizer (TSan)](data_race_detection.md#bab-7-threadsanitizer-tsan-) | [Data Race Detection › BAB 8: Miri  Undefined Behavior Detector](data_race_detection.md#bab-8-miri--undefined-behavior-detector-), [Data Race Detection › BAB 9: Loom  Model Checking](data_race_detection.md#bab-9-loom--model-checking-) |
+| `async`/`.await` & Future asas | [Async/Await Asas › BAB 1: Future & async/await Asas](async.md#bab-1-future--asyncawait-asas-) | — |
+| Runtime Tokio | [Async/Await Asas › BAB 2: Tokio Runtime](async.md#bab-2-tokio-runtime-) | [Async Rust Lanjutan › 4. Executors dan Runtimes](async_rust_guide.md#4-executors-dan-runtimes) |
+| `join!` & `select!` | [Async/Await Asas › BAB 4: join! & select!  Concurrent Execution](async.md#bab-4-join--select--concurrent-execution-) | [Async/Await Asas › Dari Salah ke Betul: 5 Ralat Async Biasa](async.md#-dari-salah-ke-betul-5-ralat-async-biasa) |
+| `Semaphore`, `timeout`, retry | [Async/Await Asas › Semaphore  Hadkan Concurrency](async.md#semaphore--hadkan-concurrency) | [Async/Await Asas › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) |
+| `JoinSet` & task `'static + Send` | [Async Rust Lanjutan › Spawn Banyak Task & Kumpul Hasil](async_rust_guide.md#spawn-banyak-task--kumpul-hasil) | [Async Rust Lanjutan › Ownership dalam Async Tasks](async_rust_guide.md#ownership-dalam-async-tasks) |
+| Channel async | [Async/Await Asas › BAB 5: Channels  Komunikasi Antara Tasks](async.md#bab-5-channels--komunikasi-antara-tasks-) | [Async Rust Lanjutan › Ulang Kaji: Channel dan Lock](async_rust_guide.md#ulang-kaji-channel-dan-lock) |
+| Polling & state machine Future | [Async Rust Lanjutan › State Machine di Bawah Tabir](async_rust_guide.md#state-machine-di-bawah-tabir) | — |
+| `Pin` & `Unpin` | [Async Rust Lanjutan › Pin dan Unpin  Kenapa Future Perlu Dipin](async_rust_guide.md#pin-dan-unpin--kenapa-future-perlu-dipin) | [Async/Await Asas › Ralat 5: E0277  `PhantomPinned` cannot be unpinned dalam select!](async.md#ralat-5-e0277--phantompinned-cannot-be-unpinned-dalam-select) |
+| Blocking dalam async, `spawn_blocking` | [Async Rust Lanjutan › 6. Blocking Pitfalls dan Performance Traps](async_rust_guide.md#6-blocking-pitfalls-dan-performance-traps) | — |
+| Stream | [Async Rust Lanjutan › 8. Streams dan Async Data Flow](async_rust_guide.md#8-streams-dan-async-data-flow) | — |
+| Cancellation & graceful shutdown | [Async Rust Lanjutan › 9. Cancellation dan Graceful Shutdown](async_rust_guide.md#9-cancellation-dan-graceful-shutdown) | [Deployment, CI/CD & Troubleshooting › Graceful Shutdown](deployment.md#graceful-shutdown) |
+| Testing kod async | [Async Rust Lanjutan › 10. Testing Async Rust](async_rust_guide.md#10-testing-async-rust) | [Unit Testing › BAHAGIAN 6: Async Tests](unit_testing.md#bahagian-6-async-tests-) |
+| Kesan & ukur clone dalam hot path | [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) | [Clone dalam Hot Path (Ukur & Refactor) › Makmal: Ukur Sebelum Refactor](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor), [Benchmarking & Profiling › BAB 6: Profiling  Di Mana Masa Dihabiskan](benchmarking.md#bab-6-profiling--di-mana-masa-dihabiskan-) |
+| `thread::scope` (pinjam merentas thread) | [Clone vs Alternatif › Ralat 2: E0373  thread meminjam data tempatan](clone_vs_alternatives.md#ralat-2-e0373--thread-meminjam-data-tempatan) | [Multithreading](multithreading.md) |
+
+## Tahap 4 · Production
+
+| Konsep | Bab canonical | Lihat juga |
+|---|---|---|
+| Baca/tulis fail, atomic write | [File Operations](file_operations.md) | [File Operations › Tulis Fail Selamat  Atomic Write](file_operations.md#tulis-fail-selamat--atomic-write) |
+| JSON dengan serde | [Serde (JSON/TOML)](serde.md) | — |
+| Konfigurasi (env, `.env`, config berlapis) | [Configuration Management](config_management.md) | [Serde (JSON/TOML) › TOML  Konfigurasi](serde.md#toml--konfigurasi), [Struktur Aplikasi › Konvensyen Fail .env](struktur_aplikasi.md#konvensyen-fail-env) |
+| Rahsia dalam config (`secrecy`, `Debug` disorok) | [Configuration Management › BAB 4: Rahsia](config_management.md#bab-4-rahsia-) | [Web Security](web_security.md) |
+| CSV | [CSV Manipulation](csv_manipulation.md) | — |
+| Tarikh, masa & zon waktu | [DateTime & Timezone](datetime_timezone.md) | — |
+| Wang & mata wang | [Currency Handling](currency_handling_rust.md) | [Nombor Besar & Overflow › rust_decimal  Presisi Desimal untuk Wang](large_numbers.md#rust_decimal--presisi-desimal-untuk-wang) |
+| TCP/UDP | [Networking](network_programming.md) | — |
+| HTTP client (`reqwest`) | [Networking › BAHAGIAN 4: HTTP Client dengan reqwest](network_programming.md#bahagian-4-http-client-dengan-reqwest-) | — |
+| TLS / HTTPS | [Networking › BAHAGIAN 8: TLS / HTTPS](network_programming.md#bahagian-8-tls--https-) | — |
+| Axum: router, extractor, state | [Axum Guide](axum_guide.md) | — |
+| Error HTTP (`IntoResponse`) | [Axum Guide › BAHAGIAN 6: Error Handling](axum_guide.md#bahagian-6-error-handling-) | — |
+| Middleware Tower | [Axum Guide › BAHAGIAN 7: Middleware & Layer](axum_guide.md#bahagian-7-middleware--layer-) | — |
+| Template HTML (Askama) | [Askama Templating](askama_guide.md) | — |
+| Actix-web | [Actix Web Guide](actix_web_guide.md) | — |
+| SQLx & prepared statement | [Prepared Statement (MySQLi → SQLx)](ps.md) | — |
+| Aplikasi CRUD | [CRUD](crud.md) | — |
+| Connection pool | [Drop & Lifecycle › Connection Pool RAII](drop_lifecycle.md#connection-pool-raii) | [Redis Integration › BAHAGIAN 5: Connection Pool dengan deadpool-redis](redis_integration.md#bahagian-5-connection-pool-dengan-deadpool-redis-) |
+| Redis | [Redis Integration](redis_integration.md) | — |
+| Session (tower-sessions, login/logout, session fixation) | [Session Management](session_management.md) | [Redis Integration › Pattern 2: Session Management](redis_integration.md#pattern-2-session-management), [Web Security › BAHAGIAN 1: Authentication  JWT & Session](web_security.md#bahagian-1-authentication--jwt--session-) |
+| Authentication (JWT) | [Web Security › JWT Authentication](web_security.md#jwt-authentication) | — |
+| Hash kata laluan (Argon2) | [Web Security › BAHAGIAN 2: Password Hashing yang Betul](web_security.md#bahagian-2-password-hashing-yang-betul-) | — |
+| Authorization (RBAC) | [Web Security › BAHAGIAN 3: Authorization  RBAC](web_security.md#bahagian-3-authorization--rbac-) | — |
+| SQL injection, XSS, CSRF | [Web Security › BAHAGIAN 5: SQL Injection Prevention](web_security.md#bahagian-5-sql-injection-prevention-) | [Web Security › BAHAGIAN 6: XSS Prevention](web_security.md#bahagian-6-xss-prevention-), [Web Security › BAHAGIAN 7: CSRF Protection](web_security.md#bahagian-7-csrf-protection-) |
+| Rate limiting | [Web Security › BAHAGIAN 8: Rate Limiting & Brute Force](web_security.md#bahagian-8-rate-limiting--brute-force-) | [Redis Integration › Pattern 3: Rate Limiting](redis_integration.md#pattern-3-rate-limiting) |
+| Logging & tracing | [Audit Trail & Logging › BAHAGIAN 1: Log Asas dengan tracing](audit_trail_logging.md#bahagian-1-log-asas-dengan-tracing-) | [Debugging & Baca Error Compiler › TAHAP 3: Logging  Untuk Kod Yang Lebih Serius](debugging_guide.md#tahap-3-logging--untuk-kod-yang-lebih-serius-) |
+| Audit trail | [Audit Trail & Logging › BAHAGIAN 5: Audit Trail  Reka Bentuk](audit_trail_logging.md#bahagian-5-audit-trail--reka-bentuk-) | — |
+| Distributed tracing (OpenTelemetry) | [Audit Trail & Logging › BAHAGIAN 8: Distributed Tracing](audit_trail_logging.md#bahagian-8-distributed-tracing-) | — |
+| Struktur aplikasi production | [Struktur Aplikasi](struktur_aplikasi.md) | [Modules & Struktur Projek](modules_project_structure.md) |
+| Design pattern dalam Rust | [Design Patterns](design_patterns.md) | [Idiomatic Rust](idiomatic_rust.md) |
+| Deployment & CI/CD | [Deployment, CI/CD & Troubleshooting](deployment.md) | [Cargo & Projek › CI/CD dengan Cargo](cargo.md#cicd-dengan-cargo) |
+| Health check (liveness vs readiness) | [Deployment, CI/CD & Troubleshooting › Liveness vs Readiness](deployment.md#liveness-vs-readiness) | — |
+| Servis systemd / Windows | [Deployment, CI/CD & Troubleshooting › BAB 3: Jalankan sebagai Servis](deployment.md#bab-3-jalankan-sebagai-servis-) | [Audit Trail & Logging › systemd / Docker Log Configuration](audit_trail_logging.md#systemd--docker-log-configuration) |
+| Benchmarking (criterion, divan, black_box) | [Benchmarking & Profiling](benchmarking.md) | [Cargo & Projek › BAHAGIAN 6: Cargo Profiles](cargo.md#bahagian-6-cargo-profiles-), [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) |
+| Profiling (samply, flamegraph) | [Benchmarking & Profiling › BAB 6: Profiling  Di Mana Masa Dihabiskan](benchmarking.md#bab-6-profiling--di-mana-masa-dihabiskan-) | [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) |
+| Troubleshooting production | [Deployment, CI/CD & Troubleshooting › BAB 7: Troubleshooting Production](deployment.md#bab-7-troubleshooting-production-) | [Debugging & Baca Error Compiler](debugging_guide.md) |
+
+---
+
+*Indeks ini dijana daripada data dalam skrip penyelenggara; setiap pautan seksyen disemak
+semasa `mdbook build`. Jumpa pautan rosak atau konsep yang hilang? Buka isu di repo.*

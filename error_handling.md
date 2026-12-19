@@ -1,5 +1,18 @@
 # ⚠️ Error Handling dalam Rust — Beginner to Advanced
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Option & Result](option_result.md)
+>
+> 🎯 **Anda akan boleh:**
+> - reka jenis ralat sendiri dengan trait `Error`
+> - guna `thiserror` untuk library dan `anyhow` untuk aplikasi
+> - tambah konteks pada ralat
+>
+> ➡️ **Seterusnya:** [Generics](generics.md) · 🔗 **Berkaitan:** [unwrap vs ?](unwrap_vs_question_mark.md), [Axum Guide](axum_guide.md)
+<!-- meta:end -->
+
 > Panduan lengkap: Result<T,E>, unwrap/expect, ? operator, custom errors dan lebih.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
 
@@ -29,10 +42,9 @@ Rust dua jenis error:
 
 ```
 Bab 1  → panic! & Unrecoverable Errors
-Bab 2  → Result<T, E> Asas
-Bab 3  → unwrap() & expect()
-Bab 4  → match untuk Handle Result
-Bab 5  → ? Operator — Cara Idiomatik
+Bab 2–3 → Result, unwrap & expect (rujukan + latihan)
+Bab 4  → match untuk Handle Result, collect Vec<Result>
+Bab 5  → Operator ? (rujukan + latihan)
 Bab 6  → Custom Error Types
 Bab 7  → thiserror & anyhow
 Bab 8  → Error Propagation & Chaining
@@ -116,110 +128,14 @@ panic = "abort"  # lebih kecil binary, tiada stack unwind
 
 ---
 
-# BAB 2: Result<T, E> Asas 🎯
+# BAB 2–3: Result, unwrap & expect — Rujukan 🎯
 
-## Apa Itu Result?
+Diterangkan sekali sahaja di tempat lain:
 
-```
-Result<T, E> adalah enum dengan dua variant:
-
-  ┌─────────────────────────────────────────────┐
-  │  enum Result<T, E> {                        │
-  │      Ok(T),   // berjaya — ada nilai T      │
-  │      Err(E),  // gagal  — ada error E       │
-  │  }                                          │
-  └─────────────────────────────────────────────┘
-
-  Ok(42)           ← berjaya, nilai 42
-  Err("gagal!")    ← gagal, mesej ralat
-
-  Macam kaunter servis:
-    ✅ "Sila ambil nombor giliran 42" → Ok(42)
-    ❌ "Sistem rosak" → Err("sistem rosak")
-```
-
-```rust
-// Result dalam standard library
-use std::fs;
-use std::num::ParseIntError;
-
-fn main() {
-    // fs::read_to_string return Result<String, io::Error>
-    let kandungan = fs::read_to_string("ada.txt");
-    println!("{:?}", kandungan);
-
-    // parse() return Result<T, ParseIntError>
-    let nombor: Result<i32, ParseIntError> = "42".parse();
-    println!("{:?}", nombor);   // Ok(42)
-
-    let gagal: Result<i32, ParseIntError> = "abc".parse();
-    println!("{:?}", gagal);    // Err(ParseIntError { ... })
-
-    // Buat Result sendiri
-    fn bahagi(a: f64, b: f64) -> Result<f64, String> {
-        if b == 0.0 {
-            Err("Tidak boleh bahagi dengan sifar!".to_string())
-        } else {
-            Ok(a / b)
-        }
-    }
-
-    println!("{:?}", bahagi(10.0, 2.0));  // Ok(5.0)
-    println!("{:?}", bahagi(10.0, 0.0));  // Err("Tidak boleh bahagi...")
-}
-```
-
----
-
-## Result Methods yang Berguna
-
-```rust
-fn main() {
-    let ok: Result<i32, &str>  = Ok(42);
-    let err: Result<i32, &str> = Err("gagal");
-
-    // Semak jenis
-    println!("ok.is_ok():  {}", ok.is_ok());   // true
-    println!("ok.is_err(): {}", ok.is_err());  // false
-    println!("err.is_ok(): {}", err.is_ok());  // false
-
-    // ok() — tukar ke Option (buang error info)
-    println!("{:?}", ok.ok());    // Some(42)
-    println!("{:?}", err.ok());   // None
-
-    // map() — transform nilai Ok, biarkan Err
-    let dua_kali = ok.map(|n| n * 2);
-    println!("{:?}", dua_kali);   // Ok(84)
-
-    let dua_kali_err = err.map(|n| n * 2);
-    println!("{:?}", dua_kali_err); // Err("gagal") — tidak berubah
-
-    // map_err() — transform nilai Err, biarkan Ok
-    let err2 = err.map_err(|e| format!("Error: {}", e));
-    println!("{:?}", err2);  // Err("Error: gagal")
-
-    // and_then() — chaining (kalau Ok, buat sesuatu lagi)
-    let hasil = ok
-        .and_then(|n| if n > 0 { Ok(n * 10) } else { Err("negatif") });
-    println!("{:?}", hasil); // Ok(420)
-
-    // or_else() — kalau Err, cuba gantikan
-    let recover = err.or_else(|_| Ok::<i32, &str>(0));
-    println!("{:?}", recover); // Ok(0)
-
-    // unwrap_or() — nilai default kalau Err
-    println!("{}", ok.unwrap_or(0));  // 42
-    println!("{}", err.unwrap_or(0)); // 0
-
-    // unwrap_or_else() — compute default lazily
-    println!("{}", err.unwrap_or_else(|e| {
-        println!("Handling error: {}", e);
-        -1
-    })); // -1
-}
-```
-
----
+| Topik | Di mana |
+|---|---|
+| `Result<T, E>`, `Ok`/`Err`, method (`map`, `map_err`, `and_then`…) | [Option & Result › Bahagian B](option_result.md#bahagian-b--resultt-e-) |
+| Bila `unwrap()`/`expect()` boleh diterima | [unwrap vs ? › Bab 2](unwrap_vs_question_mark.md#bab-2-unwrap-expect-dan-panic-) |
 
 ## 🧠 Brain Teaser #1
 
@@ -250,115 +166,11 @@ Output: `10 0 -1`
 **Kunci:** `map()` hanya transform `Ok`, `map_err()` hanya transform `Err`. Kedua-duanya tidak sentuh yang satu lagi.
 </details>
 
----
-
-# BAB 3: unwrap() & expect() 🎲
-
-## unwrap() — Cara Malas (Berbahaya!)
-
-```rust
-fn main() {
-    let ok: Result<i32, &str> = Ok(42);
-    let err: Result<i32, &str> = Err("gagal");
-
-    // unwrap() — ambil nilai Ok, PANIC kalau Err
-    let nilai = ok.unwrap();
-    println!("Nilai: {}", nilai); // 42
-
-    // unwrap() pada Err → PANIC!
-    // let nilai2 = err.unwrap();
-    // thread 'main' panicked at 'called `Result::unwrap()` on
-    // an `Err` value: "gagal"'
-
-    // unwrap() pada Option juga ada
-    let some: Option<i32> = Some(42);
-    let none: Option<i32> = None;
-
-    println!("{}", some.unwrap()); // 42
-    // none.unwrap(); // PANIC: called `Option::unwrap()` on a `None` value
-}
-```
-
----
-
-## expect() — Lebih Baik dari unwrap()
-
-```rust
-fn main() {
-    let ok: Result<i32, &str> = Ok(42);
-    let err: Result<i32, &str> = Err("404");
-
-    // expect() — sama seperti unwrap() tapi mesej panic lebih jelas
-    let nilai = ok.expect("Sepatutnya ada nilai di sini");
-    println!("{}", nilai); // 42
-
-    // Kalau panic:
-    // err.expect("Gagal baca konfigurasi");
-    // → panicked at 'Gagal baca konfigurasi: "404"'
-    // ↑ mesej kita + nilai error — lebih mudah debug!
-
-    // Berbanding unwrap():
-    // err.unwrap();
-    // → panicked at 'called `Result::unwrap()` on an `Err` value: "404"'
-    // ↑ mesej generik — susah debug kalau banyak unwrap dalam code
-
-    // Option pun ada expect()
-    let some: Option<i32> = Some(5);
-    println!("{}", some.expect("Mestilah ada nilai!")); // 5
-}
-```
-
----
-
-## Bila Guna unwrap() & expect()
-
-```
-❌ JANGAN guna dalam production code untuk error yang boleh berlaku
-❌ JANGAN guna untuk user input, I/O, network
-❌ JANGAN guna dalam library code
-
-✔ BOLEH guna dalam:
-   - Test code (#[test])
-   - Prototyping (akan betulkan nanti)
-   - Bila PASTI nilai adalah Ok (dengan komen kenapa)
-   - main() yang simple
-
-Kalau guna dalam production, guna expect() dengan mesej yang jelas:
-   Bukan: .unwrap()
-   Lebih baik: .expect("Gagal baca config — pastikan fail wujud")
-```
-
-```rust
-fn main() {
-    // ✔ OK — kita tahu ini pasti berjaya
-    let regex = regex::Regex::new(r"^\d+$")
-        .expect("Regex pattern statik ini mesti valid");
-
-    // ✔ OK — dalam test
-    #[cfg(test)]
-    fn test_something() {
-        let result = buat_sesuatu();
-        assert_eq!(result.unwrap(), 42);
-    }
-
-    // ❌ Bahaya — user input boleh salah!
-    // let n: i32 = input.parse().unwrap(); // panic kalau bukan nombor!
-
-    // ✔ Betul — handle properly
-    // let n: i32 = match input.parse() {
-    //     Ok(n)  => n,
-    //     Err(e) => return Err(e.into()),
-    // };
-}
-```
-
----
-
 ## 🧠 Brain Teaser #2
 
 Mana satu lebih baik dan kenapa?
 
-```rust
+```rust,ignore
 // Pilihan A
 fn baca_port(s: &str) -> u16 {
     s.parse().unwrap()
@@ -496,7 +308,7 @@ fn main() {
 
 ---
 
-## Collect Vec<Result<T, E>> → Result<Vec<T>, E>
+## Collect Vec\<Result\<T, E\>\> → Result\<Vec\<T\>, E\>
 
 ```rust
 fn main() {
@@ -535,120 +347,11 @@ fn main() {
 
 ---
 
-# BAB 5: ? Operator — Cara Idiomatik ✨
+# BAB 5: Operator `?` — Rujukan ✨
 
-## Apa Itu ? Operator?
-
-```
-? operator = "kalau Err, return Err sekarang. Kalau Ok, ambil nilai."
-
-Tanpa ?:                        Dengan ?:
-  match fungsi() {                let nilai = fungsi()?;
-      Ok(v)  => v,
-      Err(e) => return Err(e),
-  }
-
-? juga lakukan KONVERSI error automatik (From trait)!
-```
-
-```rust
-use std::fs;
-use std::io;
-use std::num::ParseIntError;
-
-// Fungsi yang return Result — perlu ?
-fn baca_nombor_dari_fail(path: &str) -> Result<i32, io::Error> {
-    let kandungan = fs::read_to_string(path)?; // io::Error jika gagal
-    // ? = kalau Err, return Err(e) terus
-
-    // Tapi ini tidak compile — ParseIntError != io::Error!
-    // let n: i32 = kandungan.trim().parse()?;
-
-    Ok(0) // simplified
-}
-
-// Dengan custom error yang wrap kedua-dua
-#[derive(Debug)]
-enum AppError {
-    Io(io::Error),
-    Parse(ParseIntError),
-}
-
-impl From<io::Error> for AppError {
-    fn from(e: io::Error) -> Self { AppError::Io(e) }
-}
-
-impl From<ParseIntError> for AppError {
-    fn from(e: ParseIntError) -> Self { AppError::Parse(e) }
-}
-
-fn baca_nombor(path: &str) -> Result<i32, AppError> {
-    let kandungan = fs::read_to_string(path)?;  // io::Error → AppError::Io
-    let n: i32    = kandungan.trim().parse()?;   // ParseIntError → AppError::Parse
-    Ok(n * 2)
-}
-```
-
----
-
-## ? dalam Pelbagai Konteks
-
-```rust
-use std::io;
-use std::fs;
-
-// Rantai operasi dengan ?
-fn proses_konfigurasi(path: &str) -> Result<Config, AppError> {
-    let teks     = fs::read_to_string(path)?;      // io error
-    let bersih   = teks.trim().to_string();
-    let nilai    = bersih.parse::<u32>()?;          // parse error
-    let konfigurasi = Config::dari_nilai(nilai)?;   // config error
-
-    Ok(konfigurasi)
-}
-
-// Dalam main() — Result boleh return!
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let kandungan = fs::read_to_string("test.txt")?;
-    println!("{}", kandungan);
-
-    let n: i32 = "42".parse()?;
-    println!("Nombor: {}", n);
-
-    Ok(()) // ← main kena return Ok(()) jika guna Result
-}
-```
-
----
-
-## ? dengan Option
-
-```rust
-fn main() {
-    // ? juga berfungsi dengan Option dalam fungsi yang return Option!
-    fn cari_elemen(v: &[i32], sasaran: i32) -> Option<usize> {
-        let pos = v.iter().position(|&x| x == sasaran)?;
-        // ? pada Option: kalau None, return None terus
-
-        Some(pos * 2) // transformasi pada indeks
-    }
-
-    let v = vec![10, 20, 30, 40, 50];
-    println!("{:?}", cari_elemen(&v, 30));  // Some(4) ← indeks 2 * 2
-    println!("{:?}", cari_elemen(&v, 99));  // None
-
-    // Tukar Option ke Result bila perlu guna ?
-    fn dengan_result(opt: Option<i32>) -> Result<i32, String> {
-        let n = opt.ok_or_else(|| "Nilai tiada".to_string())?;
-        Ok(n * 2)
-    }
-
-    println!("{:?}", dengan_result(Some(5)));   // Ok(10)
-    println!("{:?}", dengan_result(None));       // Err("Nilai tiada")
-}
-```
-
----
+Cara `?` berfungsi, termasuk dengan `Option` dan dalam `main`:
+[Option & Result › B4](option_result.md#b4-operator---cara-idiomatik). Bab 6 di bawah
+menunjukkan bahagian yang menjadikan `?` berkuasa untuk jenis ralat sendiri: `impl From`.
 
 ## 🧠 Brain Teaser #3
 
@@ -822,7 +525,7 @@ fn main() {
 
 ---
 
-## Box<dyn Error> — Cara Paling Mudah
+## Box\<dyn Error\> — Cara Paling Mudah
 
 ```rust
 use std::error::Error;
@@ -983,7 +686,8 @@ thiserror — untuk LIBRARY / crate yang akan digunakan orang lain:
   ✔ Caller boleh match error jenis yang spesifik
   ✔ API yang jelas: "fungsi ini boleh gagal dengan X atau Y"
   ✔ Type-safe error handling
-  Contoh: sqlx, reqwest, tokio
+  Contoh: library yang mahu pemanggil boleh `match` jenis ralatnya
+  (sqlx guna thiserror; banyak crate lain menulis impl Error sendiri)
 
 anyhow — untuk APPLICATION code (binary, main program):
   ✔ Cepat & mudah — tidak perlu define error types
@@ -1030,11 +734,10 @@ impl ErrorDenganKonteks {
 
 impl fmt::Display for ErrorDenganKonteks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.mesej)?;
-        if let Some(punca) = &self.punca {
-            write!(f, "\n  → punca: {}", punca)?;
-        }
-        Ok(())
+        // Punca TIDAK ditulis di sini: ia dipulangkan oleh source() di bawah.
+        // Kalau ditulis di kedua-dua tempat, pencetak rantai ralat (seperti
+        // loop di main, atau anyhow) akan mencetaknya dua kali.
+        write!(f, "{}", self.mesej)
     }
 }
 
@@ -1120,12 +823,17 @@ fn main() {
 ## Never Type (!) dalam Error Handling
 
 ```rust
-// ! — type untuk "tidak pernah return"
-// Berguna untuk fungsi yang sentiasa panic atau loop selamanya
+// ! — type untuk "tidak pernah wujud" (tiada nilai langsung)
+// Berguna untuk fungsi yang sentiasa panic atau loop selamanya, dan untuk
+// Result yang TIDAK MUNGKIN gagal.
 
-fn sentiasa_gagal() -> Result<i32, !> {
-    Ok(42)  // sentiasa Ok, never Err
+fn tidak_pernah_gagal() -> Result<i32, !> {
+    Ok(42)  // Err(!) mustahil dibina — jadi ini sentiasa Ok
 }
+// Nota versi: `!` sebagai jenis generik seperti di atas disahkan compile
+// dengan rustc 1.100.1. Rust yang lebih lama memerlukan nightly
+// (#![feature(never_type)]); untuk menyokong versi lama, guna
+// std::convert::Infallible sebagai ganti `!`.
 
 // Dalam match — ! boleh "jadi apa-apa type"
 fn muat_atau_panic(path: &str) -> String {
@@ -1359,7 +1067,10 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            ConfigError::IoError(e) => Some(e),
+            // Mesej `e` sudah ditulis dalam Display ("I/O error: {}"), jadi
+            // pulangkan PUNCA e, bukan e sendiri — elak cetakan berganda dalam
+            // rantai ralat (sama seperti #[error(transparent)] dalam thiserror)
+            ConfigError::IoError(e) => e.source(),
             _                       => None,
         }
     }
@@ -1378,11 +1089,15 @@ struct ConfigReader {
 impl ConfigReader {
     // Muat dari fail
     fn dari_fail(path: &str) -> Result<Self, ConfigError> {
-        if !Path::new(path).exists() {
-            return Err(ConfigError::FailTidakWujud { path: path.to_string() });
-        }
-
-        let kandungan = fs::read_to_string(path)?; // io::Error → ConfigError::IoError
+        // Baca terus dan periksa jenis ralat (bukan exists() dahulu: itu race
+        // condition, dan exists() pulangkan false juga untuk ralat kebenaran)
+        let kandungan = match fs::read_to_string(path) {
+            Ok(k) => k,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ConfigError::FailTidakWujud { path: path.to_string() });
+            }
+            Err(e) => return Err(e.into()), // io::Error lain → ConfigError::IoError
+        };
         Self::dari_teks(&kandungan)
     }
 
@@ -1601,7 +1316,7 @@ Error boleh berlaku?
 
 ## Cara Handle Result
 
-```rust
+```rust,ignore
 // 1. match — paling eksplisit
 match result {
     Ok(v)  => use(v),
@@ -1629,7 +1344,7 @@ let v = result.unwrap_or_else(|e| compute_default(e));
 
 ## Result Methods
 
-```rust
+```rust,ignore
 result.is_ok()              // bool
 result.is_err()             // bool
 result.ok()                 // Option<T> (buang Err)
@@ -1644,8 +1359,10 @@ result.unwrap_or_else(f)    // T atau f(e)
 
 ## Error Traits
 
-```rust
-// Minimum untuk custom error
+```rust,ignore
+// Minimum untuk custom error (Error perlukan Debug + Display)
+#[derive(Debug)]
+struct MyError { /* ... */ }
 impl std::fmt::Display for MyError { ... }
 impl std::error::Error for MyError { }
 

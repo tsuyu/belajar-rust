@@ -1,5 +1,18 @@
 # 🧪 Unit Test dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Modules & Struktur Projek](modules_project_structure.md), [Error Handling](error_handling.md)
+>
+> 🎯 **Anda akan boleh:**
+> - tulis unit, integration dan doc test
+> - guna fixture dan mock
+> - uji kod async
+>
+> ➡️ **Seterusnya:** [Benchmarking & Profiling](benchmarking.md) · 🔗 **Berkaitan:** [Cargo & Projek](cargo.md), [Debugging & Baca Error Compiler](debugging_guide.md)
+<!-- meta:end -->
+
 > Rust mempunyai test framework built-in yang sangat berkuasa.
 > Dari unit test mudah hingga integration test, async test,
 > dan property-based testing.

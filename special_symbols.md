@@ -1,5 +1,14 @@
 # 🔣 Special Symbols dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Rujukan**
+>
+> 🎯 **Guna halaman ini untuk:**
+> - cari maksud simbol dan operator Rust
+>
+> 🔗 **Berkaitan:** [Glosari](glosari.md), [Rust Quick Reference](rust_quick_reference.md)
+<!-- meta:end -->
+
 > Setiap simbol, operator, dan tanda baca dalam Rust — apa maksudnya dan
 > cara gunakannya. Dari `::` hingga `..=`, dari `?` hingga `!`.
 > Rujukan cepat untuk semua simbol yang mengelirukan.
@@ -256,7 +265,7 @@ fn main() {
 
 # BAHAGIAN 5: Path & Module Symbols 📦
 
-```rust
+```rust,ignore
 // ── :: — Double colon (path separator) ───────────────────────
 
 // 1. Akses item dalam module
@@ -317,7 +326,7 @@ fn main() {
 
 # BAHAGIAN 6: Type & Generic Symbols 🏷️
 
-```rust
+```rust,ignore
 // ── < > — Angle brackets ──────────────────────────────────────
 
 // 1. Generic type parameter
@@ -554,7 +563,7 @@ fn main() {
 
 # BAHAGIAN 9: Macro & Attribute Symbols 🪄
 
-```rust
+```rust,ignore
 // ── ! — Exclamation mark ──────────────────────────────────────
 
 // 1. Macro invocation
@@ -759,7 +768,7 @@ fn main() {
 
 # BAHAGIAN 11: Lifetime Symbols ⏳
 
-```rust
+```rust,ignore
 // ── ' — Apostrophe (lifetime) ─────────────────────────────────
 
 // 1. Lifetime annotation

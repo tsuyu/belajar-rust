@@ -1,564 +1,53 @@
-# 🎭 Advanced Traits dalam Rust — Beginner to Advanced
+# 🎭 Advanced Traits — Operator, Supertrait & Trait std
 
-> Panduan lengkap traits: dari asas hingga associated types, operator overloading, dan trait objects.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Trait System](trait_system.md)
+>
+> 🎯 **Anda akan boleh:**
+> - laksana operator overloading yang bermakna untuk jenis sendiri (`Add`, `Mul<i64>`, `Sum`)
+> - guna supertrait dan fully qualified syntax untuk menyelesaikan pertembungan nama
+> - pastikan `Hash`, `PartialEq` dan `Ord` konsisten
+>
+> ➡️ **Seterusnya:** [Orphan Rule](orphan_rule.md) · 🔗 **Berkaitan:** [Trait System](trait_system.md), [Design Patterns](design_patterns.md)
+<!-- meta:end -->
 
----
-
-## Apa Itu Trait?
-
-```
-Trait = "kontrak" yang struct mesti penuhi.
-        Macam interface dalam Java/C#, tapi lebih berkuasa!
-
-┌─────────────────────────────────────────────────┐
-│  trait Bunyi {                                  │
-│      fn bunyi(&self) -> &str;  ← "kontrak"     │
-│  }                                              │
-└─────────────────────────────────────────────────┘
-         ↓ implement                ↓ implement
-   ┌──────────┐               ┌──────────┐
-   │  Kucing  │ "Meow"        │  Anjing  │ "Woof"
-   └──────────┘               └──────────┘
-
-Semua yang implement Bunyi boleh dipanggil .bunyi()
-walaupun type mereka berbeza!
-```
-
----
-
-## Kenapa Traits Istimewa dalam Rust?
-
-```
-Compared to OOP inheritance:
-  OOP:  class Anjing extends Haiwan  (hierarki kaku)
-  Rust: impl Haiwan for Anjing       (komposisi fleksibel)
-
-Kebaikan Traits:
-  ✔ Tiada "diamond problem"
-  ✔ Boleh implement untuk type orang lain (Extension traits)
-  ✔ Zero-cost abstraction (static dispatch)
-  ✔ Trait objects untuk dynamic dispatch
-  ✔ Associated types & generics yang berkuasa
-  ✔ Conditional implementation
-```
+> Bab ini rumah **canonical** untuk: operator overloading (`std::ops`), perbandingan
+> (`PartialEq`/`Eq`/`PartialOrd`/`Ord`), `Index`/`Deref`, supertrait, fully qualified
+> syntax, dan jelajah trait penting dalam `std`.
+>
+> 🧭 **Prasyarat:** asas trait (definisi, default method, associated type, trait bound,
+> blanket impl, `dyn Trait`, dyn compatibility, `impl Trait`, RPITIT, GAT) diterangkan
+> sekali sahaja dalam [Trait System](trait_system.md). Sealed trait: [Orphan Rule](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement).
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Trait Asas & Default Methods
-Bab 2  → Trait Bounds & Generic Constraints
-Bab 3  → Associated Types
+```text
+Ulang kaji → Asas trait (pautan ke Trait System)
 Bab 4  → Operator Overloading (std::ops)
-Bab 5  → Trait Objects — dyn Trait
-Bab 6  → Supertraits & Inheritance
-Bab 7  → Blanket Implementations
-Bab 8  → Advanced: GATs, impl Trait, RPITIT
-Bab 9  → Standard Library Traits Penting
-Bab 10 → Mini Project: Plugin System
+Bab 6  → Supertraits & Fully Qualified Syntax
+Bab 9  → Trait Penting dalam Standard Library
+🏗️     → Makmal: Jenis Wang dengan Operator & Supertrait
+📌     → Intipati · 🔗 Sambung Pengetahuan
 ```
 
 ---
 
-# BAB 1: Trait Asas & Default Methods 🌱
-
-## Define & Implement Trait
-
-```rust
-// Define trait
-trait Huraikan {
-    // Required method — mesti implement
-    fn hurai(&self) -> String;
-
-    // Default method — boleh override, atau guna default
-    fn cetak(&self) {
-        println!("{}", self.hurai());
-    }
-
-    fn panjang_hurai(&self) -> usize {
-        self.hurai().len()  // guna method lain dalam trait!
-    }
-}
-
-struct Pekerja {
-    nama:     String,
-    bahagian: String,
-}
-
-struct Produk {
-    nama:  String,
-    harga: f64,
-}
-
-// Implement trait untuk Pekerja
-impl Huraikan for Pekerja {
-    fn hurai(&self) -> String {
-        format!("{} ({})", self.nama, self.bahagian)
-    }
-    // cetak() dan panjang_hurai() guna default
-}
-
-// Implement trait untuk Produk
-impl Huraikan for Produk {
-    fn hurai(&self) -> String {
-        format!("{} — RM{:.2}", self.nama, self.harga)
-    }
-
-    // Override default method
-    fn cetak(&self) {
-        println!("🛒 {}", self.hurai());
-    }
-}
-
-fn main() {
-    let p = Pekerja { nama: "Ali".into(), bahagian: "ICT".into() };
-    let b = Produk  { nama: "Beras 5kg".into(), harga: 12.90 };
-
-    p.cetak(); // "Ali (ICT)"        ← default
-    b.cetak(); // "🛒 Beras 5kg — RM12.90" ← overridden
-
-    println!("Panjang: {}", p.panjang_hurai()); // 8
-    println!("Panjang: {}", b.panjang_hurai()); // 20
-}
-```
-
----
-
-## Trait dengan Banyak Methods
-
-```rust
-use std::fmt;
-
-trait Bentuk {
-    fn luas(&self) -> f64;
-    fn perimeter(&self) -> f64;
-    fn nama(&self) -> &str;
-
-    // Default — berdasarkan method lain
-    fn adakah_lebih_besar_dari(&self, lain: &dyn Bentuk) -> bool {
-        self.luas() > lain.luas()
-    }
-
-    fn ringkasan(&self) -> String {
-        format!("{}: luas={:.2}, perimeter={:.2}",
-            self.nama(), self.luas(), self.perimeter())
-    }
-}
-
-struct Bulatan { radius: f64 }
-struct Segiempat { lebar: f64, tinggi: f64 }
-struct Segitiga { a: f64, b: f64, c: f64 }
-
-impl Bentuk for Bulatan {
-    fn luas(&self) -> f64 { std::f64::consts::PI * self.radius.powi(2) }
-    fn perimeter(&self) -> f64 { 2.0 * std::f64::consts::PI * self.radius }
-    fn nama(&self) -> &str { "Bulatan" }
-}
-
-impl Bentuk for Segiempat {
-    fn luas(&self) -> f64 { self.lebar * self.tinggi }
-    fn perimeter(&self) -> f64 { 2.0 * (self.lebar + self.tinggi) }
-    fn nama(&self) -> &str { "Segiempat" }
-}
-
-impl Bentuk for Segitiga {
-    fn luas(&self) -> f64 {
-        let s = (self.a + self.b + self.c) / 2.0;
-        (s * (s-self.a) * (s-self.b) * (s-self.c)).sqrt()
-    }
-    fn perimeter(&self) -> f64 { self.a + self.b + self.c }
-    fn nama(&self) -> &str { "Segitiga" }
-}
-
-fn main() {
-    let bentuk: Vec<Box<dyn Bentuk>> = vec![
-        Box::new(Bulatan    { radius: 5.0 }),
-        Box::new(Segiempat  { lebar: 4.0, tinggi: 6.0 }),
-        Box::new(Segitiga   { a: 3.0, b: 4.0, c: 5.0 }),
-    ];
-
-    for b in &bentuk {
-        println!("{}", b.ringkasan());
-    }
-
-    // Bandingkan
-    let bulatan = Bulatan { radius: 5.0 };
-    let segi    = Segiempat { lebar: 4.0, tinggi: 6.0 };
-    println!("Bulatan lebih besar? {}", bulatan.adakah_lebih_besar_dari(&segi));
-}
-```
-
----
-
-## 🧠 Brain Teaser #1
-
-Apakah masalah dengan kod ini?
-
-```rust,compile_fail
-trait Cetak {
-    fn cetak(&self);
-    fn cetak_dua_kali(&self) {
-        self.cetak();
-        self.cetak();
-    }
-}
-
-struct Nombor(i32);
-
-// Tidak implement Cetak untuk Nombor!
-// Nombor::cetak_dua_kali(???)
-
-fn main() {
-    let n = Nombor(42);
-    n.cetak_dua_kali(); // adakah ini boleh?
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-**Tidak boleh compile** — `Nombor` tidak implement `Cetak`.
-
-Walaupun `cetak_dua_kali` ada default implementation, ia memanggil `self.cetak()` yang merupakan *required method*. Rust tidak boleh tahu apa yang perlu di-print tanpa implementation.
-
-Betulkan:
-```rust,ignore
-impl Cetak for Nombor {
-    fn cetak(&self) {
-        println!("{}", self.0);
-    }
-    // cetak_dua_kali() guna default — OK!
-}
-
-fn main() {
-    let n = Nombor(42);
-    n.cetak_dua_kali(); // print "42" dua kali
-}
-```
-
-**Peraturan:** Default methods boleh memanggil required methods, tapi struct mesti implement SEMUA required methods terlebih dahulu.
-</details>
-
----
-
-# BAB 2: Trait Bounds & Generic Constraints 🔒
-
-## Trait Bounds Asas
-
-```rust
-use std::fmt::Display;
-
-// Fungsi yang terima apa-apa type yang implement Display
-fn cetak_nilai<T: Display>(nilai: T) {
-    println!("Nilai: {}", nilai);
-}
-
-// Multiple bounds dengan +
-fn cetak_dan_debug<T: Display + std::fmt::Debug>(nilai: T) {
-    println!("Display: {}", nilai);
-    println!("Debug:   {:?}", nilai);
-}
-
-// Where clause — lebih bersih untuk bounds yang panjang
-fn bandingkan<T>(a: T, b: T) -> T
-where
-    T: PartialOrd + Display + Clone,
-{
-    if a > b {
-        println!("{} lebih besar dari {}", a, b);
-        a
-    } else {
-        println!("{} lebih kecil atau sama dengan {}", a, b);
-        b
-    }
-}
-
-fn main() {
-    cetak_nilai(42);
-    cetak_nilai("hello");
-    cetak_nilai(3.14);
-
-    cetak_dan_debug("teks");
-    // cetak_dan_debug(vec![1, 2, 3]); // ❌ Vec ada Debug tapi TIADA Display
-
-    let besar = bandingkan(10, 20);
-    println!("Besar: {}", besar);
-}
-```
-
----
-
-## Multiple Trait Bounds dalam Struct
-
-```rust
-use std::fmt::{Display, Debug};
-
-// Struct generic dengan trait bounds
-struct Pembungkus<T: Display + Debug + Clone> {
-    nilai: T,
-    label: String,
-}
-
-impl<T: Display + Debug + Clone> Pembungkus<T> {
-    fn baru(nilai: T, label: &str) -> Self {
-        Pembungkus { nilai, label: label.into() }
-    }
-
-    fn papar(&self) {
-        println!("[{}] Display: {}", self.label, self.nilai);
-        println!("[{}] Debug:   {:?}", self.label, self.nilai);
-    }
-
-    fn dapatkan(&self) -> T {
-        self.nilai.clone()
-    }
-}
-
-// Implement Display untuk Pembungkus
-impl<T: Display + Debug + Clone> Display for Pembungkus<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Pembungkus({}: {})", self.label, self.nilai)
-    }
-}
-
-fn main() {
-    let w1 = Pembungkus::baru(42i32, "nombor");
-    let w2 = Pembungkus::baru("hello", "teks");
-    let w3 = Pembungkus::baru(3.14f64, "perpuluhan");
-    // Pembungkus::baru(vec![1, 2, 3], "senarai"); // ❌ Vec tiada Display — bound tak dipenuhi
-
-    w1.papar();
-    w2.papar();
-    w3.papar();
-
-    println!("{}", w1); // Pembungkus(nombor: 42)
-}
-```
-
----
-
-## Trait Bounds pada Return Type
-
-```rust
-use std::fmt::Display;
-
-// impl Trait dalam return position — static dispatch
-fn buat_display() -> impl Display {
-    "Hello, Rust!"  // return concrete type yang implement Display
-}
-
-// Setiap call mesti return TYPE YANG SAMA
-fn pilih(pilihan: bool) -> impl Display {
-    if pilihan {
-        "Ya".to_string()
-    } else {
-        "Tidak".to_string()
-    }
-    // ✔ kedua-dua return String — OK
-}
-
-// TIDAK boleh return pelbagai type berbeza dengan impl Trait
-// fn pilih_berbeza(pilihan: bool) -> impl Display {
-//     if pilihan { "Ya" }     // &str
-//     else { 42 }             // i32 ← ERROR!
-// }
-
-fn main() {
-    let d = buat_display();
-    println!("{}", d);
-
-    println!("{}", pilih(true));
-    println!("{}", pilih(false));
-}
-```
-
----
-
-# BAB 3: Associated Types 🔗
-
-## Trait dengan Associated Type
-
-```rust
-// Associated type — type yang ditentukan oleh implementor
-trait Penukar {
-    type Output;  // ← associated type
-
-    fn tukar(&self) -> Self::Output;
-}
-
-struct Celsius(f64);
-struct Fahrenheit(f64);
-struct Kelvin(f64);
-
-impl Penukar for Celsius {
-    type Output = Fahrenheit;  // Celsius → Fahrenheit
-
-    fn tukar(&self) -> Fahrenheit {
-        Fahrenheit(self.0 * 9.0 / 5.0 + 32.0)
-    }
-}
-
-impl Penukar for Fahrenheit {
-    type Output = Celsius;  // Fahrenheit → Celsius
-
-    fn tukar(&self) -> Celsius {
-        Celsius((self.0 - 32.0) * 5.0 / 9.0)
-    }
-}
-
-fn main() {
-    let c = Celsius(100.0);
-    let f = c.tukar();
-    println!("{}°C = {}°F", c.0, f.0); // 100°C = 212°F
-
-    let f2 = Fahrenheit(98.6);
-    let c2 = f2.tukar();
-    println!("{}°F = {:.2}°C", f2.0, c2.0); // 98.6°F = 37.00°C
-}
-```
-
----
-
-## Associated Types vs Generics
-
-```rust
-// ❌ Trait dengan generic parameter — lebih verbose
-trait TambahanG<T> {
-    fn tambah_g(&self, lain: &T) -> T;
-}
-
-// ✔ Trait dengan associated type — lebih bersih
-trait Tambahan {
-    type Output;
-    fn tambah(&self, lain: &Self) -> Self::Output;
-}
-
-// Dengan generic: boleh implement BANYAK kali untuk type berbeza
-// impl TambahanG<i32> for Vektor2D { ... }
-// impl TambahanG<f64> for Vektor2D { ... }
-
-// Dengan associated type: hanya SATU implementation per type
-// impl Tambahan for Vektor2D { type Output = Vektor2D; ... }
-
-#[derive(Debug, Clone, Copy)]
-struct Vektor2D { x: f64, y: f64 }
-
-impl Tambahan for Vektor2D {
-    type Output = Self;
-
-    fn tambah(&self, lain: &Self) -> Self {
-        Vektor2D { x: self.x + lain.x, y: self.y + lain.y }
-    }
-}
-
-fn main() {
-    let v1 = Vektor2D { x: 1.0, y: 2.0 };
-    let v2 = Vektor2D { x: 3.0, y: 4.0 };
-    let v3 = v1.tambah(&v2);
-    println!("{:?}", v3); // Vektor2D { x: 4.0, y: 6.0 }
-}
-```
-
----
-
-## Iterator — Contoh Associated Type Paling Terkenal
-
-```rust
-struct Kiraan {
-    semasa: u32,
-    had:    u32,
-}
-
-impl Kiraan {
-    fn baru(had: u32) -> Self {
-        Kiraan { semasa: 0, had }
-    }
-}
-
-// Iterator menggunakan associated type!
-impl Iterator for Kiraan {
-    type Item = u32;  // ← associated type menentukan jenis elemen
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.semasa < self.had {
-            self.semasa += 1;
-            Some(self.semasa)
-        } else {
-            None
-        }
-    }
-}
-
-fn main() {
-    let k = Kiraan::baru(5);
-
-    // Semua Iterator methods tersedia!
-    let jumlah: u32 = k.sum();
-    println!("Jumlah: {}", jumlah); // 15
-
-    // Guna dalam for loop
-    for n in Kiraan::baru(3) {
-        println!("{}", n); // 1, 2, 3
-    }
-
-    // Chaining methods
-    let hasil: Vec<u32> = Kiraan::baru(5)
-        .filter(|&n| n % 2 != 0)
-        .map(|n| n * n)
-        .collect();
-    println!("{:?}", hasil); // [1, 9, 25]
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Bila nak guna Associated Type vs Generic Parameter dalam trait?
-
-```rust
-// Pilihan A: Associated Type
-trait Proses {
-    type Hasil;
-    fn proses(&self) -> Self::Hasil;
-}
-
-// Pilihan B: Generic Parameter
-trait ProsesG<T> {
-    fn proses_g(&self) -> T;
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-**Guna Associated Type bila:**
-- Satu type hanya ada SATU cara yang logik untuk implement trait
-- Contoh: `Iterator` — satu collection hanya ada satu jenis element
-- Contoh: `Add` — satu type biasanya hanya ada satu output type
-- Lebih bersih, kurang repetition dalam code
-
-```rust
-impl Iterator for MyVec {
-    type Item = i32;  // hanya satu Item type
-}
-```
-
-**Guna Generic Parameter bila:**
-- Satu type boleh implement trait untuk PELBAGAI types
-- Contoh: `From<T>` — `String` boleh convert dari `&str`, `i32`, dll
-- Lebih fleksibel
-
-```rust
-impl From<&str> for String { ... }
-impl From<i32>  for String { ... }
-// String implement From BANYAK kali
-```
-
-**Petanda mudah:** Kalau hanya ada "satu jawapan yang logik" → Associated Type. Kalau boleh ada "banyak jawapan" → Generic.
-</details>
+# Ulang Kaji: Asas Trait 🌱
+
+| Topik | Di mana |
+|---|---|
+| Takrif trait, implement, default method | [Trait System › Bab 1](trait_system.md#bab-1-trait-asas--default-methods-) |
+| Trait bound, `where`, banyak bound | [Trait System › Bab 3](trait_system.md#bab-3-trait-bounds--t-trait-) |
+| Associated type vs parameter generic (contoh `Iterator`) | [Trait System › Bab 2](trait_system.md#bab-2-associated-types-vs-generic-parameters-) |
+| Static vs dynamic dispatch, `dyn Trait`, `impl Trait` | [Trait System › Bab 5](trait_system.md#bab-5-static-dispatch-vs-dynamic-dispatch-) |
+| Dyn compatibility (dahulu "object safety") | [Trait System › Bab 6](trait_system.md#bab-6-object-safety-), [Ralat E0038](trait_system.md#ralat-2-e0038--trait-tidak-dyn-compatible) |
+| Blanket impl (contoh `ToString`) | [Trait System › Bab 4](trait_system.md#bab-4-blanket-implementations-) |
+| RPITIT, GAT | [Trait System › Bab 9](trait_system.md#bab-9-advanced-trait-patterns-) |
+| Sealed trait | [Orphan Rule](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement) |
 
 ---
 
@@ -643,8 +132,8 @@ fn main() {
     println!("v1 * 2  = {}", v1 * 2.0);
     println!("3 * v2  = {}", 3.0 * v2);
     println!("-v1     = {}", -v1);
-    println!("|v1|    = {:.2}", v1.magnitud()); // 5.0
-    println!("v1·v2   = {:.2}", v1.titik(&v2));  // 11.0
+    println!("|v1|    = {:.2}", v1.magnitud()); // 5.00
+    println!("v1·v2   = {:.2}", v1.titik(&v2));  // 11.00
 }
 ```
 
@@ -686,6 +175,12 @@ impl IndexMut<usize> for Grid {
 }
 
 // Newtype pattern dengan Deref
+// ⚠️ AMARAN: Deref di sini untuk DEMO sahaja. Dokumentasi std::ops::Deref dan
+// Rust API Guidelines (C-DEREF) menasihatkan Deref hanya untuk smart pointer,
+// bukan untuk meniru "pewarisan". DerefMut pula membolehkan pemanggil memintas
+// sebarang syarat (invariant) yang newtype anda sepatutnya jaga. Dalam kod
+// sebenar, delegasi method yang perlu secara eksplisit (lihat contoh Wang dalam
+// Makmal), atau sediakan `fn as_slice(&self) -> &[i32]`.
 struct NomborsVec(Vec<i32>);
 
 impl Deref for NomborsVec {
@@ -772,168 +267,12 @@ fn main() {
 
 ---
 
-# BAB 5: Trait Objects — dyn Trait 🎭
+# Bab 5: dyn Trait → Trait System 🎭
 
-## Static vs Dynamic Dispatch
-
-```
-Static Dispatch (Generics / impl Trait):
-  ┌─────────────────────────────────────────────┐
-  │  fn cetak<T: Display>(v: T)                 │
-  │                                             │
-  │  Compiler buat SATU SALINAN fungsi          │
-  │  untuk SETIAP type yang digunakan:          │
-  │   cetak_i32(), cetak_str(), cetak_f64()...  │
-  │                                             │
-  │  + Sangat LAJU (no overhead)                │
-  │  - Saiz binary lebih besar (monomorphization)│
-  └─────────────────────────────────────────────┘
-
-Dynamic Dispatch (dyn Trait):
-  ┌─────────────────────────────────────────────┐
-  │  fn cetak(v: &dyn Display)                  │
-  │                                             │
-  │  SATU fungsi untuk semua types              │
-  │  Guna vtable untuk lookup method            │
-  │                                             │
-  │  + Saiz binary lebih kecil                  │
-  │  + Boleh simpan pelbagai types dalam Vec    │
-  │  - Sedikit lambat (pointer indirection)     │
-  └─────────────────────────────────────────────┘
-```
-
-```rust
-use std::fmt::Display;
-
-// Static dispatch — T ditentukan semasa compile
-fn cetak_static<T: Display>(nilai: &T) {
-    println!("Static: {}", nilai);
-}
-
-// Dynamic dispatch — type ditentukan semasa runtime
-fn cetak_dynamic(nilai: &dyn Display) {
-    println!("Dynamic: {}", nilai);
-}
-
-fn main() {
-    cetak_static(&42);
-    cetak_static(&"hello");
-
-    cetak_dynamic(&42);
-    cetak_dynamic(&"hello");
-    cetak_dynamic(&3.14);
-
-    // Hanya dyn Trait boleh simpan pelbagai types!
-    let senarai: Vec<Box<dyn Display>> = vec![
-        Box::new(42),
-        Box::new("hello"),
-        Box::new(3.14),
-        Box::new(true),
-    ];
-
-    for item in &senarai {
-        println!("{}", item);
-    }
-}
-```
-
----
-
-## Trait Objects dalam Struct
-
-```rust
-trait Pemalam {
-    fn nama(&self) -> &str;
-    fn laksana(&self, input: &str) -> String;
-}
-
-struct PemalamBesarHuruf;
-struct PemalamGanda;
-struct PemalamBalik;
-
-impl Pemalam for PemalamBesarHuruf {
-    fn nama(&self) -> &str { "BesarHuruf" }
-    fn laksana(&self, input: &str) -> String { input.to_uppercase() }
-}
-
-impl Pemalam for PemalamGanda {
-    fn nama(&self) -> &str { "Ganda" }
-    fn laksana(&self, input: &str) -> String { format!("{}{}", input, input) }
-}
-
-impl Pemalam for PemalamBalik {
-    fn nama(&self) -> &str { "Balik" }
-    fn laksana(&self, input: &str) -> String {
-        input.chars().rev().collect()
-    }
-}
-
-// Struct yang menyimpan Vec<Box<dyn Pemalam>>
-struct SalurPaip {
-    pemalam: Vec<Box<dyn Pemalam>>,
-}
-
-impl SalurPaip {
-    fn baru() -> Self { SalurPaip { pemalam: vec![] } }
-
-    fn tambah(mut self, p: Box<dyn Pemalam>) -> Self {
-        self.pemalam.push(p);
-        self
-    }
-
-    fn laksana(&self, mut input: String) -> String {
-        for p in &self.pemalam {
-            println!("  → [{}]: {} → ...", p.nama(), input);
-            input = p.laksana(&input);
-        }
-        input
-    }
-}
-
-fn main() {
-    let paip = SalurPaip::baru()
-        .tambah(Box::new(PemalamBesarHuruf))
-        .tambah(Box::new(PemalamGanda))
-        .tambah(Box::new(PemalamBalik));
-
-    let hasil = paip.laksana("rust".to_string());
-    println!("Hasil akhir: {}", hasil);
-    // "rust" → "RUST" → "RUSTRUST" → "TSURTSUR"
-}
-```
-
----
-
-## Object Safety — Syarat dyn Trait
-
-```rust
-// ✔ Object-safe trait — boleh jadi dyn Trait
-trait Selamat {
-    fn kaedah(&self) -> String;
-    fn nilai_lalai(&self) -> i32 { 0 }
-}
-
-// ❌ TIDAK object-safe — return Self
-// trait TidakSelamat {
-//     fn klon(&self) -> Self;  // return Self — saiz tidak diketahui!
-// }
-
-// ❌ TIDAK object-safe — generic method
-// trait TidakSelamat2 {
-//     fn cetak<T: std::fmt::Display>(&self, val: T); // generic method
-// }
-
-// Penyelesaian: hilangkan generic dari trait, atau guna helper
-trait SelamatV2 {
-    fn cetak_nombor(&self, val: i32);   // specific type OK
-    fn cetak_teks(&self, val: &str);    // specific type OK
-}
-
-// Object safety rules:
-// 1. Return type bukan Self (atau guna where Self: Sized)
-// 2. Tiada generic type parameters dalam method
-// 3. Tiada associated constants (dalam beberapa kes)
-```
+Static vs dynamic dispatch, trait object dalam struct, dan syarat dyn compatibility:
+[Trait System › Bab 5–6](trait_system.md#bab-5-static-dispatch-vs-dynamic-dispatch-). (Peringatan:
+`dyn Trait` bukan satu-satunya cara menyimpan pelbagai jenis — `enum` selalunya lebih
+mudah dan lebih laju bila senarai jenis tetap.)
 
 ---
 
@@ -1011,8 +350,10 @@ impl S {
 fn main() {
     let s = S;
 
-    // Kekeliruan — mana satu?
-    // s.kaedah();  // ← ambiguous!
+    // s.kaedah() TIDAK ambiguous: method inherent (dalam `impl S`) sentiasa
+    // menang, jadi ia mencetak "Dari S terus". Kekeliruan berlaku bila HANYA
+    // trait yang ada method sama nama (ralat E0034 — lihat Makmal).
+    println!("{}", s.kaedah());      // Dari S terus
 
     // Fully qualified syntax
     println!("{}", S::kaedah(&s));   // Dari S terus (method struct)
@@ -1056,7 +397,7 @@ fn main() {
 <details>
 <summary>👀 Jawapan</summary>
 
-```rust
+```rust,ignore
 fn main() {
     let hasil = <A as Nilai>::nilai() + <B as Nilai>::nilai();
     println!("{}", hasil); // 42
@@ -1066,230 +407,17 @@ fn main() {
 }
 ```
 
-`Nilai` adalah associated function (bukan method — tiada `&self`). Guna `Type::kaedah()` atau `<Type as Trait>::kaedah()`.
+`nilai` ialah associated function (bukan method — tiada `&self`). Guna `Type::kaedah()` atau `<Type as Trait>::kaedah()`.
 </details>
 
 ---
 
-# BAB 7: Blanket Implementations 🌐
+# Bab 7–8: Blanket Impl, impl Trait, RPITIT → Trait System 🌐
 
-## Implement Trait untuk Semua Types yang Memenuhi Syarat
-
-```rust
-use std::fmt::Display;
-
-// Tambah method `log` untuk SEMUA type yang implement Display
-trait Log {
-    fn log(&self, label: &str);
-    fn log_ralat(&self, label: &str);
-}
-
-// Blanket implementation — implement untuk semua T: Display
-impl<T: Display> Log for T {
-    fn log(&self, label: &str) {
-        println!("[INFO]  {} = {}", label, self);
-    }
-    fn log_ralat(&self, label: &str) {
-        eprintln!("[ERROR] {} = {}", label, self);
-    }
-}
-
-fn main() {
-    // SEMUA type yang implement Display boleh guna .log()!
-    42.log("nombor");
-    "hello".log("teks");
-    // f64 sudah ada method sendiri bernama log() (logaritma) — method sendiri
-    // diutamakan, jadi panggil trait secara eksplisit:
-    Log::log(&3.14f64, "float");
-    vec![1,2,3].iter().count().log("panjang"); // usize implement Display
-
-    "ralat berlaku".log_ralat("mesej");
-}
-```
-
----
-
-## ToString — Blanket dalam Standard Library
-
-```rust
-// Contoh nyata blanket dalam std:
-// impl<T: Display> ToString for T { ... }
-// Ini bermakna SEMUA type yang implement Display boleh .to_string()!
-
-fn main() {
-    let s1: String = 42.to_string();       // i32 → String
-    let s2: String = 3.14.to_string();     // f64 → String
-    let s3: String = true.to_string();     // bool → String
-    let s4: String = 'A'.to_string();      // char → String
-
-    println!("{} {} {} {}", s1, s2, s3, s4);
-}
-```
-
----
-
-## Implement Trait untuk Vec<T> dengan Bound
-
-```rust
-// Nota: nama `min`/`max` dielakkan — Vec<i32> sudah ada min()/max() dari trait Ord
-// (ambil 2 nilai), dan method itu akan "menang" lalu beri error.
-trait Statistik {
-    fn nilai_min(&self) -> Option<f64>;
-    fn nilai_max(&self) -> Option<f64>;
-    fn purata(&self) -> Option<f64>;
-}
-
-// Implement untuk Vec<T> di mana T boleh jadi f64
-impl<T: Into<f64> + Copy> Statistik for Vec<T> {
-    fn nilai_min(&self) -> Option<f64> {
-        self.iter().map(|&x| x.into()).reduce(f64::min)
-    }
-
-    fn nilai_max(&self) -> Option<f64> {
-        self.iter().map(|&x| x.into()).reduce(f64::max)
-    }
-
-    fn purata(&self) -> Option<f64> {
-        if self.is_empty() { return None; }
-        let jumlah: f64 = self.iter().map(|&x| x.into()).sum();
-        Some(jumlah / self.len() as f64)
-    }
-}
-
-fn main() {
-    let markah_int: Vec<i32>  = vec![85, 92, 78, 95, 60];
-    let suhu_float: Vec<f64>  = vec![28.5, 30.1, 27.8, 29.3];
-
-    println!("Markah — min:{:?} max:{:?} purata:{:.2}",
-        markah_int.nilai_min(),
-        markah_int.nilai_max(),
-        markah_int.purata().unwrap());
-
-    println!("Suhu   — min:{:?} max:{:?} purata:{:.2}",
-        suhu_float.nilai_min(),
-        suhu_float.nilai_max(),
-        suhu_float.purata().unwrap());
-}
-```
-
----
-
-# BAB 8: Advanced — impl Trait, GATs, dan Lagi 🚀
-
-## impl Trait — Input & Output Position
-
-```rust
-use std::fmt::Display;
-
-// Input position — abstract over concrete type
-fn jumlah_display(a: impl Display, b: impl Display) -> String {
-    format!("{} dan {}", a, b)
-}
-
-// Output position — hide concrete return type
-fn buat_greeter(nama: String) -> impl Fn() -> String {
-    move || format!("Hello, {}!", nama)
-}
-
-// impl Trait dalam struct field — TIDAK BOLEH
-// struct S { field: impl Display }  // ← ERROR!
-
-// Guna generic sebagai gantinya
-struct S<T: Display> { field: T }
-
-fn main() {
-    println!("{}", jumlah_display(42, "hello"));
-
-    let sapa = buat_greeter("Ali".into());
-    println!("{}", sapa());  // Hello, Ali!
-    println!("{}", sapa());  // boleh guna berkali-kali
-}
-```
-
----
-
-## RPITIT — Return Position impl Trait in Trait
-
-```rust
-// Rust 1.75+ — boleh return impl Trait dari trait method!
-trait Pengeluar {
-    fn hasilkan(&self) -> impl Iterator<Item = i32>;
-}
-
-struct NomborGenap { had: i32 }
-struct NomborPrima { had: i32 }
-
-impl Pengeluar for NomborGenap {
-    fn hasilkan(&self) -> impl Iterator<Item = i32> {
-        (0..=self.had).filter(|n| n % 2 == 0)
-    }
-}
-
-fn adalah_prima(n: i32) -> bool {
-    if n < 2 { return false; }
-    !(2..=(n as f64).sqrt() as i32).any(|i| n % i == 0)
-}
-
-impl Pengeluar for NomborPrima {
-    fn hasilkan(&self) -> impl Iterator<Item = i32> {
-        (2..=self.had).filter(|&n| adalah_prima(n))
-    }
-}
-
-fn main() {
-    let genap = NomborGenap { had: 10 };
-    let prima = NomborPrima { had: 20 };
-
-    print!("Genap: ");
-    for n in genap.hasilkan() { print!("{} ", n); }
-    println!();
-
-    print!("Prima: ");
-    for n in prima.hasilkan() { print!("{} ", n); }
-    println!();
-}
-```
-
----
-
-## Sealed Trait — Hadkan Implementation
-
-```rust
-// "Sealed trait" — hanya code dalam module ini boleh implement
-mod sealed {
-    // Trait private — orang lain tidak boleh implement
-    pub trait Sealed {}
-
-    // Implement hanya untuk types kita nak
-    impl Sealed for i32   {}
-    impl Sealed for f64   {}
-    impl Sealed for String {}
-}
-
-// Trait public yang bergantung pada Sealed
-pub trait TipeKami: sealed::Sealed {
-    fn proses(&self) -> String;
-}
-
-impl TipeKami for i32 {
-    fn proses(&self) -> String { format!("i32: {}", self) }
-}
-
-impl TipeKami for f64 {
-    fn proses(&self) -> String { format!("f64: {:.2}", self) }
-}
-
-// Pengguna LUAR tidak boleh implement TipeKami untuk type mereka
-// kerana mereka tidak boleh implement sealed::Sealed!
-
-fn main() {
-    let a: i32 = 42;
-    let b: f64 = 3.14;
-
-    println!("{}", a.proses()); // i32: 42
-    println!("{}", b.proses()); // f64: 3.14
-}
-```
+Diterangkan sekali sahaja dalam [Trait System › Bab 4](trait_system.md#bab-4-blanket-implementations-)
+(blanket impl, termasuk `ToString`) dan [Bab 9](trait_system.md#bab-9-advanced-trait-patterns-)
+(`impl Trait` dalam trait / RPITIT, GAT). Sealed trait:
+[Orphan Rule](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement).
 
 ---
 
@@ -1298,7 +426,7 @@ fn main() {
 ## From, Into, TryFrom, TryInto
 
 ```rust
-use std::convert::{TryFrom, TryInto};
+// TryFrom dan TryInto sudah dalam prelude sejak edition 2021: tiada `use` diperlukan.
 
 // From<T> — convert dari T, tidak boleh gagal
 #[derive(Debug)]
@@ -1365,7 +493,7 @@ struct DataBesar {
     nama: String,
 }
 
-// Copy — buat salinan implisit (murah, stack-only)
+// Copy — salinan implisit (salin bit). Hanya jika semua field Copy dan tiada Drop
 #[derive(Debug, Clone, Copy)]
 struct Titik { x: f32, y: f32 }
 
@@ -1471,12 +599,22 @@ impl Default for Konfigurasi {
     }
 }
 
-// Custom Hash — hash hanya berdasarkan id
-#[derive(Debug, Eq, PartialEq)]
+// Custom Hash + PartialEq — kedua-duanya berdasarkan id SAHAJA.
+// Peraturan: jika a == b, maka hash(a) == hash(b). Carian HashMap perlukan
+// hash yang SAMA dan == yang benar. Kalau PartialEq di-derive (banding id DAN
+// nama), carian dengan nama berbeza akan pulangkan None walaupun hash sama.
+#[derive(Debug)]
 struct Pengguna {
     id:   u32,
     nama: String,
 }
+
+impl PartialEq for Pengguna {
+    fn eq(&self, lain: &Self) -> bool {
+        self.id == lain.id
+    }
+}
+impl Eq for Pengguna {}
 
 impl Hash for Pengguna {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -1504,231 +642,388 @@ fn main() {
 
     // Cari dengan struct lain yang sama id
     let cari = Pengguna { id: 1, nama: "Ali Berbeza".into() };
-    println!("{:?}", direktori.get(&cari)); // Some("ICT") — sama hash!
+    println!("{:?}", direktori.get(&cari)); // Some("ICT") — hash sama DAN == (id sama)
 }
 ```
 
 ---
 
-# BAB 10: Mini Project — Plugin System 🔌
+# 🏗️ Makmal: Jenis Wang dengan Operator & Supertrait
+
+> 🎯 **Objektif:** jadikan jenis `Wang` terasa seperti nombor biasa (`+`, `-`, `* kuantiti`,
+> `+=`, `.sum()`, `<`), tetapi **selamat**: anda tidak boleh `Wang * Wang` atau
+> mencampurkan wang dengan `i64` biasa secara tidak sengaja.
+
+**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga lima `todo!()` diganti.
 
 ```rust
-use std::collections::HashMap;
 use std::fmt;
+use std::iter::Sum;
+use std::ops::{Add, AddAssign, Mul, Neg, Sub};
 
-// ─── Trait Definisi ───────────────────────────────────────────
-
-trait Pemalam: fmt::Debug {
-    fn nama(&self)    -> &str;
-    fn versi(&self)   -> &str;
-    fn huraian(&self) -> &str;
-
-    // Process input — return output atau error
-    fn proses(&self, input: &str) -> Result<String, String>;
-
-    // Boleh handle input ini?
-    fn boleh_proses(&self, input: &str) -> bool {
-        !input.is_empty()
-    }
-
-    // Priority — pemalam dengan priority tinggi diproses dulu
-    fn prioriti(&self) -> u8 { 5 }
+/// Wang dalam sen (integer). Lihat bab Currency Handling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+struct Wang {
+    sen: i64,
 }
 
-// ─── Pemalam Konkrit ──────────────────────────────────────────
-
-#[derive(Debug)]
-struct PemalamUbahBesarHuruf;
-
-#[derive(Debug)]
-struct PemalamBilangPerkataan;
-
-#[derive(Debug)]
-struct PemalamBalikTeks;
-
-#[derive(Debug)]
-struct PemalamSensorKata {
-    kata_larangan: Vec<String>,
-}
-
-#[derive(Debug)]
-struct PemalamHadPanjang {
-    had: usize,
-}
-
-impl Pemalam for PemalamUbahBesarHuruf {
-    fn nama(&self)    -> &str { "UbahBesarHuruf" }
-    fn versi(&self)   -> &str { "1.0" }
-    fn huraian(&self) -> &str { "Tukar semua huruf kepada huruf besar" }
-    fn prioriti(&self) -> u8  { 3 }
-
-    fn proses(&self, input: &str) -> Result<String, String> {
-        Ok(input.to_uppercase())
+impl Wang {
+    fn rm(ringgit: i64, sen: i64) -> Self {
+        Wang { sen: ringgit * 100 + sen }
     }
 }
 
-impl Pemalam for PemalamBilangPerkataan {
-    fn nama(&self)    -> &str { "BilangPerkataan" }
-    fn versi(&self)   -> &str { "1.2" }
-    fn huraian(&self) -> &str { "Bilang dan lapor bilangan perkataan" }
-
-    fn proses(&self, input: &str) -> Result<String, String> {
-        let bil = input.split_whitespace().count();
-        Ok(format!("[{} perkataan] {}", bil, input))
+// ─── Operator overloading ────────────────────────────────────────
+impl Add for Wang {
+    type Output = Wang;
+    fn add(self, lain: Wang) -> Wang {
+        todo!("Tugasan 1")
     }
 }
 
-impl Pemalam for PemalamBalikTeks {
-    fn nama(&self)    -> &str { "BalikTeks" }
-    fn versi(&self)   -> &str { "1.0" }
-    fn huraian(&self) -> &str { "Balikkan setiap perkataan" }
-
-    fn proses(&self, input: &str) -> Result<String, String> {
-        let hasil = input.split_whitespace()
-            .map(|w| w.chars().rev().collect::<String>())
-            .collect::<Vec<_>>()
-            .join(" ");
-        Ok(hasil)
+impl Sub for Wang {
+    type Output = Wang;
+    fn sub(self, lain: Wang) -> Wang {
+        Wang { sen: self.sen - lain.sen }
     }
 }
 
-impl Pemalam for PemalamSensorKata {
-    fn nama(&self)    -> &str { "SensorKata" }
-    fn versi(&self)   -> &str { "2.0" }
-    fn huraian(&self) -> &str { "Sensor kata-kata yang tidak sesuai" }
-    fn prioriti(&self) -> u8  { 8 }  // prioriti tinggi!
-
-    fn proses(&self, input: &str) -> Result<String, String> {
-        let mut output = input.to_string();
-        for kata in &self.kata_larangan {
-            let ganti = "*".repeat(kata.len());
-            output = output.replace(kata.as_str(), &ganti);
-        }
-        Ok(output)
+/// Wang × kuantiti (bukan Wang × Wang — itu tiada makna!)
+impl Mul<i64> for Wang {
+    type Output = Wang;
+    fn mul(self, kuantiti: i64) -> Wang {
+        todo!("Tugasan 1")
     }
 }
 
-impl Pemalam for PemalamHadPanjang {
-    fn nama(&self)    -> &str { "HadPanjang" }
-    fn versi(&self)   -> &str { "1.0" }
-    fn huraian(&self) -> &str { "Had panjang teks" }
-    fn prioriti(&self) -> u8  { 9 }  // proses awal!
-
-    fn boleh_proses(&self, input: &str) -> bool {
-        input.len() <= self.had
-    }
-
-    fn proses(&self, input: &str) -> Result<String, String> {
-        if input.len() > self.had {
-            Err(format!("Input terlalu panjang ({} > {})", input.len(), self.had))
-        } else {
-            Ok(input.to_string())
-        }
+impl Neg for Wang {
+    type Output = Wang;
+    fn neg(self) -> Wang {
+        Wang { sen: -self.sen }
     }
 }
 
-// ─── Plugin Registry ──────────────────────────────────────────
-
-struct RegistriPemalam {
-    pemalam: Vec<Box<dyn Pemalam>>,
-}
-
-impl RegistriPemalam {
-    fn baru() -> Self {
-        RegistriPemalam { pemalam: vec![] }
-    }
-
-    fn daftar(mut self, p: Box<dyn Pemalam>) -> Self {
-        println!("  ✔ Daftar pemalam: {} v{}", p.nama(), p.versi());
-        self.pemalam.push(p);
-        self
-    }
-
-    fn senarai(&self) {
-        println!("\n{}", "─".repeat(50));
-        println!("{:^50}", "SENARAI PEMALAM");
-        println!("{}", "─".repeat(50));
-        let mut sorted: Vec<&Box<dyn Pemalam>> = self.pemalam.iter().collect();
-        sorted.sort_by_key(|p| std::cmp::Reverse(p.prioriti()));
-
-        for p in &sorted {
-            println!("  [{:2}] {:<20} v{:<5} {}", 
-                p.prioriti(), p.nama(), p.versi(), p.huraian());
-        }
-        println!("{}", "─".repeat(50));
-    }
-
-    fn proses(&self, input: &str) -> Result<String, String> {
-        println!("\n📥 Input: \"{}\"", input);
-        println!("{}", "─".repeat(40));
-
-        // Sort by priority (tinggi dulu)
-        let mut urutan: Vec<&Box<dyn Pemalam>> = self.pemalam.iter().collect();
-        urutan.sort_by_key(|p| std::cmp::Reverse(p.prioriti()));
-
-        let mut output = input.to_string();
-
-        for p in urutan {
-            if !p.boleh_proses(&output) {
-                println!("  ⊘ [{}] skip (tidak sesuai)", p.nama());
-                continue;
-            }
-
-            match p.proses(&output) {
-                Ok(hasil) => {
-                    println!("  ✔ [{}] → \"{}\"", p.nama(), &hasil[..hasil.len().min(50)]);
-                    output = hasil;
-                }
-                Err(e) => {
-                    println!("  ✘ [{}] GAGAL: {}", p.nama(), e);
-                    return Err(format!("Pemalam '{}' gagal: {}", p.nama(), e));
-                }
-            }
-        }
-
-        println!("{}", "─".repeat(40));
-        println!("📤 Output: \"{}\"", output);
-        Ok(output)
+impl AddAssign for Wang {
+    fn add_assign(&mut self, lain: Wang) {
+        self.sen += lain.sen;
     }
 }
 
-// ─── Main ──────────────────────────────────────────────────────
+/// Membolehkan `iter().sum::<Wang>()`
+impl Sum for Wang {
+    fn sum<I: Iterator<Item = Wang>>(iter: I) -> Wang {
+        todo!("Tugasan 2")
+    }
+}
+
+impl fmt::Display for Wang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!("Tugasan 3")
+    }
+}
+
+// ─── Supertrait: setiap Berharga mesti boleh di-Display ───────────
+trait Berharga: fmt::Display {
+    fn harga(&self) -> Wang;
+
+    // Default method boleh guna Display (dari supertrait) dan harga()
+    fn label(&self) -> String {
+        todo!("Tugasan 4")
+    }
+}
+
+struct Barang {
+    nama: &'static str,
+    harga: Wang,
+}
+
+impl fmt::Display for Barang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.nama)
+    }
+}
+
+impl Berharga for Barang {
+    fn harga(&self) -> Wang {
+        self.harga
+    }
+}
+
+// ─── Dua trait, nama method sama → fully qualified syntax ────────
+trait Cukai {
+    fn kira(&self) -> Wang;
+}
+trait Penghantaran {
+    fn kira(&self) -> Wang;
+}
+
+impl Cukai for Barang {
+    fn kira(&self) -> Wang {
+        Wang { sen: self.harga.sen * 6 / 100 } // SST 6%
+    }
+}
+impl Penghantaran for Barang {
+    fn kira(&self) -> Wang {
+        Wang::rm(5, 0) // kadar rata
+    }
+}
 
 fn main() {
-    println!("=== Plugin System Demo ===\n");
+    let beras = Barang { nama: "Beras 5kg", harga: Wang::rm(12, 90) };
+    let minyak = Barang { nama: "Minyak 1L", harga: Wang::rm(6, 50) };
 
-    println!("Mendaftarkan pemalam...");
-    let registri = RegistriPemalam::baru()
-        .daftar(Box::new(PemalamHadPanjang     { had: 100 }))
-        .daftar(Box::new(PemalamSensorKata     {
-            kata_larangan: vec!["buruk".into(), "jahat".into()]
-        }))
-        .daftar(Box::new(PemalamBilangPerkataan))
-        .daftar(Box::new(PemalamUbahBesarHuruf))
-        .daftar(Box::new(PemalamBalikTeks));
+    println!("{}", beras.label());
+    println!("{}", minyak.label());
 
-    registri.senarai();
+    let troli = [beras.harga * 2, minyak.harga * 3];
+    let jumlah: Wang = troli.iter().copied().sum();
+    println!("Jumlah troli: {jumlah}");
 
-    // Test 1: Input biasa
-    println!("\n=== Test 1: Input Biasa ===");
-    let _ = registri.proses("hello world dari rust");
+    let mut baki = Wang::rm(50, 0);
+    baki += -jumlah;
+    println!("Baki selepas bayar: {baki}");
+    println!("Hutang? {}", baki < Wang::default());
 
-    // Test 2: Ada kata larangan
-    println!("\n=== Test 2: Kata Larangan ===");
-    let _ = registri.proses("ini teks buruk yang jahat");
+    // beras.kira() → ralat: dua trait ada kira(). Nyatakan yang mana:
+    println!("Cukai beras: {}", Cukai::kira(&beras));
+    println!("Hantar beras: {}", <Barang as Penghantaran>::kira(&beras));
 
-    // Test 3: Teks terlalu panjang
-    println!("\n=== Test 3: Terlalu Panjang ===");
-    let panjang = "a".repeat(150);
-    let _ = registri.proses(&panjang);
-
-    // Test 4: Bina registri berbeza
-    println!("\n=== Test 4: Registri Minimal ===");
-    let registri2 = RegistriPemalam::baru()
-        .daftar(Box::new(PemalamBalikTeks));
-    let _ = registri2.proses("rust adalah hebat");
+    println!("Lebih mahal: {}", if beras.harga > minyak.harga { beras.nama } else { minyak.nama });
+    println!("Beza: {}", minyak.harga - beras.harga);
 }
 ```
+
+**Tugasan:**
+
+1. `Add` dan `Mul<i64>`: kenapa ada `impl Mul<i64> for Wang` tetapi **tiada**
+   `impl Mul<Wang> for Wang`?
+2. `Sum`: lipat (`fold`) iterator bermula dari `Wang::default()`.
+3. `Display`: format `RM12.90`, dan `-RM6.40` untuk nilai negatif.
+4. Default method `label` dalam supertrait `Berharga: Display`: guna `self` (melalui
+   `Display`) dan `self.harga()`.
+5. Dalam `main`, tukar `Cukai::kira(&beras)` kepada `beras.kira()`. Ralat apa yang
+   muncul, dan kenapa `Penghantaran::kira` tidak menyelesaikan masalah yang sama untuk
+   cukai?
+6. **Soalan:** cukai beras ialah 77 sen, bukan 77.4. Dari mana pembundaran itu, dan apa
+   yang patut dibuat dalam sistem sebenar?
+
+**Tingkah laku dijangka** (output sebenar penyelesaian; sama setiap larian):
+
+```text
+Beras 5kg — RM12.90
+Minyak 1L — RM6.50
+Jumlah troli: RM45.30
+Baki selepas bayar: RM4.70
+Hutang? false
+Cukai beras: RM0.77
+Hantar beras: RM5.00
+Lebih mahal: Beras 5kg
+Beza: -RM6.40
+```
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+- `Wang { sen: self.sen + lain.sen }` dan `Wang { sen: self.sen * kuantiti }`.
+- `iter.fold(Wang::default(), |a, b| a + b)` — `+` di sini guna `Add` anda sendiri.
+- `let abs = self.sen.abs(); write!(f, "{tanda}RM{}.{:02}", abs / 100, abs % 100)`
+- `format!("{} — {}", self, self.harga())`
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+```rust
+use std::fmt;
+use std::iter::Sum;
+use std::ops::{Add, AddAssign, Mul, Neg, Sub};
+
+/// Wang dalam sen (integer). Lihat bab Currency Handling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+struct Wang {
+    sen: i64,
+}
+
+impl Wang {
+    fn rm(ringgit: i64, sen: i64) -> Self {
+        Wang { sen: ringgit * 100 + sen }
+    }
+}
+
+// ─── Operator overloading ────────────────────────────────────────
+impl Add for Wang {
+    type Output = Wang;
+    fn add(self, lain: Wang) -> Wang {
+        Wang { sen: self.sen + lain.sen }
+    }
+}
+
+impl Sub for Wang {
+    type Output = Wang;
+    fn sub(self, lain: Wang) -> Wang {
+        Wang { sen: self.sen - lain.sen }
+    }
+}
+
+/// Wang × kuantiti (bukan Wang × Wang — itu tiada makna!)
+impl Mul<i64> for Wang {
+    type Output = Wang;
+    fn mul(self, kuantiti: i64) -> Wang {
+        Wang { sen: self.sen * kuantiti }
+    }
+}
+
+impl Neg for Wang {
+    type Output = Wang;
+    fn neg(self) -> Wang {
+        Wang { sen: -self.sen }
+    }
+}
+
+impl AddAssign for Wang {
+    fn add_assign(&mut self, lain: Wang) {
+        self.sen += lain.sen;
+    }
+}
+
+/// Membolehkan `iter().sum::<Wang>()`
+impl Sum for Wang {
+    fn sum<I: Iterator<Item = Wang>>(iter: I) -> Wang {
+        iter.fold(Wang::default(), |a, b| a + b)
+    }
+}
+
+impl fmt::Display for Wang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tanda = if self.sen < 0 { "-" } else { "" };
+        let abs = self.sen.abs();
+        write!(f, "{tanda}RM{}.{:02}", abs / 100, abs % 100)
+    }
+}
+
+// ─── Supertrait: setiap Berharga mesti boleh di-Display ───────────
+trait Berharga: fmt::Display {
+    fn harga(&self) -> Wang;
+
+    // Default method boleh guna Display (dari supertrait) dan harga()
+    fn label(&self) -> String {
+        format!("{} — {}", self, self.harga())
+    }
+}
+
+struct Barang {
+    nama: &'static str,
+    harga: Wang,
+}
+
+impl fmt::Display for Barang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.nama)
+    }
+}
+
+impl Berharga for Barang {
+    fn harga(&self) -> Wang {
+        self.harga
+    }
+}
+
+// ─── Dua trait, nama method sama → fully qualified syntax ────────
+trait Cukai {
+    fn kira(&self) -> Wang;
+}
+trait Penghantaran {
+    fn kira(&self) -> Wang;
+}
+
+impl Cukai for Barang {
+    fn kira(&self) -> Wang {
+        Wang { sen: self.harga.sen * 6 / 100 } // SST 6%
+    }
+}
+impl Penghantaran for Barang {
+    fn kira(&self) -> Wang {
+        Wang::rm(5, 0) // kadar rata
+    }
+}
+
+fn main() {
+    let beras = Barang { nama: "Beras 5kg", harga: Wang::rm(12, 90) };
+    let minyak = Barang { nama: "Minyak 1L", harga: Wang::rm(6, 50) };
+
+    println!("{}", beras.label());
+    println!("{}", minyak.label());
+
+    let troli = [beras.harga * 2, minyak.harga * 3];
+    let jumlah: Wang = troli.iter().copied().sum();
+    println!("Jumlah troli: {jumlah}");
+
+    let mut baki = Wang::rm(50, 0);
+    baki += -jumlah;
+    println!("Baki selepas bayar: {baki}");
+    println!("Hutang? {}", baki < Wang::default());
+
+    // beras.kira() → ralat: dua trait ada kira(). Nyatakan yang mana:
+    println!("Cukai beras: {}", Cukai::kira(&beras));
+    println!("Hantar beras: {}", <Barang as Penghantaran>::kira(&beras));
+
+    println!("Lebih mahal: {}", if beras.harga > minyak.harga { beras.nama } else { minyak.nama });
+    println!("Beza: {}", minyak.harga - beras.harga);
+}
+```
+
+**Jawapan:**
+
+1. "RM12.90 × RM6.50" tiada makna dalam dunia sebenar. Dengan hanya melaksanakan
+   `Mul<i64>`, compiler menolak `Wang * Wang`: jenis menjaga logik perniagaan.
+5. Ralat sebenar (dipendekkan):
+
+   ```text
+   error[E0034]: multiple applicable items in scope
+      |
+   131 |     println!("Cukai beras: {}", beras.kira());
+       |                                       ^^^^ multiple `kira` found
+       |
+   note: candidate #1 is defined in an impl of the trait `Cukai` for the type `Barang`
+   note: candidate #2 is defined in an impl of the trait `Penghantaran` for the type `Barang`
+   help: disambiguate the method for candidate #1
+       |
+   131 +     println!("Cukai beras: {}", Cukai::kira(&beras));
+   ```
+
+   Dua trait dalam skop sama-sama ada `kira`, jadi `beras.kira()` tidak tahu yang mana.
+   `Cukai::kira(&beras)` atau `<Barang as Cukai>::kira(&beras)` menamakannya dengan jelas.
+6. Pembahagian integer (`1290 * 6 / 100`) membuang baki, jadi ia sentiasa membundar ke
+   bawah. Sistem sebenar perlu peraturan pembundaran yang jelas (contoh pembundaran 5 sen
+   Malaysia, atau bundar separuh ke atas): lihat
+   [Currency Handling](currency_handling_rust.md).
+</details>
+
+---
+
+# 📌 Intipati
+
+- Operator dalam Rust ialah trait dalam `std::ops`: `a + b` memanggil `Add::add(a, b)`.
+  Laksanakan hanya operasi yang **bermakna** untuk jenis anda.
+- `PartialEq`/`PartialOrd` untuk `==` dan `<`; `Eq`/`Ord` menambah jaminan susunan penuh
+  (perlu untuk `.sort()` dan `BTreeMap`). `f64` hanya `Partial*`.
+- `Hash` dan `PartialEq` mesti konsisten: `a == b` ⇒ `hash(a) == hash(b)`.
+- Supertrait (`trait Berharga: Display`) membolehkan default method menggunakan kebolehan
+  trait induk.
+- Method inherent menang atas method trait. Bila dua **trait** bertembung, guna
+  `Trait::method(&x)` atau `<Jenis as Trait>::method(&x)`.
+- `Deref` untuk smart pointer, bukan untuk meniru pewarisan.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Trait System](trait_system.md) | Asas trait, dispatch, dyn compatibility |
+| [Type Conversions](type_conversions.md) | `From`, `Into`, `TryFrom`, `FromStr` dengan terperinci |
+| [Derive](derive_guide.md) | Trait yang boleh di-derive dan bila menulisnya sendiri |
+| [Currency Handling](currency_handling_rust.md) | Jenis wang yang lebih lengkap: mata wang, pembundaran |
+| [Orphan Rule](orphan_rule.md) | Bila anda tak boleh `impl Add` untuk jenis orang lain |
+| [Smart Pointers](smart_pointers.md) | Kegunaan `Deref` yang betul |
 
 ---
 
@@ -1736,7 +1031,7 @@ fn main() {
 
 ## Definisi & Implementasi
 
-```rust
+```rust,ignore
 // Define trait
 trait NamaTrait {
     fn required(&self) -> String;                    // mesti implement
@@ -1758,15 +1053,16 @@ fn f() -> impl TraitA { .. }         // output position
 
 ```
 Associated type:   Satu implementation per type
-                   → Iterator, Add, Deref
+                   → Iterator (Item), Deref (Target)
 
 Generic param:     Banyak implementation per type
-                   → From, Into, PartialEq
+                   → From<T>, Into<T>, PartialEq<Rhs>, Add<Rhs>
+                     (Add ada parameter generic Rhs, DAN associated type Output)
 ```
 
 ## Trait Objects
 
-```rust
+```rust,ignore
 // Static dispatch (compile-time, laju)
 fn f<T: Trait>(x: &T)
 fn f(x: &impl Trait)
@@ -1776,16 +1072,16 @@ fn f(x: &dyn Trait)
 Box<dyn Trait>
 Vec<Box<dyn Trait>>
 
-// Object safety:
-// ✔ &self, &mut self methods
-// ✔ Return non-Self types
-// ✗ Return Self
-// ✗ Generic methods
+// Dyn compatibility (dahulu "object safety"): senarai penuh dalam
+// Trait System › Brain Teaser #1. Ringkas:
+// ✔ method dengan receiver, pulangan bukan Self
+// ✗ pulangan Self, method generic, async fn / -> impl Trait
+//   (kecuali dengan `where Self: Sized`)
 ```
 
 ## Operator Overloading
 
-```rust
+```rust,ignore
 std::ops::Add     → a + b
 std::ops::Sub     → a - b
 std::ops::Mul     → a * b
@@ -1794,7 +1090,8 @@ std::ops::Rem     → a % b
 std::ops::Neg     → -a
 std::ops::Index   → a[i]
 std::ops::Deref   → *a
-std::ops::Fn/FnMut/FnOnce → a()
+// Fn/FnMut/FnOnce → a() — dilaksanakan oleh closure; TIDAK boleh
+//   dilaksanakan sendiri pada Rust stabil (perlukan feature fn_traits)
 ```
 
 ## Standard Traits Penting
@@ -1802,8 +1099,9 @@ std::ops::Fn/FnMut/FnOnce → a()
 ```
 Display     → {}        untuk output ke pengguna
 Debug       → {:?}      untuk debugging
-Clone       → .clone()  explicit deep copy
-Copy        → implicit  copy (stack types)
+Clone       → .clone()  salinan eksplisit (tak semestinya "deep": Rc::clone
+                        hanya naikkan kiraan rujukan)
+Copy        → implicit  salinan bit (semua field Copy, tiada Drop)
 Default     → ::default() nilai lalai
 From/Into   → lossless  conversion
 TryFrom/TryInto → fallible conversion

@@ -1,5 +1,17 @@
 # 📁 File Operations dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Error Handling](error_handling.md)
+>
+> 🎯 **Anda akan boleh:**
+> - baca dan tulis fail dengan selamat (termasuk atomic write)
+> - urus direktori, metadata dan fail sementara
+>
+> ➡️ **Seterusnya:** [Serde (JSON/TOML)](serde.md) · 🔗 **Berkaitan:** [Serde (JSON/TOML)](serde.md), [CSV Manipulation](csv_manipulation.md)
+<!-- meta:end -->
+
 > Semua tentang kerja dengan fail dan direktori dalam Rust:
 > baca, tulis, salin, pindah, watch, dan async I/O.
 > Gaya Head First — visual, hands-on, ada Brain Teaser!
@@ -455,7 +467,7 @@ fn main() -> io::Result<()> {
 ## Seek dalam Fail
 
 ```rust
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write, Seek, SeekFrom};
 
 fn main() -> io::Result<()> {
@@ -1110,7 +1122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```toml
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-toml  = "0.8"
+toml  = "0.9"
 ```
 
 ```rust

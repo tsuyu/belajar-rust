@@ -1,5 +1,17 @@
 # 🔍 Strategi Detect Data Race dalam Rust — Panduan Lengkap
 
+<!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+>
+> 📋 **Prasyarat:** [Multithreading](multithreading.md)
+>
+> 🎯 **Anda akan boleh:**
+> - faham peranan `Send` dan `Sync`
+> - kesan race dengan ThreadSanitizer, Miri dan Loom
+>
+> ➡️ **Seterusnya:** [Atomic & Cache](atomic_cache.md) · 🔗 **Berkaitan:** [Multithreading](multithreading.md), [Unsafe Rust](unsafe_rust.md)
+<!-- meta:end -->
+
 > "Rust menjanjikan tiada data race — tapi bagaimana?"
 > Faham garanti compiler, alat pengesanan, pattern selamat,
 > dan cara debug bila sesuatu tidak kena.
