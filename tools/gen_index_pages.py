@@ -268,6 +268,7 @@ P = {
   ("PHP vs Rust: null", ref("null_vs_rust", "Mini Project — PHP vs Rust"), "Option"),
   ("Sistem Markah (Option & Result)", ref("option_result", "Makmal: Sistem Markah"), "Option, Result, `?`, `ok_or_else`"),
   ("File Config Reader", ref("error_handling", "Mini Project — File Config Reader"), "jenis ralat, `thiserror`, `?`"),
+  ("Rak Inventori Generik", ref("generics", "Makmal: Rak Inventori Generik"), "generic, trait bound, `impl Trait`, method bersyarat"),
   ("Error Handling yang Betul", ref("unwrap_vs_question_mark", "Mini Project"), "strategi ralat ikut lapisan"),
   ("Plugin System & Type-Safe Builder", ref("trait_system", "Makmal: Plugin System"), "trait, `dyn`, `PhantomData`"),
   ("Type-Safe Unit System", ref("type_conversions", "Mini Project — Type-Safe Unit"), "`From`, newtype"),

@@ -60,6 +60,7 @@ aplikasi web production:
 | PHP vs Rust: null | [Null vs Rust › BAB 10: Mini Project  PHP vs Rust](null_vs_rust.md#bab-10-mini-project--php-vs-rust-) | Option |
 | Sistem Markah (Option & Result) | [Option & Result › Makmal: Sistem Markah Pelajar](option_result.md#-makmal-sistem-markah-pelajar) | Option, Result, `?`, `ok_or_else` |
 | File Config Reader | [Error Handling › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `thiserror`, `?` |
+| Rak Inventori Generik | [Generics › Makmal: Rak Inventori Generik](generics.md#-makmal-rak-inventori-generik) | generic, trait bound, `impl Trait`, method bersyarat |
 | Error Handling yang Betul | [unwrap vs ? › BAB 10: Mini Project  Error Handling yang Betul](unwrap_vs_question_mark.md#bab-10-mini-project--error-handling-yang-betul-) | strategi ralat ikut lapisan |
 | Plugin System & Type-Safe Builder | [Trait System › Makmal: Plugin System & Type-Safe Builder](trait_system.md#-makmal-plugin-system--type-safe-builder) | trait, `dyn`, `PhantomData` |
 | Type-Safe Unit System | [Type Conversions › BAB 10: Mini Project  Type-Safe Unit System](type_conversions.md#bab-10-mini-project--type-safe-unit-system-) | `From`, newtype |
