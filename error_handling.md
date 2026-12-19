@@ -1,7 +1,7 @@
-# ⚠️ Error Handling dalam Rust — Beginner to Advanced
+# ⚠️ Error Handling dalam Rust — Panic, Ralat Sendiri, thiserror & anyhow
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Option & Result](option_result.md)
 >
@@ -13,43 +13,134 @@
 > ➡️ **Seterusnya:** [Generics](generics.md) · 🔗 **Berkaitan:** [unwrap vs ?](unwrap_vs_question_mark.md), [Axum Guide](axum_guide.md)
 <!-- meta:end -->
 
-> Panduan lengkap: Result<T,E>, unwrap/expect, ? operator, custom errors dan lebih.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** untuk: `panic!`, jenis ralat sendiri (`impl Error`,
+> `impl From`), `thiserror`, `anyhow`, konteks dan rantaian ralat.
+>
+> Asas `Option`/`Result`, method dan mekanik `?` ada dalam [Option & Result](option_result.md);
+> bila `unwrap`/`expect`/`?` boleh diterima dan strategi ikut lapisan ada dalam
+> [unwrap vs ?](unwrap_vs_question_mark.md). Bab ini fokus pada apa yang berlaku selepas
+> "ralat" wujud: jenis, penukaran, konteks dan sempadan library/aplikasi.
 
 ---
 
-## Falsafah Error Handling Rust
+## 🎬 Senario: Tiga Kegagalan, Tiga Keputusan
 
+Anda membina CLI yang membaca `app.conf`, memuat `app_port`, dan memanggil API. Dalam
+seminggu, tiga kegagalan berlaku:
+
+```text
+Isnin   app.conf tiada. Program panic dengan "called `Result::unwrap()` on an `Err`
+        value: ...". Pengguna tidak tahu fail mana yang dicari.
+
+Rabu    app.conf ada, tetapi app_port = lapan. Program guna 8080 secara senyap;
+        deploy ke port yang salah dan tiada siapa tahu.
+
+Jumaat  Library config anda dipanggil oleh CLI lain. Ia pulangkan Err(String);
+        CLI mahu beza "fail tiada" dengan "nilai salah", tetapi hanya ada teks
+        untuk dibanding dengan == atau contains.
 ```
-Bahasa lain:              Rust:
-  try { ... }               fn buat() -> Result<T, E>
-  catch (Exception e) { }   // Error TERPAKSA dihandle!
-  // Mudah skip handling!   // Compiler tidak bagi lulus kalau tidak!
 
-Java/Python:              Rust:
-  Exception boleh           Result<T, E> — explicit!
-  "terbang" tanpa           Caller TAHU fungsi boleh gagal
-  diketahui caller          Caller MESTI putuskan apa nak buat
+Ketiga-tiganya ralat yang **dijangka** (boleh dipulihkan), bukan pepijat. Bab ini
+menunjukkan cara membuat keputusan yang betul:
 
-Rust dua jenis error:
-  1. Recoverable  → Result<T, E>  — boleh handle, terus jalan
-  2. Unrecoverable → panic!()     — bug, program berhenti
+- **Bila `panic!` betul** (pepijat, invariant rosak) dan bila `Result` betul (input, I/O,
+  rangkaian).
+- Cara menulis **jenis ralat sendiri** dengan trait `Error` dan `impl From`, supaya `?`
+  menukar ralat secara automatik.
+- **`thiserror` untuk library** (pemanggil boleh `match` sebab) dan **`anyhow` untuk
+  aplikasi** (konteks + rantaian tanpa boilerplate).
+- Cara mencetak **rantaian ralat** tanpa pertindihan, dan mengapa `Box<dyn Error>` tidak
+  cukup di sempadan thread.
+- Makmal **File Config Reader** yang mengikat semuanya dalam satu projek.
+
+## 🤔 Fikir Dulu
+
+Cuba jawab dalam kepala sebelum membaca. Jawapan ada dalam bab ini.
+
+1. `fs::read_to_string("app.conf")` gagal kerana fail tiada. Patutkah program `panic!`
+   atau pulangkan `Result`? Apa bezanya dengan `v[10]` yang panic kerana indeks di luar
+   julat?
+2. Kenapa fungsi library yang pulangkan `Result<T, String>` menyusahkan pemanggil?
+   Maklumat apa yang hilang?
+3. `fn muat() -> Result<(), ConfigError>` memanggil `fs::read_to_string(path)?`.
+   Apakah yang mesti dilaksanakan oleh `ConfigError` supaya `?` itu lulus?
+4. Untuk library yang akan digunakan projek lain, patutkah anda guna `thiserror` atau
+   `anyhow`? Kenapa?
+5. `Display` sudah menulis `"gagal baca config: fail tiada"`. Jika `source()` juga
+   memulangkan ralat "fail tiada" yang sama, apa berlaku apabila pencetak rantaian
+   mencetak kedua-duanya?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Ralat yang dijangka → `Result`; pepijat/invariant → `panic!`. Lihat [Bab 1](#bab-1-panic--unrecoverable-errors-).
+2. Pemanggil terpaksa membandingkan teks untuk membezakan sebab. Enum ralat sendiri lebih
+   tepat. Lihat [Bab 6](#bab-6-custom-error-types-).
+3. `From<io::Error> for ConfigError`. Lihat [From Trait](#from-trait-untuk-error-conversion).
+4. Library → `thiserror`; aplikasi → `anyhow`. Lihat [Bab 7](#bab-7-thiserror--anyhow-).
+5. Punca itu dicetak **dua kali**. Lihat [Bab 8](#bab-8-error-propagation--chaining-) dan
+   [Di Bawah Tabir](#-di-bawah-tabir-apa-sebenarnya-berlaku).
+</details>
+
+## 🗺️ Visual: Peta Aliran Ralat
+
+```text
+DUA JENIS KEGAGALAN
+  Pepijat / invariant rosak ──► panic!        (unwind, Drop, proses berhenti)
+  Dijangka / boleh dipulihkan ─► Result<T, E> (nilai biasa; pemanggil putuskan)
+
+SATU RANTAI RALAT MERENTAS LAPISAN
+  std::fs::read_to_string  ──► io::Error
+          │  impl From<io::Error> for ConfigError  (atau #[from] thiserror)
+          ▼
+  ConfigError  (library: jenis khusus, pemanggil boleh match)
+          │  .context("gagal muat config")         (aplikasi: anyhow::Context)
+          ▼
+  anyhow::Error  ──► main cetak "{e:#}" atau "{:?}", kemudian exit(1)
+
+OPERATOR ?
+  hasil?  ≈  match hasil {
+                 Ok(v)  => v,
+                 Err(e) => return Err(From::from(e)),
+             }
 ```
+
+## 🚗 Analogi: Lapangan Terbang dan Kaunter Aduan
+
+| Konsep | Analogi | Dalam Rust |
+|---|---|---|
+| `panic!` | Penggera kebakaran: bangunan dipindahkan, penerbangan dihentikan. Tiada siapa "menyelesaikan" penggera itu | `panic!`, `unwrap()`, `assert!` |
+| `Result<T, E>` | Kaunter aduan bagasi: anda terima borang dengan status dan sebab | `Ok(v)` / `Err(e)` |
+| `Display` | Mesej yang boleh dibaca penumpang | `impl fmt::Display` |
+| `Debug` | Nota teknikal untuk jurutera | `#[derive(Debug)]` |
+| `Error::source()` | Nombor rujukan tiket asal yang terlekat pada borang | `fn source() -> Option<&dyn Error>` |
+| `?` + `From` | Kaunter menukar borang jabatan lain kepada borang rasmi anda secara automatik | `impl From<E> for MyError` |
+| `thiserror` | Borang piawai siap cetak untuk library | `#[derive(Error)]` pada enum |
+| `anyhow` | Fail laporan penyiasat lapangan: tambah nota di setiap lapisan | `Context`, `anyhow::Error` |
+| `Box<dyn Error>` | Beg serba boleh: simpan apa-apa borang, tetapi label jenis hilang | `Box<dyn Error + Send + Sync>` |
+
+> 🔍 Analogi ini tak sempurna: penggera kebakaran tidak boleh "ditangkap" untuk diteruskan
+> seperti biasa. `std::panic::catch_unwind` wujud untuk sempadan tertentu (contohnya FFI),
+> **bukan** untuk error handling harian. Ralat yang dijangka patut jadi `Result`.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → panic! & Unrecoverable Errors
-Bab 2–3 → Result, unwrap & expect (rujukan + latihan)
-Bab 4  → match untuk Handle Result, collect Vec<Result>
-Bab 5  → Operator ? (rujukan + latihan)
-Bab 6  → Custom Error Types
-Bab 7  → thiserror & anyhow
-Bab 8  → Error Propagation & Chaining
-Bab 9  → Pattern Lanjutan
-Bab 10 → Mini Project: File Config Reader
+```text
+Bab 1   → panic! & Unrecoverable Errors; unwind vs abort
+Bab 2–3 → Result, unwrap & expect (rujukan + Brain Teaser #1–#2)
+Bab 4   → match, if let, let else dan collect untuk Result
+Bab 5   → Operator ? (rujukan + Brain Teaser #3)
+Bab 6   → Custom Error Types: Error trait, From, Box<dyn Error>
+Bab 7   → thiserror & anyhow
+Bab 8   → Error Propagation & Chaining
+Bab 9   → Pattern Lanjutan: !, Result dalam struct, retry, validasi
+🔬      → Di Bawah Tabir: apa sebenarnya berlaku
+🧪      → Dari Salah ke Betul: 5 ralat sebenar
+❓      → Apa Jadi Kalau…?
+🏗️      → Makmal: Mini Project — File Config Reader (+ 🏆 Cabaran)
+✅      → Semak Kefahaman · 📌 Intipati · 🔗 Sambung Pengetahuan · 📋 Rujukan Pantas
 ```
 
 ---
@@ -58,7 +149,7 @@ Bab 10 → Mini Project: File Config Reader
 
 ## Bila Guna panic!
 
-```
+```text
 panic! = "Sesuatu yang tidak patut berlaku, berlaku. Berhenti sekarang!"
 
 Sesuai untuk:
@@ -115,7 +206,21 @@ fn main() {
 }
 ```
 
----
+Panic sebenar kelihatan begini (output sebenar rustc 1.100.1, edition 2024; ID thread
+berbeza setiap larian dan laluan dipendekkan):
+
+```rust,should_panic
+fn main() {
+    let suhu: i32 = 42;
+    assert!(suhu < 40, "suhu {} melebihi had 40", suhu);
+}
+```
+
+```text
+thread 'main' (32872) panicked at src\main.rs:3:5:
+suhu 42 melebihi had 40
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+```
 
 ## Stack Unwind vs Abort
 
@@ -125,6 +230,15 @@ fn main() {
 panic = "abort"  # lebih kecil binary, tiada stack unwind
 # panic = "unwind"  # default — boleh tangkap dengan std::panic::catch_unwind
 ```
+
+| Strategi | Apa berlaku bila panic | `Drop` dijalankan? | `catch_unwind`? |
+|---|---|---|---|
+| `unwind` (default) | Stack dibongkar balik ke atas, `Drop` setiap nilai hidup dijalankan, proses berhenti | Ya (ketika unwind) | Boleh tangkap |
+| `abort` | Proses ditamatkan serta-merta | Tidak (tiada unwind) | Tidak boleh tangkap |
+
+**Panduan:** guna `unwind` (default) melainkan anda benar-benar mahu binari lebih kecil atau
+terpaksa `abort` (contohnya dalam sesetengah persekitaran embedded/FFI). Dalam kedua-dua
+kes, jangan cuba "handle" ralat yang dijangka dengan panic: pulangkan `Result`.
 
 ---
 
@@ -163,7 +277,8 @@ Output: `10 0 -1`
 - `b.map(|n| n*2)` → `Err("oops")` (map tidak ubah Err), `.unwrap_or(0)` → `0`
 - `b.map_err(...)` → `Err("ERR: oops")` (map_err ubah Err), `.unwrap_or(-1)` → `-1`
 
-**Kunci:** `map()` hanya transform `Ok`, `map_err()` hanya transform `Err`. Kedua-duanya tidak sentuh yang satu lagi.
+**Kunci:** `map()` hanya transform `Ok`, `map_err()` hanya transform `Err`. Kedua-duanya
+tidak sentuh yang satu lagi.
 </details>
 
 ## 🧠 Brain Teaser #2
@@ -216,7 +331,6 @@ Pilihan C:
 
 ```rust
 use std::fs;
-use std::io;
 
 fn main() {
     // Basic match
@@ -373,6 +487,11 @@ fn baca_b(path: &str) -> Result<String, std::io::Error> {
         Err(e)   => Err(e),
     }
 }
+
+fn main() {
+    let _ = baca_a("a.txt");
+    let _ = baca_b("a.txt");
+}
 ```
 
 <details>
@@ -388,7 +507,8 @@ fn baca_b(path: &str) -> Result<String, std::io::Error> {
 - Jelas tunjukkan "happy path"
 - Lebih idiomatik Rust
 
-**Tambahan:** `?` juga boleh lakukan konversi error melalui `From` trait, yang versi B tidak buat secara automatik. Jadi kalau return type berbeza dari error type, `?` lebih berkuasa.
+**Tambahan:** `?` juga boleh lakukan konversi error melalui `From` trait, yang versi B tidak
+buat secara automatik. Jadi kalau return type berbeza dari error type, `?` lebih berkuasa.
 </details>
 
 ---
@@ -462,6 +582,19 @@ fn main() {
 }
 ```
 
+Tiga perkara yang `std::error::Error` perlukan:
+
+| Keperluan | Untuk siapa | Contoh |
+|---|---|---|
+| `Debug` | Pembangun / log teknikal | `#[derive(Debug)]` |
+| `Display` | Pengguna / mesej ralat | `impl fmt::Display` |
+| `Error` | Kontrak ralat standard; `source()` pilihan | `impl std::error::Error` |
+
+`Error` ialah trait kosong dengan method lalai (`source()` memulangkan `None`, `description`
+lapuk); anda boleh override `source()` untuk mendedahkan rantaian punca. `Display` dan
+`Debug` ialah **super-trait** `Error`, jadi tanpanya `impl Error` tidak akan lulus semakan
+(lihat [Ralat 2](#ralat-2-e0277--ralatfail-tidak-implement-debug)).
+
 ---
 
 ## From Trait untuk Error Conversion
@@ -523,6 +656,11 @@ fn main() {
 }
 ```
 
+`?` hanya buat **satu** penukaran `From::from` setiap kali; ia tidak merantai beberapa
+`From` secara automatik. Jika tiada `From` yang sesuai, guna `map_err` secara eksplisit
+(atau tambah `impl From` untuk ralat itu). Lihat
+[Option & Result › Ralat 5](option_result.md#ralat-5-e0277---tidak-dapat-menukar-jenis-ralat).
+
 ---
 
 ## Box\<dyn Error\> — Cara Paling Mudah
@@ -552,6 +690,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 //              Tidak boleh match pada jenis error
 //              Sedikit overhead (heap allocation)
 ```
+
+`Box<dyn Error>` juga perlu `+ Send + Sync` jika nilai `Result` itu melintasi thread
+(contohnya dikembalikan daripada closure `thread::spawn`): lihat
+[Ralat 3](#ralat-3-e0277--dyn-stderrorerror-tidak-boleh-dihantar-antara-thread). Untuk
+library, jenis enum khusus lebih baik kerana pemanggil boleh `match` setiap sebab.
 
 ---
 
@@ -610,6 +753,17 @@ fn main() {
     }
 }
 ```
+
+`#[error("...")]` menghasilkan `Display`; `#[from]` menghasilkan `impl From` **dan**
+`Error::source()` yang memulangkan ralat dalaman. Nota penting: jika `Display` anda sudah
+memasukkan `{0}` dan `source()` juga memulangkan ralat yang sama, pencetak rantaian boleh
+mencetaknya dua kali. Pilih satu konvensyen:
+
+- **Context sahaja dalam `Display`**: `#[error("gagal baca fail config")] Config(#[from] io::Error)`
+  — `source()` membawa punca; pencetak rantaian mencetaknya sekali.
+- **Mesej penuh dalam `Display`**: pulangkan punca yang lebih dalam melalui `source()`
+  (atau `None` jika tiada) supaya tidak berulang; `#[error(transparent)]` meminjam kedua-dua
+  `Display` dan `source()` daripada ralat dalaman.
 
 ---
 
@@ -672,6 +826,14 @@ fn main() {
 // anyhow    → application code (tidak perlu caller match error jenis)
 ```
 
+`context`/`with_context` menambah mesej pada **lapisan semasa** tanpa menghilangkan punca;
+`anyhow::Error` menyimpan rantaian itu dan boleh membawa ralat daripada mana-mana crate
+(`Send + Sync`). Untuk mencetak rantaian:
+
+- `format!("{e}")` — mesej luar sahaja (konteks terakhir).
+- `format!("{e:#}")` — konteks dan punca dalam satu baris, dipisahkan `: `.
+- `format!("{e:?}")` — format berbilang baris dengan `Caused by:`.
+
 ---
 
 ## 🧠 Brain Teaser #4
@@ -681,7 +843,7 @@ Bilakah kita patut guna `thiserror` vs `anyhow`?
 <details>
 <summary>👀 Jawapan</summary>
 
-```
+```text
 thiserror — untuk LIBRARY / crate yang akan digunakan orang lain:
   ✔ Caller boleh match error jenis yang spesifik
   ✔ API yang jelas: "fungsi ini boleh gagal dengan X atau Y"
@@ -775,46 +937,19 @@ fn main() {
 }
 ```
 
----
+**Peraturan `Display` vs `source()`:** pilih satu tempat untuk punca.
 
-## Handling Errors dalam Iterator
+- Jika `Display` lapisan luar sudah memasukkan teks punca, `source()` patut pulangkan
+  punca yang lebih dalam atau `None` — jika tidak, pencetak rantaian akan mencetak punca
+  yang sama dua kali.
+- Jika `Display` hanya mesej konteks ("gagal memuat konfigurasi"), `source()` memulangkan
+  punca terus; pencetak rantaian seperti `{:#}` atau `{:?}` anyhow akan menyambungkannya.
 
-```rust
-fn main() {
-    let data = vec!["1", "2", "tiga", "4", "lima", "6"];
+Contoh pertindihan yang nyata ada dalam **Soalan 4** (Semak Kefahaman) di bawah.
 
-    // Cara 1: Kumpul semua, gagal bila ada error
-    let hasil: Result<Vec<i32>, _> = data.iter()
-        .map(|s| s.parse::<i32>())
-        .collect();
-    println!("Cara 1: {:?}", hasil); // Err pada "tiga"
-
-    // Cara 2: Skip error, ambil yang berjaya
-    let berjaya: Vec<i32> = data.iter()
-        .filter_map(|s| s.parse::<i32>().ok())
-        .collect();
-    println!("Cara 2: {:?}", berjaya); // [1, 2, 4, 6]
-
-    // Cara 3: Pisahkan OK dan Err
-    let (ok_vec, err_vec): (Vec<_>, Vec<_>) = data.iter()
-        .map(|s| s.parse::<i32>().map_err(|e| (s, e)))
-        .partition(Result::is_ok);
-
-    let nilai: Vec<i32>  = ok_vec.into_iter().map(|r| r.unwrap()).collect();
-    let ralat: Vec<_>    = err_vec.into_iter().map(|r| r.unwrap_err()).collect();
-
-    println!("OK:  {:?}", nilai);
-    println!("ERR: {:?}", ralat.iter().map(|(s, _)| s).collect::<Vec<_>>());
-
-    // Cara 4: Proses dengan side effects untuk error
-    for s in &data {
-        match s.parse::<i32>() {
-            Ok(n)  => println!("  ✔ {} → {}", s, n),
-            Err(e) => eprintln!("  ✘ '{}' gagal: {}", s, e),
-        }
-    }
-}
-```
+**Corak iterator** (`collect::<Result<Vec<_>, _>>()`, `filter_map`, `partition`,
+`sum::<Result<_, _>>()`) diterangkan dalam [Bab 4](#collect-vecresultt-e--resultvect-e)
+dan [Option & Result › C2](option_result.md#c2-pattern-idiomatik).
 
 ---
 
@@ -842,6 +977,11 @@ fn muat_atau_panic(path: &str) -> String {
         // panic! return ! yang coerce ke String
     })
 }
+
+fn main() {
+    println!("{:?}", tidak_pernah_gagal());
+    let _ = muat_atau_panic;
+}
 ```
 
 ---
@@ -849,8 +989,6 @@ fn muat_atau_panic(path: &str) -> String {
 ## Result dalam Struct Fields
 
 ```rust
-use std::fmt;
-
 // Simpan error state dalam struct
 struct Sambungan {
     host:   String,
@@ -1027,154 +1165,554 @@ fn main() {
 
 ---
 
-# BAB 10: Mini Project — File Config Reader 📄
+# 🔬 Di Bawah Tabir: Apa Sebenarnya Berlaku
+
+| Bila | Apa berlaku |
+|---|---|
+| **Masa compile** | `Result` dan `Option` ialah enum biasa; `match` mesti meliputi semua varian |
+| **Masa compile** | `Result` bertanda `#[must_use]`; membuangnya tanpa melihat memberi amaran `unused_must_use` |
+| **Masa compile** | `x?` dikembangkan kepada `match` yang memulangkan `Err(From::from(e))` awal |
+| **Masa compile** | `impl Error` memerlukan `Debug + Display`; `source()` dan method lain ada lalai |
+| **Masa runtime** | `Result` dipulangkan sebagai nilai biasa — tiada exception, tiada unwinding tersembunyi |
+| **Masa runtime** | `panic!` (strategi `unwind`) membongkar stack, menjalankan `Drop`, kemudian menamatkan proses |
+| **Masa runtime** | Dengan `panic = "abort"`, proses ditamatkan serta-merta tanpa unwind; `Drop` tidak dijalankan |
+| **Masa runtime** | `Box<dyn Error>` menyimpan ralat melalui pointer; jenis konkrit hilang untuk `match` |
+
+Butiran yang patut anda tahu:
+
+1. **Desugaring `?`.** Anggaran yang berguna:
+
+   ```rust,ignore
+   match hasil {
+       Ok(v)  => v,
+       Err(e) => return Err(From::from(e)),
+   }
+   ```
+
+   Untuk `Option`, `None => return None`. Kerana `?` memanggil `From::from` sekali, satu
+   penukaran sahaja yang diperlukan — bukan rantaian `From` berlapis. `?` juga boleh
+   digunakan dalam `main` jika `main` memulangkan `Result<(), E>` (dengan `E: Debug`);
+   `std` mencetak ralat dan proses keluar dengan status bukan sifar.
+
+2. **`#[must_use]` bukan hiasan.** `let _ = fs::write(...)` memang menyenyapkan amaran
+   `unused_must_use`, tetapi ralat tetap hilang. Jika anda sengaja mengabaikan `Result`,
+   tulis komen sebabnya; jika tidak, tangani atau propagasi dengan `?`.
+
+3. **Kontrak `std::error::Error`.** `Error` ialah trait objek selamat (`dyn Error`) dengan
+   super-trait `Debug + Display`. `source()` memulangkan punca terus (bukan semua nenek
+   moyang); pencetak rantaian mengulang `source()` untuk menelusuri rantai. `backtrace()`
+   masih tidak stabil untuk diimplementasi sendiri; guna `std::backtrace` atau anyhow jika
+   perlu backtrace.
+
+4. **`From` dan `?`.** `impl From<io::Error> for ConfigError` memberitahu compiler cara
+   menukar ralat I/O kepada jenis ralat anda. Tanpanya, `?` gagal dengan E0277 walaupun
+   kedua-dua jenis wujud. `map_err` ialah pilihan untuk penukaran ad-hoc yang tidak mahu
+   didedahkan sebagai `From`.
+
+5. **`Box<dyn Error>` vs enum konkrit.** `Box<dyn Error>` mudah dan menerima apa-apa ralat
+   yang melaksanakan `Error`, tetapi pemanggil tidak boleh `match` varian; mereka perlu
+   `downcast_ref`. Ia juga heap allocation. Enum dengan `thiserror` mengekalkan maklumat
+   jenis pada masa compile, tetapi menambah satu baris bagi setiap varian/punca.
+
+6. **`Send + Sync` merentas thread.** `dyn std::error::Error` tidak automatik `Send` atau
+   `Sync`. Apabila `Result<_, Box<dyn Error>>` menyeberang ke thread lain (contohnya
+   dikembalikan daripada closure `thread::spawn`), compiler memerlukan `Box<dyn Error +
+   Send + Sync>`. `anyhow::Error` sentiasa `Send + Sync + 'static`.
+
+7. **`Display` vs `Debug`.** `Display` untuk manusia (ayat lengkap, tanpa butiran dalaman
+   yang sensitif); `Debug` untuk pembangun (`#[derive(Debug)]` boleh memaparkan rahsia —
+   lihat [Configuration Management](config_management.md) jika struct membawa kata laluan).
+   Jangan letak punca dalam `Display` **dan** dalam `source()` sekaligus.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Output ralat compile di bawah ialah **output sebenar** `cargo check` dengan rustc 1.100.1,
+edition 2024, pada Windows. Setiap contoh ialah fail `src\bin\…` dalam projek ujian. Laluan
+ke sumber `std`/crate dipendekkan dengan `…`.
+
+Cara membaca:
+
+```text
+error[E0277]: ringkasan ralat             ← kod ralat + mesej
+ --> src\bin\fail.rs:11:40                ← fail:baris:lajur
+   |
+10 | fn muat(...) -> Result<..., ConfigError> {
+   |                    --------------------- expected ... because of this
+11 |     let teks = fs::read_to_string(path)?;
+   |                ------------------------^ the trait ... is not implemented
+   |                |
+   |                this can't be annotated with `?` because ...
+```
+
+Garis `---` dan `^^^` menunjuk punca dan tempat ralat. Untuk penerangan: `rustc --explain
+E0277`.
+
+## Ralat 1: E0277 — `?` tidak dapat menukar ralat kepada `ConfigError`
+
+```rust,compile_fail,E0277
+use std::fs;
+use std::num::ParseIntError;
+
+#[derive(Debug)]
+enum ConfigError {
+    Fail(String),
+    Nombor(ParseIntError),
+}
+
+fn muat(path: &str) -> Result<i32, ConfigError> {
+    let teks = fs::read_to_string(path)?;
+    Ok(teks.trim().parse::<i32>().map_err(ConfigError::Nombor)?)
+}
+
+fn main() {
+    let _ = muat("config.txt");
+}
+```
+
+```text
+error[E0277]: `?` couldn't convert the error to `ConfigError`
+  --> src\bin\e_from.rs:11:40
+   |
+10 | fn muat(path: &str) -> Result<i32, ConfigError> {
+   |                        ------------------------ expected `ConfigError` because of this
+11 |     let teks = fs::read_to_string(path)?;
+   |                ------------------------^ the trait `From<std::io::Error>` is not implemented for `ConfigError`
+   |                |
+   |                this can't be annotated with `?` because it has type `Result<_, std::io::Error>`
+   |
+note: `ConfigError` needs to implement `From<std::io::Error>`
+  --> src\bin\e_from.rs:5:1
+   |
+ 5 | enum ConfigError {
+   | ^^^^^^^^^^^^^^^^
+   = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `eh_scratch` (bin "e_from") due to 1 previous error
+```
+
+**Kenapa:** `?` tahu memulangkan `Err`, tetapi tidak tahu menukar `io::Error` kepada
+`ConfigError` kerana tiada `impl From<io::Error>`. `ConfigError::Fail(String)` tidak
+membantu: `String` bukan `io::Error`.
+
+**Betulkan:** laksanakan `From` untuk ralat yang terlibat, atau tukar secara eksplisit
+dengan `map_err`:
+
+```rust
+use std::fs;
+use std::io;
+use std::num::ParseIntError;
+
+#[derive(Debug)]
+enum ConfigError {
+    Fail(io::Error),
+    Nombor(ParseIntError),
+}
+
+impl From<io::Error> for ConfigError {
+    fn from(e: io::Error) -> Self {
+        ConfigError::Fail(e)
+    }
+}
+
+fn muat(path: &str) -> Result<i32, ConfigError> {
+    let teks = fs::read_to_string(path)?;                 // guna From<io::Error>
+    Ok(teks.trim().parse::<i32>().map_err(ConfigError::Nombor)?)
+}
+
+fn main() {
+    match muat("config.txt") {
+        Ok(n) => println!("nilai: {n}"),
+        Err(e) => println!("ralat: {e:?}"),
+    }
+}
+```
+
+**Prinsip:** setiap `?` yang menukar jenis ralat perlukan `From` (atau `map_err`). Lihat
+[From Trait untuk Error Conversion](#from-trait-untuk-error-conversion).
+
+## Ralat 2: E0277 — `RalatFail` tidak implement `Debug`
+
+```rust,compile_fail,E0277
+use std::fmt;
+
+struct RalatFail;
+
+impl fmt::Display for RalatFail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "fail tidak ditemui")
+    }
+}
+
+impl std::error::Error for RalatFail {}
+
+fn main() {}
+```
+
+```text
+error[E0277]: `RalatFail` doesn't implement `Debug`
+  --> src\bin\e_debug.rs:11:28
+   |
+11 | impl std::error::Error for RalatFail {}
+   |                            ^^^^^^^^^ the trait `Debug` is not implemented for `RalatFail`
+   |
+note: required by a bound in `std::error::Error`
+  --> …\library\core\src\error.rs:59:18
+   |
+59 | pub trait Error: Debug + Display {
+   |                  ^^^^^ required by this bound in `Error`
+help: consider annotating `RalatFail` with `#[derive(Debug)]`
+   |
+ 3 + #[derive(Debug)]
+ 4 | struct RalatFail;
+   |
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `eh_scratch` (bin "e_debug") due to 1 previous error
+```
+
+**Kenapa:** `std::error::Error` mempunyai super-trait `Debug + Display`. Anda sudah tulis
+`Display`, tetapi lupa `Debug`.
+
+**Betulkan:** tambah `#[derive(Debug)]` (atau tulis `impl Debug` manual jika ada data
+sensitif):
+
+```rust
+use std::fmt;
+
+#[derive(Debug)]
+struct RalatFail;
+
+impl fmt::Display for RalatFail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "fail tidak ditemui")
+    }
+}
+
+impl std::error::Error for RalatFail {}
+
+fn main() {
+    println!("{}", RalatFail);
+}
+```
+
+**Prinsip:** ralat perlukan dua muka: `Display` untuk manusia, `Debug` untuk diagnostik.
+
+## Ralat 3: E0277 — `dyn std::error::Error` tidak boleh dihantar antara thread
+
+```rust,compile_fail,E0277
+use std::error::Error;
+
+fn kerja() -> Result<(), Box<dyn Error>> {
+    Ok(())
+}
+
+fn main() {
+    let handle = std::thread::spawn(|| kerja());
+    let _ = handle.join();
+}
+```
+
+```text
+error[E0277]: `dyn std::error::Error` cannot be sent between threads safely
+   --> src\bin\e_send.rs:8:18
+    |
+  8 |     let handle = std::thread::spawn(|| kerja());
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `dyn std::error::Error` cannot be sent between threads safely
+    |
+    = help: the trait `Send` is not implemented for `dyn std::error::Error`
+    = note: required for `std::ptr::Unique<dyn std::error::Error>` to implement `Send`
+note: required because it appears within the type `Box<dyn std::error::Error>`
+   --> …\library\alloc\src\boxed.rs:243:12
+    |
+243 | pub struct Box<
+    |            ^^^
+note: required because it appears within the type `Result<(), Box<dyn std::error::Error>>`
+   --> …\library\core\src\result.rs:558:10
+    |
+558 | pub enum Result<T, E> {
+    |          ^^^^^^
+note: required by a bound in `spawn`
+   --> …\library\std\src\thread\functions.rs:129:8
+    |
+125 | pub fn spawn<F, T>(f: F) -> JoinHandle<T>
+... 
+129 |     T: Send + 'static,
+    |        ^^^^ required by this bound in `spawn`
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `eh_scratch` (bin "e_send") due to 1 previous error
+```
+
+**Kenapa:** `thread::spawn` memerlukan nilai yang dikembalikan `T: Send + 'static`.
+`Box<dyn Error>` tidak `Send` kerana objek `dyn Error` boleh membungkus ralat yang tidak
+selamat dihantar antara thread.
+
+**Betulkan:** tambah `+ Send + Sync` pada objek trait:
+
+```rust
+use std::error::Error;
+
+fn kerja() -> Result<(), Box<dyn Error + Send + Sync>> {
+    Ok(())
+}
+
+fn main() {
+    let handle = std::thread::spawn(|| kerja());
+    let _ = handle.join();
+}
+```
+
+Untuk library, lebih baik pulangkan enum ralat sendiri (yang biasanya `Send + Sync` jika
+medannya begitu); untuk aplikasi, `anyhow::Result` sudah memenuhi `Send + Sync + 'static`.
+
+## Ralat 4: E0599 — tiada method `context` (trait `anyhow::Context` bukan dalam skop)
+
+```rust,compile_fail,E0599
+fn baca() -> anyhow::Result<String> {
+    let s = std::fs::read_to_string("config.txt").context("gagal baca config")?;
+    Ok(s)
+}
+
+fn main() {
+    let _ = baca();
+}
+```
+
+```text
+error[E0599]: no method named `context` found for enum `Result<T, E>` in the current scope
+   --> src\bin\e_context.rs:2:51
+    |
+  2 |     let s = std::fs::read_to_string("config.txt").context("gagal baca config")?;
+    |                                                   ^^^^^^^
+    |
+   ::: …\registry\src\…\anyhow-1.0.105\src\lib.rs:618:8
+    |
+618 |     fn context<C>(self, context: C) -> Result<T, Error>
+    |        ------- the method is available for `Result<String, std::io::Error>` here
+    |
+    = help: items from traits can only be used if the trait is in scope
+help: trait `Context` which provides `context` is implemented but not in scope; perhaps you want to import it
+    |
+  1 + use anyhow::Context;
+    |
+help: there is a method `with_context` with a similar name
+    |
+  2 |     let s = std::fs::read_to_string("config.txt").with_context("gagal baca config")?;
+    |                                                   +++++
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `eh_scratch` (bin "e_context") due to 1 previous error
+```
+
+**Kenapa:** `context` bukan method bawaan `Result`; ia datang daripada trait
+`anyhow::Context`. Trait mesti di-import. (Cadangan `with_context` hanya menunjukkan nama
+serupa; `with_context` menerima closure `|| String`, bukan `&str`.)
+
+**Betulkan:** `use anyhow::Context;` (dan `use anyhow::Result;` untuk alias):
+
+```rust
+use anyhow::{Context, Result};
+
+fn baca() -> Result<String> {
+    let s = std::fs::read_to_string("config.txt").context("gagal baca config")?;
+    Ok(s)
+}
+
+fn main() {
+    if let Err(e) = baca() {
+        println!("{e:#}");
+    }
+}
+```
+
+**Prinsip:** bila compiler kata "items from traits can only be used if the trait is in
+scope", import trait itu (`anyhow::Context`, `std::str::FromStr`, dsb.), bukan jenisnya.
+
+## Ralat 5: E0425 — placeholder `{nama}` pada varian tuple
+
+```rust,compile_fail,E0425
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+enum AppError {
+    #[error("Pengguna '{nama}' tidak dijumpai")]
+    TidakJumpai(String),
+}
+
+fn main() {}
+```
+
+```text
+error[E0425]: cannot find value `nama` in this scope
+ --> src\bin\e_thiserror.rs:5:25
+  |
+5 |     #[error("Pengguna '{nama}' tidak dijumpai")]
+  |                         ^^^^ not found in this scope
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `eh_scratch` (bin "e_thiserror") due to 1 previous error
+```
+
+**Kenapa:** `thiserror` menjana kod `match` pada varian. Varian tuple `TidakJumpai(String)`
+mempunyai medan `0`, bukan `nama`; medan bernama hanya wujud pada varian struct seperti
+`TidakJumpai { nama: String }`.
+
+**Betulkan:** pilih salah satu — tukar varian kepada struct (jika mahu `{nama}`) atau guna
+`{0}` pada varian tuple:
+
+```rust
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+enum AppError {
+    #[error("Pengguna '{nama}' tidak dijumpai")]
+    TidakJumpai { nama: String },
+}
+
+fn main() {
+    let e = AppError::TidakJumpai { nama: "Ali".into() };
+    println!("{e}"); // Pengguna 'Ali' tidak dijumpai
+}
+```
+
+**Prinsip:** `#[error("...")]` ialah format string yang merekod nama medan seperti `match`
+akan buka. Nama mesti wujud dalam varian. Lihat [thiserror](#thiserror--custom-errors-tanpa-boilerplate).
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …`unwrap()` pada input pengguna atau fail config | Input/sistem gagal = program panic dengan mesej generik; tiada pemulihan | Pulangkan `Result`, atau `?` di lapisan atas |
+| …tulis `let _ = fs::write(...)` untuk "senyapkan" amaran | Ralat hilang tanpa jejak; `#[must_use]` diam sahaja | Tangani, propagasi dengan `?`, atau log dengan sebab |
+| …pulangkan `Result<T, String>` dalam library | Pemanggil terpaksa banding teks untuk bezakan sebab; mesej berubah bila-bila masa | Enum ralat sendiri dengan `thiserror` |
+| …`#[error("...: {0}")]` **dan** `#[from]` lalu cetak `{:#}`/chain | Ralat dalaman boleh dicetak dua kali: sekali dalam `Display`, sekali lagi melalui `source()` | `Display` konteks sahaja, atau `#[error(transparent)]`, atau `source()` ke punca lebih dalam |
+| …`impl Error` tanpa `#[derive(Debug)]` | Ralat compile E0277 (lihat Ralat 2) | Tambah `Debug` (atau `impl Debug` manual jika ada rahsia) |
+| …guna `Box<dyn Error>` dalam `thread::spawn` | E0277: `dyn Error` tidak `Send` | `Box<dyn Error + Send + Sync>` atau `anyhow::Result` |
+| …balut semuanya dengan `catch_unwind` sebagai "error handling" | Hanya menangkap panic unwind; tidak berfungsi dengan `panic = "abort"`, dan panic bukan kontrak ralat | Pulangkan `Result`; simpan `catch_unwind` untuk sempadan FFI/thread tertentu |
+| …letak `anyhow::Result` dalam API library awam | Pemanggil bergantung pada anyhow dan kehilangan varian yang boleh di-`match` | `thiserror` enum dalam library; `anyhow` dalam `main`/aplikasi |
+| …aktifkan `panic = "abort"` untuk binari kecil | `Drop` tidak dijalankan semasa panic; `catch_unwind` tidak boleh tangkap | Pastikan sumber daya penting diurus sebelum panic, atau kekalkan `unwind` |
+| …abaikan semua ralat semasa validasi borang dengan `?` | Pengguna hanya nampak ralat pertama, kemudian perlu cuba berkali-kali | Kumpul `Vec<String>`/`Vec<FieldError>` seperti Brain Teaser #5 |
+
+---
+
+# 🏗️ Makmal: Mini Project — File Config Reader
+
+> 🎯 **Objektif:** bina pemuat config `KEY = VALUE` daripada teks/fail dengan enum ralat
+> sendiri (`Display`, `Error`, `source`), `impl From<io::Error>` untuk `?`, dan ujian unit.
+> Hanya `std`; tiada crate.
+
+**Kontrak:**
+
+| Bahagian | Peraturan |
+|---|---|
+| Format | Baris `# ...` dan baris kosong diabaikan. Baris lain mesti `kunci = nilai` (pisah pada `=` pertama), ruang di hujung dibuang. Kunci tidak boleh kosong; nilai boleh kosong |
+| Komen/format rosak | Tiada `=` atau kunci kosong → `ConfigError::FormatTidakSah { baris, kandungan }` dengan `baris` bermula 1 |
+| Fail tiada | `ConfigError::FailTidakWujud { path }` bila `fs::read_to_string` memberi `ErrorKind::NotFound` |
+| Ralat I/O lain | `ConfigError::IoError(io::Error)` melalui `From<io::Error>` |
+| `Error::source()` | Untuk `IoError(e)`, pulangkan `e.source()` (bukan `Some(e)`) kerana `Display` sudah mencetak `e`; varian lain `None` |
+| `dapatkan(kunci)` | `&str` atau `KunciTidakWujud(String)` |
+| `dapatkan_u16(kunci)` | `u16` (0–65535) atau `NilaiTidakSah { kunci, nilai, jangka: "nombor 0-65535" }` |
+| `dapatkan_bool(kunci)` | `true`/`yes`/`1` atau `false`/`no`/`0` (tanpa kes); lain → `NilaiTidakSah { ..., jangka: "true/false/yes/no/1/0" }` |
+
+**Kod permulaan.** Kod ini compile (dengan amaran `dead_code`), tetapi akan panic apabila
+dijalankan sehingga setiap `todo!()` diganti.
 
 ```rust
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::num::ParseIntError;
-use std::path::Path;
-
-// ─── Error Types ──────────────────────────────────────────────
+use std::io;
 
 #[derive(Debug)]
 enum ConfigError {
     FailTidakWujud { path: String },
     FormatTidakSah { baris: usize, kandungan: String },
-    NilaiTidakSah  { kunci: String, nilai: String, jangka: String },
+    NilaiTidakSah { kunci: String, nilai: String, jangka: String },
     KunciTidakWujud(String),
-    IoError(std::io::Error),
+    IoError(io::Error),
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ConfigError::FailTidakWujud { path } =>
-                write!(f, "Fail config '{}' tidak wujud", path),
-            ConfigError::FormatTidakSah { baris, kandungan } =>
-                write!(f, "Format tidak sah pada baris {}: '{}'", baris, kandungan),
-            ConfigError::NilaiTidakSah { kunci, nilai, jangka } =>
-                write!(f, "Nilai tidak sah untuk '{}': '{}' (jangka: {})", kunci, nilai, jangka),
-            ConfigError::KunciTidakWujud(kunci) =>
-                write!(f, "Kunci '{}' tidak ditemui dalam config", kunci),
-            ConfigError::IoError(e) =>
-                write!(f, "I/O error: {}", e),
+            ConfigError::FailTidakWujud { path } => {
+                write!(f, "Fail config '{}' tidak wujud", path)
+            }
+            ConfigError::FormatTidakSah { baris, kandungan } => {
+                write!(f, "Format tidak sah pada baris {}: '{}'", baris, kandungan)
+            }
+            ConfigError::NilaiTidakSah { kunci, nilai, jangka } => {
+                write!(
+                    f,
+                    "Nilai tidak sah untuk '{}': '{}' (jangka: {})",
+                    kunci, nilai, jangka
+                )
+            }
+            ConfigError::KunciTidakWujud(kunci) => {
+                write!(f, "Kunci '{}' tidak ditemui dalam config", kunci)
+            }
+            ConfigError::IoError(e) => write!(f, "Ralat I/O: {}", e),
         }
     }
 }
 
 impl std::error::Error for ConfigError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            // Mesej `e` sudah ditulis dalam Display ("I/O error: {}"), jadi
-            // pulangkan PUNCA e, bukan e sendiri — elak cetakan berganda dalam
-            // rantai ralat (sama seperti #[error(transparent)] dalam thiserror)
-            ConfigError::IoError(e) => e.source(),
-            _                       => None,
-        }
+        // Tugasan 1: untuk IoError, pulangkan punca di bawah ralat io itu
+        let _ = self;
+        todo!()
     }
 }
 
-impl From<std::io::Error> for ConfigError {
-    fn from(e: std::io::Error) -> Self { ConfigError::IoError(e) }
+impl From<io::Error> for ConfigError {
+    fn from(e: io::Error) -> Self {
+        // Tugasan 2: tukar io::Error kepada ConfigError::IoError
+        let _ = e;
+        todo!()
+    }
 }
 
-// ─── Config Reader ────────────────────────────────────────────
-
+#[derive(Debug)]
 struct ConfigReader {
     data: HashMap<String, String>,
 }
 
 impl ConfigReader {
-    // Muat dari fail
     fn dari_fail(path: &str) -> Result<Self, ConfigError> {
-        // Baca terus dan periksa jenis ralat (bukan exists() dahulu: itu race
-        // condition, dan exists() pulangkan false juga untuk ralat kebenaran)
-        let kandungan = match fs::read_to_string(path) {
-            Ok(k) => k,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(ConfigError::FailTidakWujud { path: path.to_string() });
-            }
-            Err(e) => return Err(e.into()), // io::Error lain → ConfigError::IoError
-        };
-        Self::dari_teks(&kandungan)
+        // Tugasan 3: baca fail; NotFound -> FailTidakWujud, ralat lain -> IoError
+        let _ = fs::read_to_string(path);
+        todo!()
     }
 
-    // Parse dari string (berguna untuk testing!)
     fn dari_teks(teks: &str) -> Result<Self, ConfigError> {
-        let mut data = HashMap::new();
-
-        for (no_baris, baris) in teks.lines().enumerate() {
-            let baris = baris.trim();
-
-            // Skip baris kosong dan komen
-            if baris.is_empty() || baris.starts_with('#') {
-                continue;
-            }
-
-            // Parse KEY = VALUE
-            let mut bahagian = baris.splitn(2, '=');
-            let kunci = match bahagian.next() {
-                Some(k) if !k.trim().is_empty() => k.trim().to_string(),
-                _ => return Err(ConfigError::FormatTidakSah {
-                    baris:     no_baris + 1,
-                    kandungan: baris.to_string(),
-                }),
-            };
-
-            let nilai = match bahagian.next() {
-                Some(v) => v.trim().to_string(),
-                None    => return Err(ConfigError::FormatTidakSah {
-                    baris:     no_baris + 1,
-                    kandungan: baris.to_string(),
-                }),
-            };
-
-            data.insert(kunci, nilai);
-        }
-
-        Ok(ConfigReader { data })
+        // Tugasan 4: parse baris KEY = VALUE; langkau baris kosong dan komen
+        let _ = teks;
+        todo!()
     }
 
-    // Ambil nilai sebagai &str
     fn dapatkan(&self, kunci: &str) -> Result<&str, ConfigError> {
-        self.data
-            .get(kunci)
-            .map(String::as_str)
-            .ok_or_else(|| ConfigError::KunciTidakWujud(kunci.to_string()))
+        // Tugasan 5: pulangkan nilai, atau KunciTidakWujud
+        let _ = kunci;
+        todo!()
     }
 
-    // Ambil nilai sebagai String
-    fn dapatkan_string(&self, kunci: &str) -> Result<String, ConfigError> {
-        Ok(self.dapatkan(kunci)?.to_string())
-    }
-
-    // Ambil nilai sebagai u16 (untuk port)
     fn dapatkan_u16(&self, kunci: &str) -> Result<u16, ConfigError> {
-        let nilai = self.dapatkan(kunci)?;
-        nilai.parse::<u16>().map_err(|_| ConfigError::NilaiTidakSah {
-            kunci:  kunci.to_string(),
-            nilai:  nilai.to_string(),
-            jangka: "nombor 0-65535".to_string(),
-        })
+        // Tugasan 5: parse sebagai u16, atau NilaiTidakSah dengan jangka
+        let _ = kunci;
+        todo!()
     }
 
-    // Ambil nilai sebagai bool
     fn dapatkan_bool(&self, kunci: &str) -> Result<bool, ConfigError> {
-        let nilai = self.dapatkan(kunci)?;
-        match nilai.to_lowercase().as_str() {
-            "true" | "yes" | "1"  => Ok(true),
-            "false" | "no" | "0"  => Ok(false),
-            _ => Err(ConfigError::NilaiTidakSah {
-                kunci:  kunci.to_string(),
-                nilai:  nilai.to_string(),
-                jangka: "true/false/yes/no/1/0".to_string(),
-            }),
-        }
+        // Tugasan 5: true/yes/1 -> true; false/no/0 -> false (tanpa kes)
+        let _ = kunci;
+        todo!()
     }
 
-    // Ambil dengan nilai lalai
     fn dapatkan_atau(&self, kunci: &str, lalai: &str) -> String {
         self.dapatkan(kunci).unwrap_or(lalai).to_string()
     }
@@ -1197,15 +1735,12 @@ impl ConfigReader {
     }
 }
 
-// ─── Main ──────────────────────────────────────────────────────
-
 fn main() {
-    // Config dalam string (untuk demo — dalam production load dari fail)
     let config_teks = r#"
-# Konfigurasi Aplikasi KADA Mobile API
-# =====================================
+# Konfigurasi Portal API
+# ======================
 
-app_nama    = KADA Mobile API
+app_nama    = Portal API
 app_versi   = 2.1.0
 app_port    = 8080
 app_debug   = false
@@ -1214,7 +1749,7 @@ app_workers = 4
 # Database
 db_host     = localhost
 db_port     = 5432
-db_nama     = kada_production
+db_nama     = portal_production
 db_ssl      = true
 db_timeout  = 30
 
@@ -1229,9 +1764,8 @@ cache_ttl   = 300
 
     println!("=== Muat Konfigurasi ===\n");
 
-    // Parse config
     let config = match ConfigReader::dari_teks(config_teks) {
-        Ok(c)  => {
+        Ok(c) => {
             println!("✔ Config berjaya dimuatkan\n");
             c
         }
@@ -1245,49 +1779,49 @@ cache_ttl   = 300
 
     println!("\n=== Akses Nilai ===\n");
 
-    // Akses nilai dengan Result handling
     match config.dapatkan("app_nama") {
-        Ok(nama)  => println!("✔ Nama App:  {}", nama),
-        Err(e)    => println!("✘ Error: {}", e),
+        Ok(nama) => println!("✔ Nama App:  {}", nama),
+        Err(e) => println!("✘ Error: {}", e),
     }
-
     match config.dapatkan_u16("app_port") {
-        Ok(port)  => println!("✔ Port:      {}", port),
-        Err(e)    => println!("✘ Error: {}", e),
+        Ok(port) => println!("✔ Port:      {}", port),
+        Err(e) => println!("✘ Error: {}", e),
     }
-
     match config.dapatkan_bool("app_debug") {
         Ok(debug) => println!("✔ Debug:     {}", debug),
-        Err(e)    => println!("✘ Error: {}", e),
+        Err(e) => println!("✘ Error: {}", e),
     }
-
-    // Kunci yang tidak wujud
     match config.dapatkan("kunci_tiada") {
-        Ok(v)     => println!("✔ Jumpa: {}", v),
-        Err(e)    => println!("✘ {}", e),
+        Ok(v) => println!("✔ Jumpa: {}", v),
+        Err(e) => println!("✘ {}", e),
     }
 
     println!("\n=== Nilai Dengan Default ===\n");
 
-    // Guna unwrap_or / default values
     println!("Host DB:   {}", config.dapatkan_atau("db_host", "localhost"));
     println!("Port DB:   {}", config.dapatkan_u16_atau("db_port", 5432));
+    println!("Debug:     {}", config.dapatkan_bool_atau("debug_tiada", true));
     println!("Kunci X:   {}", config.dapatkan_atau("kunci_tidak_ada", "nilai_lalai"));
+
+    println!("\n=== Fail Tiada ===\n");
+
+    match ConfigReader::dari_fail("tiada.conf") {
+        Ok(_) => println!("OK (tidak dijangka)"),
+        Err(e) => println!("✔ Error dijangka: {}", e),
+    }
 
     println!("\n=== Test Error Cases ===\n");
 
-    // Buat config dengan error
     let config_rosak = "baris_tanpa_equal_sign";
     match ConfigReader::dari_teks(config_rosak) {
-        Ok(_)    => println!("OK (tidak dijangka)"),
-        Err(e)   => println!("✔ Error dijangka: {}", e),
+        Ok(_) => println!("OK (tidak dijangka)"),
+        Err(e) => println!("✔ Error dijangka: {}", e),
     }
 
-    // Nilai tidak sah
     let config_nilai_salah = "port = abc_bukan_nombor";
     match ConfigReader::dari_teks(config_nilai_salah) {
-        Ok(c)  => match c.dapatkan_u16("port") {
-            Ok(p)  => println!("Port: {}", p),
+        Ok(c) => match c.dapatkan_u16("port") {
+            Ok(p) => println!("Port: {}", p),
             Err(e) => println!("✔ Error dijangka: {}", e),
         },
         Err(e) => println!("✔ Error: {}", e),
@@ -1297,13 +1831,707 @@ cache_ttl   = 300
 }
 ```
 
+**Tugasan:**
+
+1. `Error::source`: untuk `ConfigError::IoError(e)`, pulangkan `e.source()`; varian lain
+   `None`. Kenapa bukan `Some(e)`?
+2. `From<io::Error>`: pulangkan `ConfigError::IoError(e)`.
+3. `dari_fail`: baca fail dengan `fs::read_to_string(path)`. `ErrorKind::NotFound` →
+   `FailTidakWujud { path }`; ralat lain → `Err(e.into())`; jika berjaya, panggil
+   `Self::dari_teks(&kandungan)`.
+4. `dari_teks`: langkau baris kosong/`#`, pisah pada `=` pertama, trim kunci dan nilai,
+   simpan dalam `HashMap`, dan pulangkan `FormatTidakSah` dengan nombor baris 1-based jika
+   format rosak.
+5. `dapatkan`, `dapatkan_u16`, `dapatkan_bool`: guna `?` untuk propagasi; `ok_or_else` dan
+   `map_err` untuk menukar `Option`/`ParseIntError` kepada `ConfigError`.
+6. Tulis ujian dalam `#[cfg(test)] mod tests` untuk: parse asas, komen/baris kosong, kunci
+   tiada, format rosak (nombor baris), `u16` tidak sah, bool tanpa kes, fail tiada.
+
+**Output yang dijangka** (output sebenar penyelesaian; sama setiap larian):
+
+```text
+=== Muat Konfigurasi ===
+
+✔ Config berjaya dimuatkan
+
+Config (12 entri):
+  app_debug                 = false
+  app_nama                  = Portal API
+  app_port                  = 8080
+  app_versi                 = 2.1.0
+  app_workers               = 4
+  cache_aktif               = true
+  cache_ttl                 = 300
+  db_host                   = localhost
+  db_nama                   = portal_production
+  db_port                   = 5432
+  db_ssl                    = true
+  db_timeout                = 30
+
+=== Akses Nilai ===
+
+✔ Nama App:  Portal API
+✔ Port:      8080
+✔ Debug:     false
+✘ Kunci 'kunci_tiada' tidak ditemui dalam config
+
+=== Nilai Dengan Default ===
+
+Host DB:   localhost
+Port DB:   5432
+Debug:     true
+Kunci X:   nilai_lalai
+
+=== Fail Tiada ===
+
+✔ Error dijangka: Fail config 'tiada.conf' tidak wujud
+
+=== Test Error Cases ===
+
+✔ Error dijangka: Format tidak sah pada baris 1: 'baris_tanpa_equal_sign'
+✔ Error dijangka: Nilai tidak sah untuk 'port': 'abc_bukan_nombor' (jangka: nombor 0-65535)
+
+=== Selesai ===
+```
+
+<details>
+<summary>💡 Petunjuk 1 — source() dan From</summary>
+
+`ConfigError::IoError(e) => e.source(), _ => None` — `Display` sudah menulis
+`"Ralat I/O: {e}"`, jadi `source()` pulangkan punca di bawah `e` supaya pencetak rantai
+tidak mencetak `e` dua kali. `From::from` cukup satu baris: `ConfigError::IoError(e)`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — dari_fail dan dari_teks</summary>
+
+```rust,ignore
+let kandungan = match fs::read_to_string(path) {
+    Ok(k) => k,
+    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+        return Err(ConfigError::FailTidakWujud { path: path.to_string() });
+    }
+    Err(e) => return Err(e.into()),
+};
+Self::dari_teks(&kandungan)
+```
+
+Jangan guna `Path::new(path).exists()`: ia mempunyai race condition (fail boleh hilang
+selepas semakan) dan memulangkan `false` juga untuk ralat kebenaran. Baca terus dan periksa
+`e.kind()`.
+
+Dalam `dari_teks`, `for (no_baris, baris) in teks.lines().enumerate()` memberi nombor
+bermula 0; tambah 1 untuk mesej. `baris.splitn(2, '=')` memisahkan `kunci` dan `nilai`
+tanpa memecahkan nilai yang mengandungi `=`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — dapatkan_* dan ujian</summary>
+
+```rust,ignore
+fn dapatkan(&self, kunci: &str) -> Result<&str, ConfigError> {
+    self.data.get(kunci).map(String::as_str)
+        .ok_or_else(|| ConfigError::KunciTidakWujud(kunci.to_string()))
+}
+
+fn dapatkan_u16(&self, kunci: &str) -> Result<u16, ConfigError> {
+    let nilai = self.dapatkan(kunci)?;
+    nilai.parse::<u16>().map_err(|_| ConfigError::NilaiTidakSah {
+        kunci: kunci.to_string(),
+        nilai: nilai.to_string(),
+        jangka: "nombor 0-65535".to_string(),
+    })
+}
+```
+
+Dalam ujian, `assert!(matches!(hasil, Err(ConfigError::FormatTidakSah { baris: 2, .. })))`
+mengelak perlu `Display`/`PartialEq`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+```rust
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+use std::io;
+
+#[derive(Debug)]
+enum ConfigError {
+    FailTidakWujud { path: String },
+    FormatTidakSah { baris: usize, kandungan: String },
+    NilaiTidakSah { kunci: String, nilai: String, jangka: String },
+    KunciTidakWujud(String),
+    IoError(io::Error),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfigError::FailTidakWujud { path } => {
+                write!(f, "Fail config '{}' tidak wujud", path)
+            }
+            ConfigError::FormatTidakSah { baris, kandungan } => {
+                write!(f, "Format tidak sah pada baris {}: '{}'", baris, kandungan)
+            }
+            ConfigError::NilaiTidakSah { kunci, nilai, jangka } => {
+                write!(
+                    f,
+                    "Nilai tidak sah untuk '{}': '{}' (jangka: {})",
+                    kunci, nilai, jangka
+                )
+            }
+            ConfigError::KunciTidakWujud(kunci) => {
+                write!(f, "Kunci '{}' tidak ditemui dalam config", kunci)
+            }
+            ConfigError::IoError(e) => write!(f, "Ralat I/O: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            // Display sudah mencetak `e`, jadi pulangkan punca `e` sendiri
+            // supaya rantai ralat tidak mencetaknya dua kali.
+            ConfigError::IoError(e) => e.source(),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for ConfigError {
+    fn from(e: io::Error) -> Self {
+        ConfigError::IoError(e)
+    }
+}
+
+#[derive(Debug)]
+struct ConfigReader {
+    data: HashMap<String, String>,
+}
+
+impl ConfigReader {
+    fn dari_fail(path: &str) -> Result<Self, ConfigError> {
+        let kandungan = match fs::read_to_string(path) {
+            Ok(k) => k,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(ConfigError::FailTidakWujud { path: path.to_string() });
+            }
+            Err(e) => return Err(e.into()),
+        };
+        Self::dari_teks(&kandungan)
+    }
+
+    fn dari_teks(teks: &str) -> Result<Self, ConfigError> {
+        let mut data = HashMap::new();
+
+        for (no_baris, baris) in teks.lines().enumerate() {
+            let baris = baris.trim();
+
+            // Skip baris kosong dan komen
+            if baris.is_empty() || baris.starts_with('#') {
+                continue;
+            }
+
+            // Parse KEY = VALUE
+            let mut bahagian = baris.splitn(2, '=');
+            let kunci = match bahagian.next() {
+                Some(k) if !k.trim().is_empty() => k.trim().to_string(),
+                _ => {
+                    return Err(ConfigError::FormatTidakSah {
+                        baris: no_baris + 1,
+                        kandungan: baris.to_string(),
+                    });
+                }
+            };
+
+            let nilai = match bahagian.next() {
+                Some(v) => v.trim().to_string(),
+                None => {
+                    return Err(ConfigError::FormatTidakSah {
+                        baris: no_baris + 1,
+                        kandungan: baris.to_string(),
+                    });
+                }
+            };
+
+            data.insert(kunci, nilai);
+        }
+
+        Ok(ConfigReader { data })
+    }
+
+    fn dapatkan(&self, kunci: &str) -> Result<&str, ConfigError> {
+        self.data
+            .get(kunci)
+            .map(String::as_str)
+            .ok_or_else(|| ConfigError::KunciTidakWujud(kunci.to_string()))
+    }
+
+    fn dapatkan_u16(&self, kunci: &str) -> Result<u16, ConfigError> {
+        let nilai = self.dapatkan(kunci)?;
+        nilai.parse::<u16>().map_err(|_| ConfigError::NilaiTidakSah {
+            kunci: kunci.to_string(),
+            nilai: nilai.to_string(),
+            jangka: "nombor 0-65535".to_string(),
+        })
+    }
+
+    fn dapatkan_bool(&self, kunci: &str) -> Result<bool, ConfigError> {
+        let nilai = self.dapatkan(kunci)?;
+        match nilai.to_lowercase().as_str() {
+            "true" | "yes" | "1" => Ok(true),
+            "false" | "no" | "0" => Ok(false),
+            _ => Err(ConfigError::NilaiTidakSah {
+                kunci: kunci.to_string(),
+                nilai: nilai.to_string(),
+                jangka: "true/false/yes/no/1/0".to_string(),
+            }),
+        }
+    }
+
+    fn dapatkan_atau(&self, kunci: &str, lalai: &str) -> String {
+        self.dapatkan(kunci).unwrap_or(lalai).to_string()
+    }
+
+    fn dapatkan_u16_atau(&self, kunci: &str, lalai: u16) -> u16 {
+        self.dapatkan_u16(kunci).unwrap_or(lalai)
+    }
+
+    fn dapatkan_bool_atau(&self, kunci: &str, lalai: bool) -> bool {
+        self.dapatkan_bool(kunci).unwrap_or(lalai)
+    }
+
+    fn papar(&self) {
+        println!("Config ({} entri):", self.data.len());
+        let mut kunci: Vec<&String> = self.data.keys().collect();
+        kunci.sort();
+        for k in kunci {
+            println!("  {:<25} = {}", k, self.data[k]);
+        }
+    }
+}
+
+fn main() {
+    let config_teks = r#"
+# Konfigurasi Portal API
+# ======================
+
+app_nama    = Portal API
+app_versi   = 2.1.0
+app_port    = 8080
+app_debug   = false
+app_workers = 4
+
+# Database
+db_host     = localhost
+db_port     = 5432
+db_nama     = portal_production
+db_ssl      = true
+db_timeout  = 30
+
+# Cache
+cache_aktif = true
+cache_ttl   = 300
+
+# Baris yang akan menyebabkan error (disabled dengan #):
+# port_salah = 99999
+# bool_salah = maybe
+    "#;
+
+    println!("=== Muat Konfigurasi ===\n");
+
+    let config = match ConfigReader::dari_teks(config_teks) {
+        Ok(c) => {
+            println!("✔ Config berjaya dimuatkan\n");
+            c
+        }
+        Err(e) => {
+            eprintln!("✘ Gagal muat config: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    config.papar();
+
+    println!("\n=== Akses Nilai ===\n");
+
+    match config.dapatkan("app_nama") {
+        Ok(nama) => println!("✔ Nama App:  {}", nama),
+        Err(e) => println!("✘ Error: {}", e),
+    }
+    match config.dapatkan_u16("app_port") {
+        Ok(port) => println!("✔ Port:      {}", port),
+        Err(e) => println!("✘ Error: {}", e),
+    }
+    match config.dapatkan_bool("app_debug") {
+        Ok(debug) => println!("✔ Debug:     {}", debug),
+        Err(e) => println!("✘ Error: {}", e),
+    }
+    match config.dapatkan("kunci_tiada") {
+        Ok(v) => println!("✔ Jumpa: {}", v),
+        Err(e) => println!("✘ {}", e),
+    }
+
+    println!("\n=== Nilai Dengan Default ===\n");
+
+    println!("Host DB:   {}", config.dapatkan_atau("db_host", "localhost"));
+    println!("Port DB:   {}", config.dapatkan_u16_atau("db_port", 5432));
+    println!("Debug:     {}", config.dapatkan_bool_atau("debug_tiada", true));
+    println!("Kunci X:   {}", config.dapatkan_atau("kunci_tidak_ada", "nilai_lalai"));
+
+    println!("\n=== Fail Tiada ===\n");
+
+    match ConfigReader::dari_fail("tiada.conf") {
+        Ok(_) => println!("OK (tidak dijangka)"),
+        Err(e) => println!("✔ Error dijangka: {}", e),
+    }
+
+    println!("\n=== Test Error Cases ===\n");
+
+    let config_rosak = "baris_tanpa_equal_sign";
+    match ConfigReader::dari_teks(config_rosak) {
+        Ok(_) => println!("OK (tidak dijangka)"),
+        Err(e) => println!("✔ Error dijangka: {}", e),
+    }
+
+    let config_nilai_salah = "port = abc_bukan_nombor";
+    match ConfigReader::dari_teks(config_nilai_salah) {
+        Ok(c) => match c.dapatkan_u16("port") {
+            Ok(p) => println!("Port: {}", p),
+            Err(e) => println!("✔ Error dijangka: {}", e),
+        },
+        Err(e) => println!("✔ Error: {}", e),
+    }
+
+    println!("\n=== Selesai ===");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_asas() {
+        let c = ConfigReader::dari_teks("nama = Ali\numur = 42\n").unwrap();
+        assert_eq!(c.dapatkan("nama").unwrap(), "Ali");
+        assert_eq!(c.dapatkan_u16("umur").unwrap(), 42);
+    }
+
+    #[test]
+    fn baris_kosong_dan_komen_diabaikan() {
+        let c = ConfigReader::dari_teks("\n# komen\n  a = 1  \n\n").unwrap();
+        assert_eq!(c.dapatkan("a").unwrap(), "1");
+        assert_eq!(c.data.len(), 1);
+    }
+
+    #[test]
+    fn kunci_tiada() {
+        let c = ConfigReader::dari_teks("a = 1").unwrap();
+        assert!(
+            matches!(c.dapatkan("b"), Err(ConfigError::KunciTidakWujud(k)) if k == "b")
+        );
+    }
+
+    #[test]
+    fn format_rosak_ada_nombor_baris() {
+        let e = ConfigReader::dari_teks("a = 1\nbaris_rosak\n").unwrap_err();
+        assert!(matches!(e, ConfigError::FormatTidakSah { baris: 2, .. }));
+    }
+
+    #[test]
+    fn u16_tidak_sah() {
+        let c = ConfigReader::dari_teks("port = abc").unwrap();
+        assert!(matches!(c.dapatkan_u16("port"), Err(ConfigError::NilaiTidakSah { .. })));
+    }
+
+    #[test]
+    fn bool_kes_insensitif() {
+        let c = ConfigReader::dari_teks("a = YES\nb = 0\n").unwrap();
+        assert!(c.dapatkan_bool("a").unwrap());
+        assert!(!c.dapatkan_bool("b").unwrap());
+    }
+
+    #[test]
+    fn fail_tidak_wujud() {
+        let e = ConfigReader::dari_fail("fail_yang_tidak_wujud_12345.conf").unwrap_err();
+        assert!(matches!(e, ConfigError::FailTidakWujud { .. }));
+    }
+}
+```
+
+</details>
+
+`cargo test` menghasilkan `test result: ok. 7 passed; 0 failed; 0 ignored`.
+
+**Kenapa begini:**
+
+- **`dari_teks` berasingan daripada `dari_fail`.** Parsing diuji tanpa fail sementara; I/O
+  hanya lapisan nipis di atasnya. `dari_fail` memeriksa `ErrorKind::NotFound` dahulu untuk
+  mesej khusus, kemudian menukar ralat I/O lain dengan `.into()` melalui `From<io::Error>`.
+- **`source()` pulangkan `e.source()` untuk `IoError`.** `Display` sudah menulis
+  `"Ralat I/O: {e}"`; jika `source()` memulangkan `Some(e)`, pencetak rantai mencetak
+  `e` sekali lagi. Varian lain tiada punca dalam, jadi `None`.
+- **`NilaiTidakSah` membawa `kunci`, `nilai` dan `jangka`.** Mesej boleh dibaca pengguna dan
+  boleh ditentukan oleh ujian tanpa bergantung pada `Display` sahaja.
+- **`#[derive(Debug)]` pada `ConfigReader`.** Diperlukan oleh `.unwrap_err()` dalam ujian.
+  Struct ini tiada rahsia; jika kemudiannya menyimpan kata laluan, tulis `Debug` manual
+  (lihat [Configuration Management](config_management.md)).
+- **Tujuh ujian** mengunci peraturan: parse, komen/baris kosong, kunci tiada, baris rosak
+  dengan nombor baris, `u16` tidak sah, bool tanpa kes dan fail tiada.
+
+## 🏆 Cabaran
+
+1. **Konvensyen rantai.** Tukar `Display` untuk `IoError` menjadi `"gagal membaca fail
+   config"` (tanpa `{e}`) dan `source()` pulangkan `Some(e)`. Cetak rantaian dengan loop
+   `source()` dan bandingkan dengan output asal.
+2. **`thiserror`.** Gantikan `Display`, `Error` dan `From` manual dengan
+   `#[derive(Debug, thiserror::Error)]`, `#[error("...")]` dan `#[from]`. Bandingkan
+   bilangan baris dan pastikan ketujuh-tujuh ujian masih lulus.
+3. **Kunci berulang.** Putuskan tingkah laku: "yang terakhir menang" atau pulangkan
+   `ConfigError::KunciBerulang { kunci, baris }`. Tulis ujian untuk pilihan anda.
+4. **Nilai berpetikan dan komen inline.** Sokong `app_nama = "Portal API"` dan komen `#`
+   di hujung baris (tetapi hanya bila `#` di luar petikan). Tambah ujian kes tepi.
+5. **Helper generik.** Tulis `fn dapatkan_jenis<T: FromStr>(&self, kunci: &str) -> Result<T, ConfigError>`
+   dan gunakan untuk `u16`, `u32` dan `bool` tanpa menduplikasi `map_err`.
+6. **`anyhow` dalam `main`.** Gantikan `match` dalam `main` dengan `?` dan tambah
+   `.context(...)` pada setiap panggilan; cetak rantaian dengan `{:#}` dan `{:?}`.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Yang mana patut menjadi `panic!` dan bukan `Result`?
+
+- A) Fail config tiada
+- B) Input pengguna `app_port = lapan`
+- C) Kod sampai ke cabang `unreachable!()` kerana invariant dilanggar
+- D) Permintaan rangkaian tamat masa
+
+<details><summary>Jawapan</summary>
+
+**C.** Invariant yang dilanggar ialah pepijat. A, B dan D ialah kegagalan yang dijangka dan
+boleh dipulihkan, jadi `Result`. (Jika `unreachable!()` tercapai, itu tanda logik anda
+salah, bukan input pengguna salah.)
+</details>
+
+**2. Pilihan berganda.** Apakah yang `impl From<io::Error> for ConfigError` benarkan?
+
+- A) `ConfigError` mendapat `Display` automatik
+- B) `?` dan `.into()` boleh menukar `io::Error` kepada `ConfigError`
+- C) `ConfigError` menjadi `Send + Sync` secara automatik
+- D) `panic!` dalam `ConfigError` ditangkap oleh `catch_unwind`
+
+<details><summary>Jawapan</summary>
+
+**B.** `?` memanggil `From::from` pada ralat. `Display` dan `Error` masih perlu ditulis
+(atau dijana `thiserror`). `Send`/`Sync` bergantung pada medan.
+</details>
+
+**3. Pilihan berganda.** Sebuah library perlu membolehkan pemanggil membezakan
+"fail tiada" daripada "nilai tidak sah". Jenis pulangan terbaik?
+
+- A) `anyhow::Result<Config>`
+- B) `Result<Config, String>`
+- C) `Result<Config, ConfigError>` dengan enum `ConfigError` (`thiserror`)
+- D) `Config` yang panic dengan mesej berbeza
+
+<details><summary>Jawapan</summary>
+
+**C.** Pemanggil boleh `match ConfigError::FailTidakWujud` dan
+`ConfigError::NilaiTidakSah`. `anyhow` sesuai untuk aplikasi; `String` memaksa pemanggil
+membanding teks; panic bukan kontrak ralat.
+</details>
+
+**4. Ramal output.** Apa yang dicetak program ini?
+
+```rust
+use std::error::Error;
+use std::fmt;
+
+#[derive(Debug)]
+struct Luar {
+    punca: std::io::Error,
+}
+
+impl fmt::Display for Luar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "gagal baca config: {}", self.punca)
+    }
+}
+
+impl Error for Luar {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.punca)
+    }
+}
+
+fn main() {
+    let e = Luar {
+        punca: std::io::Error::new(std::io::ErrorKind::NotFound, "config.toml tiada"),
+    };
+    let mut semasa: &dyn Error = &e;
+    println!("Ralat: {}", semasa);
+    while let Some(p) = semasa.source() {
+        println!("  disebabkan: {}", p);
+        semasa = p;
+    }
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+Ralat: gagal baca config: config.toml tiada
+  disebabkan: config.toml tiada
+```
+
+Punca dicetak **dua kali**: sekali kerana `Display` `Luar` memasukkan `self.punca`, dan
+sekali lagi kerana `source()` memulangkan ralat yang sama dan loop mencetaknya. Pilih satu:
+sama ada `Display` konteks sahaja (`"gagal baca config"`), atau `source()` pulangkan punca
+yang lebih dalam (`self.punca.source()`), seperti `ConfigReader` dalam makmal.
+</details>
+
+**5. Ramal output.** Apa yang dicetak oleh dua `println!` ini?
+
+```rust
+use anyhow::{Context, Result, anyhow};
+
+fn sahkan(n: i32) -> Result<i32> {
+    if n < 0 {
+        return Err(anyhow!("nilai {n} negatif"));
+    }
+    Ok(n)
+}
+
+fn muat(n: i32) -> Result<i32> {
+    sahkan(n).context("gagal mengesahkan config")
+}
+
+fn main() {
+    let e = muat(-5).unwrap_err();
+    println!("{}", e);
+    println!("{:#}", e);
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+gagal mengesahkan config
+gagal mengesahkan config: nilai -5 negatif
+```
+
+`{}` mencetak konteks luar sahaja; `{:#}` mencetak rantaian konteks dan punca dalam satu
+baris. `{:?}` akan mencetak format berbilang baris dengan `Caused by:`.
+</details>
+
+**6. Cari bug.** Program ini compile dan mencetak `8080`. Di mana masalahnya?
+
+```rust
+fn baca_port(teks: &str) -> u16 {
+    let mut port = 8080;
+    for baris in teks.lines() {
+        if let Some((k, v)) = baris.split_once('=') {
+            if k.trim() == "app_port" {
+                port = v.trim().parse().unwrap_or(8080);
+            }
+        }
+    }
+    port
+}
+
+fn main() {
+    println!("{}", baca_port("app_port = lapan"));
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`unwrap_or(8080)` melayan nilai **yang ada tetapi tidak sah** sama seperti nilai yang
+**tiada**. Config `app_port = lapan` diterima sebagai 8080 tanpa amaran. Pulangkan `Result`
+dan gunakan nilai lalai hanya apabila kunci tiada (contohnya di pemanggil melalui
+`dapatkan_u16_atau`):
+
+```rust
+fn baca_port(teks: &str) -> Result<u16, String> {
+    for baris in teks.lines() {
+        if let Some((k, v)) = baris.split_once('=') {
+            if k.trim() == "app_port" {
+                return v.trim().parse::<u16>()
+                    .map_err(|e| format!("app_port tidak sah: {e}"));
+            }
+        }
+    }
+    Ok(8080) // tiada dalam teks → lalai
+}
+
+fn main() {
+    let hasil = baca_port("app_port = lapan");
+    println!("{:?}", hasil);
+}
+```
+</details>
+
+**7. Terangkan.** Pasukan anda menulis library dengan API awam
+`pub fn muat(path: &str) -> anyhow::Result<Config>`. Mengapa ini menyukarkan pemanggil yang
+mahu `match` sebab ralat? Apakah pilihan yang lebih baik?
+
+<details><summary>Jawapan</summary>
+
+`anyhow::Error` menghapuskan jenis konkrit di sebalik pointer (`dyn Error + Send + Sync`).
+Pemanggil tidak boleh `match` varian; mereka terpaksa `downcast_ref::<ConfigError>()` dan
+bergantung pada knowing jenis dalaman. Untuk library, pulangkan `Result<Config, ConfigError>`
+dengan enum `thiserror`; aplikasi yang memanggil library itu boleh membungkusnya dalam
+`anyhow` dan menambah `.context(...)` di sempadan aplikasi.
+</details>
+
+---
+
+# 📌 Intipati
+
+- **`panic!`** untuk pepijat/invariant yang dilanggar; **`Result<T, E>`** untuk kegagalan
+  yang dijangka (input, I/O, rangkaian). Jangan guna panic sebagai kawalan aliran.
+- **`?`** memulangkan `Err(From::from(e))` awal. Ia melakukan satu penukaran `From`; jika
+  tiada `From`, tulis `impl From` atau `map_err`.
+- **Jenis ralat sendiri** perlukan `Debug`, `Display`, dan `impl std::error::Error`;
+  `source()` mendedahkan rantaian punca. Jangan cetak punca dalam `Display` **dan**
+  `source()` serentak — ia berganda.
+- **`Box<dyn Error>`** pantas tetapi type-erased dan perlu `+ Send + Sync` merentas thread.
+  Library sepatutnya pulangkan enum konkrit supaya pemanggil boleh `match`.
+- **`thiserror`** untuk library (`#[derive(Error)]`, `#[error]`, `#[from]`);
+  **`anyhow`** untuk aplikasi (`Context`, `bail!`, `ensure!`, `{:#}`, `{:?}`).
+- **Jangan `unwrap()`** pada I/O/input production; `expect()` hanya untuk invariant yang
+  benar-benar dijamin. `Result` ialah `#[must_use]` — `let _ =` menyenyapkan amaran tetapi
+  bukan ralat.
+- **Panic strategy:** `unwind` menjalankan `Drop` dan boleh ditangkap di sempadan tertentu;
+  `abort` menamatkan proses serta-merta. `catch_unwind` bukan pengganti `Result`.
+- **Kumpul semua ralat** apabila pengguna perlu membetulkan borang/config sekali gus
+  (`Vec<String>` atau `Vec<FieldError>`).
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Option & Result](option_result.md) | Kanun `Option`/`Result`, method, mekanik `?`, corak `collect`/`ok_or` |
+| [unwrap vs ?](unwrap_vs_question_mark.md) | Bila `unwrap`/`expect`/`?` boleh diterima; strategi ralat ikut lapisan |
+| [Configuration Management](config_management.md) | Memuat config bertaip semasa startup, mengumpul semua ralat, rahsia dalam `Debug` |
+| [Idiomatic Rust](idiomatic_rust.md) | Anti-pattern seperti pulang pada ralat pertama semasa validasi borang |
+| [Type Conversions](type_conversions.md) | `From`/`Into`/`TryFrom` dan `FromStr` di sebalik `?` dan `parse` |
+| [Generics](generics.md) | Trait bound `E: Debug` dalam helper retry dan jenis ralat generik |
+| [Axum Guide](axum_guide.md) | Menukar `Result` kepada respons HTTP melalui `IntoResponse` |
+| [Debugging Guide](debugging_guide.md) | Membaca mesej compiler, backtrace dan log |
+| [Unit Testing](unit_testing.md) | Menguji laluan `Err` dengan `assert!(matches!(...))` |
+
 ---
 
 # 📋 Rujukan Pantas — Error Handling Cheat Sheet
 
 ## Hierarki Keputusan
 
-```
+```text
 Error boleh berlaku?
   ├── Boleh recovery?
   │     ├── Ya  → Result<T, E>
@@ -1312,6 +2540,13 @@ Error boleh berlaku?
   └── User input / I/O / Network?
         ├── Ya  → MESTI Result<T, E>
         └── Tidak → mungkin panic OK untuk bugs
+```
+
+## Pilih `panic!` atau `Result`
+
+```text
+panic! / unwrap / expect / assert  → pepijat, invariant, prototyping, ujian
+Result<T, E>                       → input, fail, rangkaian, parse, sempadan API
 ```
 
 ## Cara Handle Result
@@ -1355,6 +2590,7 @@ result.and_then(|v| ...)    // chain (flatMap)
 result.or_else(|e| ...)     // recover dari Err
 result.unwrap_or(default)   // T atau default
 result.unwrap_or_else(f)    // T atau f(e)
+result.context("...")       // anyhow: tambah konteks
 ```
 
 ## Error Traits
@@ -1370,11 +2606,59 @@ impl std::error::Error for MyError { }
 impl From<OtherError> for MyError {
     fn from(e: OtherError) -> Self { ... }
 }
+
+// Rantaian punca
+impl std::error::Error for MyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.punca.as_ref().map(|e| e.as_ref())
+    }
+}
+```
+
+## thiserror & anyhow
+
+```rust,ignore
+// Library — thiserror 2
+#[derive(Debug, thiserror::Error)]
+enum AppError {
+    #[error("gagal baca fail: {0}")]
+    Baca(#[from] std::io::Error),
+    #[error("nilai {nilai} di luar julat [{min}, {max}]")]
+    Julat { nilai: i32, min: i32, max: i32 },
+    #[error(transparent)]
+    Lain(#[from] Box<dyn std::error::Error + Send + Sync>),
+}
+
+// Aplikasi — anyhow 1
+use anyhow::{Context, Result, bail, ensure, anyhow};
+fn muat() -> Result<()> {
+    let s = std::fs::read_to_string("app.conf").context("gagal baca config")?;
+    ensure!(!s.is_empty(), "config kosong");
+    if s.len() > 1_000_000 { bail!("config terlalu besar"); }
+    let _e = anyhow!("ralat khusus");
+    Ok(())
+}
+```
+
+## Rantai ralat
+
+```rust,ignore
+// Traverse manually
+let mut semasa: &dyn std::error::Error = &e;
+while let Some(p) = semasa.source() {
+    eprintln!("  disebabkan: {p}");
+    semasa = p;
+}
+
+// anyhow
+println!("{e}");    // mesej luar
+println!("{e:#}");  // konteks: punca dalam satu baris
+println!("{e:?}");  // berbilang baris dengan Caused by:
 ```
 
 ## Crates yang Berguna
 
-```
+```text
 thiserror  → derive macro untuk Error, Display, From
 anyhow     → application error (context, chain)
 color-eyre → seperti anyhow tapi output cantik
@@ -1384,29 +2668,21 @@ snafu      → complex error hierarki
 
 ## Golden Rules
 
-```
+```text
 ✔ Guna Result untuk semua yang boleh gagal
 ✔ Guna ? untuk propagate (bukan match yang panjang)
 ✔ Guna thiserror untuk library errors
 ✔ Guna anyhow untuk application code
 ✔ expect() lebih baik dari unwrap() (tambah konteks)
 ✔ Collect semua error bila boleh (bukan fail-fast sahaja)
+✔ Tulis impl From supaya ? boleh menukar ralat
+✔ Uji laluan Err, bukan hanya laluan Ok
 ✘ Jangan unwrap() dalam production I/O code
 ✘ Jangan buat Result<T, String> dalam library (guna enum)
 ✘ Jangan ignore Result dengan let _ = fungsi()
+✘ Jangan cetak punca dalam Display dan source() serentak
+✘ Jangan guna Box<dyn Error> merentas thread tanpa Send + Sync
 ```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu:
-
-1. **CSV Validator** — parse CSV, validate setiap baris, kumpul SEMUA ralat
-2. **REST Client** — chain HTTP request dengan proper error types + retry
-3. **Database Migration** — jalankan SQL migrations dengan rollback bila error
-4. **Form Validator** — validate form input, return `Vec<FieldError>`
-5. **Config Builder** — builder pattern yang accumulate errors sebelum build
 
 ---
 

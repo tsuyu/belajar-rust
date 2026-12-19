@@ -99,7 +99,7 @@ T2 = [
  ("Operator `?`", ref("option_result", "Operator ?"), [ref("error_handling", "From Trait untuk Error Conversion"), ref("option_result", "Ralat 5")]),
  ("Bila `unwrap`/`expect` boleh diterima", ref("unwrap_vs_question_mark", "unwrap(), expect(), dan panic!"), []),
  ("`panic!`", ref("error_handling", "panic!"), []),
- ("Jenis ralat sendiri, `thiserror` & `anyhow`", ref("error_handling", "thiserror & anyhow"), [ref("error_handling", "Custom Error Types")]),
+ ("Jenis ralat sendiri, `thiserror` & `anyhow`", ref("error_handling", "BAB 7: thiserror & anyhow"), [ref("error_handling", "Custom Error Types")]),
  ("Strategi ralat mengikut lapisan", ref("unwrap_vs_question_mark", "Strategi Mengikut Layer"), []),
  ("Generics & trait bound", ref("generics"), [ref("generics", "Trait Bound")]),
  ("Trait & default method", ref("trait_system", "Trait Asas"), [ref("advanced_traits")]),
