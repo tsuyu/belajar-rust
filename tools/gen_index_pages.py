@@ -269,6 +269,7 @@ P = {
   ("Sistem Markah (Option & Result)", ref("option_result", "Makmal: Sistem Markah"), "Option, Result, `?`, `ok_or_else`"),
   ("File Config Reader", ref("error_handling", "Mini Project — File Config Reader"), "jenis ralat, `thiserror`, `?`"),
   ("Rak Inventori Generik", ref("generics", "Makmal: Rak Inventori Generik"), "generic, trait bound, `impl Trait`, method bersyarat"),
+  ("Katalog Produk", ref("derive_guide", "Makmal: Katalog Produk"), "derive standard, `Ord` manual, `HashSet`, `Debug` selamat"),
   ("Error Handling yang Betul", ref("unwrap_vs_question_mark", "Mini Project"), "strategi ralat ikut lapisan"),
   ("Plugin System & Type-Safe Builder", ref("trait_system", "Makmal: Plugin System"), "trait, `dyn`, `PhantomData`"),
   ("Type-Safe Unit System", ref("type_conversions", "Mini Project — Type-Safe Unit"), "`From`, newtype"),

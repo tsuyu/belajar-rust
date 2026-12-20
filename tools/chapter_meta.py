@@ -43,7 +43,7 @@ D = {
  # ── Tahap 2: Abstraksi ──────────────────────────────────────
  "generics": ("2", ["struct_enum"], ["tulis fungsi, struct dan enum generic", "guna trait bound dan `where`", "baca mesej error generic"], "trait_system", ["trait_system", "syntax_tradeoffs"]),
  "trait_system": ("2", ["generics"], ["tulis dan implement trait sendiri, termasuk pada jenis sedia ada", "pilih antara static dispatch (generics) dan dynamic dispatch (`dyn`) berdasarkan kos sebenar", "faham associated type, blanket impl dan dyn compatibility", "baca dan betulkan 5 ralat trait yang paling biasa"], "derive_guide", ["advanced_traits", "orphan_rule"]),
- "derive_guide": ("2", ["trait_system"], ["guna `#[derive]` untuk trait standard", "tahu bila tulis impl manual"], "type_conversions", ["trait_system", "serde"]),
+ "derive_guide": ("2", ["trait_system"], ["guna `#[derive]` untuk Debug, Clone/Copy, PartialEq/Eq, PartialOrd/Ord, Hash dan Default", "tulis Display, Default, Ord atau Hash manual bila derive tidak cukup", "baca dan betulkan 5 ralat derive yang paling biasa"], "type_conversions", ["trait_system", "serde"]),
  "type_conversions": ("2", ["trait_system"], ["tukar jenis dengan `as`, `From`/`Into` dan `TryFrom`", "parse string dengan `FromStr`"], "closures_iterators", ["strings", "large_numbers"]),
  "closures_iterators": ("2", ["ownership", "vector"], ["tulis closure dan faham cara ia menangkap pembolehubah", "guna `map`, `filter`, `collect` dan iterator malas (lazy)"], "smart_pointers", ["chaining_idiomatic", "vector"]),
  # ── Tahap 2: Memori & ujian ─────────────────────────────────
