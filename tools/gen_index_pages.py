@@ -307,7 +307,7 @@ P = {
   ("REST API (Actix-web)", ref("actix_web_guide", "Mini Project"), "Actix"),
   ("CRUD Axum + SQLx + Askama", ref("crud"), "MySQL, template, form"),
   ("Caching Layer", ref("redis_integration", "Mini Project"), "Redis, pool, cache-aside"),
-  ("Secure API", ref("web_security", "Mini Project"), "JWT, Argon2, RBAC, rate limit"),
+  ("Log Masuk yang Selamat", ref("web_security", "Makmal: Log Masuk"), "Argon2id, polisi NIST, kunci akaun bertempoh"),
   ("Login, Profil, Logout (sesi)", ref("session_management", "Makmal: Login"), "tower-sessions, `cycle_id`, `flush`, `oneshot`"),
   ("Sistem Audit", ref("audit_trail_logging", "Mini Project"), "tracing, audit middleware"),
   ("Pelayan yang Berhenti dengan Sopan", ref("deployment", "Makmal: Pelayan yang Berhenti"), "liveness/readiness, graceful shutdown"),
@@ -346,7 +346,7 @@ aplikasi web production:
     p7=ref("axum_guide", "Makmal: REST API Pekerja", "REST API Pekerja (Axum)"),
     p8=ref("crud", None, "CRUD Axum + SQLx + Askama"),
     p9=ref("redis_integration", "Mini Project", "Caching Layer"),
-    p10=ref("web_security", "Mini Project", "Secure API"),
+    p10=ref("web_security", "Makmal: Log Masuk", "Log Masuk yang Selamat"),
     p11=ref("audit_trail_logging", "Mini Project", "Sistem Audit"),
     p12=ref("deployment", "Makmal: Pelayan yang Berhenti", "Pelayan yang Berhenti dengan Sopan"),
 )

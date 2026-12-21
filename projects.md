@@ -22,7 +22,7 @@ aplikasi web production:
 | 7 | [REST API Pekerja (Axum) › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | Axum, state, error HTTP | 4, 6 |
 | 8 | [CRUD Axum + SQLx + Askama](crud.md) | SQLx, template | 7 |
 | 9 | [Caching Layer › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, cache | 7 |
-| 10 | [Secure API › BAHAGIAN 10: Mini Project  Secure KADA API](web_security.md#bahagian-10-mini-project--secure-kada-api-) | auth, hash, rate limit | 7–9 |
+| 10 | [Log Masuk yang Selamat › Makmal: Log Masuk yang Selamat](web_security.md#-makmal-log-masuk-yang-selamat) | auth, hash, rate limit | 7–9 |
 | 11 | [Sistem Audit › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit | 7–10 |
 
 | 12 | [Pelayan yang Berhenti dengan Sopan › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | health check, graceful shutdown, deploy | 7, 11 |
@@ -107,7 +107,7 @@ aplikasi web production:
 | REST API (Actix-web) | [Actix Web Guide › BAHAGIAN 10: Mini Project  KADA REST API](actix_web_guide.md#bahagian-10-mini-project--kada-rest-api-) | Actix |
 | CRUD Axum + SQLx + Askama | [CRUD](crud.md) | MySQL, template, form |
 | Caching Layer | [Redis Integration › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, pool, cache-aside |
-| Secure API | [Web Security › BAHAGIAN 10: Mini Project  Secure KADA API](web_security.md#bahagian-10-mini-project--secure-kada-api-) | JWT, Argon2, RBAC, rate limit |
+| Log Masuk yang Selamat | [Web Security › Makmal: Log Masuk yang Selamat](web_security.md#-makmal-log-masuk-yang-selamat) | Argon2id, polisi NIST, kunci akaun bertempoh |
 | Login, Profil, Logout (sesi) | [Session Management › Makmal: Login, Profil, Logout  Diuji Tanpa Rangkaian](session_management.md#-makmal-login-profil-logout--diuji-tanpa-rangkaian) | tower-sessions, `cycle_id`, `flush`, `oneshot` |
 | Sistem Audit | [Audit Trail & Logging › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit middleware |
 | Pelayan yang Berhenti dengan Sopan | [Deployment, CI/CD & Troubleshooting › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | liveness/readiness, graceful shutdown |

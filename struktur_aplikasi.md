@@ -149,7 +149,7 @@ serde      = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # Authentication
-jsonwebtoken = "9"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }  # 12: pilih backend (Web Security)
 bcrypt       = "0.15"
 
 # Validation

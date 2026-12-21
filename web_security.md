@@ -1,41 +1,103 @@
 # 🔒 Strategi Web Security dalam Rust — Panduan Lengkap
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Axum Guide](axum_guide.md)
 >
 > 🎯 **Anda akan boleh:**
-> - laksana auth (JWT/session) dan hash kata laluan dengan Argon2
-> - cegah SQL injection, XSS dan CSRF
-> - pasang rate limit dan security header
+> - hash kata laluan dengan Argon2id dan tetapkan polisi mengikut NIST SP 800-63B rev 4
+> - tandatangan dan sahkan JWT dengan jsonwebtoken 12, dan faham batasnya
+> - cegah IDOR, SQL injection, XSS dan CSRF (Fetch Metadata + Origin)
+> - pasang had kadar yang betul di belakang proxy dan kunci akaun dengan tempoh
+> - baca dan betulkan 5 ralat keselamatan yang paling biasa
 >
 > ➡️ **Seterusnya:** [Session Management](session_management.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md), [Redis Integration](redis_integration.md)
 <!-- meta:end -->
 
-> Dari JWT authentication hingga rate limiting, CSRF protection,
-> input validation, dan security headers.
-> Defense-in-depth: setiap lapisan melindungi lapisan lain.
+> Bab ini rumah **canonical** untuk keselamatan aplikasi web Rust: JWT, hash kata laluan dan
+> polisi kata laluan, RBAC dan IDOR, validasi input, SQL injection, XSS, CSRF, had kadar dan
+> header keselamatan. Sesi dan login berasaskan cookie ada dalam
+> [Session Management](session_management.md); rahsia dalam config dalam
+> [Configuration Management](config_management.md); proxy dan IP klien dalam
+> [Deployment](deployment.md).
+>
+> Fakta polisi dalam bab ini disahkan daripada sumber asal (dibaca 2026-12-22): NIST SP 800-63B
+> Revision 4, dan OWASP Cheat Sheets (Password Storage, CSRF Prevention, HTTP Headers).
 
 > 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
 
 ---
 
+## 🎬 Senario: Audit Keselamatan Portal Staf
+
+Juruaudit keselamatan menyemak portal staf yang ditulis dalam Rust, dan melaporkan:
+
+```text
+1. Polisi kata laluan memaksa "huruf besar + digit + simbol", tetapi membenarkan "Pejabat@2026".
+2. Selepas 5 percubaan gagal, akaun dikunci SELAMA-LAMANYA — penyerang boleh mengunci akaun pengarah.
+3. Had kadar 5 permintaan seminit "untuk setiap IP" — tetapi di belakang reverse proxy,
+   semua pengguna berkongsi IP proxy.
+4. Borang "Pindah Peruntukan" boleh dihantar dari laman lain semasa pengguna log masuk.
+5. Respons masih menghantar X-XSS-Protection: 1; mode=block.
+```
+
+Rust menjamin keselamatan **memori**: tiada buffer overflow atau use-after-free dalam kod safe.
+Tetapi kelima-lima masalah di atas ialah masalah **logik** dan **konfigurasi**, dan Rust tidak
+menghalangnya. Bab ini membetulkan setiap satu, dengan polisi daripada NIST dan OWASP dan dengan
+kod yang diuji.
+
+## 🤔 Fikir Dulu
+
+1. Kata laluan mana lebih kuat: `Pejabat@2026` (12 aksara, ada simbol) atau
+   `kuda biru makan rumput petang` (29 aksara, huruf kecil sahaja)?
+2. Kenapa hash kata laluan sengaja dibuat **perlahan**, sedangkan biasanya kita mahu kod laju?
+3. Kalau token JWT ditandatangani dengan rahsia, bolehkah pengguna **membaca** isinya?
+4. `SameSite=Lax` sudah dipasang pada cookie sesi. Adakah CSRF sudah selesai?
+
+## 🗺️ Visual: Pertahanan Berlapis
+
+```text
+Permintaan ──► [TLS + header keselamatan] ──► [had kadar] ──► [CSRF: Sec-Fetch-Site / Origin]
+                    Bahagian 9                 Bahagian 8        Bahagian 7
+           ──► [siapa? JWT / sesi] ──► [boleh? RBAC + pemilik rekod] ──► [input sah?]
+                 Bahagian 1–2            Bahagian 3                      Bahagian 4
+           ──► [SQL berparameter] ──► [output di-escape (Askama), CSP]
+                 Bahagian 5             Bahagian 6
+
+Setiap lapisan menganggap lapisan lain MUNGKIN gagal.
+```
+
+## 🏦 Analogi: Cawangan Bank
+
+- **Pintu kaca dan papan tanda** (TLS, header): halangan pertama yang terlihat.
+- **Pengawal di pintu** (had kadar): tidak menyemak siapa anda, cuma menghalang orang yang sama
+  masuk 100 kali seminit.
+- **Kaunter semak IC** (autentikasi): siapa anda?
+- **Senarai tandatangan berkuasa** (RBAC, pemilik rekod): adakah anda boleh mengeluarkan wang
+  **dari akaun ini**?
+- **Borang standard** (validasi): borang yang tidak lengkap dipulangkan sebelum diproses.
+- **Peti besi dengan kunci masa** (hash Argon2): walaupun pencuri masuk, membuka setiap peti
+  mengambil masa yang sengaja lama.
+
+---
+
 ## Kenapa Security dalam Rust Lebih Baik?
 
-```
+```text
 Bahasa lain — punca kelemahan biasa:
   C/C++:  Buffer overflow, use-after-free, null pointer
   PHP:    SQL injection (tiada parameterized query enforcement)
   Java:   Deserialization attacks, XXE injection
   Node:   Prototype pollution, ReDoS
 
-Rust — protection built-in:
-  ✔ Buffer overflow → MUSTAHIL (bounds checking)
-  ✔ Use-after-free → MUSTAHIL (ownership system)
-  ✔ Null pointer → MUSTAHIL (Option<T> bukan null)
-  ✔ Data race → MUSTAHIL (borrow checker)
-  ✔ Integer overflow → Compile/runtime error
+Rust — perlindungan terbina dalam (untuk kod SAFE; `unsafe` dan FFI boleh memintasnya):
+  ✔ Buffer overflow → dihalang (semakan sempadan; panic, bukan baca memori lain)
+  ✔ Use-after-free → dihalang (ownership)
+  ✔ Null pointer → dihalang (Option<T> bukan null)
+  ✔ Data race → dihalang (Send/Sync + borrow checker)
+  ⚠ Integer overflow → panic dalam DEBUG, tetapi BERBALIK SENYAP dalam release
+                       (lihat Asas Bahasa) — guna checked_* untuk wang dan kuota
 
 TAPI:
   Rust tidak melindungi dari:
@@ -61,7 +123,9 @@ Bahagian 6  → XSS Prevention
 Bahagian 7  → CSRF Protection
 Bahagian 8  → Rate Limiting & Brute Force
 Bahagian 9  → Security Headers
-Bahagian 10 → Mini Project: Secure KADA API
+🔬          → Di Bawah Tabir
+🧪          → Dari Salah ke Betul: 5 ralat
+🏗️          → Makmal: Log Masuk yang Selamat
 ```
 
 ---
@@ -72,36 +136,36 @@ Bahagian 10 → Mini Project: Secure KADA API
 
 ```toml
 [dependencies]
-# JWT
-jsonwebtoken = "9"
+# JWT — versi 12: WAJIB pilih satu backend kripto (rust_crypto atau aws_lc_rs), lihat Ralat 1
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 
-# Password hashing
-argon2     = { version = "0.5", features = ["std"] } # lebih baik dari bcrypt; "std" → OsRng
-bcrypt     = "0.15"    # alternatif (lebih mudah digunakan)
+# Hash kata laluan — argon2 0.6: hash_password() menjana garam sendiri (feature getrandom lalai)
+argon2     = "0.6"
+# bcrypt   = "0.19"   # hanya untuk sistem lama (OWASP); hadkan input 72 bait
 
-# Cryptography
-rand       = "0.10"     # RNG yang selamat
-sha2       = "0.10"    # SHA-256/512
-hmac       = "0.12"    # HMAC
-hex        = "0.4"     # encode ke hex
+# Kripto/rawak
+rand       = "0.10"
+subtle     = "2.6"     # perbandingan masa-tetap (ConstantTimeEq)
+hmac       = "0.12"    # token CSRF bertandatangan
+sha2       = "0.10"
+hex        = "0.4"
 
-# Session
+# Sesi (lihat Session Management)
 tower-sessions = "0.15"
 
-# Validation
+# Validasi (0.21 sudah ada; buku ini masih 0.20 untuk semua bab)
 validator = { version = "0.20", features = ["derive"] }
 
-# Rate limiting
-governor = "0.6"
+# Had kadar
+governor = "0.10"
 
-# Security headers
+# Header keselamatan
 tower-http = { version = "0.6", features = ["set-header"] }
 
-# UUID
-uuid = { version = "1", features = ["v4"] }
-
-# Time
-chrono = { version = "0.4", features = ["serde"] }
+[profile.dev.package.argon2]
+opt-level = 3          # tanpa ini, satu hash ~0.6 s dalam build debug (Di Bawah Tabir)
+[profile.dev.package.blake2]
+opt-level = 3
 ```
 
 ---
@@ -112,79 +176,79 @@ chrono = { version = "0.4", features = ["serde"] }
 > sesuai: [Session Management](session_management.md) (perbandingan dalam Bab 1 bab itu).
 
 ```rust
-// src/auth/jwt.rs
-use jsonwebtoken::{
-    encode, decode, Header, Algorithm, Validation,
-    EncodingKey, DecodingKey, errors::Error as JwtError,
-};
-use serde::{Serialize, Deserialize};
-use chrono::{Utc, Duration};
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use serde::{Deserialize, Serialize};
 
-// Claims yang akan disimpan dalam token
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Claims {
-    pub sub:        String,          // subject (user ID)
-    pub no_pekerja: String,
-    pub nama:       String,
-    pub peranan:    Vec<String>,     // ["admin", "pengurus"]
-    pub jti:        String,          // JWT ID (untuk revocation)
-    pub iat:        i64,             // issued at
-    pub exp:        i64,             // expiry
-}
-
-pub struct JwtKonfig {
-    pub rahsia:     String,
-    pub tamat_saat: i64,
-}
-
-impl JwtKonfig {
-    pub fn jana_token(&self, claims: &Claims) -> Result<String, JwtError> {
-        encode(
-            &Header::new(Algorithm::HS256),
-            claims,
-            &EncodingKey::from_secret(self.rahsia.as_bytes()),
-        )
-    }
-
-    pub fn sahkan_token(&self, token: &str) -> Result<Claims, JwtError> {
-        let mut pengesahan = Validation::new(Algorithm::HS256);
-        pengesahan.validate_exp = true;   // semak expiry
-        pengesahan.leeway = 0;            // tiada leeway
-
-        let data = decode::<Claims>(
-            token,
-            &DecodingKey::from_secret(self.rahsia.as_bytes()),
-            &pengesahan,
-        )?;
-
-        Ok(data.claims)
-    }
-}
-
-// Buat claims untuk pengguna
-pub fn buat_claims(
-    pengguna: &Pengguna,
+#[derive(Debug, Serialize, Deserialize)]
+struct Claims {
+    sub: String, // ID pengguna
     peranan: Vec<String>,
-    tamat_saat: i64,
-) -> Claims {
-    let sekarang = Utc::now().timestamp();
-    Claims {
-        sub:        pengguna.id.to_string(),
-        no_pekerja: pengguna.no_pekerja.clone(),
-        nama:       pengguna.nama.clone(),
-        peranan,
-        jti:        uuid::Uuid::new_v4().to_string(), // unique per token
-        iat:        sekarang,
-        exp:        sekarang + tamat_saat,
-    }
+    exp: u64, // tamat (saat Unix) — disemak oleh Validation
+}
+
+fn sekarang() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+fn main() -> Result<(), jsonwebtoken::errors::Error> {
+    // Rahsia: sekurang-kurangnya 32 bait rawak, daripada config (bukan dalam kod sebenar!)
+    let rahsia = b"contoh-rahsia-32-bait-untuk-demo!!";
+    let kunci_e = EncodingKey::from_secret(rahsia)?; // jsonwebtoken 12: memulangkan Result
+    let kunci_d = DecodingKey::from_secret(rahsia)?;
+    let sahkan = Validation::new(Algorithm::HS256); // semak alg DAN exp
+
+    let c = Claims { sub: "7".into(), peranan: vec!["kakitangan".into()], exp: sekarang() + 900 };
+    let token = encode(&Header::new(Algorithm::HS256), &c, &kunci_e)?;
+    let d = decode::<Claims>(&token, &kunci_d, &sahkan)?;
+    println!("sah        : sub={} peranan={:?}", d.claims.sub, d.claims.peranan);
+
+    // Penyerang menandatangani payload "admin" dengan kunci SENDIRI, kemudian
+    // menyambungnya dengan tandatangan token asal.
+    let kunci_penyerang = EncodingKey::from_secret(b"kunci-penyerang-yang-tidak-sah!!!")?;
+    let palsu = Claims { sub: "7".into(), peranan: vec!["admin".into()], exp: c.exp };
+    let t_palsu = encode(&Header::new(Algorithm::HS256), &palsu, &kunci_penyerang)?;
+    let mut b: Vec<&str> = token.split('.').collect();
+    b[1] = t_palsu.split('.').nth(1).unwrap();
+    let disambung = b.join(".");
+    println!("diubah     : {:?}", decode::<Claims>(&disambung, &kunci_d, &sahkan).map(|_| ()).map_err(|e| e.to_string()));
+    println!("kunci lain : {:?}", decode::<Claims>(&t_palsu, &kunci_d, &sahkan).map(|_| ()).map_err(|e| e.to_string()));
+
+    let lama = Claims { sub: "7".into(), peranan: vec![], exp: sekarang() - 3600 };
+    let t_lama = encode(&Header::new(Algorithm::HS256), &lama, &kunci_e)?;
+    println!("tamat      : {:?}", decode::<Claims>(&t_lama, &kunci_d, &sahkan).map(|_| ()).map_err(|e| e.to_string()));
+
+    let rs = Validation::new(Algorithm::RS256);
+    println!("alg lain   : {:?}", decode::<Claims>(&token, &kunci_d, &rs).map(|_| ()).map_err(|e| e.to_string()));
+    Ok(())
 }
 ```
+
+Output sebenar (jsonwebtoken 12.0.0 dengan `rust_crypto`):
+
+```text
+sah        : sub=7 peranan=["kakitangan"]
+diubah     : Err("InvalidSignature")
+kunci lain : Err("InvalidSignature")
+tamat      : Err("ExpiredSignature")
+alg lain   : Err("InvalidAlgorithm")
+```
+
+Perkara penting:
+
+- **JWT tidak dienkripsi.** Bahagian tengah token hanya Base64: sesiapa yang memegang token boleh
+  **membaca** claims. Tandatangan hanya menghalang **pengubahsuaian**. Jangan letak data sulit
+  (gaji, no. IC) dalam claims.
+- **`Validation::new(Algorithm::HS256)`** menyemak algoritma **dan** `exp`. Jangan bina validasi
+  yang menerima apa-apa algoritma daripada header token.
+- **jsonwebtoken 12 berbeza daripada tutorial lama (9.x):** `EncodingKey::from_secret` dan
+  `DecodingKey::from_secret` kini memulangkan `Result` (Ralat 2), dan backend kripto mesti dipilih
+  melalui feature (Ralat 1).
 
 ---
 
 ## JWT Middleware untuk Axum
 
-```rust
+```rust,ignore
 // src/middleware/auth.rs
 use axum::{
     middleware::Next,
@@ -251,7 +315,7 @@ where
 
 ## Token Refresh & Revocation
 
-```rust
+```rust,ignore
 // src/auth/token.rs
 use crate::{state::AppState, auth::jwt::Claims};
 
@@ -325,9 +389,9 @@ RS256 (RSA-SHA256) — Asymmetric:
   - ✗ Lebih lambat (RSA operations lebih berat)
   - ✗ Key management lebih kompleks
 
-ES256 (ECDSA) — Asymmetric, lebih baru:
-  - Sama seperti RS256 tapi kunci lebih kecil, laju sama
-  - Paling disyorkan untuk microservices
+ES256 (ECDSA) — Asymmetric:
+  - Sama konsep dengan RS256, tetapi kunci dan tandatangan jauh lebih kecil
+  - Menandatangani lebih laju daripada RS256; sesuai untuk microservices
 
 PILIHAN PRAKTIKAL:
   Single service          → HS256 (mudah, cukup selamat)
@@ -350,84 +414,98 @@ Saiz kunci minimum:
 ## Gunakan Argon2 (Bukan MD5/SHA!)
 
 ```rust
-// src/auth/password.rs
 use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
-    password_hash::{SaltString, Error as ArgonError, rand_core::OsRng},
+    Algorithm, Argon2, Params, Version,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
-// OsRng dari argon2 sendiri (rand_core 0.6) — OsRng crate `rand` 0.10 tidak serasi
-// dengan argon2 0.5. Perlu: argon2 = { version = "0.5", features = ["std"] }
 
-// Argon2id adalah winner PHC (Password Hashing Competition)
-// Lebih baik dari bcrypt, scrypt, PBKDF2
+// ─── 1. Polisi kata laluan (NIST SP 800-63B rev 4) ───────────────
 
-pub fn hash_kata_laluan(kata_laluan: &str) -> Result<String, ArgonError> {
-    let garam = SaltString::generate(&mut OsRng);
+const PANJANG_MIN: usize = 15; // faktor tunggal: minimum 15 aksara
+const PANJANG_MAKS: usize = 128; // NIST: benarkan sekurang-kurangnya 64; had atas mengehadkan kos hash
+const SENARAI_SEKAT: [&str; 4] = ["password1234567", "123456789012345", "qwertyuiopasdfg", "selamatdatang123"];
 
-    let argon2 = Argon2::default(); // parameter default adalah selamat
-
-    let hash = argon2
-        .hash_password(kata_laluan.as_bytes(), &garam)?
-        .to_string();
-
-    Ok(hash)
-}
-
-pub fn sahkan_kata_laluan(
-    kata_laluan: &str,
-    hash:        &str,
-) -> Result<bool, ArgonError> {
-    let hash_parsed = PasswordHash::new(hash)?;
-
-    Ok(Argon2::default()
-        .verify_password(kata_laluan.as_bytes(), &hash_parsed)
-        .is_ok())
-}
-
-// Dengan konfigurasi custom (untuk hardware yang berbeza)
-pub fn hash_kata_laluan_kuat(kata_laluan: &str) -> Result<String, ArgonError> {
-    use argon2::{Algorithm, Params, Version};
-
-    let params = Params::new(
-        65536,  // memori: 64MB
-        3,      // iterasi: 3
-        4,      // parallelism: 4 threads
-        None,
-    )?;
-
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let garam = SaltString::generate(&mut OsRng);
-
-    Ok(argon2.hash_password(kata_laluan.as_bytes(), &garam)?.to_string())
-}
-
-// Peraturan Kata Laluan
-pub fn semak_kekuatan_kata_laluan(kata_laluan: &str) -> Result<(), &'static str> {
-    if kata_laluan.len() < 12 {
-        return Err("Kata laluan mestilah sekurang-kurangnya 12 aksara");
+/// Tiada peraturan komposisi (huruf besar/digit/simbol): NIST melarangnya.
+fn semak_kata_laluan(kata: &str, nama_pengguna: &str) -> Result<(), &'static str> {
+    let aksara = kata.chars().count(); // aksara, bukan bait
+    if aksara < PANJANG_MIN {
+        return Err("terlalu pendek (minimum 15 aksara)");
     }
-    if !kata_laluan.chars().any(|c| c.is_uppercase()) {
-        return Err("Mesti ada sekurang-kurangnya satu huruf besar");
+    if aksara > PANJANG_MAKS {
+        return Err("terlalu panjang (maksimum 128 aksara)");
     }
-    if !kata_laluan.chars().any(|c| c.is_lowercase()) {
-        return Err("Mesti ada sekurang-kurangnya satu huruf kecil");
+    let kecil = kata.to_lowercase();
+    if SENARAI_SEKAT.contains(&kecil.as_str()) {
+        return Err("terlalu biasa atau pernah bocor");
     }
-    if !kata_laluan.chars().any(|c| c.is_ascii_digit()) {
-        return Err("Mesti ada sekurang-kurangnya satu digit");
+    if kecil.contains(&nama_pengguna.to_lowercase()) {
+        return Err("mengandungi nama pengguna");
     }
-    if !kata_laluan.chars().any(|c| "!@#$%^&*()_+-=[]{}|;:,.<>?".contains(c)) {
-        return Err("Mesti ada sekurang-kurangnya satu aksara khas");
-    }
-
-    // Semak kata laluan biasa (simplified)
-    let biasa = ["password123", "12345678", "qwerty123", "admin123"];
-    if biasa.iter().any(|&b| kata_laluan.to_lowercase() == b) {
-        return Err("Kata laluan ini terlalu biasa");
-    }
-
     Ok(())
 }
+
+fn hash(kata: &str) -> String {
+    Argon2::default().hash_password(kata.as_bytes()).expect("hash").to_string()
+}
+
+fn sahkan(kata: &str, hash_phc: &str) -> bool {
+    match PasswordHash::new(hash_phc) {
+        Ok(h) => Argon2::default().verify_password(kata.as_bytes(), &h).is_ok(),
+        Err(_) => false, // hash rosak dalam DB: anggap gagal, dan log di tempat lain
+    }
+}
+
+/// Parameter eksplisit (contoh: 46 MiB, t=1 — satu lagi konfigurasi minimum OWASP)
+fn hash_dengan_param(kata: &str) -> String {
+    let params = Params::new(47_104, 1, 1, None).expect("param sah"); // m (KiB), t, p
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password(kata.as_bytes())
+        .expect("hash")
+        .to_string()
+}
+
+fn main() {
+    for k in ["Ab1!", "password1234567", "aminah-suka-kopi-panas", "kuda biru makan rumput petang"] {
+        println!("{k:<32} → {:?}", semak_kata_laluan(k, "aminah"));
+    }
+    let h = hash("kuda biru makan rumput petang");
+    println!("{}", h.split('$').take(4).collect::<Vec<_>>().join("$"));
+    println!("betul: {} | salah: {}", sahkan("kuda biru makan rumput petang", &h), sahkan("salah", &h));
+    println!("{}", hash_dengan_param("x").split('$').take(4).collect::<Vec<_>>().join("$"));
+}
 ```
+
+Output sebenar (argon2 0.6.0):
+
+```text
+Ab1!                             → Err("terlalu pendek (minimum 15 aksara)")
+password1234567                  → Err("terlalu biasa atau pernah bocor")
+aminah-suka-kopi-panas           → Err("mengandungi nama pengguna")
+kuda biru makan rumput petang    → Ok(())
+$argon2id$v=19$m=19456,t=2,p=1
+betul: true | salah: false
+$argon2id$v=19$m=47104,t=1,p=1
+```
+
+**Polisi kata laluan (NIST SP 800-63B Revision 4, seksyen 3.1.1.2):**
+
+| Peraturan | NIST |
+|---|---|
+| Panjang minimum | **15 aksara** bila kata laluan ialah satu-satunya faktor; minimum 8 bila sebahagian daripada MFA |
+| Panjang maksimum | **SHOULD** benarkan sekurang-kurangnya 64 aksara |
+| Aksara | **SHOULD** terima semua ASCII boleh cetak, ruang, dan Unicode; setiap *code point* dikira satu aksara |
+| Peraturan komposisi (wajib huruf besar/digit/simbol) | **SHALL NOT** dikenakan |
+| Tukar berkala | **SHALL NOT** dipaksa (kecuali ada bukti kebocoran) |
+| Senarai sekatan | **SHALL** semak terhadap kata laluan biasa, dijangka atau pernah bocor |
+
+Sebab itu `Pejabat@2026` (yang lulus peraturan komposisi lama) lebih lemah daripada
+`kuda biru makan rumput petang`. Dalam produksi, senarai sekatan sebenar mengandungi ratusan ribu
+kata laluan bocor, bukan empat.
+
+**Parameter Argon2:** `Argon2::default()` dalam argon2 0.6 ialah Argon2id, m = 19 456 KiB (19 MiB),
+t = 2, p = 1, iaitu sama dengan konfigurasi minimum yang disyorkan OWASP. OWASP menyenaraikan
+beberapa pilihan yang setara kekuatannya (cth. 46 MiB/t=1, 12 MiB/t=3). bcrypt hanya untuk sistem
+lama, dan inputnya terhad 72 bait.
 
 ---
 
@@ -541,7 +619,7 @@ pub fn ada_kebenaran(
 
 ## Authorization Middleware
 
-```rust
+```rust,ignore
 // src/middleware/kebenaran.rs
 use axum::{middleware::Next, extract::Request, response::Response};
 use crate::{auth::{jwt::Claims, peranan::{Kebenaran, ada_kebenaran}}, error::AppError};
@@ -615,7 +693,7 @@ pub async fn semak_pemilik_rekod(
 
 ## Validation Komprehensif
 
-```rust
+```rust,ignore
 // src/models/input.rs
 use validator::{Validate, ValidationError};
 use serde::Deserialize;
@@ -626,7 +704,7 @@ use std::sync::LazyLock;
 pub struct DaftarPengguna {
     #[validate(
         length(min = 6, max = 20, message = "No pekerja 6-20 aksara"),
-        regex(path = *REGEX_NO_PEKERJA, message = "Format: KADA + 3 digit")
+        regex(path = *REGEX_NO_PEKERJA, message = "Format: PKJ + 3 digit")
     )]
     pub no_pekerja: String,
 
@@ -643,7 +721,7 @@ pub struct DaftarPengguna {
     pub emel: String,
 
     #[validate(
-        length(min = 12, message = "Kata laluan min 12 aksara"),
+        length(min = 15, max = 128, message = "Kata laluan 15–128 aksara (NIST)"),
         custom(function = "sahkan_kata_laluan")
     )]
     pub kata_laluan: String,
@@ -658,10 +736,11 @@ pub struct DaftarPengguna {
 // Regex patterns — std::sync::LazyLock (Rust 1.80+) ganti lazy_static!
 // Regex dikompil SEKALI semasa pertama kali digunakan.
 static REGEX_NO_PEKERJA: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^KADA\d{3}$").unwrap());
+    LazyLock::new(|| Regex::new(r"^PKJ\d{3}$").unwrap());
 
 static REGEX_NAMA: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-zA-Z\s'-]{2,100}$").unwrap());
+    // \p{L}: mana-mana huruf Unicode, supaya nama seperti "Nurul 'Ain" dan "Zoë" diterima
+    LazyLock::new(|| Regex::new(r"^[\p{L}\s'.-]{2,100}$").unwrap());
 
 // Custom validator
 fn sahkan_nama(nama: &str) -> Result<(), ValidationError> {
@@ -673,17 +752,11 @@ fn sahkan_nama(nama: &str) -> Result<(), ValidationError> {
 }
 
 fn sahkan_kata_laluan(kata_laluan: &str) -> Result<(), ValidationError> {
-    if !kata_laluan.chars().any(|c| c.is_uppercase()) {
-        return Err(ValidationError::new("tiada_huruf_besar")
-            .with_message("Perlu sekurang-kurangnya satu huruf besar".into()));
-    }
-    if !kata_laluan.chars().any(|c| c.is_ascii_digit()) {
-        return Err(ValidationError::new("tiada_digit")
-            .with_message("Perlu sekurang-kurangnya satu digit".into()));
-    }
-    if !kata_laluan.chars().any(|c| "!@#$%^&*".contains(c)) {
-        return Err(ValidationError::new("tiada_simbol")
-            .with_message("Perlu sekurang-kurangnya satu simbol (!@#$%^&*)".into()));
+    // TIADA peraturan komposisi (NIST SHALL NOT). Semak senarai sekatan sahaja.
+    const SEKAT: [&str; 2] = ["password1234567", "123456789012345"];
+    if SEKAT.contains(&kata_laluan.to_lowercase().as_str()) {
+        return Err(ValidationError::new("kata_laluan_biasa")
+            .with_message("Kata laluan ini terlalu biasa atau pernah bocor".into()));
     }
     Ok(())
 }
@@ -717,56 +790,44 @@ pub async fn daftar(
 ```rust
 // src/utils/sanitize.rs
 
-// Trim dan normalize whitespace
+// Trim dan normalkan ruang
 pub fn trim_bersih(input: &str) -> String {
     input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-// Buang aksara HTML berbahaya
+// Escape untuk HTML — HANYA kalau anda membina HTML secara manual.
+// Askama sudah melakukannya secara automatik (Bahagian 6).
 pub fn escape_html(input: &str) -> String {
     input
-        .replace('&',  "&amp;")
-        .replace('<',  "&lt;")
-        .replace('>',  "&gt;")
-        .replace('"',  "&quot;")
+        .replace('&', "&amp;") // '&' DAHULU, kalau tidak "&lt;" menjadi "&amp;lt;"
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
         .replace('\'', "&#x27;")
-        .replace('/',  "&#x2F;")
 }
 
-// Sanitize untuk output dalam URL
-pub fn sanitize_url_param(input: &str) -> String {
-    urlencoding::encode(input).to_string()
-}
-
-// Semak dan hadkan panjang
-pub fn hadkan_panjang(input: &str, maks: usize) -> &str {
-    if input.len() > maks {
-        &input[..maks]
-    } else {
-        input
+// Hadkan panjang ikut AKSARA — &input[..maks] boleh panic pada UTF-8 (Ralat 4)
+pub fn hadkan_panjang(input: &str, maks_aksara: usize) -> &str {
+    match input.char_indices().nth(maks_aksara) {
+        Some((i, _)) => &input[..i],
+        None => input,
     }
 }
 
-// Buang null bytes (untuk file path injection)
-pub fn buang_null(input: &str) -> String {
-    input.replace('\0', "")
-}
-
-// Hadkan path traversal
-pub fn selamat_nama_fail(input: &str) -> Option<String> {
-    let bersih = input
-        .replace("..", "")  // path traversal
-        .replace('/', "")
-        .replace('\\', "")
-        .replace('\0', "");
-
-    if bersih.is_empty() || bersih.len() > 255 {
-        None
-    } else {
-        Some(bersih)
-    }
+// Nama fail daripada pengguna: senarai DIBENARKAN, bukan senarai larangan.
+// (Membuang ".." dengan replace() mudah diakali; lebih baik tolak terus.)
+pub fn nama_fail_selamat(input: &str) -> Option<String> {
+    let ok = !input.is_empty()
+        && input.chars().count() <= 100
+        && !input.starts_with('.')
+        && !input.contains("..")
+        && input.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    ok.then(|| input.to_string())
 }
 ```
+
+Untuk nilai dalam URL, guna pengekod URL (cth. `form_urlencoded` dalam crate `url`) dan bukan
+`format!` terus.
 
 ---
 
@@ -774,7 +835,7 @@ pub fn selamat_nama_fail(input: &str) -> Option<String> {
 
 ## Guna Parameterized Queries Sentiasa
 
-```rust
+```rust,ignore
 // src/db/pekerja.rs
 
 // ✅ SELAMAT — parameterized query
@@ -788,7 +849,8 @@ pub async fn cari_pekerja(
     let hasil = sqlx::query_as!(
         Pekerja,
         "SELECT * FROM pekerja WHERE nama LIKE ? LIMIT ?",
-        format!("%{}%", cari),  // nilai di-escape oleh driver
+        format!("%{}%", cari),  // selamat daripada SQL injection; TETAPI % dan _ dalam `cari`
+                                // masih wildcard LIKE — escape kalau perlu padanan literal
         had
     )
     .fetch_all(db)
@@ -851,7 +913,7 @@ pub async fn cari_pekerja_berbahaya(
 
 ## Defense terhadap Cross-Site Scripting
 
-```rust
+```rust,ignore
 // src/security/xss.rs
 use ammonia::Builder;
 
@@ -875,7 +937,9 @@ pub fn escape_json_dalam_html(input: &str) -> String {
         .replace('\'', "\\u0027")
 }
 
-// Content Security Policy header
+// Content Security Policy header.
+// {NONCE} ialah tempat letak: jana nilai rawak BAHARU untuk SETIAP respons, dan letak nilai yang
+// sama pada <script nonce="...">. Nonce tetap tidak memberi perlindungan.
 pub fn csp_header() -> &'static str {
     "default-src 'self'; \
      script-src 'self' 'nonce-{NONCE}'; \
@@ -911,9 +975,89 @@ pub fn csp_header() -> &'static str {
 
 # BAHAGIAN 7: CSRF Protection 🔄
 
-## CSRF Token Implementation
+CSRF: laman lain membuatkan pelayar pengguna menghantar permintaan ke aplikasi anda, **bersama
+cookie sesi pengguna**. Ia relevan untuk aplikasi berasaskan cookie; API yang hanya menerima
+`Authorization: Bearer` (bukan cookie) tidak terdedah dengan cara yang sama.
+
+## Lapisan Pertama: Fetch Metadata (`Sec-Fetch-Site`)
+
+OWASP CSRF Prevention Cheat Sheet: pelayar moden menghantar `Sec-Fetch-Site`, yang boleh digunakan
+untuk "block obvious cross-site requests", dan sandaran kepada semakan `Origin` adalah **wajib**.
 
 ```rust
+use axum::{
+    Router,
+    body::Body,
+    extract::Request,
+    http::{Method, StatusCode, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::post,
+};
+use tower::ServiceExt;
+
+const ORIGIN_DIBENARKAN: &str = "https://portal.example.com";
+
+/// Lapisan pertama CSRF untuk aplikasi berasaskan cookie sesi.
+async fn pengawal_csrf(req: Request, next: Next) -> Result<Response, StatusCode> {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Ok(next.run(req).await); // kaedah "selamat" tidak boleh mengubah data
+    }
+    let h = req.headers();
+    // 1. Fetch Metadata: pelayar moden menghantar Sec-Fetch-Site secara automatik
+    if let Some(site) = h.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        return match site {
+            "same-origin" | "none" => Ok(next.run(req).await),
+            _ => Err(StatusCode::FORBIDDEN), // same-site, cross-site
+        };
+    }
+    // 2. Sandaran wajib: semak Origin
+    match h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        Some(asal) if asal == ORIGIN_DIBENARKAN => Ok(next.run(req).await),
+        _ => Err(StatusCode::FORBIDDEN),
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new()
+        .route("/pindah-wang", post(|| async { "dipindahkan" }))
+        .layer(middleware::from_fn(pengawal_csrf));
+
+    let kes: [(&str, Option<&str>, Option<&str>); 5] = [
+        ("borang laman sendiri", Some("same-origin"), Some(ORIGIN_DIBENARKAN)),
+        ("laman penyerang", Some("cross-site"), Some("https://jahat.example.net")),
+        ("subdomain lain", Some("same-site"), Some("https://blog.example.com")),
+        ("pelayar lama, origin betul", None, Some(ORIGIN_DIBENARKAN)),
+        ("pelayar lama, origin asing", None, Some("https://jahat.example.net")),
+    ];
+    for (nama, site, origin) in kes {
+        let mut req = Request::post("/pindah-wang");
+        if let Some(s) = site { req = req.header("sec-fetch-site", s); }
+        if let Some(o) = origin { req = req.header(header::ORIGIN, o); }
+        let res = app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        println!("{nama:<28} → {}", res.status());
+    }
+}
+```
+
+Output sebenar:
+
+```text
+borang laman sendiri         → 200 OK
+laman penyerang              → 403 Forbidden
+subdomain lain               → 403 Forbidden
+pelayar lama, origin betul   → 200 OK
+pelayar lama, origin asing   → 403 Forbidden
+```
+
+`same-site` juga ditolak: subdomain lain di bawah domain yang sama (cth. blog yang diceroboh) tidak
+patut boleh menghantar borang ke portal. `SameSite=Lax` pada cookie ialah pertahanan tambahan sahaja;
+OWASP menyatakan ia "does not replace a proper CSRF defense in most deployments".
+
+## Lapisan Kedua: Token CSRF
+
+```rust,ignore
 // src/security/csrf.rs
 use rand::Rng; // rand 0.10: trait asas (dulu RngCore) — beri fill_bytes()
 use hex;
@@ -966,8 +1110,9 @@ pub async fn csrf_middleware(
     Ok(next.run(req).await)
 }
 
-// PENTING: Guna constant-time comparison!
-// Elak timing attack
+// PENTING: perbandingan masa-tetap, supaya masa tindak balas tidak membocorkan berapa banyak
+// aksara yang betul. Dalam produksi, guna `subtle::ConstantTimeEq` (crate yang diaudit).
+// Semakan panjang di bawah membocorkan PANJANG sahaja — boleh diterima kerana token sentiasa 64 aksara.
 fn constant_time_compare(a: &str, b: &str) -> bool {
     use std::iter::zip;
     if a.len() != b.len() { return false; }
@@ -975,7 +1120,9 @@ fn constant_time_compare(a: &str, b: &str) -> bool {
         .fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-// Double Submit Cookie Pattern (lebih mudah untuk SPA)
+// ⚠️ Double-Submit Cookie NAIF — OWASP: "DISCOURAGED", kerana masih terdedah kepada suntikan
+// cookie (cth. dari subdomain). Kalau perlu double-submit, guna versi BERTANDATANGAN: token =
+// HMAC(rahsia, id_sesi + nilai_rawak), dan sahkan tandatangan itu, bukan sekadar cookie == header.
 pub async fn semak_double_submit(
     req: Request,
     next: Next,
@@ -1017,101 +1164,51 @@ pub async fn semak_double_submit(
 ## Rate Limiting dengan governor
 
 ```rust
-// src/middleware/rate_limit.rs
-use governor::{
-    Quota, RateLimiter,
-    state::{keyed::DashMapStateStore, direct::NotKeyed},
-    clock::DefaultClock,
-    middleware::NoOpMiddleware,
-};
-use axum::{
-    middleware::Next, extract::{Request, ConnectInfo},
-    response::Response, http::StatusCode,
-};
-use std::{num::NonZeroU32, sync::Arc, net::SocketAddr};
+use std::net::IpAddr;
+use std::num::NonZeroU32;
+use governor::{DefaultKeyedRateLimiter, Quota, RateLimiter};
 
-// Had kadar mengikut IP
-pub type HadKadarIP = RateLimiter<
-    std::net::IpAddr,
-    DashMapStateStore<std::net::IpAddr>,
-    DefaultClock,
-    NoOpMiddleware,
->;
-
-pub fn buat_had_kadar_ip(
-    permintaan_per_minit: u32,
-) -> Arc<HadKadarIP> {
-    Arc::new(RateLimiter::keyed(
-        Quota::per_minute(NonZeroU32::new(permintaan_per_minit).unwrap())
-    ))
-}
-
-pub async fn had_kadar_am(
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    axum::extract::State(had): axum::extract::State<Arc<HadKadarIP>>,
-    req: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    let ip = addr.ip();
-
-    match had.check_key(&ip) {
-        Ok(_) => Ok(next.run(req).await),
-        Err(negatif) => {
-            tracing::warn!(?ip, "Had kadar dilampaui");
-            Err(StatusCode::TOO_MANY_REQUESTS)
-        }
-    }
-}
-
-// Had kadar lebih ketat untuk endpoint sensitif
-// (login, register, forgot-password)
-pub struct HadKadarSensitif {
-    pub login:    Arc<HadKadarIP>,
-    pub daftar:   Arc<HadKadarIP>,
-    pub reset:    Arc<HadKadarIP>,
-}
-
-impl HadKadarSensitif {
-    pub fn baru() -> Self {
-        HadKadarSensitif {
-            login:  buat_had_kadar_ip(5),    // 5 per minit
-            daftar: buat_had_kadar_ip(3),    // 3 per minit
-            reset:  buat_had_kadar_ip(2),    // 2 per minit
-        }
-    }
-}
-
-// Account lockout selepas N percubaan gagal
-pub struct PenghalangBruteForce {
-    cuba:         Arc<dashmap::DashMap<String, u32>>,
-    had_cuba:     u32,
-    tempoh_kunci: std::time::Duration,
-}
-
-impl PenghalangBruteForce {
-    pub fn baru(had_cuba: u32, tempoh_minit: u64) -> Self {
-        PenghalangBruteForce {
-            cuba:         Arc::new(dashmap::DashMap::new()),
-            had_cuba,
-            tempoh_kunci: std::time::Duration::from_secs(tempoh_minit * 60),
-        }
-    }
-
-    pub fn rekod_gagal(&self, kunci: &str) -> bool {
-        let mut rekod = self.cuba.entry(kunci.to_string()).or_insert(0);
-        *rekod += 1;
-        *rekod >= self.had_cuba
-    }
-
-    pub fn reset(&self, kunci: &str) {
-        self.cuba.remove(kunci);
-    }
-
-    pub fn dikunci(&self, kunci: &str) -> bool {
-        self.cuba.get(kunci).map(|v| *v >= self.had_cuba).unwrap_or(false)
-    }
+fn main() {
+    // 5 permintaan seminit setiap IP (dengan letusan sehingga 5)
+    let had: DefaultKeyedRateLimiter<IpAddr> =
+        RateLimiter::keyed(Quota::per_minute(NonZeroU32::new(5).unwrap()));
+    let ip: IpAddr = "198.51.100.7".parse().unwrap();
+    let lain: IpAddr = "203.0.113.9".parse().unwrap();
+    let keputusan: Vec<bool> = (0..7).map(|_| had.check_key(&ip).is_ok()).collect();
+    println!("IP A, 7 permintaan serta-merta: {keputusan:?}");
+    println!("IP B, permintaan pertama      : {}", had.check_key(&lain).is_ok());
 }
 ```
+
+Output sebenar (governor 0.10.4):
+
+```text
+IP A, 7 permintaan serta-merta: [true, true, true, true, true, false, false]
+IP B, permintaan pertama      : true
+```
+
+`Quota::per_minute(5)` membenarkan letusan 5 permintaan, kemudian satu lagi setiap 12 saat. Setiap
+kunci (IP) ada baldinya sendiri.
+
+**Dari mana datangnya IP?**
+
+- Aplikasi yang berdiri sendiri: `ConnectInfo<SocketAddr>` (perlukan
+  `app.into_make_service_with_connect_info::<SocketAddr>()`).
+- **Di belakang reverse proxy:** `ConnectInfo` ialah IP **proxy**, jadi semua pengguna berkongsi satu
+  baldi (Ralat 5). Baca IP klien daripada `X-Forwarded-For` / `X-Real-IP`, **tetapi hanya** bila
+  sambungan datang daripada IP proxy anda sendiri; header itu boleh dipalsukan oleh sesiapa sahaja.
+
+## Brute Force: Kunci Akaun dengan Tempoh
+
+Had kadar ikut IP tidak cukup untuk log masuk: penyerang boleh mencuba dari banyak IP. Kira juga
+percubaan gagal setiap akaun, dengan dua syarat:
+
+1. **Ada tempoh.** Kunci yang tidak pernah tamat ialah serangan *denial of service* percuma: sesiapa
+   boleh mengunci akaun pengarah dengan 5 percubaan.
+2. **Kunci gabungan (nama pengguna, IP)**, supaya penyerang dari satu IP tidak mengunci pengguna
+   sebenar yang log masuk dari IP lain.
+
+Pelaksanaan lengkap dan diuji ada dalam [Makmal](#-makmal-log-masuk-yang-selamat) (`PengawalLogMasuk`).
 
 ---
 
@@ -1159,9 +1256,11 @@ pub async fn tambah_security_headers(
     );
 
     // ── HSTS (Hanya untuk HTTPS!) ─────────────────────────────
+    // `preload` dan `includeSubDomains` sukar ditarik balik: semua subdomain mesti sedia HTTPS
+    // dahulu. Mulakan dengan max-age kecil, kemudian naikkan.
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
-        HeaderValue::from_static("max-age=31536000; includeSubDomains; preload"),
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
     );
 
     // ── Content Security Policy ───────────────────────────────
@@ -1195,15 +1294,17 @@ pub async fn tambah_security_headers(
     headers.remove("x-powered-by");
 
     // ── Cache-Control untuk data sensitif ────────────────────
+    // Pasang pada laluan yang memaparkan data peribadi sahaja; aset statik patut di-cache.
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+        HeaderValue::from_static("no-store"),
     );
 
-    // ── Prevent XSS (legacy, CSP lebih baik) ─────────────────
+    // ── X-XSS-Protection: OWASP — "Do not set this header or explicitly turn it off" ──
+    // Penapis XSS lama dalam pelayar boleh MENCIPTA kelemahan. Matikan; CSP ialah pertahanan sebenar.
     headers.insert(
         HeaderName::from_static("x-xss-protection"),
-        HeaderValue::from_static("1; mode=block"),
+        HeaderValue::from_static("0"),
     );
 
     resp
@@ -1212,114 +1313,572 @@ pub async fn tambah_security_headers(
 
 ---
 
-# BAHAGIAN 10: Mini Project — Secure KADA API 🔒
+# 🔬 Di Bawah Tabir: Apa Sebenarnya Berlaku
+
+| Mekanisme | Apa berlaku |
+|---|---|
+| **Argon2id** | Setiap hash mengisi blok memori (19 MiB secara lalai) dan melaluinya `t` kali. Penyerang yang menguji berbilion tekaan perlukan memori itu untuk **setiap** tekaan, jadi GPU dan ASIC kehilangan kelebihannya |
+| **Garam** | 16 bait rawak, disimpan dalam rentetan PHC (`$argon2id$v=19$m=…,t=…,p=…$garam$hash`). Dua pengguna dengan kata laluan sama mendapat hash berbeza |
+| **Sahkan** | `PasswordHash::new` membaca parameter dan garam daripada rentetan itu, jadi menaikkan parameter kemudian tidak memecahkan hash lama |
+| **JWT HS256** | `header.payload.tandatangan`; tandatangan = HMAC-SHA256(rahsia, header.payload). Payload hanya Base64, bukan disulitkan |
+| **Sec-Fetch-Site** | Ditetapkan oleh **pelayar**, bukan JavaScript. Laman penyerang tidak boleh memalsukannya untuk permintaan dari pelayar mangsa |
+
+Butiran yang patut anda tahu (semua diukur atau diuji):
+
+1. **Argon2 sangat perlahan dalam build debug.** Satu hash (m = 19 MiB, t = 2): **612 ms** dalam debug,
+   **28 ms** dalam release, dan **29 ms** dalam debug selepas `[profile.dev.package.argon2]` dan
+   `blake2` diberi `opt-level = 3`. Tanpa tetapan itu, ujian log masuk anda terasa "beku".
+2. **Hash yang perlahan ialah ciri, bukan pepijat.** 28 ms untuk pengguna sebenar tidak terasa; untuk
+   penyerang, 1 bilion tekaan × 28 ms ≈ 324 hari pada satu teras untuk **satu** hash, berbanding
+   SHA-256 yang boleh diuji berbilion kali sesaat pada GPU.
+3. **jsonwebtoken 12 tanpa backend compile dengan jayanya**, tetapi panic pada panggilan pertama
+   (Ralat 1). Ujian integrasi yang menjana token akan menangkapnya sebelum deploy.
+4. **Penapis XSS lama dalam pelayar** (`X-XSS-Protection: 1`) pernah digunakan untuk *membocorkan*
+   data, dan pelayar moden telah membuangnya. Sebab itu OWASP menyarankan `0` atau tidak menghantarnya.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Output sebenar (rustc 1.100.1, edition 2024, Windows). Laluan ke kod sumber crate dipendekkan kepada
+`<registry>`.
+
+## Ralat 1: jsonwebtoken 12 tanpa backend — panic semasa runtime
+
+`Cargo.toml` dengan `jsonwebtoken = "12"` sahaja (tanpa feature). Kod JWT dalam Bahagian 1 compile,
+tetapi panic pada `EncodingKey::from_secret`:
+
+```text
+thread 'main' (52012) panicked at <registry>\jsonwebtoken-12.0.0\src\crypto\mod.rs:226:21:
+
+Could not automatically determine the process-level CryptoProvider from jsonwebtoken crate features.
+Call CryptoProvider::install_default() before this point to select a provider manually, or make sure exactly one of the 'rust_crypto' and 'aws_lc_rs' features is enabled.
+See the documentation of the CryptoProvider type for more information.
+```
+
+**Betulkan:** `jsonwebtoken = { version = "12", features = ["rust_crypto"] }` (Rust tulen) atau
+`["aws_lc_rs"]`. Pilih **satu** sahaja.
+
+## Ralat 2: E0308 — `from_secret` kini memulangkan `Result`
+
+Kod daripada tutorial jsonwebtoken 9.x:
 
 ```rust,ignore
-// src/main.rs — Kumpul semua security layers
+let kunci_e = EncodingKey::from_secret(rahsia);
+let token = encode(&Header::new(Algorithm::HS256), &c, &kunci_e).unwrap();
+```
 
-use axum::{Router, middleware};
-use tower::ServiceBuilder;
-use tower_http::cors::{CorsLayer, Any};
-use std::sync::Arc;
+```text
+error[E0308]: mismatched types
+   --> src\bin\jwt.rs:23:60
+    |
+ 23 |     let token = encode(&Header::new(Algorithm::HS256), &c, &kunci_e).unwrap();
+    |                 ------                                     ^^^^^^^^ expected `&EncodingKey`, found `&Result<EncodingKey, Error>`
+    |                 |
+    |                 arguments to this function are incorrect
+    |
+    = note: expected reference `&EncodingKey`
+               found reference `&Result<EncodingKey, jsonwebtoken::errors::Error>`
+```
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::dari_env()?;
-    let state  = AppState::baru(&config).await?;
+**Betulkan:** `let kunci_e = EncodingKey::from_secret(rahsia)?;` Bina kunci **sekali** semasa
+startup dan simpan dalam `AppState`, supaya ralat konfigurasi dikesan awal.
 
-    // Rate limiters
-    let had_am       = middleware::from_fn_with_state(
-        Arc::clone(&state.had_kadar.am),
-        crate::middleware::rate_limit::had_kadar_am
-    );
+## Ralat 3: E0061 — `hash_password` argon2 0.6 tidak lagi menerima garam
 
-    // CORS — hadkan origins
-    let cors = CorsLayer::new()
-        .allow_origin([
-            "https://app.example.com".parse().unwrap(),
-            "https://admin.example.com".parse().unwrap(),
-        ])
-        .allow_methods([
-            axum::http::Method::GET,
-            axum::http::Method::POST,
-            axum::http::Method::PUT,
-            axum::http::Method::DELETE,
-        ])
-        .allow_headers([
-            axum::http::header::CONTENT_TYPE,
-            axum::http::header::AUTHORIZATION,
-            "x-csrf-token".parse().unwrap(),
-            "x-correlation-id".parse().unwrap(),
-        ])
-        .allow_credentials(true);
+Kod daripada tutorial argon2 0.5 (`hash_password(kata, &garam)`):
 
-    // Routes awam (tiada auth)
-    let laluan_awam = Router::new()
-        .route("/sihat",        get(handlers::am::sihat))
-        .route("/auth/masuk",   post(handlers::auth::log_masuk))
-        .route("/auth/semak",   post(handlers::auth::semak_token))
-        .layer(middleware::from_fn_with_state(
-            Arc::clone(&state.had_kadar.login),
-            crate::middleware::rate_limit::had_kadar_sensitif
-        ));
+```text
+error[E0061]: this method takes 1 argument but 2 arguments were supplied
+   --> src\bin\e_argon_lama.rs:5:34
+    |
+  5 |     let hash = Argon2::default().hash_password(b"kata-laluan-panjang", garam);
+    |                                  ^^^^^^^^^^^^^                         ----- unexpected argument #2 of type `&str`
+    |
+note: method defined here
+   --> <registry>\password-hash-0.6.1\src\lib.rs:107:8
+    |
+107 |     fn hash_password(&self, password: &[u8]) -> Result<H> {
+    |        ^^^^^^^^^^^^^
+help: remove the extra argument
+```
 
-    // Routes yang perlu authentication
-    let laluan_lindung = Router::new()
-        .route("/pekerja",      get(handlers::pekerja::senarai)
-                                .post(handlers::pekerja::buat))
-        .route("/pekerja/{id}",  get(handlers::pekerja::dapatkan)
-                                .put(handlers::pekerja::kemaskini)
-                                .delete(handlers::pekerja::padam))
-        .route("/kehadiran",    get(handlers::kehadiran::senarai)
-                                .post(handlers::kehadiran::daftar))
-        .route("/auth/keluar",  post(handlers::auth::log_keluar))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            crate::middleware::auth::semak_jwt
-        ))
-        .layer(middleware::from_fn(
-            crate::middleware::csrf::csrf_middleware
-        ));
+**Betulkan:** `Argon2::default().hash_password(kata.as_bytes())`. Garam rawak kini dijana di dalamnya,
+jadi masalah serasi `rand_core` antara `rand` dan `argon2` dalam versi lama juga hilang.
 
-    // Routes admin sahaja
-    let laluan_admin = Router::new()
-        .route("/admin/pengguna", get(handlers::admin::senarai_pengguna))
-        .route("/admin/audit",    get(handlers::admin::audit_trail))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            crate::middleware::auth::semak_jwt
-        ))
-        .layer(middleware::from_fn(
-            crate::middleware::kebenaran::boleh_admin
-        ));
+## Ralat 4: panic — memotong teks ikut bait
 
-    let app = Router::new()
-        .merge(laluan_awam)
-        .nest("/api/v1", laluan_lindung)
-        .nest("/api/v1", laluan_admin)
-        // Middleware global — apply ke SEMUA routes
-        .layer(
-            ServiceBuilder::new()
-                .layer(cors)
-                .layer(middleware::from_fn(
-                    crate::middleware::security_headers::tambah_security_headers
-                ))
-                .layer(middleware::from_fn(
-                    crate::middleware::audit::correlation_id_middleware
-                ))
-                .layer(had_am)  // rate limit global
-                .layer(tower_http::trace::TraceLayer::new_for_http())
-        )
-        .with_state(state);
+```rust,should_panic
+fn hadkan_panjang(input: &str, maks: usize) -> &str {
+    if input.len() > maks { &input[..maks] } else { input }
+}
 
-    let alamat = format!("{}:{}", config.host, config.port);
-    let pendengar = tokio::net::TcpListener::bind(&alamat).await?;
-    tracing::info!("Server selamat pada https://{}", alamat);
-    axum::serve(pendengar, app).await?;
-
-    Ok(())
+fn main() {
+    println!("{}", hadkan_panjang("Hello, dunia", 5));
+    println!("{}", hadkan_panjang("Café ☕ Kota Bharu", 4));
 }
 ```
+
+```text
+Hello
+
+thread 'main' (53920) panicked at src\bin\p_potong.rs:2:35:
+end byte index 4 is not a char boundary; it is inside 'é' (bytes 3..5 of string)
+```
+
+**Kenapa ia isu keselamatan:** input pengguna yang mengandungi huruf beraksen atau emoji boleh
+menjatuhkan handler (panic), dan dengan itu memutuskan permintaan, berulang kali. **Betulkan:**
+potong ikut aksara (`char_indices`), seperti `hadkan_panjang` dalam Bahagian 4.
+
+## Ralat 5: semua pengguna mendapat 429 di belakang proxy
+
+Tiada ralat compile. Had kadar ikut `ConnectInfo` berfungsi semasa ujian tempatan, tetapi selepas
+deploy di belakang nginx, setiap permintaan datang daripada `127.0.0.1`. Dengan governor seperti
+Bahagian 8, permintaan ke-6 **daripada sesiapa sahaja** dalam minit yang sama ditolak:
+
+```text
+IP A, 7 permintaan serta-merta: [true, true, true, true, true, false, false]
+```
+
+(Di belakang proxy, "IP A" ialah IP proxy, iaitu **semua** pengguna.) **Betulkan:** baca IP klien
+daripada header yang ditetapkan oleh proxy anda, dan percayai header itu hanya bila alamat sambungan
+ialah proxy anda ([Deployment › Reverse Proxy](deployment.md#bab-4-reverse-proxy-dan-tls-)).
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …paksa "huruf besar + digit + simbol" | Pengguna memilih `Pejabat@2026`; NIST melarang peraturan ini | Panjang ≥ 15 + senarai sekatan |
+| …kira panjang dengan `len()` | Bait, bukan aksara: `"é"` dikira 2 | `chars().count()` (NIST: setiap *code point* = 1) |
+| …kunci akaun tanpa tempoh | Sesiapa boleh mengunci akaun mangsa selama-lamanya | Tempoh + kunci (nama, IP) |
+| …hash dengan SHA-256 | Berbilion tekaan sesaat dengan GPU | Argon2id |
+| …letak data sulit dalam JWT | Sesiapa yang memegang token boleh membacanya | ID sahaja; data lain dari DB |
+| …terima `alg` daripada header token | Serangan pengeliruan algoritma | `Validation::new(Algorithm::HS256)` |
+| …bergantung pada `SameSite` sahaja untuk CSRF | Tidak cukup dalam kebanyakan susunan (OWASP) | Fetch Metadata + Origin, atau token |
+| …double-submit cookie naif | Terdedah kepada suntikan cookie (OWASP: DISCOURAGED) | Versi bertandatangan HMAC |
+| …`X-XSS-Protection: 1; mode=block` | Boleh mencipta kelemahan dalam pelayar lama | `0`, atau jangan hantar; guna CSP |
+| …`format!` input ke dalam SQL | SQL injection (sqlx 0.9 menolaknya kecuali `AssertSqlSafe`) | `query!`/`push_bind` |
+| …log kata laluan atau token | Rahsia dalam log, sandaran log, dan sistem pemantauan | Log ID pengguna sahaja |
+
+---
+
+# 🏗️ Makmal: Log Masuk yang Selamat
+
+> 🎯 **Objektif:** laksanakan bahagian log masuk yang paling kerap tersilap: polisi kata laluan NIST,
+> pengawal percubaan gagal dengan tempoh, nama fail dengan senarai dibenarkan, dan potongan teks yang
+> selamat UTF-8. Hash/sahkan Argon2 diberi sebagai rujukan API.
+
+```toml
+[dependencies]
+argon2 = "0.6"
+
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+```
+
+**Kod permulaan.** Compile tanpa amaran; panic pada Tugasan 1 sehingga setiap `todo!()` diganti.
+
+```rust
+use std::collections::HashMap;
+
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
+};
+
+// ─── 1. Polisi kata laluan (NIST SP 800-63B rev 4) ───────────────
+
+const PANJANG_MIN: usize = 15; // faktor tunggal: minimum 15 aksara
+const PANJANG_MAKS: usize = 128; // NIST: benarkan sekurang-kurangnya 64; had atas mengehadkan kos hash
+const SENARAI_SEKAT: [&str; 4] = ["password1234567", "123456789012345", "qwertyuiopasdfg", "selamatdatang123"];
+
+/// Tiada peraturan komposisi (huruf besar/digit/simbol): NIST melarangnya.
+fn semak_kata_laluan(kata: &str, nama_pengguna: &str) -> Result<(), &'static str> {
+    // Tugasan 1: panjang (aksara!) 15–128, bukan dalam SENARAI_SEKAT, tidak mengandungi nama pengguna
+    let _ = (kata, nama_pengguna, PANJANG_MIN, PANJANG_MAKS, SENARAI_SEKAT);
+    todo!()
+}
+
+// ─── 2. Hash dan sahkan dengan Argon2id ──────────────────────────
+
+fn hash(kata: &str) -> String {
+    Argon2::default().hash_password(kata.as_bytes()).expect("hash").to_string()
+}
+
+fn sahkan(kata: &str, hash_phc: &str) -> bool {
+    match PasswordHash::new(hash_phc) {
+        Ok(h) => Argon2::default().verify_password(kata.as_bytes(), &h).is_ok(),
+        Err(_) => false, // hash rosak dalam DB: anggap gagal, dan log di tempat lain
+    }
+}
+
+// ─── 3. Pengawal log masuk: had percubaan gagal dengan tempoh ────
+
+const HAD_GAGAL: u32 = 5;
+const TEMPOH_SAAT: u64 = 15 * 60;
+
+#[derive(Default)]
+struct PengawalLogMasuk {
+    // kunci: (nama_pengguna, ip) supaya penyerang tidak boleh mengunci akaun orang lain dari mana-mana IP
+    gagal: HashMap<(String, String), (u32, u64)>, // (bilangan, masa gagal terakhir)
+}
+
+#[derive(Debug, PartialEq)]
+enum Keputusan {
+    Dibenarkan,
+    Dikunci { saat_lagi: u64 },
+}
+
+impl PengawalLogMasuk {
+    fn semak(&mut self, nama: &str, ip: &str, sekarang: u64) -> Keputusan {
+        // Tugasan 2: tamat tempoh → buang rekod; >= HAD_GAGAL dalam tempoh → Dikunci
+        let _ = (nama, ip, sekarang, &self.gagal, HAD_GAGAL, TEMPOH_SAAT);
+        let _ = (Keputusan::Dibenarkan, Keputusan::Dikunci { saat_lagi: 0 });
+        todo!()
+    }
+
+    fn rekod_gagal(&mut self, nama: &str, ip: &str, sekarang: u64) {
+        // Tugasan 3: tambah bilangan, simpan masa gagal terakhir
+        let _ = (nama, ip, sekarang);
+        todo!()
+    }
+
+    fn rekod_berjaya(&mut self, nama: &str, ip: &str) {
+        self.gagal.remove(&(nama.to_string(), ip.to_string()));
+    }
+}
+
+// ─── 4. Nama fail daripada pengguna: senarai dibenarkan ──────────
+
+fn nama_fail_selamat(input: &str) -> Option<String> {
+    // Tugasan 4: senarai DIBENARKAN (huruf/digit ASCII, . _ -), bukan senarai larangan
+    let _ = input;
+    todo!()
+}
+
+// ─── 5. Potong teks ikut aksara (tidak panic pada UTF-8) ─────────
+
+fn potong_selamat(teks: &str, maks_aksara: usize) -> &str {
+    // Tugasan 5: potong ikut aksara, bukan bait (petunjuk: char_indices)
+    let _ = (teks, maks_aksara);
+    todo!()
+}
+
+fn main() {
+    println!("== Polisi kata laluan (pengguna: aminah)");
+    for k in ["Ab1!", "password1234567", "aminah-suka-kopi-panas", "kuda biru makan rumput petang"] {
+        println!("  {k:<32} → {:?}", semak_kata_laluan(k, "aminah"));
+    }
+
+    println!("== Argon2id");
+    let h = hash("kuda biru makan rumput petang");
+    let awalan: String = h.split('$').take(4).collect::<Vec<_>>().join("$");
+    println!("  awalan hash  : {awalan}$…");
+    println!("  hash berbeza setiap kali (garam rawak)? {}", h != hash("kuda biru makan rumput petang"));
+    println!("  kata betul   : {}", sahkan("kuda biru makan rumput petang", &h));
+    println!("  kata salah   : {}", sahkan("kuda biru makan rumput pagi", &h));
+
+    println!("== Pengawal log masuk (5 gagal → kunci 15 minit)");
+    let mut p = PengawalLogMasuk::default();
+    for t in [0, 10, 20, 30, 40] {
+        p.rekod_gagal("aminah", "198.51.100.7", t);
+    }
+    println!("  t=50s   IP penyerang : {:?}", p.semak("aminah", "198.51.100.7", 50));
+    println!("  t=50s   IP pengguna  : {:?}", p.semak("aminah", "203.0.113.9", 50));
+    println!("  t=940s  IP penyerang : {:?}", p.semak("aminah", "198.51.100.7", 940));
+    p.rekod_berjaya("aminah", "198.51.100.7");
+
+    println!("== Nama fail");
+    for n in ["laporan-2026.pdf", "../../etc/passwd", "....//rahsia", ".env", "gambar saya.png"] {
+        println!("  {n:<18} → {:?}", nama_fail_selamat(n));
+    }
+
+    println!("== Potong teks");
+    println!("  {:?}", potong_selamat("Café ☕ Kota Bharu", 6));
+}
+```
+
+**Tugasan:**
+
+1. `semak_kata_laluan`: panjang dalam **aksara** antara `PANJANG_MIN` dan `PANJANG_MAKS`; tolak kalau
+   ada dalam `SENARAI_SEKAT` (tanpa mengira huruf besar/kecil) atau mengandungi nama pengguna. **Jangan**
+   tambah peraturan komposisi.
+2. `PengawalLogMasuk::semak`: kalau rekod sudah melebihi `TEMPOH_SAAT` sejak gagal terakhir, buang
+   rekod itu; kalau `HAD_GAGAL` dicapai dalam tempoh, pulangkan `Dikunci` dengan baki saat.
+3. `rekod_gagal`: tambah bilangan dan simpan masa gagal terakhir.
+4. `nama_fail_selamat`: senarai dibenarkan (huruf/digit ASCII, `.`, `_`, `-`), tiada titik di awal,
+   tiada `..`, maksimum 100 aksara.
+5. `potong_selamat`: `char_indices().nth(maks_aksara)`.
+
+**Output yang dijangka:**
+
+```text
+== Polisi kata laluan (pengguna: aminah)
+  Ab1!                             → Err("terlalu pendek (minimum 15 aksara)")
+  password1234567                  → Err("terlalu biasa atau pernah bocor")
+  aminah-suka-kopi-panas           → Err("mengandungi nama pengguna")
+  kuda biru makan rumput petang    → Ok(())
+== Argon2id
+  awalan hash  : $argon2id$v=19$m=19456,t=2,p=1$…
+  hash berbeza setiap kali (garam rawak)? true
+  kata betul   : true
+  kata salah   : false
+== Pengawal log masuk (5 gagal → kunci 15 minit)
+  t=50s   IP penyerang : Dikunci { saat_lagi: 890 }
+  t=50s   IP pengguna  : Dibenarkan
+  t=940s  IP penyerang : Dibenarkan
+== Nama fail
+  laporan-2026.pdf   → Some("laporan-2026.pdf")
+  ../../etc/passwd   → None
+  ....//rahsia       → None
+  .env               → None
+  gambar saya.png    → None
+== Potong teks
+  "Café ☕"
+```
+
+<details>
+<summary>💡 Petunjuk 1 — kenapa `saat_lagi: 890`?</summary>
+
+Gagal terakhir pada t = 40 s. Pada t = 50 s, 10 saat telah berlalu daripada tempoh 900 saat, jadi
+baki 890 saat. Pada t = 940 s, 900 saat telah berlalu: rekod dibuang dan log masuk dibenarkan semula.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — kenapa "gambar saya.png" ditolak?</summary>
+
+Ruang tiada dalam senarai dibenarkan. Itu pilihan reka bentuk: lebih mudah menolak dan meminta
+pengguna menamakan semula, atau menjana nama fail sendiri (cth. UUID) dan menyimpan nama asal dalam
+DB, daripada cuba "membersihkan" input.
+</details>
+
+<details>
+<summary>✅ Penyelesaian — lima fungsi</summary>
+
+```rust,ignore
+/// Tiada peraturan komposisi (huruf besar/digit/simbol): NIST melarangnya.
+fn semak_kata_laluan(kata: &str, nama_pengguna: &str) -> Result<(), &'static str> {
+    let aksara = kata.chars().count(); // aksara, bukan bait
+    if aksara < PANJANG_MIN {
+        return Err("terlalu pendek (minimum 15 aksara)");
+    }
+    if aksara > PANJANG_MAKS {
+        return Err("terlalu panjang (maksimum 128 aksara)");
+    }
+    let kecil = kata.to_lowercase();
+    if SENARAI_SEKAT.contains(&kecil.as_str()) {
+        return Err("terlalu biasa atau pernah bocor");
+    }
+    if kecil.contains(&nama_pengguna.to_lowercase()) {
+        return Err("mengandungi nama pengguna");
+    }
+    Ok(())
+}
+
+impl PengawalLogMasuk {
+    fn semak(&mut self, nama: &str, ip: &str, sekarang: u64) -> Keputusan {
+        let kunci = (nama.to_string(), ip.to_string());
+        if let Some(&(bil, terakhir)) = self.gagal.get(&kunci) {
+            let berlalu = sekarang.saturating_sub(terakhir);
+            if berlalu >= TEMPOH_SAAT {
+                self.gagal.remove(&kunci); // tempoh tamat: mula semula
+            } else if bil >= HAD_GAGAL {
+                return Keputusan::Dikunci { saat_lagi: TEMPOH_SAAT - berlalu };
+            }
+        }
+        Keputusan::Dibenarkan
+    }
+
+    fn rekod_gagal(&mut self, nama: &str, ip: &str, sekarang: u64) {
+        let e = self.gagal.entry((nama.to_string(), ip.to_string())).or_insert((0, sekarang));
+        e.0 += 1;
+        e.1 = sekarang;
+    }
+
+fn nama_fail_selamat(input: &str) -> Option<String> {
+    let ok = !input.is_empty()
+        && input.chars().count() <= 100
+        && !input.starts_with('.')
+        && !input.contains("..")
+        && input.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    ok.then(|| input.to_string())
+}
+
+fn potong_selamat(teks: &str, maks_aksara: usize) -> &str {
+    match teks.char_indices().nth(maks_aksara) {
+        Some((i, _)) => &teks[..i],
+        None => teks,
+    }
+}
+```
+
+Ujian (letak di hujung fail; jalankan dengan `cargo test`):
+
+```rust,ignore
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiada_peraturan_komposisi() {
+        assert!(semak_kata_laluan("semua huruf kecil sahaja ok", "ali").is_ok());
+    }
+
+    #[test]
+    fn kunci_tamat_tempoh() {
+        let mut p = PengawalLogMasuk::default();
+        for t in 0..5 {
+            p.rekod_gagal("a", "ip", t);
+        }
+        assert!(matches!(p.semak("a", "ip", 10), Keputusan::Dikunci { .. }));
+        assert_eq!(p.semak("a", "ip", 4 + TEMPOH_SAAT), Keputusan::Dibenarkan);
+    }
+
+    #[test]
+    fn traversal_ditolak() {
+        assert_eq!(nama_fail_selamat("....//x"), None);
+        assert_eq!(nama_fail_selamat("ok_1.txt").as_deref(), Some("ok_1.txt"));
+    }
+}
+```
+
+`cargo test` → `3 passed`.
+
+**Kenapa begini:**
+
+- Polisi mengikut NIST: panjang dan senarai sekatan, tanpa komposisi.
+- Kunci pengawal ialah `(nama, ip)`: pengguna sebenar dari IP lain tidak terkunci (output langkah
+  "IP pengguna").
+- Masa dihantar sebagai parameter (`sekarang`), bukan dibaca daripada jam di dalam fungsi, supaya
+  ujian boleh menguji "15 minit kemudian" tanpa menunggu.
+- Senarai dibenarkan lebih mudah dibuktikan betul daripada senarai larangan.
+</details>
+
+## 🏆 Cabaran
+
+1. **TOTP (2FA).** Tambah langkah kod 6 digit selepas kata laluan (crate `totp-rs`), dan kunci juga
+   percubaan kod yang gagal.
+2. **Senarai sekatan sebenar.** Muat senarai kata laluan bocor daripada fail ke `HashSet` semasa
+   startup, dan ukur masa semakan.
+3. **Token CSRF bertandatangan.** Laksanakan `HMAC(rahsia, id_sesi + rawak)` dengan crate `hmac` dan
+   `sha2`, dan sahkan dengan `subtle::ConstantTimeEq`.
+4. **Had kadar di belakang proxy.** Extractor `IpKlien` yang membaca `X-Forwarded-For` hanya bila
+   `ConnectInfo` ialah `127.0.0.1`.
+5. **Naik taraf parameter.** Selepas berjaya log masuk, kalau parameter dalam hash lama lebih lemah
+   daripada semasa, hash semula kata laluan dan simpan.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Menurut NIST SP 800-63B rev 4, polisi mana yang **dilarang**?
+
+- A) Minimum 15 aksara  B) Semak senarai kata laluan bocor
+- C) Wajib sekurang-kurangnya satu simbol  D) Benarkan sehingga 64 aksara
+
+<details><summary>Jawapan</summary>
+
+**C.** "SHALL NOT impose other composition rules (e.g., requiring mixtures of different character
+types)". A, B dan D ialah keperluan atau saranan NIST.
+</details>
+
+**2. Pilihan berganda.** Apa yang dilindungi oleh tandatangan JWT?
+
+- A) Kerahsiaan claims  B) Claims tidak diubah  C) Kedua-duanya  D) Tiada
+
+<details><summary>Jawapan</summary>
+
+**B.** Payload hanya Base64; sesiapa boleh membacanya. Tandatangan memastikan ia tidak diubah
+(output `diubah : Err("InvalidSignature")`).
+</details>
+
+**3. Ramal.** Dengan `Argon2::default()` dalam argon2 0.6, apakah awalan rentetan hash?
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+`$argon2id$v=19$m=19456,t=2,p=1$` — Argon2id, versi 0x13 (19), 19 MiB, 2 laluan, 1 lorong, iaitu
+konfigurasi minimum OWASP.
+</details>
+
+**4. Cari bug.** Kod ini daripada versi lama bab ini. Apa dua masalahnya?
+
+```rust,ignore
+pub struct PenghalangBruteForce {
+    cuba:         Arc<dashmap::DashMap<String, u32>>,
+    had_cuba:     u32,
+    tempoh_kunci: std::time::Duration,
+}
+
+impl PenghalangBruteForce {
+    pub fn rekod_gagal(&self, nama_pengguna: &str) -> bool {
+        let mut rekod = self.cuba.entry(nama_pengguna.to_string()).or_insert(0);
+        *rekod += 1;
+        *rekod >= self.had_cuba
+    }
+
+    pub fn dikunci(&self, nama_pengguna: &str) -> bool {
+        self.cuba.get(nama_pengguna).map(|v| *v >= self.had_cuba).unwrap_or(false)
+    }
+}
+```
+
+<details><summary>Jawapan</summary>
+
+1. **`tempoh_kunci` tidak pernah digunakan**, jadi akaun dikunci selama-lamanya selepas `had_cuba`
+   kegagalan. (Compiler sendiri memberi amaran bahawa medan itu tidak pernah dibaca.)
+2. **Kunci ialah nama pengguna sahaja**, jadi penyerang dari mana-mana IP boleh mengunci akaun
+   sesiapa. Lihat `PengawalLogMasuk` dalam makmal: tempoh + kunci `(nama, ip)`.
+</details>
+
+**5. Terangkan.** Kenapa `Sec-Fetch-Site: cross-site` boleh dipercayai untuk menolak CSRF, sedangkan
+header `Referer` atau medan borang boleh dipalsukan?
+
+<details><summary>Jawapan</summary>
+
+Header `Sec-Fetch-*` ditetapkan oleh pelayar sendiri, dan JavaScript di laman penyerang tidak boleh
+menetapkan atau mengubahnya untuk permintaan yang dihantar dari pelayar mangsa. Untuk pelayar lama yang
+tidak menghantarnya, OWASP mewajibkan sandaran kepada semakan `Origin`.
+</details>
+
+**6. Senario.** Selepas deploy, semua ujian log masuk lulus tetapi pengguna melaporkan "Terlalu banyak
+permintaan" pada waktu pagi. Apa yang anda semak?
+
+<details><summary>Jawapan</summary>
+
+Sumber IP untuk had kadar. Di belakang reverse proxy, `ConnectInfo` ialah IP proxy, jadi semua pengguna
+berkongsi satu baldi (Ralat 5). Baca IP klien daripada header proxy yang dipercayai sahaja.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Rust menghapuskan kelas pepijat **memori** dalam kod safe; pepijat **logik dan konfigurasi** tetap
+  tanggungjawab anda.
+- Kata laluan: Argon2id (lalai argon2 0.6 = minimum OWASP), polisi NIST (panjang ≥ 15, senarai
+  sekatan, tiada komposisi, tiada tukar berkala).
+- JWT: ditandatangani, **tidak** disulitkan; tetapkan algoritma; jsonwebtoken 12 perlukan feature backend.
+- RBAC + semakan pemilik rekod (IDOR) pada setiap endpoint.
+- CSRF: Fetch Metadata dengan sandaran Origin, kemudian token bertandatangan; `SameSite` sebagai tambahan.
+- Had kadar: kenal pasti IP klien sebenar di belakang proxy; kunci akaun **dengan tempoh**, ikut `(nama, IP)`.
+- Header: CSP, HSTS, `nosniff`, `frame-ancestors`; `X-XSS-Protection: 0`.
+- Teks daripada pengguna: potong ikut aksara; nama fail dengan senarai dibenarkan.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Session Management](session_management.md) | Sesi pelayan, `cycle_id`, flag cookie |
+| [Axum Guide](axum_guide.md) | Middleware, extractor, `AppError` |
+| [Configuration Management](config_management.md) | Rahsia JWT dalam `SecretString` |
+| [Askama](askama_guide.md) | Escape HTML automatik |
+| [Prepared Statement](ps.md) dan [CRUD](crud.md) | SQL berparameter dengan SQLx |
+| [Deployment](deployment.md) | Reverse proxy, IP klien, TLS |
+| [Audit Trail & Logging](audit_trail_logging.md) | Log peristiwa keselamatan tanpa rahsia |
 
 ---
 
@@ -1328,7 +1887,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Authentication
 
 ```
-✔ Guna Argon2id (bukan MD5/SHA1/bcrypt) untuk hash kata laluan
+✔ Argon2id untuk hash kata laluan (bcrypt hanya untuk sistem lama; jangan MD5/SHA)
+✔ Polisi NIST: ≥ 15 aksara, senarai sekatan, TIADA peraturan komposisi
 ✔ JWT dengan rahsia yang kuat (min 256 bit random)
 ✔ Token expire yang pendek (akses: 15-60 minit)
 ✔ Refresh token dengan rotation
@@ -1370,6 +1930,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ✔ CSP header
 ✔ X-Frame-Options: DENY
 ✔ X-Content-Type-Options: nosniff
+✔ X-XSS-Protection: 0 (atau jangan hantar)
+✔ CSRF: Sec-Fetch-Site + sandaran Origin; token bertandatangan
 ✔ CORS — hadkan origins yang dibenarkan
 ✔ Buang header server/x-powered-by
 ✗ JANGAN cache response sensitif
@@ -1380,22 +1942,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 ✔ Had kadar untuk semua endpoints
 ✔ Had kadar lebih ketat untuk login/register/reset
-✔ Account lockout selepas N percubaan gagal
+✔ Kunci akaun selepas N percubaan gagal — DENGAN tempoh, ikut (nama, IP)
+✔ Di belakang proxy: IP klien daripada header proxy yang dipercayai sahaja
 ✔ Alert bila had kadar dilampaui
 ✔ Consider IP allowlist untuk admin endpoints
 ```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **2FA (Two-Factor Authentication)** — TOTP dengan Google Authenticator
-2. **OAuth2 Integration** — Log masuk dengan Google/Microsoft
-3. **API Key Management** — Jana, rotate, dan revoke API keys
-4. **Security Scanning Middleware** — Detect SQL injection patterns dalam request
-5. **Honeypot Endpoints** — Endpoint palsu yang alert bila diakses (mengesan bot/scanner)
 
 ---
 

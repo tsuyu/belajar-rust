@@ -56,8 +56,9 @@ parking_lot = "0.12"
 crossbeam = "0.8"
 bytes = "1"
 validator = { version = "0.20", features = ["derive"] }
-jsonwebtoken = "9"
-argon2 = "0.5"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+argon2 = "0.6"
+governor = "0.10"
 clap = { version = "4", features = ["derive"] }
 strum = { version = "0.27", features = ["derive"] }
 actix-cors = "0.7"
