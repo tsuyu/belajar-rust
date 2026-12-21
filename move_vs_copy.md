@@ -1,21 +1,85 @@
 # 📦 Move vs Copy dalam Rust — Panduan Mendalam
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 1 · Asas** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Ownership](ownership.md)
 >
 > 🎯 **Anda akan boleh:**
-> - terangkan apa yang berlaku pada stack dan heap ketika move
-> - tentukan type mana `Copy` dan mana yang di-move
-> - atasi partial move
+> - terangkan apa yang berlaku pada stack dan heap ketika move, copy dan clone
+> - tentukan jenis mana `Copy` dengan bertanya kepada compiler
+> - putuskan bila jenis sendiri patut (dan tidak patut) `Copy`
+> - atasi partial move dengan pinjaman, `mem::take` dan destructuring
+> - baca E0382 dalam gelung, E0184, E0507 dan E0509
 >
 > ➡️ **Seterusnya:** [References & Lifetimes](references_lifetimes.md) · 🔗 **Berkaitan:** [Ownership](ownership.md), [Derive](derive_guide.md)
 <!-- meta:end -->
 
-> "Kenapa i32 boleh assign dua kali tapi String tidak?"
-> Faham move semantics, copy trait, stack vs heap,
-> dan implikasi praktikal untuk kod anda.
+> Bab ini **pendalaman** kepada [Ownership](ownership.md), rumah canonical bagi stack vs heap, tiga
+> peraturan, move, Copy dan clone. Di sini: apa sebenarnya yang disalin, jenis mana yang `Copy` (dan yang
+> mengejutkan), bila patut memberi `Copy` kepada jenis sendiri, dan cara keluar daripada partial move.
+> `derive` secara umum ada dalam [Derive](derive_guide.md); bila `clone()` wajar dalam
+> [Clone vs Alternatif](clone_vs_alternatives.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows 64-bit.
+
+---
+
+## 🎬 Senario: Pekerja Yang Hilang Tanpa Ralat
+
+Rakan anda menulis sistem kehadiran. Tiga pekerja didaftarkan, tetapi laporan hanya memaparkan **dua**.
+Tiada ralat compile, tiada panic. Kodnya:
+
+```rust,ignore
+let p1 = Pekerja { id: 1, nama: "Ali Ahmad".into(), /* … */ };
+let p2 = p1.clone();          // "supaya p1 masih boleh diguna"
+
+sistem.daftar_pekerja(p1);    // HashMap::insert(1, …)
+sistem.daftar_pekerja(p2);    // HashMap::insert(1, …)  ← ID yang SAMA: menimpa p1
+sistem.daftar_masuk(2, lokasi_siti); // ID 2 tidak wujud: tiada apa berlaku
+```
+
+`.clone()` ditambah untuk mendiamkan E0382. Compiler gembira, tetapi klon itu membawa ID yang sama,
+dan `daftar_pekerja` membuang rekod lama secara senyap. (Ini contoh sebenar: versi lama bab ini
+mengandungi pepijat tersebut.) Dalam makmal, anda bina semula sistem itu supaya **ownership sendiri**
+yang mendedahkan masalah: pendaftaran yang ditolak memulangkan pekerja kepada pemanggil.
+
+## 🤔 Fikir Dulu
+
+1. `let b = a;` untuk `i32` dan untuk `String`: apa yang berbeza **pada runtime**?
+2. Struct dengan dua medan `i32`, tanpa sebarang `derive`. Copy atau move?
+3. `for mut k in arr { k.n += 1; }` compile. Adakah `arr` berubah?
+4. Adakah closure `Copy`? Adakah `0..3` `Copy`?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Tiada apa-apa yang penting: lihat [Bab 4](#bab-4-apa-yang-berlaku-di-sebalik-tabir-).
+2. Move. `Copy` mesti diminta: lihat [Bab 6](#bab-6-copy-trait--implement-sendiri-).
+3. Lihat [Tiga Perangkap Copy](#tiga-perangkap-copy).
+4. Closure: bergantung. `0..3`: tidak. Lihat [Bab 5](#bab-5-jenis-copy-vs-jenis-move-).
+</details>
+
+## 🗺️ Visual: Bait Yang Sama, Peraturan Yang Berbeza
+
+```text
+            let b = a;     (a: i32)                 let t = s;     (s: String)
+
+ stack      a [ 42 ]   ──salin 4 bait──►  b [ 42 ]   s [ptr|len|cap] ──salin 24 bait──► t [ptr|len|cap]
+                                                       ╎                                    │
+ heap                                                  ╎ (tidak boleh diguna lagi)          ▼
+                                                       └╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌►  "hello"
+                                                                                       (tidak disentuh)
+ compiler   a dan b sah                             HANYA t sah; hanya t akan di-drop
+```
+
+## 🧾 Analogi: Fotokopi dan Geran Kereta
+
+Nombor telefon di atas kertas boleh **difotokopi**: dua kertas, dua-dua berguna, tiada masalah (`Copy`).
+Geran kereta berbeza. Anda boleh menyalin tulisannya, tetapi hanya **seorang** boleh menjadi pemilik,
+kerana pemilik bertanggungjawab melupuskan kereta itu. Bila geran bertukar tangan, kereta tidak
+bergerak dari tempat letaknya (heap tidak disentuh); yang berubah hanya **siapa yang berhak** (move).
+Mahu dua kereta? Beli sebuah lagi (`clone`).
 
 ---
 
@@ -25,22 +89,16 @@
 // Ini berfungsi:
 let x: i32 = 5;
 let y = x;
-println!("{}", x); // OK! x masih boleh digunakan
+println!("{} {}", x, y); // OK! x masih boleh digunakan
 
 // Ini TIDAK berfungsi:
 let s1 = String::from("hello");
 let s2 = s1;
-println!("{}", s1); // ERROR! s1 sudah "dipindah"
+println!("{} {}", s1, s2); // E0382: s1 sudah dipindah
 ```
 
-```text
-Kenapa berbeza? Jawapannya: i32 implement trait Copy, String tidak.
-Stack vs heap pula menerangkan KENAPA String tidak boleh Copy.
-```
-
-> 📚 **Bab ini ialah pendalaman.** Asasnya (stack vs heap, 3 peraturan, move, Copy,
-> clone, borrow) diterangkan sekali sahaja dalam [Ownership](ownership.md). Bab 1–3 di
-> bawah hanya ulang kaji ringkas dengan pautan ke sana. Isi baharu bermula di Bab 4.
+Jawapan ringkas: `i32` implement trait `Copy`, `String` tidak. Kenapa `String` **tidak boleh**
+`Copy` ialah cerita `Drop` (Bab 4).
 
 ---
 
@@ -52,11 +110,12 @@ Bab 2  → Ulang kaji: Copy
 Bab 3  → Ulang kaji: Move
 Bab 4  → Apa yang Berlaku di Sebalik Tabir
 Bab 5  → Jenis yang Copy vs Jenis yang Move
-Bab 6  → Copy Trait — Implement Sendiri
-Bab 7  → Move dalam Fungsi & Return
+Bab 6  → Copy Trait — Implement Sendiri (dan perangkapnya)
+Bab 7  → Move dalam Fungsi, Return & Closure
 Bab 8  → Move dalam Struct & Enum
 Bab 9  → Partial Move
-Bab 10 → Mini Project: Fahami Setiap Kes
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Kaunter Kehadiran
 ```
 
 ---
@@ -67,11 +126,8 @@ Bab 10 → Mini Project: Fahami Setiap Kes
 > dan [Visualisasi String dalam Memori](ownership.md#visualisasi-string-dalam-memori).
 
 ```text
-STACK: saiz setiap nilai diketahui semasa compile, laju, auto-bersih di hujung fungsi.
-HEAP:  saiz boleh berubah semasa runtime, perlu allocate dan dibebaskan.
-
-String = 24 bait di stack (ptr, len, cap pada 64-bit) + kandungan di heap.
-i32    = 4 bait di stack, tiada apa di heap.
+String = 24 bait (ptr, len, cap pada 64-bit) + kandungan di heap.
+i32    = 4 bait, tiada apa di heap.
 ```
 
 Latihan di bawah menguji sama ada anda boleh mengira saiz memori sendiri.
@@ -92,7 +148,7 @@ let f: Box<i32> = Box::new(99);
 <details>
 <summary>👀 Jawapan</summary>
 
-```
+```text
 a: i32          → 4 bytes STACK sahaja
 b: [i32; 3]     → 12 bytes STACK sahaja (3 × 4 bytes, saiz tetap)
 c: &str "hello" → Stack: 16 bytes (ptr + len)
@@ -104,8 +160,8 @@ e: Vec<i32>     → Stack: 24 bytes (ptr + len + cap)
 f: Box<i32>     → Stack: 8 bytes (pointer)
                   Heap:  4 bytes (nilai 99)
 
-Jumlah Stack: 4 + 12 + 16 + 24 + 24 + 8 = 88 bytes
-Jumlah Heap:  5 + 12 + 4 = 21 bytes
+Jumlah saiz nilai di stack: 4 + 12 + 16 + 24 + 24 + 8 = 88 bytes
+Jumlah di heap:             5 + 12 + 4 = 21 bytes
 Readonly:     "hello" (dalam binary segment)
 
 Penting: &str tidak allocate heap! Ia hanya pointer ke
@@ -117,44 +173,19 @@ Penting: &str tidak allocate heap! Ia hanya pointer ke
 
 # BAB 2: Ulang Kaji — Copy 📋
 
-> Penerangan penuh dan senarai jenis: [Ownership › Apa Itu Copy?](ownership.md#apa-itu-copy).
+> Penerangan penuh: [Ownership › Apa Itu Copy?](ownership.md#apa-itu-copy).
 
-```text
-Copy ialah TRAIT, bukan "data yang duduk di stack":
-  - jenis Copy: integer, float, bool, char, &T, tuple/array yang semua elemennya Copy
-  - BUKAN Copy: String, Vec, Box, &mut T, dan struct/enum anda secara default
-  - jenis boleh jadi Copy hanya jika semua field Copy DAN tiada Drop
-```
-
-```rust
-fn main() {
-    // Reference kongsi (&T) ialah Copy: pointer disalin, data tidak
-    let s = String::from("hello");
-    let h: &str = &s;
-    let h2 = h;              // COPY reference
-    println!("{} {}", h, h2); // ✔ kedua-dua sah
-
-    // Tuple dengan elemen bukan-Copy = BUKAN Copy
-    let pasangan: (i32, String) = (1, "hello".into());
-    let pasangan2 = pasangan;   // MOVE
-    // println!("{:?}", pasangan); // ← ERROR E0382
-    println!("{:?}", pasangan2);
-}
-```
-
----
+`Copy` ialah **trait**, bukan "data yang duduk di stack". Struct dengan satu `i32` duduk di stack, tetapi
+tetap di-*move* selagi anda tidak menulis `#[derive(Clone, Copy)]`. Sesuatu jenis boleh menjadi `Copy`
+hanya jika **semua medannya `Copy`** dan ia **tidak implement `Drop`**.
 
 # BAB 3: Ulang Kaji — Move 🚚
 
-> Penerangan penuh, rajah dan empat situasi move (assign, panggil fungsi, return,
-> masuk ke `Vec`/struct): [Ownership › Move](ownership.md#bab-3-move--pindah-ownership-).
+> Penerangan penuh, rajah dan empat situasi move: [Ownership › Move](ownership.md#bab-3-move--pindah-ownership-).
 
-```text
-let s2 = s1;   // String: MOVE → s1 tidak sah lagi
-               // sebab: kalau s1 dan s2 sah, kedua-dua akan bebaskan heap yang sama
-               // (double free). Tiada apa yang "dipadam" pada runtime:
-               // compiler cuma larang anda guna s1.
-```
+`let s2 = s1;` untuk `String` menjadikan `s1` tidak sah. Kalau kedua-duanya sah, kedua-duanya akan
+membebaskan heap yang sama (*double free*). Tiada apa yang "dipadam" pada runtime: compiler cuma
+melarang anda menggunakan `s1`.
 
 ---
 
@@ -162,149 +193,216 @@ let s2 = s1;   // String: MOVE → s1 tidak sah lagi
 
 ## Move bukan "Pindah Bytes"
 
+Salah faham biasa: "move menyalin bait, kemudian memadam yang asal". Sebenarnya `Copy` dan move
+melakukan kerja mesin yang **sama**: menyalin `size_of::<T>()` bait. Bezanya hanya pada peraturan compiler
+selepas itu. Mari lihat alamatnya:
+
 ```rust
-// SALAH FAHAM biasa: "Move = salin bytes, kemudian padam asal"
-// BETUL: Move = SEMANTIK Rust, bukan operasi berbeza di hardware!
+use std::mem::{needs_drop, size_of};
 
-// Pada peringkat assembly:
-// Copy DAN Move KEDUA-DUANYA lakukan operasi yang SAMA:
-//   → salin bytes dari lokasi A ke lokasi B
+fn main() {
+    let s1 = String::from("hello");
+    let heap_asal = s1.as_ptr(); // alamat kandungan di heap (raw pointer, tidak meminjam s1)
 
-// Perbezaannya adalah pada PERINGKAT SEMANTIK (bahasa):
-//   Copy: kedua-dua lokasi BOLEH DIGUNAKAN
-//   Move: hanya lokasi BARU boleh digunakan
+    let s2 = s1; // MOVE
+    println!("selepas move : heap sama? {}", s2.as_ptr() == heap_asal);
 
-// Rust enforce ini semasa COMPILE TIME, bukan runtime!
+    let s3 = s2.clone(); // CLONE
+    println!("selepas clone: heap sama? {}", s3.as_ptr() == heap_asal);
 
-// Contoh: Stack allocation
-struct Mudah { x: i32, y: f64 }
-// Mudah: 4 + 4 (padding) + 8 = 16 bytes di stack
-
-let a = Mudah { x: 1, y: 2.0 };
-let b = a; // MOVE — 16 bytes disalin, a tidak valid
-
-// Pada assembly, `a` dan `b` adalah lokasi stack berbeza.
-// "move" hanya bererti compiler sekat akses ke `a`.
-// Perhatikan: Mudah TIADA Drop, tetapi ia tetap di-MOVE,
-// kerana ia tidak derive Copy. Copy ialah pilihan (opt-in).
-
-// Hubungan Copy dan Drop:
-// - Jenis yang ADA Drop TIDAK BOLEH jadi Copy (Rust larang).
-// - Jenis yang TIADA Drop BOLEH jadi Copy, jika semua field Copy
-//   dan anda tulis #[derive(Clone, Copy)]. Kalau tidak, ia di-move.
-//
-// Jika String boleh Copy:
-//   let s1 = String::from("hello");
-//   let s2 = s1; // "copy"
-//   // Bila s1 drop → free heap
-//   // Bila s2 drop → free HEAP YANG SAMA → double free → CRASH!
-//
-// Sebab itu String TIDAK boleh Copy!
-// Drop dan Copy adalah MUTEX (tidak boleh bersama)
+    println!("String: {} bait, perlu drop? {}", size_of::<String>(), needs_drop::<String>());
+    println!("i32   : {} bait, perlu drop? {}", size_of::<i32>(), needs_drop::<i32>());
+    println!("&str  : {} bait, perlu drop? {}", size_of::<&str>(), needs_drop::<&str>());
+    println!("[u8; 4096]: {} bait, perlu drop? {}", size_of::<[u8; 4096]>(), needs_drop::<[u8; 4096]>());
+}
 ```
 
----
+Output:
+
+```text
+selepas move : heap sama? true
+selepas clone: heap sama? false
+String: 24 bait, perlu drop? true
+i32   : 4 bait, perlu drop? false
+&str  : 16 bait, perlu drop? false
+[u8; 4096]: 4096 bait, perlu drop? false
+```
+
+- **Move:** heap tidak disentuh. `s2` menunjuk ke bait yang sama. String 1 GB pun kosnya 24 bait.
+- **Clone:** heap baru, kandungan disalin. Kos ikut panjang data.
+- **`[u8; 4096]` ialah `Copy`**, tetapi setiap salinan boleh bermaksud 4 KB. `Copy` tidak bermaksud murah;
+  ia bermaksud **boleh disalin bait demi bait dengan selamat**. (Optimizer selalu membuang salinan yang
+  tidak perlu, tetapi itu bukan jaminan bahasa.)
+- `needs_drop` menerangkan segalanya: jenis yang perlu `drop` tidak boleh `Copy`, kerana dua salinan
+  bermaksud dua `drop` pada sumber yang sama.
+
+## Siapa Yang Drop? — Drop Flag
+
+Kalau move berlaku dalam `if`, compiler tidak tahu semasa compile sama ada nilai masih ada di hujung
+fungsi. Ia menyimpan satu *drop flag* dan menyemaknya pada runtime:
+
+```rust
+struct Bising(&'static str);
+
+impl Drop for Bising {
+    fn drop(&mut self) {
+        println!("  drop {}", self.0);
+    }
+}
+
+fn mungkin_pindah(pindah: bool) {
+    let b = Bising("b");
+    if pindah {
+        let _baru = b; // move HANYA jika `pindah` — _baru di-drop di hujung blok ini
+    }
+    println!("  hujung fungsi");
+} // b di-drop di sini HANYA jika belum dipindah
+
+fn main() {
+    println!("pindah = true");
+    mungkin_pindah(true);
+    println!("pindah = false");
+    mungkin_pindah(false);
+}
+```
+
+Output:
+
+```text
+pindah = true
+  drop b
+  hujung fungsi
+pindah = false
+  hujung fungsi
+  drop b
+```
+
+`drop b` berlaku **tepat sekali** dalam kedua-dua laluan. Untuk *menggunakan* `b` selepas `if` pula,
+compiler lebih ketat: kalau **mana-mana** laluan memindahkannya, ia E0382
+([Semak Kefahaman #3](#-semak-kefahaman)).
 
 ## Clone vs Move vs Copy
 
 ```rust
-let s = String::from("hello");
+fn main() {
+    // MOVE: s tidak sah lagi
+    let s = String::from("hello");
+    let dipindah = s;
 
-// MOVE:  pindah ownership, asal tidak valid
-let s_moved = s;
-// println!("{}", s); // ERROR
+    // CLONE: heap baru, kedua-dua sah
+    let salinan = dipindah.clone();
+    println!("{} {}", dipindah, salinan);
 
-// CLONE: buat salinan sepenuhnya (new heap allocation)
-let s2 = String::from("hello");
-let s_cloned = s2.clone();
-println!("{}", s2);      // OK — masih valid
-println!("{}", s_cloned); // OK — salinan bebas
+    // COPY: bait disalin, kedua-dua sah
+    let n: i32 = 42;
+    let m = n;
+    println!("{} {}", n, m);
 
-// COPY:  (hanya untuk Copy types)
-let n: i32 = 42;
-let n_copy = n;
-println!("{} {}", n, n_copy); // OK — kedua-dua valid
-
-// Kos:
-//   Move:  salin size_of::<T>() bait (String: 24 bait), tiada alokasi heap.
-//          Tetap untuk sesuatu jenis, tak kira panjang kandungan.
-//   Copy:  SAMA dengan move di peringkat mesin: salin size_of::<T>() bait.
-//   Clone: bergantung pada jenis. String/Vec: allocate heap baru + salin
-//          semua kandungan, jadi kosnya ikut panjang data.
-//   (Optimizer selalunya membuang salinan move/copy sepenuhnya.)
+    // Pemboleh ubah yang sudah di-move boleh DIISI SEMULA (perlu `mut`)
+    let mut nama = String::from("Ali");
+    let lama = nama;
+    nama = String::from("Siti");
+    println!("{} {}", lama, nama);
+}
 ```
+
+Output:
+
+```text
+hello hello
+42 42
+Ali Siti
+```
+
+| | Yang disalin | Alokasi heap | Yang asal selepas itu |
+|---|---|---|---|
+| **Move** | `size_of::<T>()` bait | Tiada | Tidak sah (boleh diisi semula jika `mut`) |
+| **Copy** | `size_of::<T>()` bait | Tiada | Masih sah |
+| **Clone** | Apa yang ditulis dalam `clone()` | Bergantung: `String`/`Vec` ya, `Rc`/`Arc` tidak | Masih sah |
 
 ---
 
 # BAB 5: Jenis Copy vs Jenis Move 📊
 
-## Carta Lengkap
+## Biar Compiler Yang Jawab
+
+Jangan hafal senarai; tanya compiler. `fn mesti_copy<T: Copy>() {}` hanya compile jika `T` ialah `Copy`:
+
+```rust
+/// Hanya compile jika T ialah Copy. Tiada kerja pada runtime.
+fn mesti_copy<T: Copy>() {}
+
+fn main() {
+    mesti_copy::<i32>();
+    mesti_copy::<f64>();
+    mesti_copy::<bool>();
+    mesti_copy::<char>();
+    mesti_copy::<()>();
+    mesti_copy::<&String>(); // reference kongsi: Copy, walaupun String bukan
+    mesti_copy::<&str>();
+    mesti_copy::<[i32; 100]>(); // array: Copy jika elemennya Copy
+    mesti_copy::<(i32, char)>(); // tuple: Copy jika semua ahlinya Copy
+    mesti_copy::<Option<u8>>(); // Option/Result pun sama
+    mesti_copy::<Option<&String>>();
+    mesti_copy::<fn(i32) -> i32>(); // function pointer
+    println!("semua jenis di atas Copy");
+}
+```
+
+Output:
 
 ```text
-// ════════════════════════════════════════════════════════
-// JENIS YANG COPY (boleh guna selepas assign)
-// ════════════════════════════════════════════════════════
-
-// Primitif semua Copy:
-i8, i16, i32, i64, i128, isize  // integer signed
-u8, u16, u32, u64, u128, usize  // integer unsigned
-f32, f64                         // float
-bool                             // boolean
-char                             // unicode codepoint
-
-// Reference = Copy (salin pointer, bukan data)
-&T                               // immutable reference
-// NOTA: &mut T BUKAN Copy! Hanya satu mutable ref boleh wujud
-
-// Array dengan elemen Copy:
-[i32; 5]                         // Copy
-[bool; 100]                      // Copy
-
-// Tuple dengan semua elemen Copy:
-(i32, f64)                       // Copy
-(bool, u8, char)                 // Copy
-
-// Tuple dengan mana-mana non-Copy:
-// (i32, String) → BUKAN Copy (kerana String)
-
-// ════════════════════════════════════════════════════════
-// JENIS YANG MOVE (tidak boleh guna selepas assign)
-// ════════════════════════════════════════════════════════
-
-// String types (ada heap allocation):
-String                           // Move
-Box<T>                           // Move (owns heap)
-Vec<T>                           // Move
-HashMap<K, V>                    // Move
-HashSet<T>                       // Move
-BTreeMap<K, V>                   // Move
-
-// Smart pointers (bukan Rc/Arc — ada reference counting):
-Box<T>                           // Move
-// (Rc<T> dan Arc<T> adalah Clone tapi BUKAN Copy)
-
-// Closure yang capture environment:
-// kalau closure capture non-Copy variable → Move closure
-
-// Struct yang ada non-Copy field:
-// struct Pekerja { nama: String } → MOVE (kerana String)
-
-// Enum yang ada non-Copy variant:
-// enum Val { Num(i32), Text(String) } → MOVE
-
-// ════════════════════════════════════════════════════════
-// BOLEH JADI SAMA-SAMA (bergantung pada implementasi):
-// ════════════════════════════════════════════════════════
-
-// Struct dengan semua Copy fields → BOLEH jadi Copy (dengan derive)
-#[derive(Copy, Clone, Debug)]
-struct Titik { x: f64, y: f64 }
-// Titik adalah Copy kerana f64 adalah Copy
-
-// Struct dengan non-Copy field → TIDAK BOLEH Copy
-// #[derive(Copy, Clone)]
-// struct TidakBoleh { x: i32, nama: String } // ERROR!
+semua jenis di atas Copy
 ```
+
+Jenis berikut diuji dengan fungsi yang sama dan **semuanya ditolak** (E0277 `… : Copy` is not satisfied):
+
+| Jenis | Kenapa bukan `Copy` |
+|---|---|
+| `String`, `Vec<T>`, `Box<T>` | Memiliki heap; ada `Drop` |
+| `Rc<T>`, `Arc<T>` | `Drop` mengurangkan kiraan; `clone()` murah tetapi mesti eksplisit |
+| `File`, `MutexGuard` | `Drop` menutup fail / membuka kunci |
+| `[String; 2]`, `(i32, String)`, `Option<String>` | Satu ahli bukan `Copy` sudah cukup |
+| `&mut T` | Dua `&mut` kepada data yang sama dilarang |
+| `Range<i32>` (`0..3`) | Tiada heap, tiada `Drop`: **keputusan reka bentuk**. Ia iterator, dan salinan senyap akan mengelirukan |
+| `Cell<i32>` | Juga keputusan reka bentuk, walaupun `i32` di dalamnya `Copy` |
+
+Dua baris terakhir membuktikan "tiada heap → `Copy`" ialah peraturan yang **salah**. `Copy` ialah janji
+yang dibuat oleh pengarang jenis.
+
+**Closure** mengikut apa yang ditangkapnya: `Copy` jika semua tangkapannya `Copy` (termasuk `&T`), move jika
+ia menyimpan `String` atau `&mut T`. Contohnya dalam [Bab 7](#move-dalam-closure).
+
+## `&mut T` Bukan Copy, Jadi Kenapa Boleh Guna Dua Kali?
+
+```rust
+fn tambah(v: &mut Vec<i32>) {
+    v.push(1);
+}
+
+fn main() {
+    let mut v = Vec::new();
+    let r = &mut v;
+    tambah(r); // reborrow automatik: r dipinjamkan sebentar, bukan di-move
+    tambah(r); // jadi r masih sah
+    {
+        let r2 = &mut *r; // reborrow eksplisit
+        r2.push(2);
+    }
+    r.push(3);
+    println!("{:?}", v);
+}
+```
+
+Output:
+
+```text
+[1, 1, 2, 3]
+```
+
+Bila parameter fungsi berjenis `&mut T`, compiler **reborrow** (`&mut *r`): pinjaman baru yang pendek,
+kemudian `r` aktif semula. Tetapi `let r2 = r;` tanpa anotasi jenis ialah move sebenar, dan `r`
+selepas itu memberi E0382: "move occurs because `r` has type `&mut Vec<i32>`".
 
 ---
 
@@ -313,128 +411,148 @@ struct Titik { x: f64, y: f64 }
 ## Bila & Cara Implement Copy
 
 ```rust
-// #[derive(Copy, Clone)] — cara paling mudah
-// Syarat: SEMUA field mestilah Copy
-
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Koordinat {
-    lat: f64,  // f64: Copy ✔
-    lon: f64,  // f64: Copy ✔
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Warna {
-    r: u8,  // u8: Copy ✔
-    g: u8,  // u8: Copy ✔
-    b: u8,  // u8: Copy ✔
-    a: u8,  // u8: Copy ✔
+    lat: f64,
+    lon: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Arah {
     Utara,
     Selatan,
-    Timur,
-    Barat,
+}
+
+fn log_koordinat(k: Koordinat) {
+    println!("({}, {})", k.lat, k.lon);
+}
+
+fn terbalik(a: Arah) -> Arah {
+    match a {
+        Arah::Utara => Arah::Selatan,
+        Arah::Selatan => Arah::Utara,
+    }
 }
 
 fn main() {
-    let k1 = Koordinat { lat: 6.05, lon: 102.25 };
-    let k2 = k1;            // COPY!
-    println!("{:?}", k1);   // masih valid
-    println!("{:?}", k2);   // salinan bebas
-
+    let k = Koordinat { lat: 3.14, lon: 101.69 };
+    log_koordinat(k); // salinan masuk ke fungsi
+    log_koordinat(k); // k masih sah
     let arah = Arah::Utara;
-    let arah2 = arah;        // COPY!
-    println!("{:?}", arah);  // masih valid
-
-    // Guna kes: koordinat untuk GPS tracking
-    fn log_koordinat(k: Koordinat) {
-        println!("({}, {})", k.lat, k.lon);
-    }
-
-    log_koordinat(k1); // Copy ke parameter
-    log_koordinat(k1); // Masih boleh guna k1!
+    println!("{:?} → {:?}", arah, terbalik(arah));
 }
-
-// ── Bila TIDAK patut implement Copy ──────────────────────────
-
-// 1. Ada heap allocation → tidak boleh
-// #[derive(Copy)] // ERROR!
-// struct Ada Heap { data: Vec<u8> }
-
-// 2. Resource yang perlu cleanup → tidak patut
-// (walaupun secara teknikal mungkin dengan unsafe)
-// Fail handle, DB connection, Lock guard → JANGAN Copy!
-
-// 3. Ada semantik "unique ownership" yang penting
-// Kalau type bermaksud "hanya satu owner" → jangan Copy
-// (mutex guard, file handle, dll)
 ```
 
----
+Output:
+
+```text
+(3.14, 101.69)
+(3.14, 101.69)
+Utara → Selatan
+```
+
+`Copy` memerlukan `Clone` (`trait Copy: Clone`), jadi kedua-duanya ditulis bersama. Tanpa `Clone` ia
+E0277 ([Derive › Ralat 3](derive_guide.md#ralat-3-e0277--copy-tanpa-clone)).
+
+| Beri `Copy` bila | Jangan beri `Copy` bila |
+|---|---|
+| Nilai kecil tanpa identiti: koordinat, warna, ID, status, arah | Ada `Drop` atau medan bukan `Copy` (compiler melarang) |
+| Dua salinan bermaksud perkara yang sama | "Hanya satu" itu penting: token sekali guna, nombor giliran, kaunter |
+| Anda pasti medannya kekal `Copy` | Jenis `pub` yang mungkin mendapat `String` nanti: membuang `Copy` memecahkan kod pengguna |
+| | Struct besar: salinan 4 KB yang senyap |
+
+## Tiga Perangkap Copy
+
+Kod di bawah compile **tanpa amaran** dan tiada satu pun yang mengubah nilai asal:
+
+```rust
+#[derive(Debug, Clone, Copy)]
+struct Kaunter {
+    n: u32,
+}
+
+impl Kaunter {
+    fn naik(&mut self) {
+        self.n += 1;
+    }
+}
+
+fn main() {
+    // Perangkap 1: `let mut k = arr[0]` menyalin; asal tidak berubah
+    let mut arr = [Kaunter { n: 0 }; 3];
+    let mut k = arr[0];
+    k.naik();
+    println!("salinan: {:?}, asal: {:?}", k, arr[0]);
+
+    // Perangkap 2: `for mut k in arr` mengubah salinan
+    for mut k in arr {
+        k.naik();
+    }
+    println!("for mut k in arr  : {:?}", arr.map(|k| k.n));
+    for k in &mut arr {
+        k.naik();
+    }
+    println!("for k in &mut arr : {:?}", arr.map(|k| k.n));
+
+    // Perangkap 3: `move` pada nilai Copy menyalin ke dalam closure
+    let mut jumlah = 0;
+    let mut tambah = move || {
+        jumlah += 1;
+        jumlah
+    };
+    tambah();
+    println!("dalam closure: {}, di luar: {}", tambah(), jumlah);
+}
+```
+
+Output:
+
+```text
+salinan: Kaunter { n: 1 }, asal: Kaunter { n: 0 }
+for mut k in arr  : [0, 0, 0]
+for k in &mut arr : [1, 1, 1]
+dalam closure: 2, di luar: 0
+```
+
+Ketiga-tiganya punca yang sama: anda mengubah **salinan**. Sebab itulah jenis yang diubah di tempatnya
+(kaunter, iterator, penjana nombor rawak) lebih selamat **tanpa** `Copy`: dengan move, dua daripada tiga
+kesilapan ini menjadi ralat compile, bukan jawapan yang salah.
 
 ## 🧠 Brain Teaser #2
 
-Kenapa kod ini compile dengan `#[derive(Copy)]` tapi tidak dengan variasi lain?
+Struct mana yang compile?
 
 ```rust,compile_fail,E0204
-// A — Compile?
+// A
 #[derive(Copy, Clone)]
 struct A {
     x: i32,
     y: &'static str,
 }
 
-// B — Compile?
+// B
 #[derive(Copy, Clone)]
 struct B {
     x: i32,
     y: String,
 }
 
-// C — Compile?
+// C
 #[derive(Copy, Clone)]
 struct C {
     x: i32,
-    y: &str,   // tiada lifetime
+    y: &str,
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
-```
-A: ✔ COMPILE
-   &'static str adalah Copy (reference adalah Copy)
-   'static bermakna data hidup selama program berjalan
-   i32 adalah Copy
-   → Semua field Copy → A boleh Copy
-
-B: ✗ TIDAK COMPILE
-   String BUKAN Copy (ada heap allocation, ada Drop)
-   Copy dan Drop adalah mutually exclusive!
-   Error E0204: "the trait `Copy` cannot be implemented for this type"
-
-C: ✗ TIDAK COMPILE (error E0106: missing lifetime specifier)
-   Reference dalam struct mesti ada lifetime bernama.
-   Perlu: &'a str dengan lifetime parameter, atau
-          &'static str untuk data static.
-   struct C<'a> { x: i32, y: &'a str }
-   → Ini boleh Copy jika lifetime ditentukan!
-
-   #[derive(Copy, Clone)]
-   struct C<'a> {
-       x: i32,
-       y: &'a str,  // reference = Copy
-   }
-   → Ini ✔ COMPILE
-
-PELAJARAN:
-   - Reference (&T) = Copy
-   - String (owned) = Move
-   - Lifetime ('static atau 'a) diperlukan dalam struct
-```
+- **A: ya.** `&'static str` ialah reference, dan `&T` sentiasa `Copy`.
+- **B: tidak.** E0204: "this field does not implement `Copy`" pada `y: String`
+  ([Derive › Ralat 2](derive_guide.md#ralat-2-e0204--copy-pada-field-string)).
+- **C: tidak, tetapi bukan sebab `Copy`.** E0106 "missing lifetime specifier": reference dalam struct perlu
+  lifetime. `struct C<'a> { x: i32, y: &'a str }` compile, dan ia `Copy`.
 </details>
 
 ---
@@ -444,205 +562,146 @@ PELAJARAN:
 ## Ownership Flow
 
 ```rust
-// ── Move ke fungsi ────────────────────────────────────────────
+fn ambil(s: String) -> usize {
+    s.len()
+} // s di-drop di sini
 
-fn ambil_ownership(s: String) -> usize {
-    s.len() // s di-drop bila fungsi habis
+fn pinjam(s: &str) -> usize {
+    s.len()
 }
 
-fn pinjam_sahaja(s: &str) -> usize {
-    s.len() // tidak move, hanya pinjam
+fn buat() -> String {
+    let s = String::from("dibuat dalam fungsi");
+    s // move keluar kepada pemanggil; tiada drop, tiada clone
+}
+
+fn tambah_noktah(mut s: String) -> String {
+    s.push('.'); // kita pemilik, jadi boleh ubah
+    s // pulangkan ownership
 }
 
 fn main() {
-    let s = String::from("hello world");
+    let a = String::from("hello world");
+    println!("pinjam: {}", pinjam(&a)); // a masih sah
+    println!("ambil : {}", ambil(a)); // a berpindah; tidak boleh guna lagi
 
-    // ❌ Move ke fungsi — s tidak valid selepas
-    let panjang = ambil_ownership(s);
-    // println!("{}", s); // ERROR!
-
-    // ✔ Pinjam — s masih valid
-    let s2 = String::from("hello world");
-    let panjang2 = pinjam_sahaja(&s2);
-    println!("{}", s2); // OK!
-
-    // ── Return nilai dari fungsi ──────────────────────────────
-
-    fn buat_string() -> String {
-        let s = String::from("dibuat dalam fungsi");
-        s // MOVE keluar — ownership pindah ke caller
-    }
-
-    let s3 = buat_string(); // s3 adalah owner
-    println!("{}", s3);
-    // s3 di-drop bila keluar scope
-
-    // ── Ambil dan kembalikan ──────────────────────────────────
-
-    fn proses_dan_kembalikan(s: String) -> (String, usize) {
-        let panjang = s.len();
-        (s, panjang) // kembalikan ownership
-    }
-
-    let s4 = String::from("data");
-    let (s4, panjang4) = proses_dan_kembalikan(s4);
-    println!("{}: {} chars", s4, panjang4); // OK!
+    let b = tambah_noktah(buat()); // satu String yang sama berpindah tiga kali
+    println!("{}", b);
 }
 ```
 
----
+Output:
+
+```text
+pinjam: 11
+ambil : 11
+dibuat dalam fungsi.
+```
+
+Tandatangan fungsi ialah kontrak: `String` = "beri kepada saya", `&str` = "tunjukkan sahaja", `-> String` =
+"sekarang ini milik anda". Return ialah move, jadi tiada sebab untuk `clone()` sebelum `return`.
 
 ## Move dalam Closure
 
 ```rust
+use std::thread;
+
+struct Pekerja {
+    nama: String,
+    emel: String,
+}
+
 fn main() {
+    // Closure tanpa `move` meminjam bila boleh
     let nama = String::from("Ali");
-
-    // ── Closure yang BORROW ───────────────────────────────────
     let salam = || println!("Halo, {}!", nama);
-    salam(); // OK
-    salam(); // OK
-    println!("{}", nama); // OK — nama masih valid
+    let salam2 = salam; // closure ini Copy: ia hanya menyimpan &nama
+    salam();
+    salam2();
 
-    // ── Closure yang MOVE (move keyword) ─────────────────────
-    let nama2 = String::from("Siti");
+    // `move`: nama berpindah ke dalam closure (perlu untuk thread::spawn)
+    let t = thread::spawn(move || println!("Dari thread: {}", nama));
+    t.join().unwrap();
 
-    let salam_pindah = move || println!("Halo, {}!", nama2);
-    // nama2 dipindah KE DALAM closure!
-
-    // println!("{}", nama2); // ERROR — nama2 sudah move ke closure
-
-    salam_pindah(); // OK
-    salam_pindah(); // OK (closure sendiri masih valid)
-
-    // ── Kenapa perlu move closure? ────────────────────────────
-    let nama3 = String::from("Amin");
-
-    // Thread perlu 'static lifetime — perlu move!
-    std::thread::spawn(move || {
-        println!("Thread: {}", nama3);
-        // nama3 dipindah ke thread
-    }).join().unwrap();
-
-    // println!("{}", nama3); // ERROR — sudah move ke thread
-
-    // ── FnOnce — closure yang consume capture ─────────────────
-    let data = vec![1, 2, 3];
-
-    // FnOnce: boleh panggil sekali sahaja (data dipindah dalam closure)
-    let proses: Box<dyn FnOnce() -> Vec<i32>> = Box::new(move || {
-        data // MOVE data keluar dari closure
-    });
-
-    let hasil = proses(); // panggil sekali
-    // proses();           // ERROR! FnOnce sudah consumed
-    println!("{:?}", hasil);
+    // Sejak edition 2021, closure menangkap MEDAN yang digunakan sahaja
+    let p = Pekerja { nama: String::from("Siti"), emel: String::from("siti@example.com") };
+    let cetak = move || println!("Medan dalam closure: {}", p.nama);
+    println!("Medan yang tinggal: {}", p.emel); // p.emel tidak ditangkap
+    cetak();
 }
 ```
+
+Output:
+
+```text
+Halo, Ali!
+Halo, Ali!
+Dari thread: Ali
+Medan yang tinggal: siti@example.com
+Medan dalam closure: Siti
+```
+
+- `let salam2 = salam;` tidak memindahkan `salam`: closure itu hanya menyimpan `&nama`, jadi ia `Copy`.
+- `thread::spawn` memerlukan `move` kerana thread boleh hidup lebih lama daripada fungsi yang menciptanya.
+- Sejak edition 2021, `move` hanya mengambil **medan yang disebut** (`p.nama`), bukan seluruh `p`.
+
+`Fn` / `FnMut` / `FnOnce` diterangkan dalam [Closures & Iterators](closures_iterators.md).
 
 ---
 
 # BAB 8: Move dalam Struct & Enum 🏗️
 
-## Struct Update Syntax & Move
+## Struct Update Syntax & Move, `match` pada Enum
 
 ```rust
-#[derive(Debug)]
 struct Pekerja {
-    id:       u32,
-    nama:     String,
+    id: u32,
+    nama: String,
     bahagian: String,
-    gaji:     f64,
+    gaji_sen: i64,
 }
 
-fn main() {
-    let p1 = Pekerja {
-        id:       1,
-        nama:     "Ali Ahmad".into(),
-        bahagian: "ICT".into(),
-        gaji:     4500.0,
-    };
-
-    // ── Struct update syntax ──────────────────────────────────
-    let p2 = Pekerja {
-        id:   2,
-        nama: "Siti Hawa".into(), // override nama
-        ..p1                       // baki dari p1
-    };
-
-    // p1.bahagian dan p1.gaji sudah MOVE ke p2!
-    // Tapi p1.id masih valid (u32: Copy)
-    // p1.nama belum move (override dengan nilai baru)
-
-    // println!("{}", p1.bahagian); // ERROR! bahagian sudah move
-    println!("{}", p1.id);      // OK! Copy
-    // println!("{:?}", p1);    // ERROR! partial move
-
-    println!("{:?}", p2);
-
-    // ── Partial struct move ───────────────────────────────────
-    let p3 = Pekerja {
-        id:       3,
-        nama:     "Amin".into(),
-        bahagian: "HR".into(),
-        gaji:     3800.0,
-    };
-
-    let nama = p3.nama; // MOVE field nama sahaja
-    println!("{}", nama);
-
-    // p3.nama sudah move, tapi field lain masih ada!
-    println!("{}", p3.id);      // OK
-    println!("{}", p3.bahagian); // OK
-    println!("{}", p3.gaji);    // OK
-    // println!("{:?}", p3);    // ERROR! partial move — tidak boleh guna keseluruhan
-}
-```
-
----
-
-## Move dalam Enum
-
-```rust
 #[derive(Debug)]
 enum Respons {
     Berjaya(String),
     Gagal { kod: u32, sebab: String },
-    Kosong,
 }
 
 fn main() {
-    let r = Respons::Berjaya("Data diterima".into());
+    let p1 = Pekerja { id: 1, nama: "Ali".into(), bahagian: "ICT".into(), gaji_sen: 450_000 };
 
-    // ── Match menggunakan move ────────────────────────────────
-    match r {
-        Respons::Berjaya(data) => {
-            // data di-MOVE keluar dari enum!
-            println!("Berjaya: {}", data);
+    // `..p1` mengambil HANYA medan yang tidak disebut: bahagian (move) dan gaji_sen (copy)
+    let p2 = Pekerja { id: 2, nama: "Siti".into(), ..p1 };
+    println!("p2: {} {} {} {}", p2.id, p2.nama, p2.bahagian, p2.gaji_sen);
+    println!("p1 yang tinggal: {} {} {}", p1.id, p1.nama, p1.gaji_sen);
+    // println!("{}", p1.bahagian); // E0382: bahagian sudah berpindah ke p2
+
+    for r in [Respons::Berjaya("Data diterima".into()), Respons::Gagal { kod: 404, sebab: "Tiada".into() }] {
+        // `match &r` meminjam; `match r` akan memindahkan String keluar
+        match &r {
+            Respons::Berjaya(data) => println!("OK: {}", data),
+            Respons::Gagal { kod, sebab } => println!("Gagal {}: {}", kod, sebab),
         }
-        Respons::Gagal { kod, sebab } => {
-            // kod (u32) = Copy, sebab (String) = Move
-            println!("Gagal {}: {}", kod, sebab);
-        }
-        Respons::Kosong => println!("Kosong"),
+        println!("  r masih sah: {:?}", r);
     }
-    // r tidak valid selepas match (kerana data dalam move)
-
-    // ── Match dengan reference ────────────────────────────────
-    let r2 = Respons::Gagal { kod: 404, sebab: "Tiada".into() };
-
-    match &r2 {
-        Respons::Berjaya(data) => println!("{}", data), // data: &String
-        Respons::Gagal { kod, sebab } => {
-            // kod: &u32, sebab: &String — PINJAM sahaja
-            println!("Gagal {}: {}", kod, sebab);
-        }
-        Respons::Kosong => {}
-    }
-
-    println!("{:?}", r2); // OK! r2 masih valid
 }
 ```
+
+Output:
+
+```text
+p2: 2 Siti ICT 450000
+p1 yang tinggal: 1 Ali 450000
+OK: Data diterima
+  r masih sah: Berjaya("Data diterima")
+Gagal 404: Tiada
+  r masih sah: Gagal { kod: 404, sebab: "Tiada" }
+```
+
+- `..p1` hanya mengambil medan yang **tidak** disebut. `p1.nama` masih sah kerana `nama` diberi nilai baru;
+  `p1.bahagian` berpindah; `p1.gaji_sen` (`i64`) disalin.
+- `match r` dengan corak `Berjaya(data)` memindahkan `String` keluar; `match &r` meminjamnya. Lebih lanjut:
+  [Match Lanjutan](match_advanced.md).
 
 ---
 
@@ -650,248 +709,728 @@ fn main() {
 
 ## Partial Move
 
+Memindahkan **satu** medan meninggalkan struct yang "berlubang": medan lain masih boleh diguna, tetapi
+struct sebagai satu keseluruhan tidak. `println!("{:?}", r)` pada ketika itu memberi:
+
+```text
+error[E0382]: borrow of partially moved value: `r`
+   = note: partial move occurs because `r.nama` has type `String`, which does not implement the `Copy` trait
+```
+
+Lubang itu boleh ditutup semula, atau dielakkan sama sekali:
+
 ```rust
 #[derive(Debug)]
 struct Rekod {
-    id:   u32,    // Copy
-    nama: String, // Move
-    data: Vec<u8>, // Move
+    id: u32,
+    nama: String,
+    data: Vec<u8>,
+}
+
+fn rekod(id: u32, nama: &str) -> Rekod {
+    Rekod { id, nama: nama.to_string(), data: vec![1, 2, 3] }
 }
 
 fn main() {
-    let r = Rekod {
-        id:   1,
-        nama: "Ali".into(),
-        data: vec![1, 2, 3],
-    };
+    // Partial move: hanya r.nama berpindah
+    let mut r = rekod(1, "Ali");
+    let nama = r.nama;
+    println!("{} | tinggal: {} {:?}", nama, r.id, r.data);
+    r.nama = String::from("Aisyah"); // isi semula → r lengkap semula
+    println!("{:?}", r);
 
-    // Partial move — ambil satu field
-    let nama = r.nama; // MOVE nama sahaja
+    // Cara 1: pinjam
+    let r2 = rekod(2, "Siti");
+    let pinjam: &str = &r2.nama;
+    println!("pinjam {} → {:?}", pinjam, r2);
 
-    // Copy field masih boleh akses
-    println!("ID: {}", r.id);    // OK (Copy)
+    // Cara 2: mem::take — ambil, tinggalkan Default ("")
+    let mut r3 = rekod(3, "Amin");
+    let ambil = std::mem::take(&mut r3.nama);
+    println!("take {} → {:?}", ambil, r3);
 
-    // Move field tidak boleh akses lagi
-    // println!("{}", r.nama);   // ERROR
+    // Cara 3: mem::replace — ambil, tinggalkan nilai pilihan anda
+    let mut r4 = rekod(4, "Zara");
+    let lama = std::mem::replace(&mut r4.nama, String::from("(dipadam)"));
+    println!("replace {} → {:?}", lama, r4);
 
-    // Keseluruhan struct tidak boleh guna
-    // println!("{:?}", r);      // ERROR (partial move)
-
-    // ── Cara elak partial move ────────────────────────────────
-
-    // Cara 1: Clone dahulu
-    let r2 = Rekod { id: 2, nama: "Siti".into(), data: vec![4, 5] };
-    let nama2 = r2.nama.clone(); // clone, bukan move
-    println!("{:?}", r2);         // OK! r2 masih lengkap
-
-    // Cara 2: Guna reference
-    let r3 = Rekod { id: 3, nama: "Amin".into(), data: vec![] };
-    let nama3: &str = &r3.nama;  // pinjam, bukan move
-    println!("{}", nama3);
-    println!("{:?}", r3);         // OK! r3 masih lengkap
-
-    // Cara 3: std::mem::take — ambil field, ganti dengan Default
-    let mut r4 = Rekod { id: 4, nama: "Zara".into(), data: vec![1] };
-    let nama4 = std::mem::take(&mut r4.nama); // ambil, ganti dengan ""
-    println!("Ambil: {}", nama4); // "Zara"
-    println!("r4.nama selepas take: '{}'", r4.nama); // ""
-
-    // Cara 4: std::mem::replace — ambil dan ganti dengan nilai lain
-    let mut r5 = Rekod { id: 5, nama: "Hadi".into(), data: vec![] };
-    let nama_lama = std::mem::replace(&mut r5.nama, "Nama Baru".into());
-    println!("Lama: {}", nama_lama); // "Hadi"
-    println!("Baru: {}", r5.nama);   // "Nama Baru"
-
-    // Cara 5: Destructure semua sekaligus
-    let r6 = Rekod { id: 6, nama: "Farid".into(), data: vec![1, 2] };
-    let Rekod { id, nama, data } = r6; // destructure semua
-    println!("id={}, nama={}, data={:?}", id, nama, data);
-    // r6 tidak valid selepas destructure
+    // Cara 4: destructure — ambil semua medan sekali gus
+    let Rekod { id, nama, data } = rekod(5, "Farid");
+    println!("destructure {} {} {:?}", id, nama, data);
 }
+```
+
+Output:
+
+```text
+Ali | tinggal: 1 [1, 2, 3]
+Rekod { id: 1, nama: "Aisyah", data: [1, 2, 3] }
+pinjam Siti → Rekod { id: 2, nama: "Siti", data: [1, 2, 3] }
+take Amin → Rekod { id: 3, nama: "", data: [1, 2, 3] }
+replace Zara → Rekod { id: 4, nama: "(dipadam)", data: [1, 2, 3] }
+destructure 5 Farid [1, 2, 3]
+```
+
+| Anda perlu… | Guna | Kos |
+|---|---|---|
+| Baca sahaja | `&r.nama` | Tiada |
+| Ambil medan, struct masih diperlukan, `Default` diterima | `std::mem::take(&mut r.nama)` | Tiada alokasi |
+| Ambil medan, tinggalkan nilai tertentu | `std::mem::replace(&mut r.nama, baru)` | Nilai baru |
+| Ambil semua, struct tidak diperlukan lagi | `let Rekod { id, nama, data } = r;` | Tiada |
+| Dua salinan bebas memang diperlukan | `r.nama.clone()` | Alokasi + salin |
+
+Dengan `&mut self`, anda **tidak boleh** memindahkan medan keluar walaupun sebentar (E0507): `take` dan
+`replace` ialah jawapannya. Untuk medan `Option<T>`, `self.medan.take()` melakukan perkara yang sama.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+E0382 yang paling asas ada dalam [Ownership › Error 1](ownership.md#error-1-e0382--borrow-of-moved-value).
+Lima ini ialah bentuk yang lebih licik.
+
+## Ralat 1: E0382 — move dalam gelung
+
+```rust,compile_fail,E0382
+fn hantar(mesej: String) {
+    println!("hantar: {mesej}");
+}
+
+fn main() {
+    let mesej = String::from("Mesyuarat jam 3");
+    for _ in 0..3 {
+        hantar(mesej);
+    }
+}
+```
+
+```text
+error[E0382]: use of moved value: `mesej`
+ --> e1_loop.rs:8:16
+  |
+6 |     let mesej = String::from("Mesyuarat jam 3");
+  |         ----- move occurs because `mesej` has type `String`, which does not implement the `Copy` trait
+7 |     for _ in 0..3 {
+  |     ------------- inside of this loop
+8 |         hantar(mesej);
+  |                ^^^^^ value moved here, in previous iteration of loop
+  |
+note: consider changing this parameter type in function `hantar` to borrow instead if owning the value isn't necessary
+ --> e1_loop.rs:1:18
+  |
+1 | fn hantar(mesej: String) {
+  |    ------        ^^^^^^ this parameter takes ownership of the value
+  |    |
+  |    in this function
+help: consider cloning the value if the performance cost is acceptable
+  |
+8 |         hantar(mesej.clone());
+  |                     ++++++++
+```
+
+**Kenapa:** pusingan pertama memindahkan `mesej`; pusingan kedua tiada apa untuk dihantar. Petunjuknya
+ialah frasa "in previous iteration of loop". **Betulkan:** `fn hantar(mesej: &str)` dan `hantar(&mesej)`.
+Compiler juga mencadangkan `.clone()`; itu tiga alokasi untuk teks yang hanya dibaca.
+
+## Ralat 2: E0184 — `Copy` bersama `Drop`
+
+```rust,compile_fail,E0184
+#[derive(Clone, Copy)]
+struct PemegangFail {
+    id: i32,
+}
+
+impl Drop for PemegangFail {
+    fn drop(&mut self) {
+        println!("tutup fail {}", self.id);
+    }
+}
+
+fn main() {
+    let _f = PemegangFail { id: 3 };
+}
+```
+
+```text
+error[E0184]: the trait `Copy` cannot be implemented for this type; the type has a destructor
+ --> e2_0184.rs:2:8
+  |
+1 | #[derive(Clone, Copy)]
+  |                 ---- in this derive macro expansion
+2 | struct PemegangFail {
+  |        ^^^^^^^^^^^^ `Copy` not allowed on types with destructors
+  |
+note: destructor declared here
+ --> e2_0184.rs:7:5
+  |
+7 |     fn drop(&mut self) {
+  |     ^^^^^^^^^^^^^^^^^^
+```
+
+**Kenapa:** kalau `PemegangFail` disalin, "tutup fail 3" akan berlaku dua kali, dan kali kedua mungkin
+menutup fail orang lain yang mendapat nombor yang sama. **Betulkan:** buang `Copy` (dan biasanya `Clone`).
+Pemilik sumber patut di-move.
+
+## Ralat 3: E0509 — memindahkan medan keluar daripada jenis yang ada `Drop`
+
+```rust,compile_fail,E0509
+struct Sesi {
+    token: String,
+}
+
+impl Drop for Sesi {
+    fn drop(&mut self) {
+        println!("sesi tamat");
+    }
+}
+
+fn main() {
+    let s = Sesi { token: String::from("abc123") };
+    let token = s.token;
+    println!("{token}");
+}
+```
+
+```text
+error[E0509]: cannot move out of type `Sesi`, which implements the `Drop` trait
+  --> e3_0509.rs:13:17
+   |
+13 |     let token = s.token;
+   |                 ^^^^^^^
+   |                 |
+   |                 cannot move out of here
+   |                 move occurs because `s.token` has type `String`, which does not implement the `Copy` trait
+   |
+help: consider borrowing here
+   |
+13 |     let token = &s.token;
+   |                 +
+help: consider cloning the value if the performance cost is acceptable
+   |
+13 |     let token = s.token.clone();
+   |                        ++++++++
+```
+
+**Kenapa:** `drop(&mut self)` akan berjalan nanti dan berhak melihat struct yang **lengkap**. Partial move
+dilarang pada jenis dengan `Drop`. **Betulkan:** pinjam, atau `mem::take`:
+
+```rust
+struct Sesi {
+    token: String,
+}
+
+impl Drop for Sesi {
+    fn drop(&mut self) {
+        println!("sesi tamat, token dalam struct: {:?}", self.token);
+    }
+}
+
+fn main() {
+    let mut s = Sesi { token: String::from("abc123") };
+    let token = std::mem::take(&mut s.token); // s kekal lengkap: token = ""
+    println!("diambil: {token}");
+}
+```
+
+Output:
+
+```text
+diambil: abc123
+sesi tamat, token dalam struct: ""
+```
+
+## Ralat 4: E0507 — memindahkan elemen keluar daripada `Vec` dengan indeks
+
+```rust,compile_fail,E0507
+fn main() {
+    let senarai = vec![String::from("Ali"), String::from("Siti")];
+    let pertama = senarai[0];
+    println!("{pertama}");
+}
+```
+
+```text
+error[E0507]: cannot move out of index of `Vec<String>`
+ --> e4_0507.rs:3:19
+  |
+3 |     let pertama = senarai[0];
+  |                   ^^^^^^^^^^ move occurs because value has type `String`, which does not implement the `Copy` trait
+  |
+help: consider borrowing here
+  |
+3 |     let pertama = &senarai[0];
+  |                   +
+help: consider cloning the value if the performance cost is acceptable
+  |
+3 |     let pertama = senarai[0].clone();
+  |                             ++++++++
+```
+
+**Kenapa:** `Vec` tidak boleh ada lubang; ia tidak menjejaki elemen mana yang sudah dipindah. Dengan
+`Vec<i32>` kod yang sama berfungsi, kerana `i32` disalin. **Betulkan** mengikut niat:
+
+- baca: `&senarai[0]`
+- keluarkan satu: `senarai.remove(0)` (mengekalkan susunan) atau `swap_remove(0)` (O(1))
+- habiskan semua: `for nama in senarai` atau `senarai.into_iter()`
+
+## Ralat 5: E0382 — `derive(Copy)` yang tidak menjadi `Copy`
+
+```rust,compile_fail,E0382
+#[derive(Clone, Copy)]
+struct Rujukan<'a, T> {
+    nilai: &'a T,
+}
+
+fn main() {
+    let nama = String::from("Ali");
+    let r1 = Rujukan { nilai: &nama };
+    let r2 = r1;
+    println!("{} {}", r1.nilai, r2.nilai);
+}
+```
+
+```text
+error[E0382]: borrow of moved value: `r1`
+  --> e5_generik.rs:10:23
+   |
+ 8 |     let r1 = Rujukan { nilai: &nama };
+   |         -- move occurs because `r1` has type `Rujukan<'_, String>`, which does not implement the `Copy` trait
+ 9 |     let r2 = r1;
+   |              -- value moved here
+10 |     println!("{} {}", r1.nilai, r2.nilai);
+   |                       ^^^^^^^^ value borrowed here after move
+   |
+help: consider cloning the value if the performance cost is acceptable
+   |
+ 9 |     let r2 = r1.clone();
+   |                ++++++++
+```
+
+**Kenapa:** `derive` menambah syarat pada setiap parameter jenis: `impl<T: Copy> Copy for Rujukan<'_, T>`.
+`Rujukan<String>` tidak memenuhinya, walaupun medannya `&T` sentiasa `Copy`. **Betulkan** dengan `impl` sendiri:
+
+```rust
+struct Rujukan<'a, T> {
+    nilai: &'a T,
+}
+
+// Tulis sendiri TANPA syarat `T: Copy`: yang disalin hanyalah reference
+impl<T> Clone for Rujukan<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Rujukan<'_, T> {}
+
+fn main() {
+    let nama = String::from("Ali");
+    let r1 = Rujukan { nilai: &nama };
+    let r2 = r1;
+    println!("{} {}", r1.nilai, r2.nilai);
+}
+```
+
+Output:
+
+```text
+Ali Ali
 ```
 
 ---
 
-# BAB 10: Mini Project — Fahami Setiap Kes 🏗️
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Yang berlaku (diuji) |
+|---|---|
+| `let _ = a;` | **Bukan** move: `_` tidak mengikat apa-apa, `a` masih sah. `let _x = a;` memindahkannya |
+| `vec![s; 3]` dengan `s: String` | `s` berpindah masuk dan diklon untuk elemen lain: hanya satu elemen memakai heap asal |
+| `if let Some(x) = o` dengan `o: Option<String>` | `o` partially moved; guna `if let Some(x) = &o` |
+| Move berlaku dalam `if false { … }` | Tetap E0382 selepasnya: compiler tidak menilai syarat |
+| `let mut a = …; let b = a; a = baru;` | Sah: `a` diisi semula |
+| `0..3` diguna dua kali selepas `.sum()` | E0382: `Range` bukan `Copy`. Guna `(0..3)` baru atau `.clone()` |
+| `move ||` pada kaunter `i32` | Closure mengira salinannya; kaunter luar kekal 0 |
+
+---
+
+# 🏗️ Makmal: Kaunter Kehadiran
+
+Bina semula sistem daripada Senario. Dua jenis `Copy` (`Titik`, `Status`) dan dua jenis move (`Pekerja`,
+`Kaunter`). Peraturan makmal: **tiada `.clone()`**. Kalau anda rasa memerlukannya, tanya siapa yang
+patut memiliki nilai itu.
+
+## Kod Permulaan
+
+Simpan sebagai `src/main.rs`. Ia compile tanpa amaran; `cargo run` panic pada `todo!()` pertama.
 
 ```rust
-// Demonstrasi komprehensif semua kes move vs copy
+//! Makmal: Kaunter Kehadiran — siapa memiliki apa?
 
-use std::collections::HashMap;
+// ─── Jenis Copy: kecil, tiada heap, tiada Drop ────────────────
 
-// ── Struct Copy ────────────────────────────────────────────────
+/// Kedudukan dalam meter dari satu titik rujukan.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct GPS {
-    lat: f64,
-    lon: f64,
+struct Titik {
+    x: i64,
+    y: i64,
 }
 
-impl GPS {
-    fn baru(lat: f64, lon: f64) -> Self {
-        GPS { lat, lon }
-    }
-
-    fn jarak_dari(&self, lain: GPS) -> f64 {
-        // lain: Copy — guna tanpa move
-        let dlat = (lain.lat - self.lat).to_radians();
-        let dlon = (lain.lon - self.lon).to_radians();
-        let a = (dlat/2.0).sin().powi(2)
-              + self.lat.to_radians().cos()
-              * lain.lat.to_radians().cos()
-              * (dlon/2.0).sin().powi(2);
-        6371.0 * 2.0 * a.sqrt().atan2((1.0-a).sqrt())
-    }
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Status {
+    DalamKawasan,
+    LuarKawasan,
 }
 
-// ── Struct Move ────────────────────────────────────────────────
-#[derive(Debug, Clone)]
+// ─── Jenis Move: memiliki String ──────────────────────────────
+
+#[derive(Debug, PartialEq)]
 struct Pekerja {
-    id:        u32,
-    nama:      String,
-    lokasi:    GPS,      // Copy field
-    rekod:     Vec<String>, // Move field
+    id: u32,
+    nama: String,
 }
 
-// ── Sistem yang demonstrasi ────────────────────────────────────
-struct SistemKehadiran {
-    pekerja:   HashMap<u32, Pekerja>,
-    pejabat:   GPS,
-    rekod_log: Vec<String>,
+struct Kaunter {
+    pejabat: Titik,
+    jejari: i64,
+    pekerja: Vec<Pekerja>,
+    log: Vec<String>,
 }
 
-impl SistemKehadiran {
-    fn baru() -> Self {
-        SistemKehadiran {
-            pekerja:   HashMap::new(),
-            pejabat:   GPS::baru(6.0538, 102.2503), // KADA Kemubu
-            rekod_log: Vec::new(),
-        }
+impl Titik {
+    /// Tugasan 1: true jika jarak ke `pusat` <= `jejari` meter.
+    fn dalam_jejari(self, pusat: Titik, jejari: i64) -> bool {
+        // TODO: dx*dx + dy*dy <= jejari*jejari (tiada punca kuasa dua diperlukan)
+        let _ = (self.x, self.y, pusat, jejari);
+        todo!()
+    }
+}
+
+impl Kaunter {
+    fn baru(pejabat: Titik, jejari: i64) -> Self {
+        Kaunter { pejabat, jejari, pekerja: Vec::new(), log: Vec::new() }
     }
 
-    fn daftar_pekerja(&mut self, pekerja: Pekerja) {
-        // pekerja MOVE ke HashMap
-        let id = pekerja.id;
-        self.pekerja.insert(id, pekerja);
-        // pekerja tidak valid selepas ini
+    /// Tugasan 2: simpan pekerja. Jika ID sudah wujud, PULANGKAN pekerja itu kepada pemanggil.
+    fn daftar(&mut self, baru: Pekerja) -> Result<(), Pekerja> {
+        // TODO: ID sudah ada → Err(baru); jika tidak, push dan Ok(())
+        let _ = (&self.pekerja, baru);
+        todo!()
     }
 
-    // Return &Pekerja — bukan move, pinjam
-    fn cari(&self, id: u32) -> Option<&Pekerja> {
-        self.pekerja.get(&id)
+    /// Tugasan 3: catat kehadiran. None jika ID tidak dikenali.
+    fn masuk(&mut self, id: u32, lokasi: Titik) -> Option<Status> {
+        // TODO: cari pekerja (None jika tiada), kira Status, push "<nama> <Status:?>" ke log
+        let _ = (id, lokasi.dalam_jejari(self.pejabat, self.jejari));
+        let _ = [Status::DalamKawasan, Status::LuarKawasan];
+        todo!()
     }
 
-    fn daftar_masuk(&mut self, id: u32, lokasi_semasa: GPS) {
-        // GPS adalah Copy — boleh hantar terus
-        let pejabat = self.pejabat; // COPY GPS
-
-        if let Some(pekerja) = self.pekerja.get_mut(&id) {
-            let jarak = lokasi_semasa.jarak_dari(pejabat); // Copy GPS ke fungsi
-
-            let entri = if jarak <= 0.1 {
-                format!("[MASUK] {} — dalam kawasan ({:.3}km)", pekerja.nama, jarak)
-            } else {
-                format!("[MASUK] {} — luar kawasan ({:.3}km)!", pekerja.nama, jarak)
-            };
-
-            pekerja.rekod.push(entri.clone()); // push ke Vec milik pekerja
-            self.rekod_log.push(entri);          // push ke log global
-        }
+    /// Tugasan 4: serahkan log semasa dan tinggalkan log kosong. Tiada clone.
+    fn ambil_log(&mut self) -> Vec<String> {
+        // TODO: std::mem::take
+        todo!()
     }
 
-    fn cetak_laporan(&self) {
-        println!("\n=== Laporan Kehadiran ===");
-        // iterate — pinjam semua, tiada move
-        for (id, pekerja) in &self.pekerja {
-            println!("\nPekerja #{}: {}", id, pekerja.nama);
-            for entri in &pekerja.rekod {
-                println!("  {}", entri);
-            }
-        }
-    }
-
-    fn eksport_log(self) -> Vec<String> {
-        // self MOVE — consume SistemKehadiran
-        // Kembalikan ownership log
-        self.rekod_log
-        // self (dan semua data dalam HashMap) di-drop di sini
+    /// Tugasan 5: keluarkan pekerja dari kaunter dan serahkan pemilikannya.
+    fn keluarkan(&mut self, id: u32) -> Option<Pekerja> {
+        // TODO: cari indeks dengan position, kemudian Vec::remove
+        let _ = id;
+        todo!()
     }
 }
 
 fn main() {
-    println!("=== Move vs Copy dalam Tindakan ===\n");
+    let pejabat = Titik { x: 0, y: 0 };
+    let mut kaunter = Kaunter::baru(pejabat, 100);
+    println!("1. pejabat masih boleh diguna: {:?}", pejabat); // Copy
 
-    // ── Demo 1: GPS adalah Copy ───────────────────────────────
-    println!("--- GPS (Copy Type) ---");
-    let gps1 = GPS::baru(6.0538, 102.2503);
-    let gps2 = gps1;           // COPY!
-    println!("gps1: {:?}", gps1); // OK!
-    println!("gps2: {:?}", gps2); // OK!
-    println!("Jarak: {:.3}km", gps1.jarak_dari(gps2)); // gps2 di-copy ke fungsi
-
-    // ── Demo 2: Pekerja adalah Move ───────────────────────────
-    println!("\n--- Pekerja (Move Type) ---");
-    let p1 = Pekerja {
-        id:     1,
-        nama:   "Ali Ahmad".into(),
-        lokasi: GPS::baru(6.0540, 102.2510),
-        rekod:  Vec::new(),
-    };
-
-    let p2 = p1.clone(); // Clone — p1 masih valid!
-    println!("Selepas clone: {:?}", p1.nama); // OK
-
-    // ── Demo 3: Sistem lengkap ────────────────────────────────
-    println!("\n--- Sistem Kehadiran ---");
-    let mut sistem = SistemKehadiran::baru();
-
-    // Daftar pekerja — MOVE ke sistem
-    sistem.daftar_pekerja(p1);  // p1 move ke sistem
-    sistem.daftar_pekerja(p2);  // p2 move ke sistem
-    // p1, p2 tidak valid lagi!
-
-    sistem.daftar_pekerja(Pekerja {
-        id:     3,
-        nama:   "Amin Razak".into(),
-        lokasi: GPS::baru(6.0600, 102.2600), // jauh dari pejabat
-        rekod:  Vec::new(),
-    });
-
-    // Daftar masuk dengan GPS (Copy — boleh hantar terus)
-    let lokasi_ali   = GPS::baru(6.0539, 102.2504); // dekat pejabat
-    let lokasi_siti  = GPS::baru(6.0538, 102.2503); // tepat pejabat
-    let lokasi_amin  = GPS::baru(6.0700, 102.2700); // jauh
-
-    sistem.daftar_masuk(1, lokasi_ali);
-    sistem.daftar_masuk(2, lokasi_siti);
-    sistem.daftar_masuk(3, lokasi_amin);
-
-    // Masih boleh guna GPS (Copy!)
-    println!("Lokasi Ali masih valid: {:?}", lokasi_ali);
-
-    // Cetak laporan (pinjam sistem)
-    sistem.cetak_laporan();
-
-    // Cari pekerja (pinjam)
-    if let Some(p) = sistem.cari(1) {
-        println!("\nPekerja 1: {}", p.nama);
-        // p adalah &Pekerja — pinjam sahaja
+    let ali = Pekerja { id: 1, nama: String::from("Ali") };
+    println!("2. daftar Ali  → {:?}", kaunter.daftar(ali));
+    let siti = Pekerja { id: 1, nama: String::from("Siti") }; // ID tersilap
+    match kaunter.daftar(siti) {
+        Ok(()) => println!("3. daftar Siti → diterima"),
+        Err(p) => {
+            println!("3. daftar Siti → ID {} sudah wujud; cuba ID 2", p.id);
+            let _ = kaunter.daftar(Pekerja { id: 2, ..p }); // nama berpindah, tiada clone
+        }
     }
 
-    // eksport_log — CONSUME sistem (Move!)
-    let log = sistem.eksport_log();
-    // sistem tidak valid lagi!
+    let gerbang = Titik { x: 60, y: 80 }; // tepat 100 m
+    println!("4. Ali di gerbang  → {:?}", kaunter.masuk(1, gerbang));
+    println!("5. Siti di gerbang → {:?}", kaunter.masuk(2, gerbang)); // gerbang masih sah
+    println!("6. Siti di rumah   → {:?}", kaunter.masuk(2, Titik { x: 5_000, y: 0 }));
+    println!("7. ID 9            → {:?}", kaunter.masuk(9, gerbang));
 
-    println!("\n=== Log Global ===");
-    for entri in &log {
-        println!("{}", entri);
+    let log = kaunter.ambil_log();
+    println!("8. log diambil: {:?}", log);
+    println!("9. baki log: {}", kaunter.log.len());
+
+    let keluar = kaunter.keluarkan(1);
+    println!("10. keluarkan 1 → {:?}, tinggal {}", keluar, kaunter.pekerja.len());
+}
+
+#[cfg(test)]
+mod ujian {
+    use super::*;
+
+    fn kaunter() -> Kaunter {
+        let mut k = Kaunter::baru(Titik { x: 10, y: 10 }, 5);
+        k.daftar(Pekerja { id: 1, nama: "Ali".into() }).unwrap();
+        k
     }
 
-    println!("\n=== Ringkasan Move vs Copy ===");
-    println!("GPS (Copy):     boleh guna selepas assign, pass ke fungsi, dll");
-    println!("Pekerja (Move): ownership pindah, perlu clone untuk kekalkan");
-    println!("&Pekerja (ref): pinjam sahaja, asal masih valid");
+    #[test]
+    fn id_bertindih_memulangkan_pekerja() {
+        let mut k = kaunter();
+        let ditolak = k.daftar(Pekerja { id: 1, nama: "Siti".into() }).unwrap_err();
+        assert_eq!(ditolak.nama, "Siti");
+        assert_eq!(k.pekerja[0].nama, "Ali"); // yang asal tidak ditimpa
+    }
+
+    #[test]
+    fn sempadan_jejari_dikira_dalam() {
+        let pusat = Titik { x: 10, y: 10 };
+        assert!(Titik { x: 13, y: 14 }.dalam_jejari(pusat, 5)); // 3-4-5
+        assert!(!Titik { x: 14, y: 14 }.dalam_jejari(pusat, 5));
+    }
+
+    #[test]
+    fn ambil_log_mengosongkan_tanpa_menyalin() {
+        let mut k = kaunter();
+        assert_eq!(k.masuk(1, Titik { x: 10, y: 10 }), Some(Status::DalamKawasan));
+        let alamat = k.log.as_ptr();
+        let log = k.ambil_log();
+        assert_eq!(log.as_ptr(), alamat); // buffer heap yang sama: move, bukan clone
+        assert!(k.log.is_empty());
+        assert_eq!(k.masuk(9, Titik { x: 0, y: 0 }), None);
+    }
+
+    #[test]
+    fn keluarkan_menyerahkan_pemilikan() {
+        let mut k = kaunter();
+        assert_eq!(k.keluarkan(1), Some(Pekerja { id: 1, nama: "Ali".into() }));
+        assert_eq!(k.keluarkan(1), None);
+    }
 }
 ```
+
+## Tugasan
+
+1. **`dalam_jejari`** — bandingkan kuasa dua jarak dengan kuasa dua jejari. Kenapa `self` dan `pusat` boleh
+   diambil dengan nilai tanpa menyusahkan pemanggil?
+2. **`daftar`** — ID bertindih memulangkan `Err(baru)`: pekerja yang ditolak kembali kepada pemanggil.
+3. **`masuk`** — `None` untuk ID tidak dikenali; jika tidak, tambah satu baris log dan pulangkan `Status`.
+4. **`ambil_log`** — serahkan log dan tinggalkan log kosong, tanpa menyalin.
+5. **`keluarkan`** — keluarkan pekerja dan serahkan pemilikannya. `self.pekerja[i]` akan memberi E0507.
+
+**Eksperimen:** buang `Copy` daripada `Titik` dan jalankan `cargo check`. Berapa tempat rosak, dan mana
+satu yang wajar menerima `&Titik`?
+
+**Output yang dijangka:**
+
+```text
+1. pejabat masih boleh diguna: Titik { x: 0, y: 0 }
+2. daftar Ali  → Ok(())
+3. daftar Siti → ID 1 sudah wujud; cuba ID 2
+4. Ali di gerbang  → Some(DalamKawasan)
+5. Siti di gerbang → Some(DalamKawasan)
+6. Siti di rumah   → Some(LuarKawasan)
+7. ID 9            → None
+8. log diambil: ["Ali DalamKawasan", "Siti DalamKawasan", "Siti LuarKawasan"]
+9. baki log: 0
+10. keluarkan 1 → Some(Pekerja { id: 1, nama: "Ali" }), tinggal 1
+```
+
+<details>
+<summary>💡 Petunjuk 1 — <code>daftar</code></summary>
+
+`self.pekerja.iter().any(|p| p.id == baru.id)` hanya meminjam. Selepas itu `baru` masih milik anda: sama ada
+`push(baru)` atau `Err(baru)`, tidak kedua-duanya.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — <code>masuk</code></summary>
+
+`let pekerja = self.pekerja.iter().find(|p| p.id == id)?;` meminjam `self.pekerja`. Bina `String` dengan
+`format!`, kemudian `self.log.push(..)`: medan yang berbeza, jadi tiada konflik borrow.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — <code>ambil_log</code> dan <code>keluarkan</code></summary>
+
+`std::mem::take(&mut self.log)`; `Vec::new()` yang ditinggalkan tidak membuat alokasi.
+`position(..)?` memberi indeks, `remove(i)` memulangkan `Pekerja` (bukan reference).
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Tugasan 1 dalam `impl Titik`, selebihnya dalam `impl Kaunter`:
+
+```rust,ignore
+    /// Tugasan 1: true jika jarak ke `pusat` <= `jejari` meter.
+    fn dalam_jejari(self, pusat: Titik, jejari: i64) -> bool {
+        let (dx, dy) = (self.x - pusat.x, self.y - pusat.y);
+        dx * dx + dy * dy <= jejari * jejari
+    }
+
+    /// Tugasan 2: simpan pekerja. Jika ID sudah wujud, PULANGKAN pekerja itu kepada pemanggil.
+    fn daftar(&mut self, baru: Pekerja) -> Result<(), Pekerja> {
+        if self.pekerja.iter().any(|p| p.id == baru.id) {
+            return Err(baru); // ownership kembali; tiada data hilang
+        }
+        self.pekerja.push(baru);
+        Ok(())
+    }
+
+    /// Tugasan 3: catat kehadiran. None jika ID tidak dikenali.
+    fn masuk(&mut self, id: u32, lokasi: Titik) -> Option<Status> {
+        let pekerja = self.pekerja.iter().find(|p| p.id == id)?;
+        let status = if lokasi.dalam_jejari(self.pejabat, self.jejari) {
+            Status::DalamKawasan
+        } else {
+            Status::LuarKawasan
+        };
+        let baris = format!("{} {:?}", pekerja.nama, status);
+        self.log.push(baris); // baris berpindah ke log; tiada clone
+        Some(status) // Status ialah Copy
+    }
+
+    /// Tugasan 4: serahkan log semasa dan tinggalkan log kosong. Tiada clone.
+    fn ambil_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
+    /// Tugasan 5: keluarkan pekerja dari kaunter dan serahkan pemilikannya.
+    fn keluarkan(&mut self, id: u32) -> Option<Pekerja> {
+        let i = self.pekerja.iter().position(|p| p.id == id)?;
+        Some(self.pekerja.remove(i))
+    }
+```
+
+`cargo test` → `4 passed` (ujian sudah ada dalam kod permulaan).
+
+**Kenapa begini:**
+
+- `Err(baru)` menjadikan kehilangan data **kelihatan**: `Result` yang diabaikan memberi amaran
+  `unused_must_use`, tidak seperti `HashMap::insert` yang menimpa secara senyap.
+- `Pekerja { id: 2, ..p }` dalam `main` memindahkan `nama` daripada pekerja yang ditolak: tiada `clone`.
+- `Status` `Copy`, jadi ia boleh dicetak dalam log **dan** dipulangkan.
+- Ujian `ambil_log_mengosongkan_tanpa_menyalin` membandingkan alamat heap: bukti ia move, bukan clone.
+</details>
+
+## 🏆 Cabaran
+
+1. Tambah `tutup(self) -> (Vec<Pekerja>, Vec<String>)` yang menghabiskan kaunter. Kenapa memanggil
+   `kaunter.masuk(..)` selepasnya menjadi ralat compile, dan kenapa itu bagus?
+2. Tambah `impl Drop for Kaunter` yang mencetak bilangan log yang belum diambil. `tutup` anda kini gagal
+   dengan E0509: betulkan dengan `mem::take`.
+3. Jenis `Giliran(u32)` untuk nombor giliran yang hanya boleh digunakan **sekali**. Patutkah ia `Copy`?
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Yang mana `Copy`?
+
+- A) `Box<i32>`  B) `&String`  C) `&mut i32`  D) `[String; 2]`
+
+<details><summary>Jawapan</summary>
+
+**B.** Reference kongsi sentiasa `Copy`, tidak kira apa yang ditunjuknya.
+</details>
+
+**2. Ramal output.**
+
+```rust
+fn main() {
+    let mut n = 10;
+    let mut f = move || {
+        n -= 1;
+        n
+    };
+    f();
+    f();
+    println!("{} {}", f(), n);
+}
+```
+
+<details><summary>Jawapan</summary>
+
+**`7 10`.** `move` menyalin `n` ke dalam closure. Closure mengurangkan salinannya sendiri.
+</details>
+
+**3. Compile atau tidak?**
+
+```rust,compile_fail,E0382
+fn main() {
+    let s = String::from("Ali");
+    let hantar = false;
+    if hantar {
+        drop(s);
+    }
+    println!("{s}");
+}
+```
+
+<details><summary>Jawapan</summary>
+
+**Tidak** (E0382). Salah satu laluan memindahkan `s`, dan itu sudah cukup. Compiler tidak menilai
+`hantar == false`.
+</details>
+
+**4. Cari bug.** Markah semua pelajar patut naik 5, tetapi tiada yang berubah. Tiada amaran.
+
+```rust,ignore
+for mut p in pelajar {      // pelajar: [Pelajar; 3], Pelajar: Copy
+    p.tambah_markah(5);
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`Pelajar` ialah `Copy`, jadi gelung mengubah salinan. Guna `for p in &mut pelajar`. Kalau `Pelajar` bukan
+`Copy`, menggunakan `pelajar` selepas gelung akan menjadi E0382 dan bug ini tertangkap semasa compile.
+</details>
+
+**5. Terangkan.** Memindahkan `String` sepanjang 1 GB: berapa bait yang disalin?
+
+<details><summary>Jawapan</summary>
+
+**24 bait** (ptr, len, cap) pada 64-bit. Kandungan heap tidak disentuh.
+</details>
+
+**6. Senario.** Pustaka anda ada `#[derive(Clone, Copy)] pub struct Tetapan { had: u32 }`. Versi baru perlu
+medan `nama: String`. Apa akibatnya kepada pengguna?
+
+<details><summary>Jawapan</summary>
+
+`Copy` mesti dibuang (E0204), dan semua kod pengguna yang menggunakan `Tetapan` selepas memberikannya
+kepada fungsi kini gagal dengan E0382. Itu perubahan *breaking*: perlu versi major. Sebab itu `Copy` pada
+jenis `pub` ialah janji, bukan kemudahan.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Move dan Copy menyalin bait yang **sama**; bezanya sama ada yang asal masih sah.
+- `Copy` = semua medan `Copy` + tiada `Drop` + pengarang **memilih**nya. "Tiada heap" tidak mencukupi (`0..3`).
+- `&T` `Copy`; `&mut T` tidak, tetapi di-*reborrow* secara automatik bila dihantar ke fungsi.
+- Closure `Copy` jika semua tangkapannya `Copy`.
+- Perangkap `Copy`: anda mengubah salinan, dan compiler diam.
+- Partial move: pinjam, `mem::take`, `mem::replace`, atau destructure. Jenis dengan `Drop` melarangnya (E0509).
+- `.clone()` untuk mendiamkan compiler boleh menyembunyikan pepijat. Tanya dahulu: siapa patut memiliki ini?
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Ownership](ownership.md) | Asas: tiga peraturan, borrow |
+| [References & Lifetimes](references_lifetimes.md) | Bab seterusnya: `&T`, `&mut T`, lifetime dalam struct |
+| [Derive](derive_guide.md) | `Clone`, `Copy` dan derive lain |
+| [Clone vs Alternatif](clone_vs_alternatives.md) | Bila `clone()` memang jawapannya |
+| [Closures & Iterators](closures_iterators.md) | Tangkapan, `FnOnce` |
+| [Drop & Lifecycle](drop_lifecycle.md) | Bila dan bagaimana `drop` berjalan |
 
 ---
 
@@ -899,72 +1438,25 @@ fn main() {
 
 ## Carta Ringkas
 
-```
-SOALAN: Adakah jenis ini Copy atau Move?
-
-Ada heap allocation? (String, Vec, HashMap, Box)
-  YA  → MOVE
-  TIDAK → teruskan...
-
-Ada implementasi Drop?
-  YA  → MOVE (Copy dan Drop tidak boleh bersama)
-  TIDAK → teruskan...
-
-Semua field/elemen adalah Copy?
-  YA  → MUNGKIN Copy (kalau derive Copy)
-  TIDAK → MOVE
-
-Adakah #[derive(Copy, Clone)]?
-  YA  → COPY
-  TIDAK → MOVE (default untuk struct/enum)
+```text
+Ada impl Drop?                       ya → MOVE (E0184 jika cuba Copy)
+Ada medan bukan Copy?                ya → MOVE (E0204 jika cuba Copy)
+Ada #[derive(Clone, Copy)]?       tidak → MOVE (lalai untuk struct/enum)
+                                     ya → COPY
+Tidak pasti?   fn mesti_copy<T: Copy>() {}   mesti_copy::<JenisSaya>();
 ```
 
 ## Jadual Jenis
 
-```
-Copy Types                       Move Types
-──────────────────────────────────────────────────────
-Semua integer (i32, u64, ...)    String
-Semua float (f32, f64)           Vec<T>
-bool, char                       HashMap<K,V>, HashSet<T>
-&T (immutable reference)         Box<T>
-[T; N] jika T: Copy              Rc<T>, Arc<T>
-(A, B) jika A,B: Copy            Closure (yang capture move)
-struct/enum jika derive(Copy)    struct/enum dengan non-Copy field
-  + semua field Copy             File, Mutex, MutexGuard, dll
-```
-
-## Kaedah Berguna
-
-```rust,ignore
-// Bila perlu "move" tapi kekalkan placeholder
-std::mem::take(&mut field)      // ambil field, ganti dengan Default
-std::mem::replace(&mut f, new)  // ambil field, ganti dengan new
-
-// Bila perlu guna selepas move
-value.clone()                    // buat salinan
-&value                           // pinjam sahaja
-
-// Periksa sama ada Copy
-fn is_copy<T: Copy>(_: &T) {}
-is_copy(&42i32);                 // OK — i32 adalah Copy
-// is_copy(&String::new());      // ERROR — String bukan Copy
-```
-
-## Peraturan Mudah
-
-```
-1. Primitif (int, float, bool, char) = COPY
-2. Reference (&T) = COPY (pointer yang kecil)
-3. String, Vec, HashMap = MOVE (ada heap)
-4. Struct anda = MOVE melainkan anda #[derive(Copy)] + semua field Copy
-5. Clone = buat salinan, MAHAL
-6. Move = pindah ownership, salin size_of::<T>() bait sahaja
-7. Copy = salin bytes, sama kos dengan move (jenis Copy yang besar, cth [u8; 4096], tetap salin 4 KB)
-8. Drop + Copy = MUSTAHIL (Rust tidak benarkan)
-```
+| Copy | Move |
+|---|---|
+| integer, float, `bool`, `char`, `()` | `String`, `Vec<T>`, `HashMap<K, V>` |
+| `&T`, `fn(..) -> ..` | `&mut T` |
+| `[T; N]`, tuple, `Option<T>` jika ahlinya `Copy` | `[T; N]`, tuple, `Option<T>` jika ada ahli bukan `Copy` |
+| struct/enum dengan `derive(Clone, Copy)` | struct/enum tanpa derive itu |
+| closure yang tangkapannya semua `Copy` | closure yang memiliki `String`, `Vec`, atau memegang `&mut` |
+| | `Box`, `Rc`, `Arc`, `File`, `MutexGuard`, `Range` |
 
 ---
 
-*Move semantics adalah jiwa Rust — ownership yang jelas, resource yang selamat.*
-*Fahami stack vs heap, dan separuh misteri Move vs Copy terungkai.* 🦀
+*Move semantics: bait yang sama, pemilik yang jelas.* 🦀

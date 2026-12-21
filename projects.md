@@ -35,7 +35,7 @@ aplikasi web production:
 | Kalkulator Bil Elektrik | [Asas Bahasa › Makmal: Kalkulator Bil Elektrik](asas_bahasa.md#-makmal-kalkulator-bil-elektrik) | `const`, fungsi, `if` expression, `for` |
 | CLI Todo App | [Head First Rust (Lawatan Pantas) › BAB 9: Mini Project  CLI Todo App](head-first.md#bab-9-mini-project--cli-todo-app-) | struct, enum, `Vec`, `match`, Result |
 | Inventory System | [Ownership › Makmal: Sistem Inventori Kedai](ownership.md#-makmal-sistem-inventori-kedai) | ownership, move, borrow |
-| Fahami Setiap Kes Move/Copy | [Move vs Copy (Pendalaman) › BAB 10: Mini Project  Fahami Setiap Kes](move_vs_copy.md#bab-10-mini-project--fahami-setiap-kes-) | move, copy, clone |
+| Kaunter Kehadiran | [Move vs Copy (Pendalaman) › Makmal: Kaunter Kehadiran](move_vs_copy.md#-makmal-kaunter-kehadiran) | move, `Copy`, `mem::take`, `Err(nilai)` |
 | Text Analyser | [References & Lifetimes › Makmal: Text Analyser  Pinjam, Jangan Salin](references_lifetimes.md#-makmal-text-analyser--pinjam-jangan-salin) | slice, lifetime |
 | Sistem Pengurusan Staf | [Struct & Enum › Makmal: Sistem Pengurusan Staf  Struct, Enum dan impl](struct_enum.md#-makmal-sistem-pengurusan-staf--struct-enum-dan-impl) | struct, enum, Option, Result |
 | Interpreter Ekspresi (kalkulator) | [Match & Pattern Matching › Makmal: Interpreter Ekspresi](match_advanced.md#-makmal-interpreter-ekspresi) | enum rekursif, `match`, `Box` |

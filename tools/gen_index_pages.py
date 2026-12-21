@@ -247,7 +247,7 @@ P = {
   ("Kalkulator Bil Elektrik", ref("asas_bahasa", "Makmal: Kalkulator Bil"), "`const`, fungsi, `if` expression, `for`"),
   ("CLI Todo App", ref("head-first", "Mini Project — CLI Todo"), "struct, enum, `Vec`, `match`, Result"),
   ("Inventory System", ref("ownership", "Makmal: Sistem Inventori"), "ownership, move, borrow"),
-  ("Fahami Setiap Kes Move/Copy", ref("move_vs_copy", "Mini Project"), "move, copy, clone"),
+  ("Kaunter Kehadiran", ref("move_vs_copy", "Makmal: Kaunter Kehadiran"), "move, `Copy`, `mem::take`, `Err(nilai)`"),
   ("Text Analyser", ref("references_lifetimes", "Makmal: Text Analyser"), "slice, lifetime"),
   ("Sistem Pengurusan Staf", ref("struct_enum", "Makmal: Sistem Pengurusan Staf"), "struct, enum, Option, Result"),
   ("Interpreter Ekspresi (kalkulator)", ref("match_advanced", "Makmal: Interpreter"), "enum rekursif, `match`, `Box`"),
