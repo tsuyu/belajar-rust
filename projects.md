@@ -21,7 +21,7 @@ aplikasi web production:
 | 6 | [Pemproses Pesanan Serentak › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | async, `spawn`, Semaphore, timeout | 4–5 |
 | 7 | [REST API Pekerja (Axum) › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | Axum, state, error HTTP | 4, 6 |
 | 8 | [CRUD Axum + SQLx + Askama › Makmal: CRUD Diuji Tanpa MySQL](crud.md#-makmal-crud-diuji-tanpa-mysql) | SQLx, template | 7 |
-| 9 | [Caching Layer › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, cache | 7 |
+| 9 | [Lapisan Cache Pekerja › Makmal: Lapisan Cache Pekerja](redis_integration.md#-makmal-lapisan-cache-pekerja) | Redis, cache | 7 |
 | 10 | [Log Masuk yang Selamat › Makmal: Log Masuk yang Selamat](web_security.md#-makmal-log-masuk-yang-selamat) | auth, hash, rate limit | 7–9 |
 | 11 | [Sistem Audit › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit | 7–10 |
 
@@ -106,7 +106,7 @@ aplikasi web production:
 | Web Portal (Askama) | [Askama Templating › BAHAGIAN 10: Mini Project  KADA Web Portal](askama_guide.md#bahagian-10-mini-project--kada-web-portal-) | template, Axum |
 | REST API (Actix-web) | [Actix Web Guide › BAHAGIAN 10: Mini Project  KADA REST API](actix_web_guide.md#bahagian-10-mini-project--kada-rest-api-) | Actix |
 | CRUD Axum + SQLx + Askama | [CRUD › Makmal: CRUD Diuji Tanpa MySQL](crud.md#-makmal-crud-diuji-tanpa-mysql) | PRG, validasi 422, padam POST, `oneshot` |
-| Caching Layer | [Redis Integration › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, pool, cache-aside |
+| Lapisan Cache Pekerja | [Redis Integration › Makmal: Lapisan Cache Pekerja](redis_integration.md#-makmal-lapisan-cache-pekerja) | cache-aside, had kadar atomik, Lua, `SCAN` |
 | Log Masuk yang Selamat | [Web Security › Makmal: Log Masuk yang Selamat](web_security.md#-makmal-log-masuk-yang-selamat) | Argon2id, polisi NIST, kunci akaun bertempoh |
 | Login, Profil, Logout (sesi) | [Session Management › Makmal: Login, Profil, Logout  Diuji Tanpa Rangkaian](session_management.md#-makmal-login-profil-logout--diuji-tanpa-rangkaian) | tower-sessions, `cycle_id`, `flush`, `oneshot` |
 | Sistem Audit | [Audit Trail & Logging › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit middleware |
