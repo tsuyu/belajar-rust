@@ -6,9 +6,10 @@
 > 📋 **Prasyarat:** [Trait System](trait_system.md)
 >
 > 🎯 **Anda akan boleh:**
-> - terangkan orphan rule dan coherence
-> - atasi dengan newtype, extension trait dan blanket impl
-> - baca dan betulkan ralat E0117 dan E0119
+> - terangkan orphan rule dan coherence, dan kenapa setiap crate boleh disemak seorang diri
+> - tentukan sama ada sesuatu impl dibenarkan (termasuk RFC 2451 dan jenis fundamental)
+> - atasi dengan newtype, trait sendiri, extension trait, blanket impl atau feature crate
+> - baca dan betulkan 5 ralat: E0117, E0119, E0210, dan dua kes E0599
 >
 > ➡️ **Seterusnya:** [Macros Deklaratif](macros_declarative.md) · 🔗 **Berkaitan:** [Advanced Traits](advanced_traits.md), [Design Patterns](design_patterns.md)
 <!-- meta:end -->
@@ -18,38 +19,58 @@
 
 ---
 
-## Situasi Yang Biasa Berlaku
+## 🎬 Senario: API yang Mahu Memaparkan UUID
+
+Anda membina API pekerja. Setiap pekerja ada `uuid::Uuid` sebagai ID, dan API memulangkan
+JSON. Anda mahu `Uuid` diserialkan sebagai teks biasa, jadi anda menulis impl ini dalam crate
+anda sendiri:
 
 ```rust,compile_fail,E0117
-// Anda ada crate luaran: `serde` dan `uuid`
-// Anda nak implement trait serde::Serialize untuk uuid::Uuid
-// dalam crate ANDA SENDIRI...
-
 use serde::Serialize;
 use uuid::Uuid;
 
 impl Serialize for Uuid {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: serde::Serializer
+    where
+        S: serde::Serializer,
     {
         serializer.serialize_str(&self.to_string())
     }
 }
 
-// COMPILER:
-// error[E0117]: only traits defined in the current crate can be
-// implemented for types defined outside of the crate
-//   --> src/main.rs
-//    |
-//    | impl Serialize for Uuid {
-//    |      ^^^^^^^^^ -------- `Uuid` is not defined in the current crate
-//    |      |
-//    |      `Serialize` is not defined in the current crate
-//    |
-//    = note: define and implement a trait or new type instead
-
-// Selamat datang ke Orphan Rule! 🔒
+fn main() {}
 ```
+
+Output sebenar (rustc 1.100.1, projek dengan `uuid` **tanpa** feature `serde`):
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src\bin\e0117.rs:4:1
+  |
+4 | impl Serialize for Uuid {
+  | ^^^^^^^^^^^^^^^^^^^----
+  |                    |
+  |                    `Uuid` is not defined in the current crate
+  |
+  = note: impl doesn't have any local type before any uncovered type parameters
+  = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+  = note: define and implement a trait or new type instead
+```
+
+`Serialize` milik crate `serde`, `Uuid` milik crate `uuid`. Kod anda tidak memiliki kedua-duanya.
+Selamat datang ke **orphan rule**. Dalam kes ini, penyelesaian paling mudah sudah tersedia:
+`uuid = { version = "1", features = ["serde"] }` (Bab 9). Tetapi bila tiada feature sebegitu,
+anda perlukan teknik dalam bab ini.
+
+## 🤔 Fikir Dulu
+
+1. Kalau Rust membenarkan impl di atas, dan crate lain dalam projek yang sama juga menulis
+   `impl Serialize for Uuid` dengan format berbeza, impl mana yang patut dipilih?
+2. Bolehkah anda menulis `impl Display for Vec<Pekerja>`, di mana `Pekerja` ialah struct anda?
+3. Kalau anda membalut `Vec<String>` dalam `struct Senarai(Vec<String>)`, berapa bait memori tambahan
+   yang digunakan?
+4. Anda menulis trait `TeksExt` dengan method `huruf_awal()` untuk `str`. Kenapa fail lain dalam
+   projek yang sama tidak dapat memanggil `"abc".huruf_awal()`?
 
 ---
 
@@ -80,6 +101,38 @@ FORMULA MUDAH:
   ✘ impl ExternalTrait for ExternalType → DILARANG (E0117)
 ```
 
+## 🗺️ Visual: Bolehkah Saya Tulis Impl Ini?
+
+```text
+impl  TRAIT  for  JENIS
+        │           │
+        ▼           ▼
+ Trait milik crate saya? ──── ya ──────────────────────────────► ✔ BOLEH (trait sendiri, Bab 4–6)
+        │ tidak
+        ▼
+ Jenis milik crate saya? ──── ya ──────────────────────────────► ✔ BOLEH (impl Display for Pekerja)
+        │ tidak
+        ▼
+ Ada jenis TEMPATAN sebagai parameter, sebelum
+ parameter generik yang "terdedah"?           ── ya ──────────► ✔ BOLEH (impl From<Pekerja> for Vec<i32>)
+        │ tidak
+        ▼
+ ✘ E0117 / E0210  →  pilih: newtype (Bab 3) · trait sendiri (Bab 4) · extension trait (Bab 5)
+                             · feature crate luar (Bab 9)
+```
+
+## 🏠 Analogi: Ubah Suai Rumah dan Kontraktor
+
+- **Rumah anda (jenis anda):** anda boleh panggil mana-mana kontraktor (mana-mana trait, termasuk
+  `Display` dan `Serialize`) untuk mengubah suainya.
+- **Kontraktor anda sendiri (trait anda):** anda boleh hantar dia ke mana-mana rumah, termasuk rumah
+  orang lain (`impl TraitSaya for Vec<T>`), kerana kerjanya hanya dikenali oleh anda.
+- **Kontraktor orang lain ke rumah orang lain:** dilarang. Kalau dua pemilik tanah berbeza sama-sama
+  menghantar kontraktor `Display` untuk mengecat rumah `Vec` dengan warna berbeza, rumah itu tidak
+  boleh dicat dua warna. Itulah *coherence*.
+- **Newtype:** anda membina **bilik tambahan milik anda** yang membalut rumah orang lain. Kini anda
+  pemiliknya, jadi mana-mana kontraktor boleh bekerja di situ, dan saiznya sama seperti rumah asal.
+
 ---
 
 ## Peta Pembelajaran
@@ -94,7 +147,9 @@ Bab 6 → Cara Kerja Sekeliling #4: Blanket Impl
 Bab 7 → Fundamental Coherence
 Bab 8 → Contoh Real-World
 Bab 9 → Pattern Lanjutan
-Bab 10 → Mini Project: Wrapper Library
+🔬     → Di Bawah Tabir
+🧪     → Dari Salah ke Betul: 5 ralat
+🏗️     → Makmal: Pustaka Pembalut
 ```
 
 ---
@@ -500,70 +555,76 @@ fn main() {
 
 ## Buat Trait Sendiri
 
+Trait **milik anda** boleh dilaksanakan untuk apa-apa jenis: jenis anda, jenis `std`, jenis crate
+lain, malah secara generik. Gunakan ini bila anda mahu **satu antara muka** yang dikongsi oleh
+beberapa jenis, contohnya untuk log audit:
+
 ```rust
-// Kalau nak extend behaviour external types,
-// buat trait sendiri yang buat apa yang anda nak!
+use std::collections::HashMap;
 
-// MASALAH: Nak tambah method .ke_ringgit() untuk f64
-// (tidak boleh impl external trait untuk f64)
-
-// ✔ PENYELESAIAN: Buat extension trait sendiri
-trait RinggitExt {
-    fn ke_ringgit(&self) -> String;
-    fn tambah_cukai(&self, kadar: f64) -> f64;
-    fn bulatkan_sen(&self) -> f64;
+// Trait SENDIRI: "boleh diringkaskan untuk log audit".
+// Kerana trait ini milik kita, kita boleh implement untuk jenis kita DAN jenis luar.
+trait RingkasanAudit {
+    fn ringkasan_audit(&self) -> String;
 }
 
-impl RinggitExt for f64 {
-    fn ke_ringgit(&self) -> String {
-        format!("RM{:.2}", self)
-    }
+struct Pekerja {
+    nama: String,
+    gred: u8,
+}
 
-    fn tambah_cukai(&self, kadar: f64) -> f64 {
-        self * (1.0 + kadar / 100.0)
-    }
-
-    fn bulatkan_sen(&self) -> f64 {
-        (self * 100.0).round() / 100.0
+impl RingkasanAudit for Pekerja {
+    // jenis kita
+    fn ringkasan_audit(&self) -> String {
+        format!("Pekerja {} (gred {})", self.nama, self.gred)
     }
 }
 
-// Tambah method untuk &str
-trait StringExt {
-    fn adalah_emel(&self) -> bool;
-    fn panjang_perkataan(&self) -> usize;
-    fn potong_dengan(&self, pembatas: char) -> Vec<&str>;
+impl RingkasanAudit for HashMap<String, String> {
+    // jenis luar (std) — dibenarkan kerana TRAIT milik kita
+    fn ringkasan_audit(&self) -> String {
+        let mut kunci: Vec<&String> = self.keys().collect();
+        kunci.sort();
+        format!("{} medan berubah: {:?}", self.len(), kunci)
+    }
 }
 
-impl StringExt for str {
-    fn adalah_emel(&self) -> bool {
-        self.contains('@') && self.contains('.')
+impl<T: RingkasanAudit> RingkasanAudit for Vec<T> {
+    // jenis luar generik
+    fn ringkasan_audit(&self) -> String {
+        format!("{} rekod", self.len())
     }
+}
 
-    fn panjang_perkataan(&self) -> usize {
-        self.split_whitespace().count()
-    }
-
-    fn potong_dengan(&self, pembatas: char) -> Vec<&str> {
-        self.split(pembatas).collect()
-    }
+fn log_audit(item: &impl RingkasanAudit) {
+    println!("[AUDIT] {}", item.ringkasan_audit());
 }
 
 fn main() {
-    let harga = 99.95f64;
-    println!("{}", harga.ke_ringgit());                 // RM99.95
-    println!("{}", harga.tambah_cukai(6.0).ke_ringgit()); // RM105.95
-    println!("{}", 10.126f64.bulatkan_sen());            // 10.13
+    let p = Pekerja { nama: "Aminah".into(), gred: 41 };
+    log_audit(&p);
 
-    let emel = "ali@email.com";
-    println!("{}", emel.adalah_emel());                  // true
-    println!("{}", "hello world".panjang_perkataan());   // 2
+    let mut ubah = HashMap::new();
+    ubah.insert("emel".to_string(), "baru@example.com".to_string());
+    ubah.insert("alamat".to_string(), "Kota Bharu".to_string());
+    log_audit(&ubah);
 
-    let csv = "ali,siti,amin";
-    println!("{:?}", csv.potong_dengan(','));
-    // ["ali", "siti", "amin"]
+    log_audit(&vec![p]);
 }
 ```
+
+Output sebenar:
+
+```text
+[AUDIT] Pekerja Aminah (gred 41)
+[AUDIT] 2 medan berubah: ["alamat", "emel"]
+[AUDIT] 1 rekod
+```
+
+**Trait sendiri vs extension trait (Bab 5):** kedua-duanya trait tempatan. Bezanya tujuan. Trait
+sendiri seperti `RingkasanAudit` ialah **antara muka** yang digunakan melalui generik
+(`&impl RingkasanAudit`). Extension trait (`XxxExt`) hanya cara **menambah method** pada satu
+jenis luar supaya boleh dipanggil dengan sintaks titik.
 
 ---
 
@@ -720,8 +781,6 @@ impl<T, E: std::fmt::Display> ResultExt<T, E> for Result<T, E> {
 }
 
 fn main() {
-    use std::num::ParseIntError;
-
     // log_err — log bila ada error, teruskan Result
     let r: Result<i32, _> = "abc".parse::<i32>()
         .log_err("Parse port"); // log error, teruskan Err
@@ -943,7 +1002,7 @@ use serde::{Serialize, Deserialize};
 // (pattern popular dalam ecosystem Rust)
 
 mod datetime_format {
-    use chrono::{DateTime, Utc, TimeZone};
+    use chrono::{DateTime, NaiveDateTime, Utc};
     use serde::{Serializer, Deserializer, Deserialize};
 
     const FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
@@ -959,8 +1018,9 @@ mod datetime_format {
         d: D,
     ) -> Result<DateTime<Utc>, D::Error> {
         let s = String::deserialize(d)?;
-        Utc.datetime_from_str(&s, FORMAT)
-           .map_err(serde::de::Error::custom)
+        NaiveDateTime::parse_from_str(&s, FORMAT)
+            .map(|naive| naive.and_utc())
+            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -1169,7 +1229,7 @@ impl serde::Serialize for Uuid {
 
 Apakah yang berlaku di sini, dan bagaimana betulkan?
 
-```rust,compile_fail
+```rust,compile_fail,E0117
 // crate saya: my-utils
 use std::fmt;
 use chrono::{Datelike, NaiveDate};
@@ -1193,6 +1253,24 @@ fn main() {
 <summary>👀 Jawapan</summary>
 
 **Masalah:** `fmt::Display` dari std dan `NaiveDate` dari chrono — kedua-dua external, Orphan Rule halang.
+Output sebenar:
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src\bin\e_teaser3.rs:4:1
+  |
+4 | impl fmt::Display for NaiveDate {
+  | ^^^^^^^^^^^^^^^^^^^^^^---------
+  |                       |
+  |                       `NaiveDate` is not defined in the current crate
+  |
+  = note: impl doesn't have any local type before any uncovered type parameters
+  = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+  = note: define and implement a trait or new type instead
+```
+
+Lagipun `NaiveDate` sudah ada `Display` sendiri dalam chrono, jadi walaupun orphan rule tiada,
+impl kedua akan bertindih (E0119).
 
 **4 cara penyelesaian:**
 
@@ -1241,10 +1319,41 @@ println!("{}", t.format("%d/%m/%Y")); // 15/01/2024
 
 ---
 
+# 🔬 Di Bawah Tabir: Apa Sebenarnya Berlaku
+
+| Bila | Apa berlaku |
+|---|---|
+| **Masa compile, setiap crate** | Compiler menyemak setiap `impl` dengan maklumat crate itu dan crate yang **digunakannya** sahaja. Ia tidak tahu crate lain yang akan digabungkan nanti |
+| **Masa compile** | Orphan rule menjamin tiada dua crate yang tidak saling mengenali boleh menulis impl untuk pasangan (trait, jenis) yang sama. Semakan pertindihan (E0119) menjamin tiada dua impl bertindih **dalam** satu crate dan crate di atasnya |
+| **Masa compile** | Method extension trait hanya ditemui kalau trait itu dalam skop (`use`). Ia bukan method sebenar jenis itu |
+| **Masa runtime** | Tiada apa-apa. Newtype tiada kos memori atau kelajuan; method trait dipanggil terus (static dispatch) melainkan melalui `dyn` |
+
+Butiran yang patut anda tahu:
+
+1. **Kenapa "kedua-dua crate" tidak cukup diperiksa bersama?** Crate dibina secara berasingan dan
+   di-cache. Kalau pertindihan hanya dikesan semasa menggabungkan, menambah crate baru ke projek
+   boleh memecahkan kod yang sudah lama berfungsi. Orphan rule membuatkan setiap crate boleh disemak
+   **seorang diri**.
+2. **Peraturan sebenar (RFC 2451):** `impl<P1..Pn> Trait<T1..Tn> for T0` dibenarkan kalau trait itu
+   tempatan, **atau** sekurang-kurangnya satu daripada `T0..Tn` ialah jenis tempatan, dan tiada
+   parameter generik "terdedah" (contohnya `T` yang berdiri sendiri) **sebelum** jenis tempatan pertama.
+   Sebab itu `impl From<NoPekerja> for String` sah, tetapi `impl<T: Ringkas> Display for T` ialah E0210.
+3. **Jenis "fundamental":** `&T`, `&mut T`, `Box<T>` dan `Pin<P>` dianggap "telus". `impl Display for
+   Box<JenisSaya>` dibenarkan seolah-olah ia `JenisSaya`. `Vec<T>` bukan fundamental, jadi
+   `impl Display for Vec<JenisSaya>` tetap E0117.
+4. **Newtype tiada kos saiz.** Diukur dengan `size_of` (64-bit): `Vec<String>` 24 bait,
+   `struct Senarai(Vec<String>)` 24 bait; `u64` 8 bait, `struct Id(u64)` 8 bait. Tambah
+   `#[repr(transparent)]` kalau anda perlukan jaminan susun atur sama untuk FFI atau `transmute`.
+5. **Menambah impl dalam library ialah perubahan yang boleh memecahkan pengguna.** Kalau crate `uuid`
+   menambah `impl Serialize for Uuid` (tanpa feature), sesiapa yang menggunakan newtype atau trait
+   sendiri tidak terjejas; itulah sebabnya ekosistem memilih *feature flag* untuk impl antara crate.
+
+---
+
 # 🧪 Dari Salah ke Betul: Ralat Orphan Rule & Coherence
 
 Output sebenar `cargo build` (rustc 1.100.1, edition 2024; pada Windows laluan dipapar
-`src\main.rs`).
+`src\main.rs` atau `src\bin\…`).
 
 ## Ralat 1: E0117 — trait luar untuk jenis luar
 
@@ -1340,188 +1449,475 @@ Blanket impl sudah meliputi `i32` (kerana `i32: Display`). Rust stabil tidak mem
 sama. Pilihan: buang blanket impl dan tulis impl untuk setiap jenis, atau balut `i32` dalam
 newtype yang mempunyai impl sendiri.
 
+## Ralat 3: E0599 — extension trait tidak dalam skop
+
+```rust,compile_fail,E0599
+mod alat {
+    pub trait TeksExt {
+        fn huruf_awal(&self) -> String;
+    }
+
+    impl TeksExt for str {
+        fn huruf_awal(&self) -> String {
+            self.split_whitespace().filter_map(|k| k.chars().next()).collect()
+        }
+    }
+}
+
+fn main() {
+    println!("{}", "Lembaga Kemajuan Pertanian".huruf_awal());
+}
+```
+
+```text
+error[E0599]: no method named `huruf_awal` found for reference `&'static str` in the current scope
+  --> src\bin\e0599_scope.rs:14:49
+   |
+14 |     println!("{}", "Lembaga Kemajuan Pertanian".huruf_awal());
+   |                                                 ^^^^^^^^^^ method not found in `&'static str`
+   |
+   = help: items from traits can only be used if the trait is in scope
+help: trait `TeksExt` which provides `huruf_awal` is implemented but not in scope; perhaps you want to import it
+   |
+ 1 + use crate::alat::TeksExt;
+   |
+```
+
+**Kenapa:** method extension trait bukan sebahagian daripada `str`; ia hanya kelihatan bila trait itu
+diimport. **Betulkan:** `use crate::alat::TeksExt;`. Library biasanya menyediakan modul `prelude`
+(`use mylib::prelude::*;`) supaya pengguna tidak perlu mengimport setiap trait satu demi satu.
+
+## Ralat 4: E0210 — parameter generik "terdedah"
+
+```rust,compile_fail,E0210
+use std::fmt;
+
+trait Ringkas {}
+
+impl<T: Ringkas> fmt::Display for T {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "(ringkas)")
+    }
+}
+
+fn main() {}
+```
+
+```text
+error[E0210]: type parameter `T` must be used as an argument to some local type (e.g., `MyStruct<T>`)
+ --> src\bin\e0210.rs:5:6
+  |
+5 | impl<T: Ringkas> fmt::Display for T {
+  |      ^ uncovered type parameter
+  |
+  = note: implementing a foreign trait is only possible if at least one of the types for which it is implemented is local
+  = note: only traits defined in the current crate can be implemented for a type parameter
+```
+
+**Kenapa:** `T` boleh menjadi **apa-apa** jenis, termasuk jenis crate lain yang mungkin sudah ada
+`Display`. Walaupun `Ringkas` milik anda, sempadan trait tidak menjadikan `T` tempatan.
+**Betulkan:** balut dalam jenis tempatan (`struct Papar<T>(T); impl<T: Ringkas> Display for Papar<T>`),
+atau berikan `Ringkas` method `fn ringkas(&self) -> String` dan biarkan pemanggil menggunakannya.
+
+## Ralat 5: E0599 — newtype "kehilangan" method jenis dalamannya
+
+```rust,compile_fail,E0599
+struct Senarai(Vec<String>);
+
+fn main() {
+    let s = Senarai(vec!["Ali".into(), "Siti".into()]);
+    println!("{}", s.len());
+}
+```
+
+```text
+error[E0599]: no method named `len` found for struct `Senarai` in the current scope
+ --> src\bin\e0599_newtype.rs:5:22
+  |
+1 | struct Senarai(Vec<String>);
+  | -------------- method `len` not found for this struct
+...
+5 |     println!("{}", s.len());
+  |                      ^^^ method not found in `Senarai`
+  |
+  = help: items from traits can only be used if the trait is implemented and in scope
+  = note: the following trait defines an item `len`, perhaps you need to implement it:
+          candidate #1: `ExactSizeIterator`
+help: one of the expressions' fields has a method of the same name
+  |
+5 |     println!("{}", s.0.len());
+  |                      ++
+```
+
+**Kenapa:** newtype ialah jenis **baru**; ia tidak mewarisi method `Vec`. Itulah kos ergonomik newtype.
+**Betulkan:** dedahkan hanya method yang anda perlukan (`pub fn len(&self) -> usize { self.0.len() }`),
+seperti dalam makmal. `impl Deref<Target = Vec<String>>` juga berfungsi, tetapi Rust API Guidelines
+(C-DEREF) mengesyorkan `Deref` hanya untuk smart pointer: ia mendedahkan **semua** method `Vec`,
+termasuk yang mungkin melanggar peraturan newtype anda.
+
 ---
 
-# BAB 10: Mini Project — Wrapper Library 🏗️
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …`impl Display for Vec<T>` (trait std, jenis std) | E0117 | Newtype `Senarai<T>` atau fungsi pembantu |
+| …`impl Display for Vec<JenisSaya>` | Tetap E0117: `Vec` bukan jenis fundamental | Newtype |
+| …`impl Display for Box<JenisSaya>` | Dibenarkan: `Box` fundamental | Biasanya lebih baik `impl Display for JenisSaya` sahaja |
+| …lupa `use` extension trait | E0599 dengan cadangan import | `use crate::...::TeksExt;` atau modul `prelude` |
+| …`impl<T: TraitSaya> Display for T` | E0210 | Balut `T` dalam jenis tempatan |
+| …blanket impl dan impl khusus untuk jenis yang sama | E0119 | Satu impl sahaja, atau newtype |
+| …`write!(f, "{}", self)` dalam `Display` newtype | Compile; **rekursi tanpa henti** semasa runtime (Semak Kefahaman soalan 4) | `self.0` |
+| …`Deref` pada newtype supaya "dapat semua method" | Semua method jenis dalaman terdedah; peraturan newtype boleh dipintas | Dedahkan method yang perlu sahaja |
+| …crate luar ada feature `serde` | Tiada masalah orphan: aktifkan feature itu | `features = ["serde"]` |
+
+---
+
+# 🏗️ Makmal: Pustaka Pembalut
+
+> 🎯 **Objektif:** guna empat teknik bab ini dalam satu fail: **newtype** untuk trait luar pada jenis
+> luar, **trait luar dengan jenis tempatan sebagai parameter** (RFC 2451), **extension trait** pada
+> `str`, dan **extension trait + blanket impl** untuk semua iterator. Hanya `std`.
+
+| Bahagian | Teknik | Kenapa dibenarkan |
+|---|---|---|
+| `Senarai<T>` + `Display` | Newtype | `Senarai` milik anda |
+| `impl From<NoPekerja> for String` | Jenis tempatan sebagai parameter trait | `NoPekerja` tempatan, tiada parameter terdedah sebelumnya |
+| `TeksExt for str` | Extension trait | Trait milik anda |
+| `StatistikExt for I: Iterator<Item = u32>` | Extension trait + blanket impl | Trait milik anda |
+
+**Kod permulaan.** Compile tanpa amaran; panic pada Tugasan 1 sehingga setiap `todo!()` diganti.
 
 ```rust
-// Bina "extension library" untuk projek KADA
-// yang extend external types dengan methods berguna
-
 use std::fmt;
-use std::collections::HashMap;
 
-// ─── 1. Extension Traits ──────────────────────────────────────
-
-/// Extend String dan &str dengan helpers untuk Bahasa Malaysia
-pub trait MalayStringExt {
-    fn huruf_besar_pertama(&self) -> String;
-    fn adalah_no_ic(&self) -> bool;
-    fn adalah_no_telefon_my(&self) -> bool;
-    fn topeng_ic(&self) -> String;
-}
-
-impl MalayStringExt for str {
-    fn huruf_besar_pertama(&self) -> String {
-        let mut c = self.chars();
-        match c.next() {
-            None    => String::new(),
-            Some(f) => f.to_uppercase().to_string() + c.as_str(),
-        }
-    }
-
-    fn adalah_no_ic(&self) -> bool {
-        // Format: YYMMDD-SS-NNNN (12 digit, dengan atau tanpa dash)
-        let digit: String = self.chars().filter(|c| c.is_ascii_digit()).collect();
-        digit.len() == 12
-    }
-
-    fn adalah_no_telefon_my(&self) -> bool {
-        let digit: String = self.chars().filter(|c| c.is_ascii_digit()).collect();
-        // Malaysia: 01x-xxxxxxx (10-11 digit)
-        (digit.len() == 10 || digit.len() == 11)
-            && (digit.starts_with("01") || digit.starts_with("03"))
-    }
-
-    fn topeng_ic(&self) -> String {
-        let digit: String = self.chars().filter(|c| c.is_ascii_digit()).collect();
-        if digit.len() != 12 {
-            return "IC tidak sah".to_string();
-        }
-        format!("{}**-**-{}", &digit[..6], &digit[10..])
-    }
-}
-
-/// Extend f64 untuk operasi kewangan Ringgit Malaysia
-pub trait RinggitExt {
-    fn ke_rm(&self) -> String;
-    fn tambah_gst(&self) -> f64;     // GST 6%
-    fn tambah_sst(&self) -> f64;     // SST 8%
-    fn bulatkan_sen(&self) -> f64;
-    fn ke_perkataan(&self) -> String;
-}
-
-impl RinggitExt for f64 {
-    fn ke_rm(&self) -> String {
-        format!("RM{:.2}", self.bulatkan_sen())
-    }
-
-    fn tambah_gst(&self) -> f64 {
-        (self * 1.06).bulatkan_sen()
-    }
-
-    fn tambah_sst(&self) -> f64 {
-        (self * 1.08).bulatkan_sen()
-    }
-
-    fn bulatkan_sen(&self) -> f64 {
-        (self * 100.0).round() / 100.0
-    }
-
-    fn ke_perkataan(&self) -> String {
-        let ringgit = *self as u64;
-        let sen = ((self - ringgit as f64) * 100.0).round() as u64;
-        if sen == 0 {
-            format!("Ringgit Malaysia {}", ringgit)
-        } else {
-            format!("Ringgit Malaysia {} Sen {}", ringgit, sen)
-        }
-    }
-}
-
-// ─── 2. Newtype Wrappers ──────────────────────────────────────
-
-/// Wrapper untuk Vec<T> dengan Display yang cantik
+// ── 1. Newtype: trait luar (Display) untuk jenis luar (Vec) ─────────
+/// Senarai yang dipapar dalam bahasa biasa: "Ali, Siti dan Amin".
 pub struct Senarai<T>(pub Vec<T>);
 
 impl<T: fmt::Display> fmt::Display for Senarai<T> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if self.0.is_empty() {
-            return write!(f, "(kosong)");
-        }
-        for (i, item) in self.0.iter().enumerate() {
-            if i > 0 { write!(f, ", ")?; }
-            write!(f, "{}", item)?;
-        }
-        Ok(())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Tugasan 1: (tiada) / satu / "A, B dan C" — petunjuk: match self.0.as_slice()
+        let _ = f;
+        todo!()
     }
 }
 
 impl<T> From<Vec<T>> for Senarai<T> {
-    fn from(v: Vec<T>) -> Self { Senarai(v) }
-}
-
-impl<T> std::ops::Deref for Senarai<T> {
-    type Target = Vec<T>;
-    fn deref(&self) -> &Vec<T> { &self.0 }
-}
-
-/// Wrapper untuk HashMap dengan sorted Display
-pub struct PetaTersusun<K: Ord, V>(pub HashMap<K, V>);
-
-impl<K: Ord + fmt::Display, V: fmt::Display> fmt::Display for PetaTersusun<K, V> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let mut pasangan: Vec<(&K, &V)> = self.0.iter().collect();
-        pasangan.sort_by_key(|(k, _)| *k);
-        writeln!(f, "{{")?;
-        for (k, v) in pasangan {
-            writeln!(f, "  {}: {}", k, v)?;
-        }
-        write!(f, "}}")
+    fn from(v: Vec<T>) -> Self {
+        Senarai(v)
     }
 }
 
-// ─── 3. Demonstrate ───────────────────────────────────────────
+impl<T> Senarai<T> {
+    /// Dedahkan hanya method yang perlu (bukan Deref ke Vec).
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+// ── 2. Trait luar dengan jenis TEMPATAN sebagai parameter (RFC 2451) ─
+pub struct NoPekerja(pub u32);
+
+impl From<NoPekerja> for String {
+    fn from(n: NoPekerja) -> String {
+        // Tugasan 2: "PKJ-0042"
+        let _ = n.0;
+        todo!()
+    }
+}
+
+// ── 3. Extension trait pada jenis luar (str) ───────────────────────
+pub trait TeksExt {
+    /// "lembaga kemajuan pertanian" → "LKP"
+    fn huruf_awal(&self) -> String;
+    /// "900115-10-1234" → Some("******-**-1234"); None kalau bukan 12 digit
+    fn topeng_ic(&self) -> Option<String>;
+}
+
+impl TeksExt for str {
+    fn huruf_awal(&self) -> String {
+        // Tugasan 3a
+        todo!()
+    }
+
+    fn topeng_ic(&self) -> Option<String> {
+        // Tugasan 3b
+        todo!()
+    }
+}
+
+// ── 4. Extension trait + blanket impl untuk SEMUA iterator u32 ─────
+pub trait StatistikExt: Iterator<Item = u32> + Sized {
+    /// (min, max, purata); None kalau tiada nilai
+    fn ringkasan(self) -> Option<(u32, u32, f64)> {
+        // Tugasan 4: satu laluan; None kalau kosong
+        todo!()
+    }
+}
+
+impl<I: Iterator<Item = u32>> StatistikExt for I {}
 
 fn main() {
-    println!("=== String Extensions ===");
+    let pasukan: Senarai<&str> = vec!["Ali", "Siti", "Amin"].into();
+    println!("Pasukan: {pasukan} ({} orang)", pasukan.len());
+    println!("Seorang: {}", Senarai(vec!["Aminah"]));
+    println!("Kosong: {}", Senarai::<&str>(vec![]));
 
-    let nama = "ali ahmad";
-    println!("Capitalize: {}", nama.huruf_besar_pertama()); // Ali ahmad
+    let kod: String = NoPekerja(42).into();
+    println!("No pekerja: {kod}");
 
-    let ic = "900115-10-1234";
-    println!("IC valid: {}", ic.adalah_no_ic());   // true
-    println!("IC topeng: {}", ic.topeng_ic());      // 900115**-**-34
+    println!("Singkatan: {}", "lembaga kemajuan pertanian".huruf_awal());
+    println!("IC: {:?}", "900115-10-1234".topeng_ic());
+    println!("IC salah: {:?}", "12345".topeng_ic());
 
-    let telefon = "012-345-6789";
-    println!("Telefon valid: {}", telefon.adalah_no_telefon_my()); // true
-
-    println!("\n=== Ringgit Extensions ===");
-
-    let harga = 99.95f64;
-    println!("Harga:     {}", harga.ke_rm());           // RM99.95
-    println!("GST (6%):  {}", harga.tambah_gst().ke_rm()); // RM105.95
-    println!("SST (8%):  {}", harga.tambah_sst().ke_rm()); // RM107.95
-    println!("Perkataan: {}", harga.ke_perkataan());
-
-    let jumlah = 1234.56f64;
-    println!("{}", jumlah.ke_perkataan()); // Ringgit Malaysia 1234 Sen 56
-
-    println!("\n=== Senarai Wrapper ===");
-
-    let pekerja: Senarai<&str> = vec!["Ali", "Siti", "Amin"].into();
-    println!("Pekerja: {}", pekerja); // Ali, Siti, Amin
-    println!("Bilangan: {}", pekerja.len()); // 3 (via Deref)
-
-    let kosong: Senarai<i32> = vec![].into();
-    println!("Kosong: {}", kosong); // (kosong)
-
-    println!("\n=== PetaTersusun Wrapper ===");
-
-    let mut gaji = HashMap::new();
-    gaji.insert("Zara".to_string(), 4500.0f64.ke_rm());
-    gaji.insert("Ali".to_string(),  5000.0f64.ke_rm());
-    gaji.insert("Siti".to_string(), 4200.0f64.ke_rm());
-
-    let peta = PetaTersusun(gaji);
-    println!("{}", peta);
-    // {
-    //   Ali: RM5000.00
-    //   Siti: RM4200.00
-    //   Zara: RM4500.00
-    // }
+    let markah: Vec<u32> = vec![78, 92, 45, 88, 61];
+    match markah.iter().copied().ringkasan() {
+        Some((min, max, purata)) => println!("Markah: min {min}, max {max}, purata {purata:.1}"),
+        None => println!("Tiada markah"),
+    }
+    println!("Julat 1..=10: {:?}", (1..=10).ringkasan());
+    println!("Kosong: {:?}", Vec::<u32>::new().into_iter().ringkasan());
 }
 ```
+
+**Tugasan:**
+
+1. `Display for Senarai<T>`: `(tiada)` untuk kosong, nama sahaja untuk satu, `A, B dan C` untuk lebih.
+   `match self.0.as_slice()` dengan corak `[]`, `[satu]`, `[awal @ .., akhir]`.
+2. `From<NoPekerja> for String`: `format!("PKJ-{:04}", n.0)`.
+3. `TeksExt`: (a) huruf pertama setiap perkataan, huruf besar; (b) topeng IC: hanya digit dikira,
+   mesti 12 digit, papar `******-**-` diikuti 4 digit terakhir.
+4. `StatistikExt::ringkasan`: satu laluan sahaja (`for x in self`), pulangkan `None` kalau kosong.
+
+**Output yang dijangka:**
+
+```text
+Pasukan: Ali, Siti dan Amin (3 orang)
+Seorang: Aminah
+Kosong: (tiada)
+No pekerja: PKJ-0042
+Singkatan: LKP
+IC: Some("******-**-1234")
+IC salah: None
+Markah: min 45, max 92, purata 72.8
+Julat 1..=10: Some((1, 10, 5.5))
+Kosong: None
+```
+
+<details>
+<summary>💡 Petunjuk 1 — kenapa `.flat_map(char::to_uppercase)`?</summary>
+
+`char::to_uppercase` memulangkan **iterator**, bukan satu `char`: sesetengah huruf menjadi lebih
+daripada satu aksara bila dibesarkan (contohnya `ß` → `SS`). `flat_map` meratakan semuanya.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — kenapa `topeng_ic` tidak memotong `&self[..6]`?</summary>
+
+Memotong `str` dengan indeks bait akan panic kalau indeks itu jatuh di tengah aksara berbilang bait
+([String vs &str](strings.md)). Kumpul digit ke `Vec<char>` dahulu, kemudian ambil hirisan
+daripada vektor itu.
+</details>
+
+<details>
+<summary>✅ Penyelesaian — lima badan fungsi</summary>
+
+```rust,ignore
+fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self.0.as_slice() {
+        [] => write!(f, "(tiada)"),
+        [satu] => write!(f, "{satu}"),
+        [awal @ .., akhir] => {
+            for (i, x) in awal.iter().enumerate() {
+                if i > 0 {
+                    write!(f, ", ")?;
+                }
+                write!(f, "{x}")?;
+            }
+            write!(f, " dan {akhir}")
+        }
+    }
+}
+
+fn from(n: NoPekerja) -> String {
+    format!("PKJ-{:04}", n.0)
+}
+
+fn huruf_awal(&self) -> String {
+    self.split_whitespace()
+        .filter_map(|kata| kata.chars().next())
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+fn topeng_ic(&self) -> Option<String> {
+    let digit: Vec<char> = self.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digit.len() != 12 {
+        return None;
+    }
+    let akhir: String = digit[8..].iter().collect();
+    Some(format!("******-**-{akhir}"))
+}
+
+fn ringkasan(self) -> Option<(u32, u32, f64)> {
+    let (mut bil, mut jumlah, mut min, mut max) = (0u32, 0u64, u32::MAX, 0u32);
+    for x in self {
+        bil += 1;
+        jumlah += x as u64;
+        min = min.min(x);
+        max = max.max(x);
+    }
+    if bil == 0 {
+        None
+    } else {
+        Some((min, max, jumlah as f64 / bil as f64))
+    }
+}
+```
+
+Ujian (letak di hujung fail, jalankan dengan `cargo test`):
+
+```rust,ignore
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn senarai_bahasa_biasa() {
+        assert_eq!(Senarai(vec!["A", "B", "C"]).to_string(), "A, B dan C");
+        assert_eq!(Senarai(vec!["A", "B"]).to_string(), "A dan B");
+        assert_eq!(Senarai::<i32>(vec![]).to_string(), "(tiada)");
+    }
+
+    #[test]
+    fn ic_ditopeng() {
+        assert_eq!("900115101234".topeng_ic().as_deref(), Some("******-**-1234"));
+        assert_eq!("9001".topeng_ic(), None);
+    }
+
+    #[test]
+    fn ringkasan_kosong() {
+        assert_eq!(std::iter::empty::<u32>().ringkasan(), None);
+    }
+}
+```
+
+`cargo test` → `3 passed`.
+
+**Kenapa begini:**
+
+- `Senarai` mendedahkan `len()` sahaja, bukan `Deref`, jadi pengguna tidak boleh memanggil `push`
+  dan memintas cara paparannya.
+- `From<NoPekerja> for String` membolehkan `let kod: String = NoPekerja(42).into();` tanpa newtype
+  untuk `String`, kerana jenis tempatan muncul sebagai parameter trait.
+- Blanket impl `impl<I: Iterator<Item = u32>> StatistikExt for I {}` memberi `ringkasan()` kepada
+  `Vec::iter().copied()`, julat `1..=10`, dan iterator lain tanpa menulis impl satu demi satu.
+- `ringkasan` menggunakan `u64` untuk jumlah supaya tidak melimpah walaupun banyak nilai `u32`.
+</details>
+
+## 🏆 Cabaran
+
+1. **Newtype untuk `IpAddr`** — implement `serde::Serialize` yang menyerialkan IP sebagai teks
+   `"192.168.1.1"`, kemudian bandingkan dengan `#[serde(with = ...)]` (Bab 8).
+2. **Sealed trait** — buat trait `DapatDisimpan` yang hanya boleh dilaksanakan untuk `i64`, `String`
+   dan `bool` (Bab 9), dan buktikan crate lain tidak boleh menambahnya.
+3. **`OptionExt`** — tambah `.atau_ralat(mesej)` pada `Option<T>` yang memulangkan
+   `Result<T, String>`.
+4. **Modul prelude** — pindahkan `TeksExt` dan `StatistikExt` ke `mod pustaka` dengan
+   `pub mod prelude { pub use super::{TeksExt, StatistikExt}; }`, dan import dengan satu baris.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Dalam crate anda (`Pekerja` ialah struct anda), impl mana yang **ditolak**?
+
+- A) `impl Display for Pekerja`
+- B) `impl From<Pekerja> for String`
+- C) `impl TraitSaya for Vec<String>`
+- D) `impl Display for Vec<Pekerja>`
+
+<details><summary>Jawapan</summary>
+
+**D** (E0117). `Display` dan `Vec` milik `std`; `Pekerja` di dalam `Vec` tidak menjadikan `Vec`
+tempatan, kerana `Vec` bukan jenis fundamental. A: jenis tempatan. B: jenis tempatan sebagai
+parameter trait (RFC 2451). C: trait tempatan.
+</details>
+
+**2. Pilihan berganda.** Kenapa orphan rule wujud?
+
+- A) Supaya kod lebih laju
+- B) Supaya setiap pasangan (trait, jenis) ada paling banyak satu impl dalam seluruh program, dan
+  menambah crate tidak boleh memecahkan kod sedia ada
+- C) Supaya trait std tidak boleh digunakan oleh crate luar
+- D) Kerana Rust tiada inheritance
+
+<details><summary>Jawapan</summary>
+
+**B.** Ia sebahagian daripada *coherence*. Ia tiada kaitan dengan kelajuan (A), dan trait std boleh
+dilaksanakan untuk jenis anda sendiri (C).
+</details>
+
+**3. Ramal.** Fail `main.rs` memanggil `"abc".huruf_awal()`, dan `TeksExt` ditakrif dalam `mod alat`
+yang sama crate, tetapi `main.rs` tiada `use`. Compile?
+
+<details><summary>Jawapan</summary>
+
+Tidak. E0599 (Ralat 3), dengan cadangan compiler `use crate::alat::TeksExt;`. Method trait hanya
+kelihatan bila trait itu dalam skop.
+</details>
+
+**4. Cari bug.** Kod ini compile (hanya dengan amaran "field `0` is never read"). Apa yang berlaku
+semasa ia dijalankan?
+
+```rust,ignore
+use std::fmt;
+
+struct Kod(u32);
+
+impl fmt::Display for Kod {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "PKJ-{}", self) // ❌
+    }
+}
+
+fn main() {
+    println!("{}", Kod(7));
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+`{}` pada `self` memanggil `Display` untuk `Kod` sekali lagi, tanpa henti:
+
+```text
+PKJ-PKJ-PKJ-PKJ-PKJ-PKJ-PKJ-PKJ-… (beribu kali)
+thread 'main' (40904) has overflowed its stack
+```
+
+Amaran "field `0` is never read" ialah petunjuknya: medan yang sepatutnya dipaparkan tidak pernah
+dibaca. Betulkan: `write!(f, "PKJ-{:04}", self.0)`.
+</details>
+
+**5. Terangkan.** Kenapa `impl<T: Ringkas> Display for T` ditolak walaupun `Ringkas` milik anda?
+
+<details><summary>Jawapan</summary>
+
+Kerana yang menentukan ialah **jenis** di sebelah kanan `for`, bukan sempadan trait. `T` boleh menjadi
+mana-mana jenis, termasuk jenis crate lain yang sudah ada `Display`, atau yang kemudian melaksanakan
+`Ringkas`. Compiler tidak dapat menjamin tiada pertindihan, jadi ia memberi E0210 (Ralat 4).
+</details>
+
+**6. Senario.** Pilih teknik untuk setiap keperluan: (a) serialkan `uuid::Uuid` dalam JSON;
+(b) paparkan `Vec<Pekerja>` sebagai `Ali, Siti dan Amin`; (c) tambah `.ke_slug()` pada semua teks;
+(d) hanya jenis yang anda pilih boleh melaksanakan trait `Pemacu` dalam library anda.
+
+<details><summary>Jawapan</summary>
+
+(a) Aktifkan feature `serde` dalam `uuid`. (b) Newtype `Senarai<Pekerja>` dengan `Display`.
+(c) Extension trait pada `str`. (d) Sealed trait (Bab 9).
+</details>
 
 ---
 
@@ -1531,7 +1927,10 @@ fn main() {
   crate anda (dengan beberapa kes khas untuk parameter generik — lihat Bab 2).
 - Tujuannya *coherence*: setiap pasangan (trait, jenis) ada paling banyak satu impl di
   seluruh program, jadi menambah crate baru tidak boleh memecahkan kod anda.
-- Jalan keluar: **newtype** (tiada kos saiz), **trait sendiri**, **extension trait**.
+- Jalan keluar: **newtype** (tiada kos saiz, tetapi kos ergonomik), **trait sendiri**,
+  **extension trait** (perlu `use`), **jenis tempatan sebagai parameter trait** (RFC 2451), atau
+  **feature** dalam crate luar.
+- Parameter generik yang terdedah (`impl<T> Display for T`) ialah E0210, walaupun sempadannya trait anda.
 - Blanket impl dan impl khusus untuk jenis yang sama bertindih (E0119); specialization
   masih unstable.
 - Sealed trait menggunakan peraturan privasi modul untuk menghalang crate lain
@@ -1545,6 +1944,8 @@ fn main() {
 | [Advanced Traits](advanced_traits.md) | Operator overloading pada newtype anda |
 | [Design Patterns › Newtype](design_patterns.md#bahagian-5-newtype-pattern-) | Newtype untuk keselamatan jenis (bukan hanya untuk orphan rule) |
 | [Serde](serde.md) | Feature `serde` dalam crate luar sebagai penyelesaian orphan rule |
+| [Closures & Iterators](closures_iterators.md) | Iterator yang dilanjutkan dengan blanket impl |
+| [Idiomatic Rust](idiomatic_rust.md) | Konvensyen nama `XxxExt`, C-DEREF |
 
 ---
 
@@ -1597,18 +1998,6 @@ fn helper(x: &ExternalType) -> String { ... }
 // Pro: paling mudah
 // Con: tidak boleh chain method, kurang ergonomic
 ```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **Newtype untuk `IpAddr`** — implement `serde::Serialize` yang serialize IP sebagai string `"192.168.1.1"` bukan object
-2. **Extension Trait untuk `Vec<f64>`** — tambah `.statistik()` yang return `(min, max, purata, std_dev)` dalam satu call
-3. **Sealed Trait untuk database types** — buat trait `DapatDisimpan` yang hanya boleh diimplement untuk jenis yang anda tentukan
-4. **Wrapper untuk `HashMap` dengan TTL** — newtype yang auto-expire keys selepas tempoh tertentu
-5. **`OptionExt` dan `ResultExt`** — tambah methods berguna yang tidak ada dalam standard library
 
 ---
 

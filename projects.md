@@ -70,6 +70,7 @@ aplikasi web production:
 | Resource Manager | [Drop & Lifecycle › BAB 10: Mini Project  Resource Manager](drop_lifecycle.md#bab-10-mini-project--resource-manager-) | RAII, `Drop`, guard |
 | Refactor Sistem Pekerja | [Clone vs Alternatif › Makmal: Refactor Sistem Pekerja](clone_vs_alternatives.md#-makmal-refactor-sistem-pekerja) | pinjaman sebagai jenis pulangan |
 | Ukur Sebelum Refactor | [Clone dalam Hot Path (Ukur & Refactor) › Makmal: Ukur Sebelum Refactor](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor) | pengira alokasi, Entry API |
+| Laporan Jualan (closure & iterator) | [Closures & Iterators › Makmal: Laporan Jualan](closures_iterators.md#-makmal-laporan-jualan) | `filter_map`, `fold`, `impl Fn`, `Box<dyn Fn>` |
 | TDD Service | [Unit Testing › BAHAGIAN 10: Mini Project  TDD KADA Service](unit_testing.md#bahagian-10-mini-project--tdd-kada-service-) | unit test, mock, TDD |
 | Ukur Sebelum Pilih (Vec vs HashSet) | [Benchmarking & Profiling › Makmal: Ukur Sebelum Pilih](benchmarking.md#-makmal-ukur-sebelum-pilih) | criterion, `black_box`, titik silang |
 
@@ -79,7 +80,7 @@ aplikasi web production:
 | Projek | Di mana | Konsep yang digabung |
 |---|---|---|
 | Jenis Wang (operator & supertrait) | [Advanced Traits › Makmal: Jenis Wang dengan Operator & Supertrait](advanced_traits.md#-makmal-jenis-wang-dengan-operator--supertrait) | `Add`, `Mul<i64>`, `Sum`, supertrait, E0034 |
-| Wrapper Library | [Orphan Rule › BAB 10: Mini Project  Wrapper Library](orphan_rule.md#bab-10-mini-project--wrapper-library-) | newtype, extension trait |
+| Pustaka Pembalut (Wrapper Library) | [Orphan Rule › Makmal: Pustaka Pembalut](orphan_rule.md#-makmal-pustaka-pembalut) | newtype, RFC 2451, extension trait, blanket impl |
 | Undo/Redo (Command Pattern) | [Design Patterns › Makmal: Undo/Redo dengan Command Pattern](design_patterns.md#-makmal-undoredo-dengan-command-pattern) | trait object, `Box<dyn>`, undo/redo |
 | Bina Testing Framework | [Macros Deklaratif › BAB 11: Mini Project  Bina Testing Framework](macros_declarative.md#bab-11-mini-project--bina-testing-framework-) | `macro_rules!` |
 | Safe Wrapper untuk C Library | [Unsafe Rust › BAB 10: Mini Project  Safe Wrapper untuk C Library](unsafe_rust.md#bab-10-mini-project--safe-wrapper-untuk-c-library-) | FFI, `unsafe`, RAII |
