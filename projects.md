@@ -19,7 +19,7 @@ aplikasi web production:
 | 4 | [Config & API › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde, konfigurasi | 3 |
 | 5 | [Parallel File Processor › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel | 3 |
 | 6 | [Pemproses Pesanan Serentak › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | async, `spawn`, Semaphore, timeout | 4–5 |
-| 7 | [REST API (Axum) › BAHAGIAN 10: Mini Project  KADA REST API](axum_guide.md#bahagian-10-mini-project--kada-rest-api-) | Axum, state, error HTTP | 4, 6 |
+| 7 | [REST API Pekerja (Axum) › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | Axum, state, error HTTP | 4, 6 |
 | 8 | [CRUD Axum + SQLx + Askama](crud.md) | SQLx, template | 7 |
 | 9 | [Caching Layer › BAHAGIAN 10: Mini Project  KADA Caching Layer](redis_integration.md#bahagian-10-mini-project--kada-caching-layer-) | Redis, cache | 7 |
 | 10 | [Secure API › BAHAGIAN 10: Mini Project  Secure KADA API](web_security.md#bahagian-10-mini-project--secure-kada-api-) | auth, hash, rate limit | 7–9 |
@@ -102,7 +102,7 @@ aplikasi web production:
 | Sistem Jadual | [DateTime & Timezone › BAHAGIAN 10: Mini Project  Sistem Jadual KADA](datetime_timezone.md#bahagian-10-mini-project--sistem-jadual-kada-) | chrono, zon waktu |
 | Sistem Invois | [Currency Handling › Bahagian 10: Contoh Lengkap  Sistem Invois](currency_handling_rust.md#bahagian-10-contoh-lengkap--sistem-invois) | wang integer, rounding |
 | API Server (TCP → HTTP) | [Networking › BAHAGIAN 10: Mini Project  KADA API Server](network_programming.md#bahagian-10-mini-project--kada-api-server-) | Tokio, axum |
-| REST API (Axum) | [Axum Guide › BAHAGIAN 10: Mini Project  KADA REST API](axum_guide.md#bahagian-10-mini-project--kada-rest-api-) | router, state, `IntoResponse` |
+| REST API Pekerja (Axum) | [Axum Guide › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | router, extractor, `AppError`, `oneshot` |
 | Web Portal (Askama) | [Askama Templating › BAHAGIAN 10: Mini Project  KADA Web Portal](askama_guide.md#bahagian-10-mini-project--kada-web-portal-) | template, Axum |
 | REST API (Actix-web) | [Actix Web Guide › BAHAGIAN 10: Mini Project  KADA REST API](actix_web_guide.md#bahagian-10-mini-project--kada-rest-api-) | Actix |
 | CRUD Axum + SQLx + Askama | [CRUD](crud.md) | MySQL, template, form |

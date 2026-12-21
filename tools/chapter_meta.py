@@ -71,7 +71,7 @@ D = {
  "datetime_timezone": ("4", ["serde"], ["bezakan masa naive dan aware dalam chrono", "parse, format dan tukar zon waktu"], "currency_handling_rust", ["serde", "audit_trail_logging"]),
  "currency_handling_rust": ("4", ["large_numbers", "struct_enum"], ["simpan wang sebagai integer, bukan float", "tukar mata wang dan bundarkan dengan betul"], "network_programming", ["large_numbers", "serde"]),
  "network_programming": ("4", ["async"], ["tulis server dan client TCP/UDP", "guna `reqwest` sebagai HTTP client", "faham TLS dan WebSocket"], "axum_guide", ["axum_guide", "async_rust_guide"]),
- "axum_guide": ("4", ["async", "error_handling", "serde"], ["bina REST API dengan router, extractor dan state", "tulis error yang `IntoResponse` dan middleware Tower"], "askama_guide", ["askama_guide", "web_security", "struktur_aplikasi"]),
+ "axum_guide": ("4", ["async", "error_handling", "serde"], ["bina REST API dengan router, extractor (susunan yang betul) dan state", "reka satu `AppError` yang `IntoResponse` dan fahami penolakan automatik 400/415/422", "susun middleware Tower dengan betul (`Router::layer` lawan `ServiceBuilder`)", "uji Router tanpa rangkaian dengan `oneshot`", "baca dan betulkan 5 ralat axum yang paling biasa"], "askama_guide", ["askama_guide", "web_security", "struktur_aplikasi"]),
  "askama_guide": ("4", ["axum_guide"], ["render HTML dengan template Askama", "guna inheritance, macro dan filter custom"], "ps", ["axum_guide", "crud"]),
  "actix_web_guide": ("4", ["async", "serde"], ["bina REST API dengan Actix-web", "bandingkan Actix dengan Axum"], "ps", ["axum_guide"]),
  "ps": ("4", ["async", "error_handling"], ["terjemah prepared statement MySQLi ke SQLx", "petakan jenis MySQL ke jenis Rust"], "crud", ["crud", "web_security"]),

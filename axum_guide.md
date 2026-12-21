@@ -1,26 +1,88 @@
 # 🌐 Axum — Web Framework Rust yang Moden
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Async/Await Asas](async.md), [Error Handling](error_handling.md), [Serde (JSON/TOML)](serde.md)
 >
 > 🎯 **Anda akan boleh:**
-> - bina REST API dengan router, extractor dan state
-> - tulis error yang `IntoResponse` dan middleware Tower
+> - bina REST API dengan router, extractor (susunan yang betul) dan state
+> - reka satu `AppError` yang `IntoResponse` dan fahami penolakan automatik 400/415/422
+> - susun middleware Tower dengan betul (`Router::layer` lawan `ServiceBuilder`)
+> - uji Router tanpa rangkaian dengan `oneshot`
+> - baca dan betulkan 5 ralat axum yang paling biasa
 >
 > ➡️ **Seterusnya:** [Askama Templating](askama_guide.md) · 🔗 **Berkaitan:** [Askama Templating](askama_guide.md), [Web Security](web_security.md), [Struktur Aplikasi](struktur_aplikasi.md)
 <!-- meta:end -->
 
-> Panduan lengkap Axum: routing, extractors, middleware,
-> state management, error handling, dan real-world patterns.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** untuk Axum 0.8: router, extractor, response (`IntoResponse`),
+> state, ralat aplikasi, middleware Tower, WebSocket/SSE, dan menguji Router tanpa rangkaian.
+> Sesi dan login ada dalam [Session Management](session_management.md); keselamatan (JWT, CSRF,
+> header) dalam [Web Security](web_security.md); health check dan graceful shutdown dalam
+> [Deployment](deployment.md); template HTML dalam [Askama](askama_guide.md).
+
+---
+
+## 🎬 Senario: API Pekerja daripada PHP ke Rust
+
+Pasukan anda ada API pekerja dalam PHP: `GET /pekerja`, `POST /pekerja`, `DELETE /pekerja/{id}`.
+Ia berfungsi, tetapi setiap minggu ada laporan seperti:
+
+```text
+- POST tanpa medan "gaji" diterima, dan rekod disimpan dengan gaji NULL.
+- GET /pekerja/abc memulangkan 500 dengan stack trace penuh kepada pengguna.
+- Seorang pembangun lupa semakan login pada satu laluan baru.
+- Ralat ditulis dalam 3 format JSON yang berbeza, ikut siapa yang menulis kod.
+```
+
+Axum menyelesaikan masalah ini dengan **jenis**: badan permintaan di-parse terus ke struct
+(medan yang hilang ditolak sebelum handler berjalan), parameter laluan mesti boleh ditukar ke
+`u32`, middleware membungkus kumpulan laluan sekali gus, dan satu jenis `AppError` menentukan
+format setiap ralat. Bab ini membina API itu dan mengujinya tanpa membuka port.
+
+## 🤔 Fikir Dulu
+
+1. Kalau parameter handler ialah `Json<BuatPekerja>` dan klien menghantar JSON tanpa satu medan,
+   adakah kod handler anda dijalankan?
+2. Kenapa `async fn kemaskini(Json(b): Json<X>, Path(id): Path<u32>)` ditolak oleh compiler,
+   sedangkan susunan terbalik diterima?
+3. Anda menambah `.layer(A)` kemudian `.layer(B)`. Mana yang melihat permintaan dahulu?
+4. Laluan `"/pekerja/:id"` daripada tutorial lama. Apa yang berlaku dalam axum 0.8?
+
+## 🗺️ Visual: Perjalanan Satu Permintaan
+
+```text
+GET /pekerja/7                                                        respons
+    │                                                                    ▲
+    ▼                                                                    │
+┌─ layer paling luar (cth. Trace) ──────────────────────────────────────────┐
+│ ┌─ layer dalam (cth. auth) ─────────────────────────────────────────────┐ │
+│ │  Router: padankan laluan "/pekerja/{id}" + kaedah GET                 │ │
+│ │     │                                                     ▲           │ │
+│ │     ▼                                                     │           │ │
+│ │  Extractor:  State<AppState>  Path<u32>  [Json<T> — TERAKHIR]         │ │
+│ │     │  gagal? → penolakan automatik (400 / 415 / 422) ────┤           │ │
+│ │     ▼                                                     │           │ │
+│ │  handler(state, id) → Result<Json<Pekerja>, AppError> ──► IntoResponse│ │
+│ └───────────────────────────────────────────────────────────────────────┘ │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+## 🏢 Analogi: Kaunter Perkhidmatan
+
+- **Router** ialah papan tanda di lobi: "Permohonan cuti → kaunter 3".
+- **Extractor** ialah kerani yang menyemak borang **sebelum** pegawai melihatnya. Borang tanpa
+  tandatangan dipulangkan terus (penolakan 400/422); pegawai tidak pernah membuang masa.
+- **State** ialah fail rujukan pejabat yang dikongsi semua kaunter (pool DB, config).
+- **Middleware** ialah pengawal di pintu: pengawal luar mencatat semua yang masuk, pengawal dalam
+  menyemak pas sebelum ke kaunter tertentu.
+- **`IntoResponse`** ialah slip balasan bercetak: setiap kaunter memberi slip dalam format yang sama.
 
 ---
 
 ## Kenapa Axum?
 
-```
+```text
 Axum = web framework dari tim Tokio
      = dibina di atas Tower (middleware ecosystem)
      = ergonomic, composable, production-ready
@@ -31,8 +93,7 @@ Keunggulan Axum:
   ✔ Error handling — type-safe, expressive
   ✔ Macroless routing — tiada proc macro
   ✔ Nested routing — compose router dengan mudah
-  ✔ WebSocket support built-in
-  ✔ Server-Sent Events support
+  ✔ WebSocket (feature "ws") dan Server-Sent Events
 
 Berbanding frameworks lain:
   Actix-web: Cepat tapi API lebih verbose, guna Actor model
@@ -55,7 +116,9 @@ Bahagian 6  → Error Handling
 Bahagian 7  → Middleware & Layer
 Bahagian 8  → Nested Router & Modular App
 Bahagian 9  → WebSocket & SSE
-Bahagian 10 → Mini Project: KADA REST API
+🔬          → Di Bawah Tabir
+🧪          → Dari Salah ke Betul: 5 ralat
+🏗️          → Makmal: REST API Pekerja (diuji tanpa rangkaian)
 ```
 
 ---
@@ -90,7 +153,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 > | Wildcard | `"/static/*laluan"` | `"/static/{*laluan}"` |
 > | Custom extractor (`FromRequestParts`) | perlu `#[async_trait]` | **tanpa** `#[async_trait]` (async fn dalam trait — Rust 1.75+) |
 >
-> Kalau tersilap guna syntax `:id` dalam 0.8, router akan **panic semasa startup** dengan mesej tentang `{capture}` — bukan error compile. Jadi semak route bila naik taraf.
+> Kalau tersilap guna syntax `:id` dalam 0.8, router **panic semasa startup**, bukan ralat compile
+> (Ralat 1). Jadi semak semua route bila naik taraf.
 
 ## Hello World Minimum
 
@@ -212,7 +276,7 @@ async fn handler_404() -> (axum::http::StatusCode, &'static str) {
 
 ## Router Modular
 
-```rust
+```rust,ignore
 // src/routes/pekerja.rs
 use axum::{Router, routing::{get, post, put, delete}, extract::Path};
 
@@ -245,7 +309,7 @@ Apakah perbezaan antara `.route()` dan `.nest()`?
 <details>
 <summary>👀 Jawapan</summary>
 
-```rust
+```rust,ignore
 // .route() — match path TEPAT
 router.route("/api/v1/pekerja", get(handler))
 // Hanya match "/api/v1/pekerja" sahaja (exact match)
@@ -282,9 +346,10 @@ router.nest("/api/v1", inner_router)
 
 ```rust
 use axum::{
-    extract::{Path, Query, State, Json, Form, Header, Extension},
-    http::{HeaderMap, Method, Uri},
+    Form, Json,
     body::Bytes,
+    extract::{Path, Query},
+    http::{HeaderMap, Method, Uri},
 };
 use serde::Deserialize;
 
@@ -366,6 +431,31 @@ async fn optional_query(
 }
 ```
 
+## Peraturan Susunan: Yang Memakan Body Mesti Terakhir
+
+Badan permintaan hanya boleh dibaca **sekali**. Extractor yang membacanya (`Json`, `Form`, `Bytes`,
+`String`, `Request`) melaksanakan `FromRequest` dan mesti menjadi **parameter terakhir**. Yang lain
+(`Path`, `Query`, `State`, `HeaderMap`, `Method`) hanya membaca bahagian kepala (`FromRequestParts`)
+dan boleh diletak di mana-mana sebelum itu. Melanggar peraturan ini memberi ralat compile yang
+kabur (Ralat 2); tambah `#[axum::debug_handler]` pada handler untuk mesej yang jelas.
+
+## Penolakan Automatik
+
+Kalau extractor gagal, axum memulangkan respons ralat **tanpa memanggil handler**. Output sebenar
+untuk `Json<BuatPekerja>` (medan `nama: String`, `gaji_sen: u64`) dan `Path<u32>`:
+
+```text
+POST /pekerja  (tiada Content-Type)        → 415 Unsupported Media Type | Expected request with `Content-Type: application/json`
+POST /pekerja  {"nama":"Ali",              → 400 Bad Request | Failed to parse the request body as JSON: EOF while parsing a value at line 1 column 14
+POST /pekerja  {"nama":"Ali"}              → 422 Unprocessable Entity | Failed to deserialize the JSON body into the target type: missing field `gaji_sen` at line 1 column 14
+POST /pekerja  {..., "gaji_sen":-5}        → 422 Unprocessable Entity | Failed to deserialize the JSON body into the target type: gaji_sen: invalid value: integer `-5`, expected u64 at line 1 column 27
+GET  /pekerja/abc                          → 400 Bad Request | Invalid URL: Cannot parse `abc` to a `u32`
+```
+
+Laporan "gaji NULL" dalam senario tidak boleh berlaku: struct tanpa `Option` menolak medan yang
+hilang. Perhatikan respons penolakan ini **teks biasa**, bukan JSON API anda. Untuk format yang
+seragam, balut extractor sendiri (lihat Cabaran dalam makmal).
+
 ---
 
 ## Custom Extractor
@@ -402,6 +492,7 @@ where
 
 // Guna dalam handler
 async fn endpoint_selamat(BearerToken(token): BearerToken) -> String {
+    // Header HTTP ialah ASCII (to_str() menolak selainnya), jadi potongan ikut bait selamat di sini
     format!("Token: {}...", &token[..8.min(token.len())])
 }
 
@@ -581,7 +672,7 @@ async fn setup() {
     let state = AppState {
         db:     MySqlPool::connect("mysql://localhost/db").await.unwrap(),
         config: Arc::new(Config {
-            nama_app: "KADA API".into(),
+            nama_app: "API Pekerja".into(),
             versi:    "2.0".into(),
             debug:    false,
         }),
@@ -771,8 +862,8 @@ struct BuatPekerja {
     #[validate(email)]
     emel: String,
 
-    #[validate(range(min = 0.0))]
-    gaji: f64,
+    #[validate(range(min = 1))]
+    gaji_sen: u64, // wang dalam sen, bukan f64
 }
 
 async fn buat_pekerja(
@@ -792,7 +883,10 @@ async fn buat_pekerja(
 
 ## Tower Middleware
 
-```rust
+Contoh di bawah ialah serpihan daripada aplikasi sebenar (ia merujuk `AppState` dan `state.jwt`
+yang ditakrif di tempat lain):
+
+```rust,ignore
 use axum::{
     Router,
     middleware::{self, Next},
@@ -801,8 +895,9 @@ use axum::{
     http::{StatusCode, header},
 };
 use tower::ServiceBuilder;
+use axum::http::HeaderValue;
 use tower_http::{
-    cors::{CorsLayer, Any},
+    cors::CorsLayer,
     trace::TraceLayer,
     timeout::TimeoutLayer,
     compression::CompressionLayer,
@@ -884,8 +979,9 @@ async fn security_headers(req: Request, next: Next) -> Response {
 
     h.insert("x-frame-options",         "DENY".parse().unwrap());
     h.insert("x-content-type-options",  "nosniff".parse().unwrap());
-    h.insert("x-xss-protection",        "1; mode=block".parse().unwrap());
     h.insert("referrer-policy",         "strict-origin-when-cross-origin".parse().unwrap());
+    // x-xss-protection sudah lapuk (pelayar moden mengabaikannya); guna Content-Security-Policy.
+    // Senarai penuh header keselamatan: Web Security › Security Headers
     h.remove("server");
 
     resp
@@ -907,19 +1003,18 @@ fn bina_app(state: AppState) -> Router {
         // Tower middleware layers
         .layer(
             ServiceBuilder::new()
-                // Order PENTING! Pertama = paling luar
-                .layer(middleware::from_fn(security_headers))
-                .layer(middleware::from_fn(correlation_id))
-                .layer(middleware::from_fn(log_middleware))
+                // DALAM ServiceBuilder: yang PERTAMA ditulis = paling luar (lihat Brain Teaser #2)
                 .layer(TraceLayer::new_for_http())
-                .layer(TimeoutLayer::new(Duration::from_secs(30)))
+                .layer(middleware::from_fn(log_middleware))
+                .layer(middleware::from_fn(correlation_id))
+                .layer(middleware::from_fn(security_headers))
+                // TimeoutLayer::new sudah deprecated dalam tower-http 0.6.11
+                .layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30)))
                 .layer(CompressionLayer::new())
-                .layer(
-                    CorsLayer::new()
-                        .allow_origin(Any)
-                        .allow_methods(Any)
-                        .allow_headers(Any)
-                )
+                // CORS: senaraikan origin yang dibenarkan. `Any` membuka API kepada semua laman.
+                .layer(CorsLayer::new().allow_origin(
+                    "https://portal.example.com".parse::<HeaderValue>().unwrap(),
+                ))
         )
         .with_state(state)
 }
@@ -932,52 +1027,49 @@ async fn profil_handler() -> &'static str { "Profil" }
 
 ## 🧠 Brain Teaser #2
 
-Mengapa order layer dalam Axum penting, dan apakah yang berlaku bila kita tukar ordernya?
+Dua middleware `A` dan `B` mencetak "masuk" dan "keluar". Ramalkan susunan output untuk dua cara
+memasangnya:
+
+```rust,ignore
+// Cara 1: .layer() terus pada Router
+Router::new().route("/", get(handler))
+    .layer(middleware::from_fn(a))
+    .layer(middleware::from_fn(b));
+
+// Cara 2: melalui ServiceBuilder
+Router::new().route("/", get(handler))
+    .layer(ServiceBuilder::new().layer(middleware::from_fn(a)).layer(middleware::from_fn(b)));
+```
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>👀 Jawapan (output sebenar, axum 0.8)</summary>
 
+```text
+Router::new().route(..).layer(A).layer(B):
+  B masuk
+  A masuk
+  handler
+  A keluar
+  B keluar
+Router::new().route(..).layer(ServiceBuilder::new().layer(A).layer(B)):
+  A masuk
+  B masuk
+  handler
+  B keluar
+  A keluar
 ```
-Layer dalam Axum dibaca dari LUAR ke DALAM.
-Layer yang ditambah KEMUDIAN = lapisan LUAR.
-Layer yang ditambah DULU = lapisan DALAM.
 
-Router::new()
-    .route("/", get(handler))
-    .layer(LayerA)   // ← lapisan dalam (dekat dengan handler)
-    .layer(LayerB)   // ← lapisan tengah
-    .layer(LayerC);  // ← lapisan paling luar
+- **`Router::layer`:** setiap panggilan membalut semua yang sudah ada, jadi yang **terakhir** ditulis
+  ialah yang **paling luar**.
+- **`ServiceBuilder`:** dibaca dari atas ke bawah seperti senarai lapisan; yang **pertama** ditulis
+  ialah yang **paling luar**.
 
-Request flow:  LayerC → LayerB → LayerA → Handler
-Response flow: Handler → LayerA → LayerB → LayerC
+Implikasi praktikal:
 
-IMPLIKASI PRAKTIKAL:
-
-// ❌ SALAH — Auth check selepas logging
-// Kalau auth gagal, logging tidak nampak "auth failed"
-router
-    .layer(semak_auth)    // dalam — auth dulu
-    .layer(log);          // luar — log kemudian
-
-// ✔ BETUL — Log semua request, kemudian auth check
-router
-    .layer(log)           // dalam — log dulu
-    .layer(semak_auth);   // luar... tapi ini salah juga!
-
-// SEBENARNYA betul:
-router
-    .layer(semak_auth)    // lapisan dalam — check auth
-    .layer(log);          // lapisan luar — log semua request
-
-// Kenapa? Kerana request masuk DARI LUAR:
-// Request → log (catat request) → semak_auth (check) → handler
-
-// Untuk CORS — mesti paling luar (paling kemudian):
-router
-    .layer(auth)
-    .layer(log)
-    .layer(cors);  // CORS check berlaku SEBELUM apa-apa
-```
+- Log/trace patut **paling luar**, supaya permintaan yang ditolak oleh auth pun tercatat.
+- Auth patut dipasang pada **kumpulan laluan** yang dilindungi (`route_layer` atau `.layer` pada
+  sub-router sebelum `.merge`), bukan pada seluruh aplikasi, supaya `/sihat` kekal terbuka.
+- `.layer()` hanya membalut laluan yang **sudah** ditambah sebelum panggilan itu.
 </details>
 
 ---
@@ -986,7 +1078,7 @@ router
 
 ## Struktur App Modular
 
-```rust
+```rust,ignore
 // src/handlers/pekerja.rs
 use axum::{Router, routing::{get, post, put, delete}, extract::{Path, State, Json, Query}};
 use serde::{Serialize, Deserialize};
@@ -1047,7 +1139,7 @@ pub async fn padam(
 }
 ```
 
-```rust
+```rust,ignore
 // src/routes.rs
 use axum::Router;
 use crate::state::AppState;
@@ -1086,6 +1178,9 @@ use axum::{
     response::IntoResponse,
 };
 use futures::{StreamExt, SinkExt};
+
+#[derive(Clone)]
+struct AppState; // ganti dengan state aplikasi anda
 
 async fn ws_upgrade(
     ws: WebSocketUpgrade,
@@ -1201,316 +1296,701 @@ async fn sse_handler() -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
 
 ---
 
-# BAHAGIAN 10: Mini Project — KADA REST API 🏗️
+# 🔬 Di Bawah Tabir: Apa Sebenarnya Berlaku
 
-```rust
-// Cargo.toml
-// axum = "0.8"
-// tokio = { version = "1", features = ["full"] }
-// serde = { version = "1", features = ["derive"] }
-// serde_json = "1"
-// tower-http = { version = "0.5", features = ["cors", "trace"] }
-// tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-// thiserror = "2"
-// uuid = { version = "1", features = ["v4"] }
+| Bila | Apa berlaku |
+|---|---|
+| **Masa compile** | Fungsi `async` menjadi handler hanya kalau setiap parameter melaksanakan `FromRequestParts`, kecuali yang terakhir boleh `FromRequest`, dan jenis pulangan melaksanakan `IntoResponse`. Axum menjana impl `Handler` untuk fungsi hingga 16 parameter; kalau syarat gagal, ralatnya "`Handler<_, _>` is not satisfied" (Ralat 2) |
+| **Masa compile** | `Router<S>`: `S` ialah state yang **belum** diberi. `.with_state(state)` menukarnya kepada `Router<()>`, dan hanya `Router<()>` boleh diserahkan kepada `axum::serve` (Ralat 3) |
+| **Startup** | Laluan disusun ke dalam pokok carian (crate `matchit`). Sintaks salah seperti `:id` ialah *panic* pada saat `.route()` dipanggil (Ralat 1) |
+| **Setiap permintaan** | Layer (Tower `Service`) dijalankan dari luar ke dalam; router memilih handler; extractor dijalankan mengikut susunan parameter; penolakan pertama terus menjadi respons |
+| **Setiap sambungan** | `axum::serve` mengendalikan setiap sambungan dalam tugas Tokio sendiri. Handler yang panic menutup sambungan itu sahaja ([Deployment](deployment.md)) |
 
-use axum::{
-    Router,
-    routing::{get, post, put, delete},
-    extract::{State, Path, Json, Query},
-    http::StatusCode,
-    middleware::{self, Next},
-    extract::Request,
-    response::{IntoResponse, Response},
-};
-use serde::{Serialize, Deserialize};
-use std::sync::Arc;
-use tokio::sync::RwLock;
-use std::collections::HashMap;
-use uuid::Uuid;
-use thiserror::Error;
+Butiran yang patut anda tahu:
 
-// ─── Models ───────────────────────────────────────────────────
+1. **`Result<T, E>` ialah respons** bila `T` dan `E` kedua-duanya `IntoResponse`. Sebab itu `?`
+   berfungsi dalam handler: ralat ditukar kepada respons oleh `impl IntoResponse for AppError`.
+2. **`Option<T>` bukan respons** (Ralat 4): axum tidak meneka sama ada `None` bermaksud 404, 204
+   atau 500. Tukar secara eksplisit: `.ok_or(AppError::TidakDijumpai(id))`.
+3. **State diklon untuk setiap permintaan.** Simpan benda mahal di sebalik `Arc` atau dalam jenis
+   yang murah diklon (pool DB sudah begitu).
+4. **`std::sync::RwLock` dalam handler OK** selagi kunci tidak dipegang merentas `.await`. Kalau perlu
+   `.await` semasa memegang kunci, guna `tokio::sync::RwLock` ([Async](async.md)).
+5. **Menguji tanpa rangkaian:** `Router` ialah Tower `Service`, jadi `tower::ServiceExt::oneshot`
+   menghantar `Request` terus kepadanya dan memulangkan `Response`. Itulah cara makmal di bawah diuji.
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Pekerja {
-    id:          String,
-    no_pekerja:  String,
-    nama:        String,
-    bahagian:    String,
-    gaji:        f64,
-    aktif:       bool,
-    dibuat_pada: String,
-}
+---
 
-#[derive(Debug, Deserialize, Clone)]
-struct BuatPekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-}
+# 🧪 Dari Salah ke Betul: 5 Ralat
 
-#[derive(Debug, Deserialize)]
-struct KemaskiniPekerja {
-    nama:     Option<String>,
-    bahagian: Option<String>,
-    gaji:     Option<f64>,
-    aktif:    Option<bool>,
-}
+Output di bawah ialah output sebenar (axum 0.8.9, rustc 1.100.1, edition 2024, Windows). Laluan ke
+kod sumber crate dipendekkan kepada `<registry>`, dan nota "full name for the type has been written
+to …" dibuang.
 
-#[derive(Debug, Deserialize)]
-struct QueryFilter {
-    bahagian: Option<String>,
-    aktif:    Option<bool>,
-    cari:     Option<String>,
-}
+## Ralat 1: laluan gaya axum 0.7 — panic semasa startup
 
-// ─── Response Types ────────────────────────────────────────────
-
-#[derive(Serialize)]
-struct ApiResponse<T: Serialize> {
-    berjaya: bool,
-    data:    Option<T>,
-    mesej:   Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    fn ok(data: T)       -> Self { ApiResponse { berjaya: true, data: Some(data), mesej: None } }
-}
-
-// Respons tanpa data: letak dalam impl ApiResponse<()> supaya
-// `ApiResponse::mesej(..)` tak perlu teka jenis T (elak error E0283)
-impl ApiResponse<()> {
-    fn mesej(m: &str)    -> Self { ApiResponse { berjaya: true, data: None, mesej: Some(m.into()) } }
-    fn ralat(m: &str)    -> Self { ApiResponse { berjaya: false, data: None, mesej: Some(m.into()) } }
-}
-
-// ─── Error ────────────────────────────────────────────────────
-
-#[derive(Debug, Error)]
-enum AppError {
-    #[error("Tidak dijumpai: {0}")]
-    TidakJumpai(String),
-    #[error("Konflik: {0}")]
-    Konflik(String),
-    #[error("Input tidak sah: {0}")]
-    Input(String),
-}
-
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        let (status, mesej) = match &self {
-            AppError::TidakJumpai(m) => (StatusCode::NOT_FOUND,            m.clone()),
-            AppError::Konflik(m)     => (StatusCode::CONFLICT,             m.clone()),
-            AppError::Input(m)       => (StatusCode::UNPROCESSABLE_ENTITY, m.clone()),
-        };
-        (status, Json(ApiResponse::<()>::ralat(&mesej))).into_response()
-    }
-}
-
-type AppResult<T> = Result<Json<ApiResponse<T>>, AppError>;
-
-// ─── State ─────────────────────────────────────────────────────
-
-#[derive(Clone)]
-struct AppState {
-    pekerja: Arc<RwLock<HashMap<String, Pekerja>>>,
-}
-
-impl AppState {
-    fn baru() -> Self {
-        let mut peta = HashMap::new();
-
-        // Data awal
-        let p1 = Pekerja {
-            id: Uuid::new_v4().to_string(), no_pekerja: "KADA001".into(),
-            nama: "Ali Ahmad".into(), bahagian: "ICT".into(),
-            gaji: 4500.0, aktif: true, dibuat_pada: sekarang(),
-        };
-        let p2 = Pekerja {
-            id: Uuid::new_v4().to_string(), no_pekerja: "KADA002".into(),
-            nama: "Siti Hawa".into(), bahagian: "HR".into(),
-            gaji: 3800.0, aktif: true, dibuat_pada: sekarang(),
-        };
-
-        peta.insert(p1.id.clone(), p1);
-        peta.insert(p2.id.clone(), p2);
-
-        AppState { pekerja: Arc::new(RwLock::new(peta)) }
-    }
-}
-
-fn sekarang() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-// ─── Middleware ────────────────────────────────────────────────
-
-async fn log_request(req: Request, next: Next) -> Response {
-    let method = req.method().to_string();
-    let uri    = req.uri().to_string();
-    let mula   = std::time::Instant::now();
-    let resp   = next.run(req).await;
-
-    println!("[{}] {} {} — {}ms",
-        resp.status().as_u16(), method, uri,
-        mula.elapsed().as_millis());
-
-    resp
-}
-
-// ─── Handlers ─────────────────────────────────────────────────
-
-async fn sihat() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "status": "OK",
-        "servis": "KADA API",
-        "versi":  "2.0"
-    }))
-}
-
-async fn senarai_pekerja(
-    State(state): State<AppState>,
-    Query(q): Query<QueryFilter>,
-) -> Json<ApiResponse<Vec<Pekerja>>> {
-    let peta = state.pekerja.read().await;
-    let mut senarai: Vec<Pekerja> = peta.values().cloned().collect();
-
-    // Filter
-    if let Some(ref bah) = q.bahagian {
-        senarai.retain(|p| &p.bahagian == bah);
-    }
-    if let Some(aktif) = q.aktif {
-        senarai.retain(|p| p.aktif == aktif);
-    }
-    if let Some(ref cari) = q.cari {
-        let cari_l = cari.to_lowercase();
-        senarai.retain(|p| p.nama.to_lowercase().contains(&cari_l));
-    }
-
-    senarai.sort_by(|a, b| a.nama.cmp(&b.nama));
-    Json(ApiResponse::ok(senarai))
-}
-
-async fn dapatkan_pekerja(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> AppResult<Pekerja> {
-    let peta = state.pekerja.read().await;
-    let p = peta.get(&id)
-        .cloned()
-        .ok_or_else(|| AppError::TidakJumpai(format!("Pekerja '{}' tidak dijumpai", id)))?;
-    Ok(Json(ApiResponse::ok(p)))
-}
-
-async fn buat_pekerja(
-    State(state): State<AppState>,
-    Json(body): Json<BuatPekerja>,
-) -> AppResult<Pekerja> {
-    // Validate
-    if body.nama.trim().is_empty() {
-        return Err(AppError::Input("Nama tidak boleh kosong".into()));
-    }
-
-    let mut peta = state.pekerja.write().await;
-
-    // Semak duplikat
-    if peta.values().any(|p| p.no_pekerja == body.no_pekerja) {
-        return Err(AppError::Konflik(format!(
-            "No pekerja '{}' sudah wujud", body.no_pekerja
-        )));
-    }
-
-    let pekerja = Pekerja {
-        id:          Uuid::new_v4().to_string(),
-        no_pekerja:  body.no_pekerja,
-        nama:        body.nama,
-        bahagian:    body.bahagian,
-        gaji:        body.gaji,
-        aktif:       true,
-        dibuat_pada: sekarang(),
-    };
-
-    let id = pekerja.id.clone();
-    peta.insert(id, pekerja.clone());
-
-    Ok(Json(ApiResponse::ok(pekerja)))
-}
-
-async fn kemaskini_pekerja(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(body): Json<KemaskiniPekerja>,
-) -> AppResult<Pekerja> {
-    let mut peta = state.pekerja.write().await;
-    let pekerja = peta.get_mut(&id)
-        .ok_or_else(|| AppError::TidakJumpai(format!("Pekerja '{}' tidak dijumpai", id)))?;
-
-    if let Some(nama)     = body.nama     { pekerja.nama     = nama; }
-    if let Some(bahagian) = body.bahagian { pekerja.bahagian = bahagian; }
-    if let Some(gaji)     = body.gaji     { pekerja.gaji     = gaji; }
-    if let Some(aktif)    = body.aktif    { pekerja.aktif    = aktif; }
-
-    Ok(Json(ApiResponse::ok(pekerja.clone())))
-}
-
-async fn padam_pekerja(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<(StatusCode, Json<ApiResponse<()>>), AppError> {
-    let mut peta = state.pekerja.write().await;
-
-    if peta.remove(&id).is_none() {
-        return Err(AppError::TidakJumpai(format!("Pekerja '{}' tidak dijumpai", id)));
-    }
-
-    Ok((StatusCode::OK, Json(ApiResponse::mesej("Pekerja berjaya dipadam"))))
-}
-
-async fn handler_404() -> (StatusCode, Json<ApiResponse<()>>) {
-    (StatusCode::NOT_FOUND, Json(ApiResponse::ralat("Endpoint tidak wujud")))
-}
-
-// ─── Main ──────────────────────────────────────────────────────
+```rust,should_panic
+use axum::{Router, routing::get};
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter("info")
-        .init();
-
-    let state = AppState::baru();
-
-    let app = Router::new()
-        .route("/sihat",           get(sihat))
-        .route("/api/v1/pekerja",  get(senarai_pekerja).post(buat_pekerja))
-        .route("/api/v1/pekerja/{id}",
-               get(dapatkan_pekerja)
-               .put(kemaskini_pekerja)
-               .delete(padam_pekerja))
-        .fallback(handler_404)
-        .layer(middleware::from_fn(log_request))
-        .with_state(state);
-
-    let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000")
-        .await.unwrap();
-
-    println!("{}", "═".repeat(50));
-    println!("  KADA API Server");
-    println!("  http://localhost:3000");
-    println!("{}", "═".repeat(50));
-    println!("  GET  /sihat");
-    println!("  GET  /api/v1/pekerja?bahagian=ICT&aktif=true");
-    println!("  POST /api/v1/pekerja");
-    println!("  GET  /api/v1/pekerja/:id");
-    println!("  PUT  /api/v1/pekerja/:id");
-    println!("  DEL  /api/v1/pekerja/:id");
-    println!("{}", "═".repeat(50));
-
-    axum::serve(pendengar, app).await.unwrap();
+    let _app: Router = Router::new().route("/pekerja/:id", get(|| async { "x" }));
+    println!("router dibina");
 }
 ```
+
+```text
+thread 'main' (37896) panicked at src\bin\p_route07.rs:5:38:
+Path segments must not start with `:`. For capture groups, use `{capture}`. If you meant to literally match a segment starting with a colon, call `without_v07_checks` on the router.
+```
+
+**Kenapa:** axum 0.8 menukar sintaks tangkapan kepada `{id}` dan `{*laluan}`. Compile berjaya;
+panic hanya berlaku bila aplikasi bermula. **Betulkan:** `"/pekerja/{id}"`. Jalankan aplikasi (atau
+ujian yang membina `Router`) dalam CI supaya panic ini ditangkap sebelum deploy.
+
+## Ralat 2: E0277 — `Json` bukan parameter terakhir
+
+```rust,compile_fail,E0277
+use axum::{Json, Router, extract::Path, routing::put};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Kemaskini {
+    nama: String,
+}
+
+async fn kemaskini(Json(body): Json<Kemaskini>, Path(id): Path<u32>) -> String {
+    format!("{id}: {}", body.nama)
+}
+
+#[tokio::main]
+async fn main() {
+    let _app: Router = Router::new().route("/pekerja/{id}", put(kemaskini));
+}
+```
+
+```text
+error[E0277]: the trait bound `fn(Json<Kemaskini>, Path<u32>) -> _ {kemaskini}: Handler<_, _>` is not satisfied
+   --> src\bin\e_order.rs:15:65
+    |
+ 15 |     let _app: Router = Router::new().route("/pekerja/{id}", put(kemaskini));
+    |                                                             --- ^^^^^^^^^ unsatisfied trait bound
+    |                                                             |
+    |                                                             required by a bound introduced by this call
+    |
+    = help: the trait `Handler<_, _>` is not implemented for fn item `fn(Json<Kemaskini>, axum::extract::Path<u32>) -> impl Future<Output = String> {kemaskini}`
+    = note: Consider using `#[axum::debug_handler]` to improve the error message
+note: required by a bound in `put`
+   --> <registry>\axum-0.8.9\src\routing\method_routing.rs:167:16
+...
+```
+
+Ikut nota itu: dengan `#[axum::debug_handler]` pada `kemaskini` (feature `macros`), mesejnya jelas:
+
+```text
+error: `Json<_>` consumes the request body and thus must be the last argument to the handler function
+  --> src\bin\e_order_dbg.rs:10:32
+   |
+10 | async fn kemaskini(Json(body): Json<Kemaskini>, Path(id): Path<u32>) -> String {
+   |                                ^^^^
+```
+
+**Betulkan:** `async fn kemaskini(Path(id): Path<u32>, Json(body): Json<Kemaskini>)`.
+
+## Ralat 3: E0277 — lupa `.with_state(...)`
+
+```rust,compile_fail,E0277
+use axum::{Router, extract::State, routing::get};
+
+#[derive(Clone)]
+struct AppState {
+    nama_app: String,
+}
+
+async fn utama(State(s): State<AppState>) -> String {
+    s.nama_app.clone()
+}
+
+#[tokio::main]
+async fn main() {
+    let app = Router::new().route("/", get(utama));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}
+```
+
+```text
+error[E0277]: the trait bound `for<'a> Router<AppState>: tower_service::Service<IncomingStream<'a, tokio::net::TcpListener>>` is not satisfied
+   --> src\bin\e_state.rs:16:27
+    |
+ 16 |     axum::serve(listener, app).await.unwrap();
+    |     -----------           ^^^ the trait `for<'a> tower_service::Service<IncomingStream<'a, tokio::net::TcpListener>>` is not implemented for `Router<AppState>`
+    |     |
+    |     required by a bound introduced by this call
+    |
+help: `Router` implements trait `tower_service::Service<Request>`
+   --> <registry>\axum-0.8.9\src\routing\mod.rs:549:5
+    |
+549 | /     impl<L> Service<serve::IncomingStream<'_, L>> for Router<()>
+...
+```
+
+**Kenapa:** kunci ralat ialah `Router<AppState>` lawan `Router<()>`: router itu masih menunggu state.
+**Betulkan:** `let app = Router::new().route("/", get(utama)).with_state(AppState { nama_app: "API".into() });`
+
+## Ralat 4: E0277 — jenis pulangan bukan `IntoResponse`
+
+```rust,compile_fail,E0277
+use axum::{Router, routing::get};
+
+async fn cari() -> Option<String> {
+    Some("Ali".to_string())
+}
+
+#[tokio::main]
+async fn main() {
+    let _app: Router = Router::new().route("/cari", get(cari));
+}
+```
+
+Tanpa `#[debug_handler]` ralatnya sama kabur seperti Ralat 2. Dengan `#[debug_handler]`:
+
+```text
+error[E0277]: the trait bound `Option<String>: IntoResponse` is not satisfied
+ --> src\bin\e_option_dbg.rs:4:20
+  |
+4 | async fn cari() -> Option<String> {
+  |                    ^^^^^^ the trait `IntoResponse` is not implemented for `Option<String>`
+  |
+  = help: the following other types implement trait `IntoResponse`:
+            ()
+            (R,)
+            (Response<()>, R)
+            (StatusCode, R)
+            (T1, R)
+            (axum::http::response::Parts, R)
+            (Response<()>, T1, R)
+            (StatusCode, T1, R)
+          and 120 others
+```
+
+**Betulkan:** putuskan maksud `None`, contohnya `Result<String, AppError>` dengan
+`.ok_or(AppError::TidakDijumpai(..))`, atau `Result<String, StatusCode>`.
+
+## Ralat 5: 415, 400 dan 422 — klien menghantar permintaan yang tidak sepadan
+
+Bukan ralat compile, tetapi laporan paling kerap daripada pembangun frontend: "API pulangkan 415!".
+Lihat [Penolakan Automatik](#penolakan-automatik):
+
+- **415:** tiada header `Content-Type: application/json`. Perbetulkan klien (`fetch` dengan
+  `headers: {"Content-Type": "application/json"}`).
+- **400:** JSON tidak sah dari segi sintaks.
+- **422:** JSON sah, tetapi bentuknya tidak sepadan dengan struct (medan hilang, jenis salah).
+
+Mesej penolakan menyebut medan dan kedudukan dengan tepat, jadi baca badan respons sebelum
+mengubah kod pelayan.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …guna `"/x/:id"` dalam axum 0.8 | Panic semasa startup (Ralat 1) | `"/x/{id}"` |
+| …letak `Json` sebelum `Path` | E0277 yang kabur (Ralat 2) | `Json` terakhir; `#[debug_handler]` semasa pembangunan |
+| …lupa `.with_state()` | E0277 pada `axum::serve` (Ralat 3) | `.with_state(state)` di hujung router |
+| …pulangkan `Option<T>` | E0277 (Ralat 4) | `Result<T, AppError>` |
+| …`CorsLayer` dengan `Any` untuk semua | Mana-mana laman boleh memanggil API dari pelayar pengguna | Senaraikan origin |
+| …`.layer(auth)` pada seluruh router | `/sihat` dan halaman login juga perlu token | Auth pada sub-router laluan dilindungi |
+| …pegang `std::sync::RwLock` merentas `.await` | Future handler bukan `Send`, jadi axum menolaknya semasa compile | Lepaskan kunci sebelum `.await`, atau `tokio::sync::RwLock` |
+| …`unwrap()` dalam handler | Panic menutup sambungan itu; klien tiada respons yang berguna | `?` dengan `AppError` |
+| …dedahkan mesej `sqlx::Error` dalam respons | Nama jadual dan struktur DB bocor kepada klien | Log butiran; pulangkan mesej umum (Bahagian 6) |
+| …guna `TimeoutLayer::new` | Amaran deprecated (tower-http 0.6.11) | `TimeoutLayer::with_status_code(..)` |
+
+---
+
+# 🏗️ Makmal: REST API Pekerja
+
+> 🎯 **Objektif:** bina API CRUD dengan `State`, `Path`, `Query`, `Json`, satu jenis `AppError` yang
+> melaksanakan `IntoResponse`, dan uji semuanya dengan `oneshot` tanpa membuka port. Data disimpan
+> dalam memori; versi pangkalan data ada dalam [CRUD](crud.md).
+
+```toml
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+```
+
+**Kod permulaan.** Compile tanpa amaran; panic pada langkah 1 sehingga setiap `todo!()` diganti.
+Pemandu ujian (`hantar`) dan `main` sudah lengkap.
+
+```rust
+use std::collections::BTreeMap;
+use std::sync::{Arc, RwLock};
+
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{Request, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tower::ServiceExt; // .oneshot()
+
+// ─── Model ───────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize)]
+struct Pekerja {
+    id: u32,
+    no_pekerja: String,
+    nama: String,
+    bahagian: String,
+    gaji_sen: u64,
+}
+
+#[derive(Deserialize)]
+struct BuatPekerja {
+    no_pekerja: String,
+    nama: String,
+    bahagian: String,
+    gaji_sen: u64,
+}
+
+#[derive(Deserialize)]
+struct Tapisan {
+    bahagian: Option<String>,
+}
+
+// ─── State ───────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct Stor {
+    seterusnya: u32,
+    pekerja: BTreeMap<u32, Pekerja>, // BTreeMap: senarai sentiasa tersusun ikut id
+}
+
+#[derive(Clone)]
+struct AppState {
+    stor: Arc<RwLock<Stor>>,
+}
+
+impl AppState {
+    fn dengan_data_awal() -> Self {
+        let mut stor = Stor::default();
+        for (no, nama, bahagian, gaji_sen) in [("P001", "Ali", "ICT", 450_000), ("P002", "Siti", "HR", 380_000)] {
+            stor.seterusnya += 1;
+            let id = stor.seterusnya;
+            let p = Pekerja { id, no_pekerja: no.into(), nama: nama.into(), bahagian: bahagian.into(), gaji_sen };
+            stor.pekerja.insert(id, p);
+        }
+        AppState { stor: Arc::new(RwLock::new(stor)) }
+    }
+}
+
+// ─── Ralat aplikasi ──────────────────────────────────────────────
+
+#[derive(Debug, thiserror::Error)]
+enum AppError {
+    #[error("Pekerja #{0} tidak dijumpai")]
+    TidakDijumpai(u32),
+    #[error("No pekerja '{0}' sudah wujud")]
+    Konflik(String),
+    #[error("{0}")]
+    InputTidakSah(String),
+}
+
+/// Tugasan 1: ralat → status HTTP + JSON {"berjaya": false, "ralat": ...}
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        // Tugasan 1: TidakDijumpai → 404, Konflik → 409, InputTidakSah → 422
+        let _ = self;
+        todo!()
+    }
+}
+
+// ─── Handler ─────────────────────────────────────────────────────
+
+/// Tugasan 2: senarai, ditapis ikut ?bahagian= (kalau ada)
+async fn senarai(State(state): State<AppState>, Query(t): Query<Tapisan>) -> Json<Vec<Pekerja>> {
+    // Tugasan 2: tapis ikut t.bahagian kalau Some
+    let _ = (state.stor, t.bahagian);
+    todo!()
+}
+
+/// Tugasan 3: dapatkan satu pekerja
+async fn dapatkan(State(state): State<AppState>, Path(id): Path<u32>) -> Result<Json<Pekerja>, AppError> {
+    // Tugasan 3
+    let _ = (state.stor, AppError::TidakDijumpai(id));
+    todo!()
+}
+
+/// Tugasan 4: cipta pekerja — sahkan input, tolak no_pekerja berganda, pulangkan 201
+async fn buat(
+    State(state): State<AppState>,
+    Json(b): Json<BuatPekerja>, // Json mesti PARAMETER TERAKHIR: ia menggunakan body
+) -> Result<(StatusCode, Json<Pekerja>), AppError> {
+    // Tugasan 4: nama kosong → InputTidakSah; no_pekerja berganda → Konflik; berjaya → 201
+    let _ = (state.stor, AppError::Konflik(b.no_pekerja), AppError::InputTidakSah(b.nama));
+    let _ = (b.bahagian, b.gaji_sen);
+    todo!()
+}
+
+/// Tugasan 5: padam — 204 kalau berjaya
+async fn padam(State(state): State<AppState>, Path(id): Path<u32>) -> Result<StatusCode, AppError> {
+    // Tugasan 5: 204 kalau berjaya, TidakDijumpai kalau tiada
+    let _ = (state.stor, id);
+    todo!()
+}
+
+async fn tiada_laluan() -> (StatusCode, Json<serde_json::Value>) {
+    (StatusCode::NOT_FOUND, Json(json!({ "berjaya": false, "ralat": "Laluan tidak wujud" })))
+}
+
+fn app(state: AppState) -> Router {
+    Router::new()
+        .route("/pekerja", get(senarai).post(buat))
+        .route("/pekerja/{id}", get(dapatkan).delete(padam))
+        .fallback(tiada_laluan)
+        .with_state(state)
+}
+
+// ─── Pemandu ujian: permintaan terus ke Router, tanpa rangkaian ───
+
+async fn hantar(app: &Router, kaedah: &str, laluan: &str, json_badan: Option<&str>) -> (StatusCode, String) {
+    let mut req = Request::builder().method(kaedah).uri(laluan);
+    let badan = match json_badan {
+        Some(teks) => {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+            Body::from(teks.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(badan).unwrap()).await.unwrap();
+    let status = res.status();
+    let bait = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8_lossy(&bait).into_owned())
+}
+
+#[tokio::main]
+async fn main() {
+    let app = app(AppState::dengan_data_awal());
+    let baru = r#"{"no_pekerja":"P003","nama":"Amin","bahagian":"ICT","gaji_sen":420000}"#;
+
+    let langkah: [(&str, &str, Option<&str>); 10] = [
+        ("GET", "/pekerja", None),
+        ("GET", "/pekerja?bahagian=ICT", None),
+        ("POST", "/pekerja", Some(baru)),
+        ("POST", "/pekerja", Some(baru)),
+        ("POST", "/pekerja", Some(r#"{"no_pekerja":"P004","nama":" ","bahagian":"HR","gaji_sen":1}"#)),
+        ("POST", "/pekerja", Some(r#"{"no_pekerja":"P005","nama":"Zara"}"#)),
+        ("GET", "/pekerja/99", None),
+        ("GET", "/pekerja/abc", None),
+        ("DELETE", "/pekerja/3", None),
+        ("GET", "/tiada", None),
+    ];
+
+    for (i, (kaedah, laluan, badan)) in langkah.iter().enumerate() {
+        let (status, teks) = hantar(&app, kaedah, laluan, *badan).await;
+        println!("{:>2}. {kaedah:<6} {laluan:<22} → {status}", i + 1);
+        if !teks.is_empty() {
+            println!("    {teks}");
+        }
+    }
+}
+```
+
+**Tugasan:**
+
+1. `impl IntoResponse for AppError`: `TidakDijumpai` → 404, `Konflik` → 409, `InputTidakSah` → 422,
+   dengan badan `{"berjaya": false, "ralat": "<mesej Display>"}`.
+2. `senarai`: tapis ikut `t.bahagian` kalau ada (`Option::is_none_or` sesuai di sini).
+3. `dapatkan`: `stor.pekerja.get(&id)`; tiada → `AppError::TidakDijumpai(id)`.
+4. `buat`: nama kosong (selepas `trim`) → 422; `no_pekerja` sudah wujud → 409; berjaya → 201 dengan
+   pekerja baru (id seterusnya).
+5. `padam`: 204 kalau dibuang, 404 kalau tiada.
+
+**Output yang dijangka:**
+
+```text
+ 1. GET    /pekerja               → 200 OK
+    [{"id":1,"no_pekerja":"P001","nama":"Ali","bahagian":"ICT","gaji_sen":450000},{"id":2,"no_pekerja":"P002","nama":"Siti","bahagian":"HR","gaji_sen":380000}]
+ 2. GET    /pekerja?bahagian=ICT  → 200 OK
+    [{"id":1,"no_pekerja":"P001","nama":"Ali","bahagian":"ICT","gaji_sen":450000}]
+ 3. POST   /pekerja               → 201 Created
+    {"id":3,"no_pekerja":"P003","nama":"Amin","bahagian":"ICT","gaji_sen":420000}
+ 4. POST   /pekerja               → 409 Conflict
+    {"berjaya":false,"ralat":"No pekerja 'P003' sudah wujud"}
+ 5. POST   /pekerja               → 422 Unprocessable Entity
+    {"berjaya":false,"ralat":"Nama tidak boleh kosong"}
+ 6. POST   /pekerja               → 422 Unprocessable Entity
+    Failed to deserialize the JSON body into the target type: missing field `bahagian` at line 1 column 35
+ 7. GET    /pekerja/99            → 404 Not Found
+    {"berjaya":false,"ralat":"Pekerja #99 tidak dijumpai"}
+ 8. GET    /pekerja/abc           → 400 Bad Request
+    Invalid URL: Cannot parse `abc` to a `u32`
+ 9. DELETE /pekerja/3             → 204 No Content
+10. GET    /tiada                 → 404 Not Found
+    {"berjaya":false,"ralat":"Laluan tidak wujud"}
+```
+
+Langkah 6 dan 8 ialah **penolakan axum**, bukan kod anda: ia berlaku sebelum handler dipanggil, dan
+formatnya teks biasa. Lihat Cabaran 1.
+
+<details>
+<summary>💡 Petunjuk 1 — kenapa `Json(b)` diletak terakhir dalam `buat`?</summary>
+
+`Json` membaca badan permintaan. Kalau ia sebelum `State`, compiler memberi Ralat 2.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — kenapa `BTreeMap`, bukan `HashMap`?</summary>
+
+`HashMap` tidak menjamin susunan, jadi `GET /pekerja` boleh memulangkan Siti sebelum Ali pada larian
+lain, dan ujian yang membandingkan output menjadi tidak stabil. `BTreeMap` sentiasa tersusun ikut kunci.
+</details>
+
+<details>
+<summary>✅ Penyelesaian — lima bahagian</summary>
+
+```rust,ignore
+/// Tugasan 1: ralat → status HTTP + JSON {"berjaya": false, "ralat": ...}
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            AppError::TidakDijumpai(_) => StatusCode::NOT_FOUND,
+            AppError::Konflik(_) => StatusCode::CONFLICT,
+            AppError::InputTidakSah(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        };
+        (status, Json(json!({ "berjaya": false, "ralat": self.to_string() }))).into_response()
+    }
+}
+
+/// Tugasan 2: senarai, ditapis ikut ?bahagian= (kalau ada)
+async fn senarai(State(state): State<AppState>, Query(t): Query<Tapisan>) -> Json<Vec<Pekerja>> {
+    let stor = state.stor.read().unwrap();
+    let hasil = stor
+        .pekerja
+        .values()
+        .filter(|p| t.bahagian.as_deref().is_none_or(|b| p.bahagian == b))
+        .cloned()
+        .collect();
+    Json(hasil)
+}
+
+/// Tugasan 3: dapatkan satu pekerja
+async fn dapatkan(State(state): State<AppState>, Path(id): Path<u32>) -> Result<Json<Pekerja>, AppError> {
+    let stor = state.stor.read().unwrap();
+    stor.pekerja.get(&id).cloned().map(Json).ok_or(AppError::TidakDijumpai(id))
+}
+
+/// Tugasan 4: cipta pekerja — sahkan input, tolak no_pekerja berganda, pulangkan 201
+async fn buat(
+    State(state): State<AppState>,
+    Json(b): Json<BuatPekerja>, // Json mesti PARAMETER TERAKHIR: ia menggunakan body
+) -> Result<(StatusCode, Json<Pekerja>), AppError> {
+    if b.nama.trim().is_empty() {
+        return Err(AppError::InputTidakSah("Nama tidak boleh kosong".into()));
+    }
+    let mut stor = state.stor.write().unwrap();
+    if stor.pekerja.values().any(|p| p.no_pekerja == b.no_pekerja) {
+        return Err(AppError::Konflik(b.no_pekerja));
+    }
+    stor.seterusnya += 1;
+    let id = stor.seterusnya;
+    let p = Pekerja { id, no_pekerja: b.no_pekerja, nama: b.nama, bahagian: b.bahagian, gaji_sen: b.gaji_sen };
+    stor.pekerja.insert(id, p.clone());
+    Ok((StatusCode::CREATED, Json(p)))
+}
+
+/// Tugasan 5: padam — 204 kalau berjaya
+async fn padam(State(state): State<AppState>, Path(id): Path<u32>) -> Result<StatusCode, AppError> {
+    let mut stor = state.stor.write().unwrap();
+    stor.pekerja.remove(&id).map(|_| StatusCode::NO_CONTENT).ok_or(AppError::TidakDijumpai(id))
+}
+```
+
+Ujian (letak di hujung fail; jalankan dengan `cargo test`):
+
+```rust,ignore
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cipta_kemudian_dapatkan() {
+        let app = app(AppState::dengan_data_awal());
+        let baru = r#"{"no_pekerja":"P009","nama":"Nora","bahagian":"HR","gaji_sen":1}"#;
+        let (s, _) = hantar(&app, "POST", "/pekerja", Some(baru)).await;
+        assert_eq!(s, StatusCode::CREATED);
+        let (s, teks) = hantar(&app, "GET", "/pekerja/3", None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(teks.contains("Nora"));
+    }
+
+    #[tokio::test]
+    async fn no_pekerja_berganda_ditolak() {
+        let app = app(AppState::dengan_data_awal());
+        let sama = r#"{"no_pekerja":"P001","nama":"X","bahagian":"ICT","gaji_sen":1}"#;
+        let (s, _) = hantar(&app, "POST", "/pekerja", Some(sama)).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn padam_dua_kali() {
+        let app = app(AppState::dengan_data_awal());
+        assert_eq!(hantar(&app, "DELETE", "/pekerja/1", None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(hantar(&app, "DELETE", "/pekerja/1", None).await.0, StatusCode::NOT_FOUND);
+    }
+}
+```
+
+`cargo test` → `3 passed`.
+
+**Kenapa begini:**
+
+- Setiap handler memulangkan `Result<_, AppError>`, jadi format ralat ditentukan di satu tempat sahaja.
+- Kunci `RwLock` dilepaskan sebelum handler pulang dan tiada `.await` semasa memegangnya, jadi
+  `std::sync::RwLock` mencukupi.
+- `buat` memulangkan `(StatusCode::CREATED, Json(p))`: tuple `(StatusCode, T)` ialah `IntoResponse`.
+- Ujian menggunakan `oneshot` pada `Router` yang sama dengan aplikasi sebenar, jadi routing, extractor
+  dan penolakan semuanya turut diuji.
+</details>
+
+## 🏆 Cabaran
+
+1. **Penolakan dalam format JSON.** Buat extractor `JsonApi<T>` yang membalut `Json<T>` dan menukar
+   `JsonRejection` kepada `AppError::InputTidakSah`, supaya langkah 6 memulangkan JSON yang seragam.
+2. **`PUT /pekerja/{id}`.** Kemas kini separa dengan struct yang semua medannya `Option`.
+3. **Halaman.** `GET /pekerja?halaman=2&saiz=10`, dengan had maksimum `saiz`.
+4. **Pangkalan data.** Gantikan `Stor` dengan pool SQLx ([CRUD](crud.md)) tanpa mengubah tandatangan handler.
+5. **Middleware.** Tambah layer yang mengira permintaan dan memulangkan nilainya pada `GET /metrik`.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Tandatangan handler mana yang **diterima**?
+
+- A) `async fn h(Json(b): Json<X>, State(s): State<S>)`
+- B) `async fn h(State(s): State<S>, Json(b): Json<X>)`
+- C) `async fn h(Json(a): Json<X>, Json(b): Json<Y>)`
+- D) `async fn h(b: String, Path(id): Path<u32>)`
+
+<details><summary>Jawapan</summary>
+
+**B.** Hanya satu extractor yang memakan body dibenarkan, dan ia mesti terakhir. A dan D meletakkannya
+lebih awal; C memakan body dua kali.
+</details>
+
+**2. Pilihan berganda.** `Router::new().route(..).layer(Trace).layer(Auth)`. Siapa melihat permintaan dahulu?
+
+- A) Trace  B) Auth  C) Handler  D) Bergantung pada laluan
+
+<details><summary>Jawapan</summary>
+
+**B.** Dengan `Router::layer`, yang terakhir ditulis ialah yang paling luar. Akibatnya, permintaan yang
+ditolak oleh Auth tidak pernah sampai ke Trace dan tidak dilog. Dalam `ServiceBuilder`, susunannya terbalik.
+</details>
+
+**3. Ramal.** Klien menghantar `POST /pekerja` dengan badan `{"nama":"Ali"}` dan header JSON yang betul.
+Struct ialah `BuatPekerja { nama: String, gaji_sen: u64 }`. Apa status dan adakah handler berjalan?
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+`422 Unprocessable Entity` dengan badan `Failed to deserialize the JSON body into the target type:
+missing field `gaji_sen` at line 1 column 14`. Handler **tidak** berjalan.
+</details>
+
+**4. Cari bug.** Selepas deploy, load balancer menandakan aplikasi "mati" kerana `GET /sihat` memulangkan
+401. Kenapa?
+
+```rust,ignore
+let app = Router::new()
+    .route("/sihat", get(sihat))
+    .route("/pekerja", get(senarai))
+    .layer(middleware::from_fn(semak_token))   // 401 kalau tiada header Authorization
+    .route("/login", post(login));
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+`.layer()` membalut semua laluan yang **sudah** ditambah sebelum panggilan itu, termasuk `/sihat`, dan juga
+*fallback* untuk laluan yang tiada. Ujian tanpa header `Authorization`:
+
+```text
+GET  /sihat    → 401 Unauthorized
+GET  /pekerja  → 401 Unauthorized
+POST /login    → 200 OK
+GET  /tiada    → 401 Unauthorized
+```
+
+Betulkan dengan mengumpulkan laluan dilindungi dalam sub-router sendiri:
+
+```rust,ignore
+let dilindungi = Router::new()
+    .route("/pekerja", get(senarai))
+    .route_layer(middleware::from_fn(semak_token));
+
+let app = Router::new()
+    .route("/sihat", get(sihat))
+    .route("/login", post(login))
+    .merge(dilindungi);
+```
+
+`route_layer` hanya dijalankan bila laluan itu padan, jadi laluan yang tiada tetap 404, bukan 401.
+</details>
+
+**5. Terangkan.** Kenapa `axum::serve(listener, app)` ditolak bila `app` ialah `Router<AppState>`?
+
+<details><summary>Jawapan</summary>
+
+`Router<S>` bermaksud "router yang masih menunggu state jenis `S`". Hanya `Router<()>` melaksanakan
+`Service` yang diperlukan oleh `serve`. `.with_state(state)` membekalkan state dan menukar jenisnya
+kepada `Router<()>` (Ralat 3).
+</details>
+
+**6. Senario.** Frontend melaporkan `415 Unsupported Media Type` pada `POST /pekerja`, tetapi `curl`
+anda berjaya. Apa yang anda semak dahulu?
+
+<details><summary>Jawapan</summary>
+
+Header `Content-Type` permintaan frontend. Extractor `Json` memerlukan `application/json`; `curl -d`
+tanpa `-H` pun akan gagal, jadi `curl` anda mungkin menghantar header itu manakala `fetch` frontend tidak.
+Badan respons 415 menyatakannya: `Expected request with Content-Type: application/json`.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Handler ialah `async fn` yang parameternya extractor dan pulangannya `IntoResponse`. Yang memakan body
+  (`Json`, `Form`, `Bytes`) mesti terakhir; `#[debug_handler]` menjelaskan ralat handler.
+- Extractor yang gagal menolak permintaan **sebelum** handler berjalan (400/415/422).
+- `Router<S>` + `.with_state()` → `Router<()>` yang boleh di-`serve`.
+- Satu `AppError: IntoResponse` untuk semua ralat; jangan dedahkan butiran dalaman.
+- `Router::layer`: terakhir = paling luar. `ServiceBuilder`: pertama = paling luar.
+- axum 0.8: `{id}` dan `{*laluan}`; sintaks lama `:id` panic semasa startup.
+- Uji Router dengan `tower::ServiceExt::oneshot`, tanpa port.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Async](async.md) | Tokio, `async fn`, kunci merentas `.await` |
+| [Error Handling](error_handling.md) | `thiserror`, reka bentuk jenis ralat |
+| [Serde](serde.md) | Bentuk JSON permintaan dan respons |
+| [Session Management](session_management.md) | Login dan sesi dengan `tower-sessions` |
+| [Web Security](web_security.md) | JWT, CSRF, header keselamatan, rate limit |
+| [CRUD](crud.md) | Versi makmal ini dengan SQLx dan Askama |
+| [Configuration Management](config_management.md) | Config dalam `AppState` |
+| [Deployment](deployment.md) | Health check, graceful shutdown, servis |
 
 ---
 
@@ -1518,7 +1998,7 @@ async fn main() {
 
 ## Routing
 
-```rust
+```text
 Router::new()
     .route("/path",     get(h).post(h).put(h).delete(h))
     .route("/{id}",     get(h))              // path param (axum 0.7: "/:id")
@@ -1532,9 +2012,9 @@ Router::new()
 
 ## Extractors
 
-```rust
-Path(id): Path<u32>                          // /path/:id
-Path((a, b)): Path<(String, u32)>           // /path/:a/:b
+```text
+Path(id): Path<u32>                          // /path/{id}
+Path((a, b)): Path<(String, u32)>           // /path/{a}/{b}
 Query(q): Query<MyStruct>                    // ?key=val
 Json(body): Json<MyStruct>                  // JSON body
 Form(data): Form<MyStruct>                  // form data
@@ -1547,7 +2027,7 @@ Bytes                                        // raw body
 
 ## Response
 
-```rust
+```text
 "string"                                     // text/plain
 StatusCode::OK                               // status sahaja
 (StatusCode, body)                           // status + body
@@ -1559,27 +2039,18 @@ impl IntoResponse                            // custom
 
 ## Middleware Order
 
-```
-DALAM → LUAR (layer yang kemudian = lebih luar)
+```text
+Router::layer — yang KEMUDIAN = lebih luar
+  .layer(A)   // dalam
+  .layer(B)   // tengah
+  .layer(C)   // luar — melihat permintaan PERTAMA
+
+ServiceBuilder — yang PERTAMA = paling luar
+  ServiceBuilder::new().layer(C).layer(B).layer(A)   // sama dengan di atas
+
 Request masuk: Luar → Dalam → Handler
 Response keluar: Handler → Dalam → Luar
-
-.layer(A)   // dalam
-.layer(B)   // tengah
-.layer(C)   // luar — diproses PERTAMA untuk request
 ```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu dengan Axum:
-
-1. **Full CRUD API** — dengan SQLx, validation, pagination
-2. **Auth System** — JWT, refresh token, logout
-3. **File Upload Server** — multipart form, save ke disk
-4. **Rate-Limited API** — dengan governor, per-IP limits
-5. **Real-time Dashboard** — SSE + REST API dalam satu app
 
 ---
 
