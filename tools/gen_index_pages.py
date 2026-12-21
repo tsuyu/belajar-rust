@@ -251,7 +251,7 @@ P = {
   ("Text Analyser", ref("references_lifetimes", "Makmal: Text Analyser"), "slice, lifetime"),
   ("Sistem Pengurusan Staf", ref("struct_enum", "Makmal: Sistem Pengurusan Staf"), "struct, enum, Option, Result"),
   ("Interpreter Ekspresi (kalkulator)", ref("match_advanced", "Makmal: Interpreter"), "enum rekursif, `match`, `Box`"),
-  ("Sistem Log Parser", ref("if_let", "Mini Project — Sistem Log Parser"), "`if let`, `let else`, pattern"),
+  ("Pengurai Log", ref("if_let", "Makmal: Pengurai Log"), "if-let chain, `let else`, `while let`, `next_if`"),
   ("Config Parser", ref("destructuring", "Mini Project — Config Parser"), "destructuring, `match`"),
   ("Susun Projek API", ref("modules_project_structure", "Mini Project"), "module, `pub`, crate lib + bin"),
  ],
