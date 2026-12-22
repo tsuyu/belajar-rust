@@ -20,7 +20,7 @@ menerangkan semula dari awal.
 | Cargo & `Cargo.toml` | [Cargo & Projek › Anatomy Cargo.toml](cargo.md#anatomy-cargotoml) | [Tooling: Editor, fmt, clippy](tooling.md) |
 | Edition 2021 vs 2024 | [Tooling: Editor, fmt, clippy › BAB 4: Edition  2021 vs 2024](tooling.md#bab-4-edition--2021-vs-2024-) | — |
 | Variables, mutability & shadowing | [Asas Bahasa › BAB 1: Pembolehubah](asas_bahasa.md#bab-1-pembolehubah-) | [Head First Rust (Lawatan Pantas) › BAB 2: Nama dan Nilai](head-first.md#bab-2-nama-dan-nilai-) |
-| Jenis data asas (integer, float, bool, char, tuple) | [Asas Bahasa › BAB 2: Jenis Skalar](asas_bahasa.md#bab-2-jenis-skalar-) | [Asas Bahasa › BAB 3: Jenis Majmuk](asas_bahasa.md#bab-3-jenis-majmuk-), [Nombor Besar & Overflow › Semua Integer Types](large_numbers.md#semua-integer-types) |
+| Jenis data asas (integer, float, bool, char, tuple) | [Asas Bahasa › BAB 2: Jenis Skalar](asas_bahasa.md#bab-2-jenis-skalar-) | [Asas Bahasa › BAB 3: Jenis Majmuk](asas_bahasa.md#bab-3-jenis-majmuk-), [Nombor Besar & Overflow › BAB 1: Pilih Saiz daripada Nombor Terbesar](large_numbers.md#bab-1-pilih-saiz-daripada-nombor-terbesar-) |
 | Fungsi, statement vs expression | [Asas Bahasa › BAB 4: Fungsi](asas_bahasa.md#bab-4-fungsi-) | [Head First Rust (Lawatan Pantas) › BAB 3: Fungsi dan Aliran](head-first.md#bab-3-fungsi-dan-aliran-) |
 | Control flow (`if`, `loop`, `while`, `for`, label) | [Asas Bahasa › BAB 5: Aliran Kawalan](asas_bahasa.md#bab-5-aliran-kawalan-) | [Match & Pattern Matching](match_advanced.md) |
 | Baca mesej error compiler | [Debugging & Baca Error Compiler › TAHAP 2: Baca Mesej Error Compiler](debugging_guide.md#tahap-2-baca-mesej-error-compiler-) | [Glosari](glosari.md) |
@@ -76,8 +76,11 @@ menerangkan semula dari awal.
 | Nod dalam `Vec` (pautan index) | [Linked List › Vec dan Index](linkedlists.md#vec-dan-index) | — |
 | `LinkedList` atau `VecDeque`? | [Linked List › BAB 6: Bila Ia Berbaloi](linkedlists.md#bab-6-bila-ia-berbaloi-) | [Collections: Peta Besar › BAB 7: Kos: Teori dan Ukuran](collection.md#bab-7-kos-teori-dan-ukuran-) |
 | Cache LRU | [Linked List › Makmal: Cache LRU](linkedlists.md#-makmal-cache-lru) | — |
-| Integer overflow (checked/saturating/wrapping) | [Nombor Besar & Overflow › BAHAGIAN 2: Integer Overflow  Apa Berlaku?](large_numbers.md#bahagian-2-integer-overflow--apa-berlaku-) | [Asas Bahasa › Overflow: Bila Nombor Melebihi Had](asas_bahasa.md#overflow-bila-nombor-melebihi-had) |
-| Ketepatan float | [Nombor Besar & Overflow › BAHAGIAN 8: Float Precision Issues](large_numbers.md#bahagian-8-float-precision-issues-) | [Currency Handling](currency_handling_rust.md) |
+| Integer overflow (checked/saturating/wrapping) | [Nombor Besar & Overflow › BAB 2: Empat Jawapan Apabila Tidak Muat](large_numbers.md#bab-2-empat-jawapan-apabila-tidak-muat-) | [Asas Bahasa › Overflow: Bila Nombor Melebihi Had](asas_bahasa.md#overflow-bila-nombor-melebihi-had) |
+| Overflow di tengah pengiraan (purata, peratus) | [Nombor Besar & Overflow › BAB 3: Perangkap di Tengah Pengiraan](large_numbers.md#bab-3-perangkap-di-tengah-pengiraan-) | — |
+| ID besar dalam JSON (2⁵³) | [Nombor Besar & Overflow › BAB 4: Nombor yang Keluar dari Rust](large_numbers.md#bab-4-nombor-yang-keluar-dari-rust-) | [Serde (JSON/TOML)](serde.md) |
+| `BigUint` (tiada had) | [Nombor Besar & Overflow › BAB 7: BigUint: Tiada Had](large_numbers.md#bab-7-biguint-tiada-had-) | — |
+| Ketepatan float | [Nombor Besar & Overflow › BAB 5: Float: Hampir, Bukan Tepat](large_numbers.md#bab-5-float-hampir-bukan-tepat-) | [Currency Handling](currency_handling_rust.md) |
 | Kenapa tiada null | [Null vs Rust](null_vs_rust.md) | — |
 | `Option<T>` & method-methodnya | [Option & Result › A4: Method-method Option Penting](option_result.md#a4-method-method-option-penting) | [Null vs Rust › BAB 27: Option<T>  Rujukan ke Bab Canonical](null_vs_rust.md#bab-27-optiont--rujukan-ke-bab-canonical-) |
 | Saiz `Option<&T>` & `#[must_use]` | [Option & Result › Di Bawah Tabir](option_result.md#-di-bawah-tabir) | — |
@@ -160,7 +163,7 @@ menerangkan semula dari awal.
 | Rahsia dalam config (`secrecy`, `Debug` disorok) | [Configuration Management › BAB 4: Rahsia](config_management.md#bab-4-rahsia-) | [Web Security](web_security.md) |
 | CSV | [CSV Manipulation](csv_manipulation.md) | — |
 | Tarikh, masa & zon waktu | [DateTime & Timezone](datetime_timezone.md) | — |
-| Wang & mata wang | [Currency Handling](currency_handling_rust.md) | [Nombor Besar & Overflow › rust_decimal  Presisi Desimal untuk Wang](large_numbers.md#rust_decimal--presisi-desimal-untuk-wang) |
+| Wang & mata wang | [Currency Handling](currency_handling_rust.md) | [Nombor Besar & Overflow › BAB 6: Decimal](large_numbers.md#bab-6-decimal-) |
 | TCP/UDP | [Networking](network_programming.md) | — |
 | HTTP client (`reqwest`) | [Networking › BAHAGIAN 4: HTTP Client dengan reqwest](network_programming.md#bahagian-4-http-client-dengan-reqwest-) | — |
 | TLS / HTTPS | [Networking › BAHAGIAN 8: TLS / HTTPS](network_programming.md#bahagian-8-tls--https-) | — |

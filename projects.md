@@ -58,7 +58,7 @@ aplikasi web production:
 | Cache LRU | [Linked List › Makmal: Cache LRU](linkedlists.md#-makmal-cache-lru) | nod dalam `Vec`, `HashMap`, index basi |
 | Stok Kedai (satu kebenaran) | [Collections: Peta Besar › Makmal: Stok Kedai](collection.md#-makmal-stok-kedai) | `BTreeMap`, `BTreeSet` sebagai indeks, dua collection yang selaras |
 | Giliran Resit | [Queue › Makmal: Giliran Resit](queue_operations.md#-makmal-giliran-resit) | `VecDeque`, had, cuba semula, kerja mati |
-| Kalkulator Presisi Tinggi | [Nombor Besar & Overflow › BAHAGIAN 10: Mini Project  Kalkulator Presisi Tinggi](large_numbers.md#bahagian-10-mini-project--kalkulator-presisi-tinggi-) | overflow, bigint, decimal |
+| Kuota Storan | [Nombor Besar & Overflow › Makmal: Kuota Storan](large_numbers.md#-makmal-kuota-storan) | `checked`, `saturating`, `wrapping`, `try_fold` |
 | PHP vs Rust: null | [Null vs Rust › BAB 10: Mini Project  PHP vs Rust](null_vs_rust.md#bab-10-mini-project--php-vs-rust-) | Option |
 | Sistem Markah (Option & Result) | [Option & Result › Makmal: Sistem Markah Pelajar](option_result.md#-makmal-sistem-markah-pelajar) | Option, Result, `?`, `ok_or_else` |
 | File Config Reader | [Error Handling › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `thiserror`, `?` |

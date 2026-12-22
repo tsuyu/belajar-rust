@@ -1,1053 +1,961 @@
-# 🔢 Large Numbers dalam Rust — Panduan Lengkap
+# 🔢 Nombor Besar: Apabila Nombor Tidak Muat
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
-> 📋 **Prasyarat:** [Head First Rust (Lawatan Pantas)](head-first.md)
+> 📋 **Prasyarat:** [Asas Bahasa](asas_bahasa.md)
 >
 > 🎯 **Anda akan boleh:**
-> - pilih jenis integer yang sesuai
-> - kawal overflow dengan checked, saturating dan wrapping
-> - guna crate nombor besar dan perpuluhan
+> - pilih saiz daripada nombor terbesar, termasuk yang di tengah pengiraan
+> - jawab overflow mengikut maksud: `checked`, `saturating`, `wrapping` atau `strict`
+> - elak perangkap purata, peratus, beza dan `sum`
+> - hantar ID besar ke JavaScript tanpa rosak
+> - tahu bila `f64` sesuai, dan bila `Decimal` atau integer diperlukan
+> - guna `u128` dan `BigUint` apabila `u64` tidak cukup
+> - baca dan betulkan 5 ralat nombor yang biasa
 >
-> ➡️ **Seterusnya:** [Null vs Rust](null_vs_rust.md) · 🔗 **Berkaitan:** [Currency Handling](currency_handling_rust.md), [Type Conversions](type_conversions.md)
+> ➡️ **Seterusnya:** [Null vs Rust](null_vs_rust.md) · 🔗 **Berkaitan:** [Currency Handling](currency_handling_rust.md), [Type Conversions](type_conversions.md), [Cargo & Projek](cargo.md)
 <!-- meta:end -->
 
-> Bagaimana Rust handle nombor besar: dari integer overflow
-> hingga arbitrary precision arithmetic.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi nombor yang tidak muat: overflow dan empat cara menjawabnya, had `f64`, `u128`, `BigUint`, dan `Decimal`.
+> Jadual jenis integer dan contoh pertama overflow → [Asas Bahasa](asas_bahasa.md#integer). Wang dan cara membundarkannya → [Currency Handling](currency_handling_rust.md). `as` dan `TryFrom` → [Type Conversions](type_conversions.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows, dengan num-bigint 0.4.8 dan rust_decimal 1.43.0. Laluan fail dalam mesej ralat dibuang, dan beberapa mesej hanya menunjukkan baris yang penting.
 
 ---
 
-## Masalah Nombor Besar
+## 🎬 Senario: Server yang Jadi Muda Semula
 
+Server anda melaporkan sudah berapa milisaat ia hidup. Fungsinya satu baris, dan ujiannya lulus:
+
+```rust,should_panic
+/// Berapa milisaat server sudah hidup?
+fn milisaat(hari: u32) -> u32 {
+    hari * 86_400_000
+}
+
+fn main() {
+    for hari in [1, 49, 50] {
+        println!("hari {hari}: {} ms", milisaat(hari));
+    }
+}
 ```
-Integer biasa ada HAD!
 
-  u8:    0 hingga 255
-  u16:   0 hingga 65,535
-  u32:   0 hingga 4,294,967,295 (~4 billion)
-  u64:   0 hingga 18,446,744,073,709,551,615 (~18 quintillion)
-  u128:  0 hingga 340,282,366,920,938,463,463,374,607,431,768,211,455
-  i128:  ±170,141,183,460,469,231,731,687,303,715,884,105,727
+Di server, binaan `--release`:
 
-  Lebih dari itu? → OVERFLOW!
-
-Contoh masalah:
-  1000! (faktorial 1000) → beratus digit
-  Kriptografi (RSA) → nombor 2048 bit
-  Scientific computing → 10^1000
-  Kewangan → 1.234567890123456789 (presisi desimal penuh)
+```text
+hari 1: 86400000 ms
+hari 49: 4233600000 ms
+hari 50: 25032704 ms
 ```
+
+Pada hari ke-50, server menyangka ia baru hidup **tujuh jam**. Sesi yang sepatutnya tamat, tidak tamat. Tiada panic, tiada log, tiada amaran. `u32` hanya sampai 4,294,967,295, dan milisaat menghabiskannya dalam 49.7 hari. Windows 95 pernah tergantung kerana nombor yang sama.
+
+Di komputer anda, `cargo run` biasa memberi jawapan yang lebih jujur:
+
+```text
+hari 1: 86400000 ms
+hari 49: 4233600000 ms
+
+attempt to multiply with overflow
+```
+
+Tetapi siapa yang menguji hari ke-50?
+
+Pembetulannya satu perkataan, dan **tempatnya** penting:
+
+```rust
+fn lambat(hari: u32) -> u64 {
+    u64::from(hari.wrapping_mul(86_400_000)) // darab dahulu: sudah rosak semasa ditukar
+}
+
+fn milisaat(hari: u32) -> u64 {
+    u64::from(hari) * 86_400_000 // tukar dahulu, kemudian darab
+}
+
+fn main() {
+    println!("{}", lambat(50));
+    println!("{}", milisaat(50));
+}
+```
+
+```text
+25032704
+4320000000
+```
+
+(`wrapping_mul` di sini meniru apa yang `*` lakukan dalam release.)
+
+Bab ini tentang nombor yang salah tanpa sebarang ralat, dan cara memilih supaya ia tidak senyap.
+
+## 🤔 Fikir Dulu
+
+1. `let peratus = guna * 100 / had;`. Hasilnya tidak pernah melebihi 100. Bolehkah ia overflow?
+2. Server menghantar `{"id": 9007199254740993}` kepada JavaScript. Apa yang diterimanya?
+3. `Decimal` dibuat untuk ketepatan. Berapakah 1 ÷ 3 × 3?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Boleh. Tengahnya yang besar. [Bab 3](#bab-3-perangkap-di-tengah-pengiraan-).
+2. Nombor orang lain. [Bab 4](#bab-4-nombor-yang-keluar-dari-rust-).
+3. Bukan 1. [Bab 6](#bab-6-decimal-).
+</details>
+
+## 🗺️ Visual: Meter yang Berpusing
+
+```text
+                 u8:  0 ........................ 255
+                      ▲                           │
+                      └───────── + 1 ─────────────┘
+
+   250 + 10 = ?
+     checked_add      →  None        "tidak muat"
+     saturating_add   →  255         "berhenti di hujung"
+     wrapping_add     →  4           "pusing semula"
+     strict_add       →  panic       "ini bug, berhenti"
+```
+
+## 🧾 Analogi: Meter Kereta Lama
+
+Meter dengan lima digit menunjukkan 99,999, kemudian 00,000. Kereta itu tidak menjadi baru. Meter itu cuma kehabisan digit, dan ia **tidak memberitahu sesiapa**.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → Jenis Integer Rust
-Bahagian 2  → Integer Overflow — Apa Berlaku?
-Bahagian 3  → Checked Arithmetic
-Bahagian 4  → Saturating Arithmetic
-Bahagian 5  → Wrapping Arithmetic
-Bahagian 6  → Overflowing Arithmetic
-Bahagian 7  → u128 & i128 — Built-in Besar
-Bahagian 8  → Float Precision Issues
-Bahagian 9  → Crate untuk Nombor Besar (BigInt, Decimal)
-Bahagian 10 → Mini Project: Kalkulator Presisi Tinggi
+```text
+Bab 1  → Pilih saiz daripada nombor terbesar
+Bab 2  → Empat jawapan apabila tidak muat
+Bab 3  → Perangkap di tengah pengiraan
+Bab 4  → Nombor yang keluar dari Rust
+Bab 5  → Float: hampir, bukan tepat
+Bab 6  → Decimal
+Bab 7  → BigUint: tiada had
+Bab 8  → Pilih
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Kuota Storan
 ```
 
 ---
 
-# BAHAGIAN 1: Jenis Integer Rust 🔢
+# BAB 1: Pilih Saiz daripada Nombor Terbesar 📏
 
-## Semua Integer Types
+Bukan "berapa nilainya hari ini?", tetapi "berapa yang **terbesar**, termasuk di tengah pengiraan?"
+
+| Jenis | Terbesar | Habis apabila… |
+|---|---|---|
+| `u8` | 255 | umur masih muat; hari dalam setahun tidak |
+| `u16` | 65,535 | port muat; baris Excel tidak |
+| `i32` | 2,147,483,647 | saat sejak 1970: tahun 2038 |
+| `u32` | 4,294,967,295 | bait: fail 4.3 GB; milisaat: 49.7 hari |
+| `i64` | ±9.2 × 10¹⁸ | nanosaat sejak 1970: tahun 2262 |
+| `u64` | 1.8 × 10¹⁹ | saiz fail, ID: jarang sekali |
+| `u128` | 3.4 × 10³⁸ | pengiraan tengah untuk `u64` × `u64`, UUID |
+
+**Mula dengan `u64` atau `i64`** untuk kiraan yang membesar. Memilih `u32` untuk satu nombor menjimatkan 4 bait. Ia hanya berbaloi apabila anda menyimpan berjuta-juta.
+
+`u128` ada untuk apabila `u64` tidak cukup, tanpa crate:
 
 ```rust
-fn main() {
-    // ── Unsigned integers (tiada negatif) ─────────────────────
-    let _a: u8   = 255;                     // 0 .. 2^8-1
-    let _b: u16  = 65_535;                  // 0 .. 2^16-1
-    let _c: u32  = 4_294_967_295;           // 0 .. 2^32-1
-    let _d: u64  = 18_446_744_073_709_551_615; // 0 .. 2^64-1
-    let _e: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455; // 0 .. 2^128-1
-    let _f: usize = usize::MAX;             // platform-dependent (32 atau 64 bit)
-
-    // ── Signed integers (ada negatif) ─────────────────────────
-    let _g: i8   = 127;                     // -128 .. 127
-    let _h: i16  = 32_767;                  // -32768 .. 32767
-    let _i: i32  = 2_147_483_647;           // -2^31 .. 2^31-1
-    let _j: i64  = 9_223_372_036_854_775_807; // -2^63 .. 2^63-1
-    let _k: i128 = 170_141_183_460_469_231_731_687_303_715_884_105_727;
-    let _l: isize = isize::MAX;
-
-    // ── Float ─────────────────────────────────────────────────
-    let _m: f32 = 3.402_823_5e38_f32;      // ±3.4×10^38 (7 digit precision)
-    let _n: f64 = 1.797_693_134_862_315_7e308_f64; // ±1.8×10^308 (15-17 digit)
-
-    // ── Limits ────────────────────────────────────────────────
-    println!("u8 MAX:   {}", u8::MAX);    // 255
-    println!("u32 MAX:  {}", u32::MAX);   // 4294967295
-    println!("u64 MAX:  {}", u64::MAX);   // 18446744073709551615
-    println!("u128 MAX: {}", u128::MAX);  // 340282366920938463463374607431768211455
-    println!("i32 MIN:  {}", i32::MIN);   // -2147483648
-    println!("i32 MAX:  {}", i32::MAX);   // 2147483647
-    println!("f64 MAX:  {:.2e}", f64::MAX); // 1.80e308
-}
-```
-
----
-
-## Pilih Type yang Sesuai
-
-```
-SOAL: Type mana yang sesuai?
-
-Gaji pekerja (RM):
-  → f64 (ada desimal, tapi ada precision issue!)
-  → Atau i64 dalam sen (lebih tepat!)
-
-ID pekerja (1 hingga 10,000):
-  → u32 (lebih dari cukup, 4 billion)
-
-Umur (0 hingga 150):
-  → u8 (0-255, lebih dari cukup)
-
-Timestamp Unix (saat dari 1970):
-  → i64 (boleh negatif untuk tarikh sebelum 1970)
-
-Saiz fail:
-  → u64 (sehingga 18 exabytes)
-
-Counter requests (boleh jutaan):
-  → u64 (atau u32 kalau < 4 billion)
-
-Kryptography:
-  → u128 atau BigInt crate
-
-Saintifik / Kewangan tinggi:
-  → BigDecimal / Decimal crate
-```
-
----
-
-# BAHAGIAN 2: Integer Overflow — Apa Berlaku? 💥
-
-## Debug Mode vs Release Mode
-
-```rust
-fn main() {
-    // ── DEBUG MODE (cargo build / cargo run) ──────────────────
-    // Integer overflow → PANIC!
-    // Ini membantu detect bug semasa development
-
-    let x: u8 = 255;
-    // let y = x + 1; // ← PANIC: attempt to add with overflow!
-    // thread 'main' panicked at 'attempt to add with overflow'
-
-    // ── RELEASE MODE (cargo build --release) ─────────────────
-    // Integer overflow → WRAP AROUND (tiada panic!)
-    // 255u8 + 1 = 0 (wraps around)
-    // Ini boleh jadi SILENT BUG yang susah detect!
-
-    // Demonstrasi wrapping (explicitly):
-    let wrapped = 255u8.wrapping_add(1);
-    println!("{}", wrapped); // 0
-
-    // ── KENAPA BERBEZA? ────────────────────────────────────────
-    // Debug mode: safety first — panic bila ada overflow
-    // Release mode: performance first — wrapping (macam C)
-    // Anda mesti EXPLICITLY pilih cara yang anda nak!
-}
-```
-
----
-
-## 🧠 Brain Teaser #1
-
-Apakah output kod ini dalam DEBUG mode dan RELEASE mode?
-
-```rust
-fn main() {
-    let a: i32 = i32::MAX; // 2,147,483,647
-    let b: i32 = a + 1;
-    println!("{}", b);
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-**DEBUG mode:** PANIC!
-```
-thread 'main' panicked at 'attempt to add with overflow', src/main.rs:3:20
-```
-
-**RELEASE mode:** `-2147483648` (i32::MIN)
-
-Kenapa -2147483648?
-Dalam binary, `i32::MAX` adalah `0111_1111_1111_1111_1111_1111_1111_1111`.
-Tambah 1 → `1000_0000_0000_0000_0000_0000_0000_0000` = `i32::MIN` dalam two's complement!
-
-**Kesimpulan:**
-- Debug: safe, detect bug, tapi panic
-- Release: laju, tapi SILENT BUG yang boleh menyebabkan kelemahan keselamatan!
-
-**Cara betul:** Guna checked/saturating/wrapping arithmetic secara explicit.
-</details>
-
----
-
-# BAHAGIAN 3: Checked Arithmetic ✅
-
-## checked_* — Return Option
-
-```rust
-fn main() {
-    // checked_* return Option<T>
-    // Some(hasil) → berjaya tanpa overflow
-    // None → overflow berlaku!
-
-    let a: u8 = 200;
-    let b: u8 = 100;
-
-    // checked_add
-    println!("{:?}", a.checked_add(b));   // None (200+100=300 > 255)
-    println!("{:?}", 100u8.checked_add(50)); // Some(150)
-
-    // checked_sub
-    println!("{:?}", 50u8.checked_sub(100)); // None (50-100 < 0)
-    println!("{:?}", 100u8.checked_sub(50)); // Some(50)
-
-    // checked_mul
-    println!("{:?}", 200u8.checked_mul(2));  // None (200×2=400 > 255)
-    println!("{:?}", 10u8.checked_mul(20));  // Some(200)
-
-    // checked_div
-    println!("{:?}", 100u8.checked_div(0));  // None (bahagi dengan 0!)
-    println!("{:?}", 100u8.checked_div(4));  // Some(25)
-
-    // checked_pow
-    println!("{:?}", 10u32.checked_pow(9)); // None (10^9 = 1B > u32::MAX? no, OK)
-    println!("{:?}", 10u32.checked_pow(10)); // None (10^10 = 10B > 4B)
-
-    // checked_neg (untuk signed)
-    println!("{:?}", i32::MIN.checked_neg()); // None (negasi MIN overflow!)
-    println!("{:?}", (-5i32).checked_neg());  // Some(5)
-
-    // ── Guna dalam kod sebenar ────────────────────────────────
-    fn tambah_selamat(a: u32, b: u32) -> u32 {
-        a.checked_add(b)
-            .expect("Overflow dalam tambah_selamat!")
-    }
-
-    // Atau dengan Result:
-    fn tambah_result(a: u32, b: u32) -> Result<u32, &'static str> {
-        a.checked_add(b).ok_or("Integer overflow!")
-    }
-
-    println!("{:?}", tambah_result(100, 200));       // Ok(300)
-    println!("{:?}", tambah_result(u32::MAX, 1));    // Err("Integer overflow!")
-}
-```
-
----
-
-## Checked dalam Real Code
-
-```rust
-fn kira_jumlah_gaji(gaji: &[u64]) -> Option<u64> {
-    // Kalau jumlah overflow u64, return None
-    gaji.iter().try_fold(0u64, |acc, &g| acc.checked_add(g))
-}
-
-fn kira_faktorial_checked(n: u64) -> Option<u64> {
-    (1..=n).try_fold(1u64, |acc, i| acc.checked_mul(i))
+/// None apabila jawapannya tidak muat.
+fn faktorial(n: u128) -> Option<u128> {
+    (1..=n).try_fold(1, |hasil: u128, i| hasil.checked_mul(i))
 }
 
 fn main() {
-    let gaji = vec![4500u64, 5000, 3800, 6000, 4200];
-    match kira_jumlah_gaji(&gaji) {
-        Some(jumlah) => println!("Jumlah: RM{}", jumlah),
-        None         => println!("Overflow! Jumlah terlalu besar"),
+    for n in [20, 34, 35] {
+        println!("{n}! = {:?}", faktorial(n));
     }
-
-    // Faktorial
-    for n in [5, 10, 20, 21] {
-        match kira_faktorial_checked(n) {
-            Some(hasil) => println!("{}! = {}", n, hasil),
-            None        => println!("{}! = OVERFLOW (> u64::MAX)", n),
-        }
-    }
-}
-// Output:
-// Jumlah: RM23500
-// 5! = 120
-// 10! = 3628800
-// 20! = 2432902008176640000
-// 21! = OVERFLOW (> u64::MAX)
-```
-
----
-
-# BAHAGIAN 4: Saturating Arithmetic 🧱
-
-## saturating_* — Clamp ke MIN/MAX
-
-```rust
-fn main() {
-    // saturating_* → kalau overflow, hasilnya adalah MIN atau MAX
-    // Tidak panic, tidak wrap — "tepu" di sempadan
-
-    let a: u8 = 200;
-    let b: u8 = 100;
-
-    // saturating_add
-    println!("{}", a.saturating_add(b));    // 255 (bukan 44 atau panic!)
-    println!("{}", 100u8.saturating_add(50)); // 150
-
-    // saturating_sub
-    println!("{}", 50u8.saturating_sub(100)); // 0 (bukan wrapping atau panic!)
-    println!("{}", 100u8.saturating_sub(50)); // 50
-
-    // saturating_mul
-    println!("{}", 200u8.saturating_mul(2)); // 255 (max)
-    println!("{}", 10u8.saturating_mul(20)); // 200
-
-    // signed — saturate ke i32::MIN atau i32::MAX
-    println!("{}", i32::MAX.saturating_add(1));  // 2147483647 (MAX, tidak overflow!)
-    println!("{}", i32::MIN.saturating_sub(1));  // -2147483648 (MIN, tidak overflow!)
-    println!("{}", i32::MIN.saturating_neg());   // 2147483647 (bukan overflow!)
-
-    // ── Guna yang berguna ─────────────────────────────────────
-    // Slider / progress bar — nilai tidak boleh lebih dari max
-    struct ProgressBar { nilai: u32, maks: u32 }
-    impl ProgressBar {
-        fn tambah(&mut self, n: u32) {
-            // Nilai tidak akan melebihi maks!
-            self.nilai = self.nilai.saturating_add(n).min(self.maks);
-        }
-    }
-
-    // Health points dalam game
-    struct Watak { hp: i32, hp_max: i32 }
-    impl Watak {
-        fn terima_kerosakan(&mut self, dmg: i32) {
-            self.hp = self.hp.saturating_sub(dmg).max(0);
-        }
-        fn sembuh(&mut self, heal: i32) {
-            self.hp = self.hp.saturating_add(heal).min(self.hp_max);
-        }
-    }
-}
-```
-
----
-
-## Bila Guna Saturating?
-
-```
-Saturating sesuai untuk:
-  ✔ Health points, stamina (tidak boleh < 0 atau > max)
-  ✔ Progress bar (0% hingga 100%)
-  ✔ Volume audio (0 hingga 100)
-  ✔ Counter yang ada batas atas
-  ✔ Signal processing (clip audio amplitude)
-  ✔ Mana-mana nilai yang ada julat logik
-```
-
----
-
-# BAHAGIAN 5: Wrapping Arithmetic 🔄
-
-## wrapping_* — Intentional Wrap
-
-```rust
-fn main() {
-    // wrapping_* → explicitly wrap around (macam release mode)
-    // Guna bila wrapping adalah INTENDED behavior!
-
-    let x: u8 = 255;
-    println!("{}", x.wrapping_add(1));  // 0   (255 + 1 → wrap)
-    println!("{}", x.wrapping_add(10)); // 9   (255 + 10 → wrap)
-
-    let y: u8 = 0;
-    println!("{}", y.wrapping_sub(1));  // 255 (0 - 1 → wrap)
-
-    println!("{}", i32::MAX.wrapping_add(1)); // i32::MIN
-    println!("{}", i32::MIN.wrapping_sub(1)); // i32::MAX
-
-    // wrapping_mul
-    println!("{}", 200u8.wrapping_mul(2)); // 144 (400 mod 256)
-
-    // wrapping_pow
-    println!("{}", 2u32.wrapping_pow(32)); // 0 (2^32 mod 2^32)
-
-    // wrapping_neg
-    println!("{}", 5i32.wrapping_neg());   // -5
-    println!("{}", i32::MIN.wrapping_neg()); // i32::MIN (overflow wraps!)
-
-    // ── Guna yang berguna ─────────────────────────────────────
-
-    // Hash functions — sengaja guna wrapping!
-    fn simple_hash(s: &str) -> u32 {
-        s.bytes().fold(0u32, |acc, b| {
-            acc.wrapping_mul(31).wrapping_add(b as u32)
-        })
-    }
-    println!("Hash 'hello': {}", simple_hash("hello"));
-
-    // Cyclic counter — 0,1,2,...,255,0,1,2,...
-    let mut counter: u8 = 0;
-    for _ in 0..260 {
-        print!("{} ", counter);
-        counter = counter.wrapping_add(1);
-    }
-    println!();
-}
-```
-
----
-
-# BAHAGIAN 6: Overflowing Arithmetic ℹ️
-
-## overflowing_* — Return Value dan Flag
-
-```rust
-fn main() {
-    // overflowing_* → return (hasil, did_overflow: bool)
-    // Berguna bila nak tahu sama ada overflow berlaku atau tidak
-    // tapi masih nak nilai wrapped
-
-    let (hasil, overflow) = 200u8.overflowing_add(100);
-    println!("hasil: {}, overflow: {}", hasil, overflow);
-    // hasil: 44, overflow: true
-
-    let (hasil2, overflow2) = 100u8.overflowing_add(50);
-    println!("hasil: {}, overflow: {}", hasil2, overflow2);
-    // hasil: 150, overflow: false
-
-    let (hasil3, overflow3) = i32::MAX.overflowing_add(1);
-    println!("hasil: {}, overflow: {}", hasil3, overflow3);
-    // hasil: -2147483648, overflow: true
-
-    // overflowing_mul
-    let (h, o) = 200u8.overflowing_mul(2);
-    println!("200 * 2 = {} (overflow: {})", h, o); // 144, true
-
-    // Guna dalam multi-precision arithmetic (advanced)
-    fn tambah_u128_extended(a: u128, b: u128) -> (u128, bool) {
-        a.overflowing_add(b)
-    }
-}
-```
-
----
-
-## Ringkasan: Pilih Kaedah Yang Sesuai
-
-```
-Situasi                           Guna
-──────────────────────────────────────────────────────────
-"Overflow = bug, nak panic"        Debug mode (default)
-"Overflow = bug, nak handle"       checked_* → Option/Result
-"Overflow = clamp ke min/max"      saturating_*
-"Overflow = wrap (intended)"       wrapping_*
-"Nak tahu sama ada overflow?"      overflowing_*
-"Nilai lebih besar dari u128"      BigInt crate
-"Presisi desimal penuh"            Decimal/BigDecimal crate
-
-Panduan mudah:
-  Wang / kewangan        → Decimal atau i64 dalam sen
-  Counter/ID             → u64 atau u32
-  Age/size/count kecil   → u8, u16, u32
-  Scientific             → f64 atau BigDecimal
-  Kriptografi            → BigInt / num-bigint
-  Hash functions         → wrapping_*
-  Health/progress        → saturating_*
-  Anything critical      → checked_*
-```
-
----
-
-# BAHAGIAN 7: u128 & i128 — Besar Built-in 🦣
-
-## Guna u128 untuk Nombor Besar
-
-```rust
-fn main() {
-    // u128 — 128 bit unsigned
-    // Maksimum: 340,282,366,920,938,463,463,374,607,431,768,211,455
-    //           (~3.4 × 10^38)
-
-    let besar: u128 = 340_282_366_920_938_463_463_374_607_431_768_211_455;
-    println!("{}", besar);
     println!("{}", u128::MAX);
-
-    // Faktorial dengan u128
-    fn faktorial_u128(n: u64) -> Option<u128> {
-        (1..=n as u128).try_fold(1u128, |acc, i| acc.checked_mul(i))
-    }
-
-    for n in [10u64, 20, 30, 34, 35] {
-        match faktorial_u128(n) {
-            Some(f) => println!("{}! = {}", n, f),
-            None    => println!("{}! = OVERFLOW (> u128::MAX)", n),
-        }
-    }
-    // 10! = 3628800
-    // 20! = 2432902008176640000
-    // 30! = 265252859812191058636308480000000
-    // 34! = 295232799039604140847618609643520000000
-    // 35! = OVERFLOW
-
-    // UUID — biasa disimpan sebagai u128!
-    let uuid: u128 = 0x550e8400_e29b_41d4_a716_446655440000;
-    println!("UUID bytes: {:#034x}", uuid);
-
-    // Timestamp nanosecond
-    let ns: u128 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    println!("Timestamp ns: {}", ns);
 }
 ```
 
+```text
+20! = Some(2432902008176640000)
+34! = Some(295232799039604140847618609643520000000)
+35! = None
+340282366920938463463374607431768211455
+```
+
+`try_fold` ialah `fold` yang berhenti pada `None` pertama. Anda akan menggunakannya setiap kali menjumlahkan sesuatu yang mungkin tidak muat.
+
 ---
 
-# BAHAGIAN 8: Float Precision Issues ⚠️
+# BAB 2: Empat Jawapan Apabila Tidak Muat 🚦
 
-## Masalah Presisi Float
+`+` biasa bukan pilihan; ia berkelakuan berlainan dalam debug dan release. Empat keluarga method ini berkelakuan **sama** dalam kedua-duanya:
 
 ```rust
 fn main() {
-    // MASALAH: Float tidak boleh represent semua nombor desimal tepat!
+    let a: u8 = 250;
 
-    let a = 0.1f64;
-    let b = 0.2f64;
-    let c = a + b;
-
-    println!("{}", c);           // 0.30000000000000004 (bukan 0.3!)
-    println!("{}", c == 0.3f64); // false! (bukan anda silap)
-
-    // Kenapa?
-    // 0.1 dalam binary ≈ 0.0001100110011001100110011... (tidak habis!)
-    // Macam 1/3 = 0.333... dalam desimal
-
-    // ── CARA COMPARE FLOAT ────────────────────────────────────
-
-    // ❌ JANGAN compare float dengan ==
-    // if 0.1 + 0.2 == 0.3 { ... }  // SALAH!
-
-    // ✔ Guna epsilon comparison
-    const EPSILON: f64 = 1e-10;
-    fn hampir_sama(a: f64, b: f64) -> bool {
-        (a - b).abs() < EPSILON
-    }
-
-    println!("{}", hampir_sama(0.1 + 0.2, 0.3)); // true
-
-    // ✔ Guna relative epsilon untuk nombor besar
-    fn hampir_sama_relatif(a: f64, b: f64, epsilon: f64) -> bool {
-        let diff = (a - b).abs();
-        let max = a.abs().max(b.abs());
-        if max == 0.0 {
-            diff < epsilon
-        } else {
-            diff / max < epsilon
-        }
-    }
-
-    // ── WANG: JANGAN GUNA FLOAT! ──────────────────────────────
-    // ❌ SANGAT BAHAYA untuk kewangan
-    let harga: f64 = 19.99;
-    let cukai: f64 = harga * 0.06; // 6% GST
-    println!("Cukai: {:.10}", cukai); // 1.1993999999999998 !
-
-    // ✔ Guna integer dalam unit terkecil (sen)
-    let harga_sen: i64 = 1999; // RM19.99 dalam sen
-    let cukai_sen: i64 = harga_sen * 6 / 100; // 119 sen = RM1.19
-    println!("Cukai: RM{:.2}", cukai_sen as f64 / 100.0); // RM1.19
+    println!("{:?} {:?}", a.checked_add(5), a.checked_add(10));
+    println!("{} {}", a.saturating_add(10), a.saturating_sub(251));
+    println!("{}", a.wrapping_add(10));
+    println!("{}", a.strict_add(5)); // strict_add(10) akan panic, dalam release juga
 }
 ```
 
+```text
+Some(255) None
+255 0
+4
+255
+```
+
+Pilih mengikut **maksud**, bukan mengikut yang paling mudah ditaip:
+
+| Soalan | Method | Contoh |
+|---|---|---|
+| Pemanggil patut tahu? | `checked_*` → `Option` | jumlah bil, input pengguna |
+| Hujung itu jawapan yang **benar**? | `saturating_*` | baki yang tidak boleh negatif, bar kemajuan |
+| Pusing semula itu memang **reka bentuknya**? | `wrapping_*` | hash, meter u32, nombor turutan rangkaian |
+| Mustahil, jadi ia bug? | `strict_*` | indeks yang sudah disemak |
+| Mahu nilai **dan** tanda? | `overflowing_*` → `(T, bool)` | jarang; aritmetik berbilang perkataan |
+
+⚠️ `saturating_*` ialah yang paling mudah disalah guna. Jumlah bayaran yang "berhenti di hujung" masih jawapan yang **salah**; ia cuma kelihatan kemas. Jika `u32::MAX` bukan jawapan yang betul dalam dunia sebenar, guna `checked_*`.
+
+💡 Anda juga boleh menghidupkan semakan untuk semua `+`, `-` dan `*` dalam release, dengan satu baris dalam `Cargo.toml`: [Cargo](cargo.md#ubah-profile). Itu jaring keselamatan yang baik, tetapi ia menukar jawapan salah kepada **panic**, bukan kepada jawapan yang betul.
+
 ---
 
-# BAHAGIAN 9: Crate untuk Nombor Besar 📦
+# BAB 3: Perangkap di Tengah Pengiraan 🕳️
 
-## num-bigint — Arbitrary Precision Integer
-
-```toml
-[dependencies]
-num-bigint = "0.4"
-num-traits = "0.2"
-```
+Input muat. Jawapan muat. Yang di **tengah** tidak:
 
 ```rust
-use num_bigint::{BigInt, BigUint};
-use num_traits::{Zero, One, ToPrimitive};
-use std::str::FromStr;
-
 fn main() {
-    // ── BigUint — arbitrary precision unsigned ─────────────────
+    // Purata dua nombor: a + b tidak muat, tetapi puratanya muat
+    let (a, b) = (4_000_000_000_u32, 3_000_000_000_u32);
+    println!("{}", a.midpoint(b));
 
-    // Buat BigUint
-    let a = BigUint::from(1_000_000_000u64);
-    let b = BigUint::from(1_000_000_000u64);
+    // Beza dua nombor tidak bertanda: 3 - 10 tidak wujud dalam u32
+    println!("{} {:?}", 3_u32.abs_diff(10), 3_u32.checked_sub(10));
 
-    let hasil = &a * &b;
-    println!("{}", hasil); // 1000000000000000000
+    // Harga + 8%: darab dahulu, dalam jenis yang lebih besar
+    let harga: u32 = 50_000_000; // sen
+    println!("{}", u64::from(harga) * 108 / 100);
+    println!("{}", harga / 100 * 108); // "bahagi dahulu" di sini betul…
+    let kecil: u32 = 199;
+    println!("{} {}", kecil * 108 / 100, kecil / 100 * 108); // …di sini tidak
 
-    // Nombor yang lebih besar dari u128!
-    let giga = BigUint::from(10u32).pow(30);
-    println!("10^30 = {}", giga);
+    // Jumlah: kumpul dalam jenis yang lebih besar
+    let fail = [3_000_000_000_u32, 2_000_000_000];
+    println!("{}", fail.iter().map(|&f| u64::from(f)).sum::<u64>());
 
-    // Parse dari string
-    let besar = BigUint::from_str("123456789012345678901234567890").unwrap();
-    println!("{}", besar);
-
-    // ── Faktorial dengan BigUint ───────────────────────────────
-    fn faktorial_besar(n: u64) -> BigUint {
-        (1..=n).fold(BigUint::one(), |acc, i| acc * i)
-    }
-
-    println!("100! = {}", faktorial_besar(100));
-    // Ratusan digit!
-
-    println!("Panjang 1000!: {} digit", faktorial_besar(1000).to_string().len());
-    // 1000! ada 2568 digit!
-
-    // ── BigInt — dengan negatif ────────────────────────────────
-    let x = BigInt::from(-1_000_000i64);
-    let y = BigInt::from(3_000_000i64);
-    println!("{}", &x + &y);  // 2000000
-    println!("{}", &x * &y);  // -3000000000000
-
-    // Convert balik ke primitive (kalau muat!)
-    let kecil = BigUint::from(42u32);
-    println!("{:?}", kecil.to_u64()); // Some(42)
-
-    let tak_muat = faktorial_besar(25);
-    println!("{:?}", tak_muat.to_u64()); // None (terlalu besar untuk u64)
+    // i32::MIN tiada pasangan positif
+    println!("{:?} {}", i32::MIN.checked_abs(), i32::MIN.unsigned_abs());
 }
 ```
 
+```text
+3500000000
+7 None
+54000000
+54000000
+214 108
+5000000000
+None 2147483648
+```
+
+| Anda menulis | Tidak muat apabila | Tulis |
+|---|---|---|
+| `(a + b) / 2` | kedua-duanya besar | `a.midpoint(b)` |
+| `a - b` (`u32`) | `b > a` | `abs_diff`, `checked_sub`, atau `saturating_sub` |
+| `a * 100 / b` | `a` melebihi 1/100 had | `u64::from(a) * 100 / u64::from(b)` |
+| `v.iter().sum()` | banyak item | `v.iter().copied().map(u64::from).sum::<u64>()`, atau `try_fold` + `checked_add` |
+| `x.abs()`, `-x`, `x / -1` | `x` ialah `MIN` | `unsigned_abs()`, `checked_neg()`, `checked_div()` |
+
+⚠️ "Bahagi dahulu, supaya kecil" membuang baki. `199 / 100` ialah 1, dan 8% cukai anda hilang bersama 99 sen. Besarkan **jenis**, bukan tukar susunan.
+
+⚠️ `sum()` mengikut jenis hasil, dan ia juga berpusing dalam release. Ia bukan method yang "selamat".
+
 ---
 
-## rust_decimal — Presisi Desimal untuk Wang
+# BAB 4: Nombor yang Keluar dari Rust 🌍
 
-```toml
-[dependencies]
-rust_decimal          = "1"
-rust_decimal_macros   = "1"
-```
+`u64` anda betul. Kemudian ia keluar, dan yang menerimanya tidak ada `u64`:
 
 ```rust
-use rust_decimal::Decimal;
-use rust_decimal_macros::dec;
-use rust_decimal::prelude::*;
-
 fn main() {
-    // ── Decimal — fixed-point, tiada precision error! ──────────
-
-    // Guna macro dec! untuk literal
-    let harga = dec!(19.99);
-    let cukai_kadar = dec!(0.06); // 6%
-
-    let cukai = harga * cukai_kadar;
-    println!("Harga:  {}", harga);  // 19.99
-    println!("Cukai:  {}", cukai);  // 1.1994 (tepat!)
-    println!("Jumlah: {}", harga + cukai); // 21.1894
-
-    // Bulatkan ke 2 desimal (untuk wang)
-    let cukai_bulatkan = cukai.round_dp(2);
-    println!("Cukai dibulatkan: {}", cukai_bulatkan); // 1.20
-
-    // Berbanding f64:
-    let f_harga: f64 = 19.99;
-    let f_cukai = f_harga * 0.06;
-    println!("f64 cukai: {:.10}", f_cukai); // 1.1993999999998 (salah!)
-
-    // ── Operasi asas ──────────────────────────────────────────
-    let a = dec!(10.5);
-    let b = dec!(3.2);
-    println!("{}", a + b);  // 13.7
-    println!("{}", a - b);  // 7.3
-    println!("{}", a * b);  // 33.60
-    println!("{}", a / b);  // 3.28125 (tepat!)
-
-    // ── Parse dari string ─────────────────────────────────────
-    let d = Decimal::from_str("123.456789").unwrap();
-    println!("{}", d); // 123.456789
-
-    // ── Convert ke/dari f64 ───────────────────────────────────
-    let f = 3.14f64;
-    let d = Decimal::from_f64(f).unwrap();
-    println!("{}", d); // 3.14
-
-    let balik: f64 = d.to_f64().unwrap();
-    println!("{}", balik); // 3.14
-
-    // ── Guna untuk kira gaji ──────────────────────────────────
-    let gaji_asas = dec!(4500.00);
-    let elaun     = dec!(500.00);
-    let potongan  = dec!(300.00);
-    let cukai_pc  = dec!(0.11);   // 11% tax
-
-    let gaji_kasar = gaji_asas + elaun;
-    let cukai_amt  = gaji_kasar * cukai_pc;
-    let gaji_bersih = gaji_kasar - cukai_amt - potongan;
-
-    println!("Gaji kasar:  RM{}", gaji_kasar);
-    println!("Cukai (11%): RM{}", cukai_amt.round_dp(2));
-    println!("Potongan:    RM{}", potongan);
-    println!("Gaji bersih: RM{}", gaji_bersih.round_dp(2));
+    let id: u64 = 9_007_199_254_740_993;
+    let terima = id as f64; // inilah yang dilakukan oleh JavaScript
+    println!("{id}");
+    println!("{terima}");
 }
 ```
 
+```text
+9007199254740993
+9007199254740992
+```
+
+JavaScript membaca semua nombor JSON sebagai `f64`. `JSON.parse('{"id":9007199254740993}').id` memberi `9007199254740992`: ID orang lain. `f64` hanya tepat untuk semua integer sehingga 2⁵³, iaitu kira-kira 9 × 10¹⁵.
+
+| Ke mana | Had | Buat |
+|---|---|---|
+| JSON ke pelayar | 2⁵³ | hantar ID besar sebagai **teks**: `"9007199254740993"` |
+| `BIGINT` dalam SQL | `i64` | `i64`; atau `BIGINT UNSIGNED` untuk `u64` (MySQL) |
+| `INT` dalam SQL | `i32` | semak lajur itu sebelum memilih `u32` |
+| PHP | `i64` | lihat di bawah |
+
+ID yang bermula dari 1 mengambil masa yang sangat lama untuk sampai ke 2⁵³. ID **rawak** 64-bit biasanya melepasinya serta-merta. ID yang dibina daripada masa (seperti *snowflake*) melepasinya kira-kira 25 hari selepas tarikh mulanya.
+
+## Dari PHP
+
+| PHP 8 | Rust |
+|---|---|
+| `PHP_INT_MAX + 1` → `float(9.223372036854776E+18)`, senyap | debug: panic; release: berpusing |
+| `PHP_INT_MAX + 1 == PHP_INT_MAX` → `true` | tidak mungkin berlaku pada integer |
+| `(int) "99999999999999999999"` → `9223372036854775807` | `parse::<i64>()` → `Err` |
+| `intdiv(7, 2)` | `7 / 2` |
+| GMP | `num-bigint` |
+| BCMath | `rust_decimal` |
+
 ---
 
-## num-rational — Pecahan Tepat
+# BAB 5: Float: Hampir, Bukan Tepat 〰️
 
-```toml
-[dependencies]
-num-rational = "0.4"
-num-bigint   = "0.4"
-```
+`f64` menyimpan kira-kira 15 hingga 17 digit penting, dalam **binari**. 0.1 tiada bentuk binari yang tamat, sama seperti 1/3 dalam perpuluhan.
 
 ```rust
-use num_rational::Ratio;
-use num_bigint::BigInt;
-use num_traits::ToPrimitive; // untuk .to_f64()
-
 fn main() {
-    // Ratio<i32> — pecahan biasa
-    let satu_pertiga = Ratio::new(1i32, 3);
-    let satu_perempat = Ratio::new(1i32, 4);
+    let sepuluh: f64 = (0..10).map(|_| 0.1).sum();
+    println!("{sepuluh} {}", sepuluh == 1.0);
 
-    let hasil = satu_pertiga + satu_perempat;
-    println!("{}", hasil);     // 7/12 (tepat!)
-    println!("{:.6}", hasil.to_f64().unwrap()); // 0.583333
+    // Yang kecil hilang di sebelah yang sangat besar
+    println!("{}", [1e16, 1.0, -1e16].iter().sum::<f64>());
+    println!("{}", [1e16, -1e16, 1.0].iter().sum::<f64>());
 
-    // 1/3 + 1/3 + 1/3 = 1 (tepat!)
-    let tiga_pertiga = satu_pertiga + satu_pertiga + satu_pertiga;
-    println!("{}", tiga_pertiga); // 1/1 = 1 (tepat!)
+    // Banding dengan toleransi yang sesuai dengan DATA anda
+    let (ukur, sasaran) = (20.000_001_f64, 20.0);
+    println!("{}", (ukur - sasaran).abs() < 0.01); // sensor: 0.01 °C
 
-    // f64 comparison:
-    let f_sum = 1.0/3.0 + 1.0/3.0 + 1.0/3.0;
-    println!("{:.20}", f_sum); // 1.00000000000000000000? (mungkin tidak!)
-
-    // Ratio dengan BigInt untuk arbitrari precision
-    let pi_approx = Ratio::<BigInt>::new(
-        BigInt::from(355i32),
-        BigInt::from(113i32)
-    );
-    println!("π ≈ {}", pi_approx); // 355/113
-    println!("  = {:.10}", pi_approx.to_f64().unwrap()); // 3.1415929204
+    // Tiada jawapan: NaN, bukan panic
+    let akar = (-1.0_f64).sqrt();
+    println!("{akar} {}", akar.is_nan());
 }
 ```
 
+```text
+0.9999999999999999 false
+0
+1
+true
+NaN true
+```
+
+- **Susunan penambahan mengubah jawapan.** Dua jumlah di atas menambah tiga nombor yang sama.
+- **Jangan guna `==`** untuk hasil pengiraan float. Toleransi datang daripada masalah anda (0.01 °C), bukan daripada nombor ajaib seperti `1e-10`. `f64::EPSILON` pula hanya sesuai untuk nombor di sekitar 1.
+- **Mencetak bukan bukti.** `println!("{:.10}", 19.99 * 0.06)` mencetak `1.1994000000`. Nilai sebenarnya 1.19939999999999979963.
+- **`f64` sesuai** untuk suhu, jarak, purata, grafik: apa-apa yang sudah diukur dengan ralat. Ia salah untuk apa-apa yang **dikira**: wang, stok, undi.
+- Menyusun `Vec<f64>`: `v.sort_by(f64::total_cmp)`. Kenapa `sort()` tidak boleh: [BinaryHeap](binaryheap.md#ralat-1-nombor-perpuluhan).
+
 ---
 
-# BAHAGIAN 10: Mini Project — Kalkulator Presisi Tinggi 🧮
+# BAB 6: Decimal 💵
+
+`rust_decimal` menyimpan nombor dalam asas **sepuluh**, sehingga 28 digit penting. 0.1 ialah 0.1.
 
 ```toml
 [dependencies]
-num-bigint    = "0.4"
-num-traits    = "0.2"
-rust_decimal  = { version = "1", features = ["maths"] }   # maths: powd, sqrt, ln
+rust_decimal = "1"
 rust_decimal_macros = "1"
 ```
 
 ```rust
-use num_bigint::BigUint;
-use num_traits::{Zero, One};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use rust_decimal_macros::dec;
-use rust_decimal::prelude::*;
-use std::str::FromStr;
-use std::fmt;
-
-// ─── Kalkulator Matematik Asas ────────────────────────────────
-
-fn faktorial(n: u64) -> BigUint {
-    (1..=n).fold(BigUint::one(), |acc, i| acc * i)
-}
-
-fn fibonacci(n: u64) -> BigUint {
-    if n == 0 { return BigUint::zero(); }
-    if n == 1 { return BigUint::one(); }
-
-    let mut a = BigUint::zero();
-    let mut b = BigUint::one();
-    for _ in 2..=n {
-        let c = &a + &b;
-        a = b;
-        b = c;
-    }
-    b
-}
-
-fn kuasa_besar(asas: u64, eksponen: u64) -> BigUint {
-    BigUint::from(asas).pow(eksponen as u32)
-}
-
-// ─── Kalkulator Kewangan ──────────────────────────────────────
-
-struct KiraFaedah {
-    prinsipal: Decimal,
-    kadar:     Decimal, // dalam peratus, contoh: 3.5 untuk 3.5%
-    tempoh:    u32,     // dalam tahun
-}
-
-impl KiraFaedah {
-    fn faedah_mudah(&self) -> Decimal {
-        // SI = P × R × T / 100
-        self.prinsipal * self.kadar * Decimal::from(self.tempoh)
-            / dec!(100)
-    }
-
-    fn faedah_kompaun_tahunan(&self) -> Decimal {
-        // A = P × (1 + R/100)^T
-        let kadar_desimal = self.kadar / dec!(100);
-        let faktor = (dec!(1) + kadar_desimal)
-            .powd(Decimal::from(self.tempoh));
-        self.prinsipal * faktor
-    }
-
-    fn faedah_kompaun_bulanan(&self) -> Decimal {
-        // A = P × (1 + R/(100×12))^(T×12)
-        let kadar_bulanan = self.kadar / (dec!(100) * dec!(12));
-        let tempoh_bulan = self.tempoh * 12;
-        let faktor = (dec!(1) + kadar_bulanan)
-            .powd(Decimal::from(tempoh_bulan));
-        self.prinsipal * faktor
-    }
-}
-
-impl fmt::Display for KiraFaedah {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Prinsipal RM{} @ {}% selama {} tahun",
-               self.prinsipal, self.kadar, self.tempoh)
-    }
-}
-
-// ─── Statistik Besar ──────────────────────────────────────────
-
-fn statistik_desimal(data: &[Decimal]) -> Option<(Decimal, Decimal, Decimal)> {
-    if data.is_empty() { return None; }
-
-    let n = Decimal::from(data.len() as u64);
-    let min = data.iter().copied().reduce(Decimal::min)?;
-    let max = data.iter().copied().reduce(Decimal::max)?;
-    let purata = data.iter().copied().sum::<Decimal>() / n;
-
-    Some((min, max, purata))
-}
-
-// ─── Demo ─────────────────────────────────────────────────────
 
 fn main() {
-    println!("{}", "═".repeat(60));
-    println!("{:^60}", "KALKULATOR PRESISI TINGGI");
-    println!("{}", "═".repeat(60));
+    println!("{} {}", dec!(0.1) + dec!(0.2), dec!(0.1) + dec!(0.2) == dec!(0.3));
 
-    // ── Matematik ─────────────────────────────────────────────
-    println!("\n📐 MATEMATIK BESAR\n");
+    println!("{}", dec!(1) / dec!(3));
+    println!("{}", dec!(1) / dec!(3) * dec!(3)); // bukan 1
 
-    for n in [10u64, 20, 50, 100] {
-        let f = faktorial(n);
-        let s = f.to_string();
-        if s.len() <= 30 {
-            println!("{}! = {}", n, s);
-        } else {
-            println!("{}! = {}...{} ({} digit)",
-                n, &s[..10], &s[s.len()-5..], s.len());
-        }
-    }
+    let x = dec!(2.345);
+    println!("{}", x.round_dp(2)); // separuh → ke digit GENAP
+    println!("{}", x.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero));
 
-    println!("\nFibonacci:");
-    for n in [10u64, 50, 100, 200] {
-        let fib = fibonacci(n);
-        let s = fib.to_string();
-        if s.len() <= 30 {
-            println!("F({}) = {}", n, s);
-        } else {
-            println!("F({}) = {}...{} ({} digit)",
-                n, &s[..10], &s[s.len()-5..], s.len());
-        }
-    }
-
-    println!("\nKuasa besar:");
-    println!("2^100 = {}", kuasa_besar(2, 100));
-    println!("10^30 = {}", kuasa_besar(10, 30));
-
-    // ── Kewangan ─────────────────────────────────────────────
-    println!("\n💰 KIRA FAEDAH\n");
-
-    let pelaburan = KiraFaedah {
-        prinsipal: dec!(10000.00),
-        kadar:     dec!(5.5),
-        tempoh:    10,
-    };
-
-    println!("{}", pelaburan);
-    println!("  Faedah mudah:             RM{:.2}", pelaburan.faedah_mudah());
-    println!("  Faedah kompaun (tahunan): RM{:.2}",
-        pelaburan.faedah_kompaun_tahunan().round_dp(2));
-    println!("  Faedah kompaun (bulanan): RM{:.2}",
-        pelaburan.faedah_kompaun_bulanan().round_dp(2));
-
-    // Pinjaman kereta
-    let pinjaman = KiraFaedah {
-        prinsipal: dec!(80000.00),
-        kadar:     dec!(3.5),
-        tempoh:    9,
-    };
-    println!("\n{}", pinjaman);
-    let jumlah = pinjaman.faedah_kompaun_bulanan();
-    let bayaran = jumlah / Decimal::from(pinjaman.tempoh * 12);
-    println!("  Jumlah bayaran: RM{:.2}", jumlah.round_dp(2));
-    println!("  Ansuran bulanan: RM{:.2}", bayaran.round_dp(2));
-
-    // ── Perbandingan presisi ──────────────────────────────────
-    println!("\n🔬 PERBANDINGAN PRESISI\n");
-
-    // f64 vs Decimal untuk kewangan
-    let nilai_f64: f64 = 0.1 + 0.2 + 0.3 + 0.4;
-    let nilai_dec = dec!(0.1) + dec!(0.2) + dec!(0.3) + dec!(0.4);
-
-    println!("0.1 + 0.2 + 0.3 + 0.4:");
-    println!("  f64:     {:.20}", nilai_f64);
-    println!("  Decimal: {}", nilai_dec);
-    println!("  Betul?   {}", nilai_dec == dec!(1.0));
-
-    // GST calculation
-    let harga_produk = dec!(99.90);
-    let gst = harga_produk * dec!(0.06);
-    println!("\nHarga: RM{}", harga_produk);
-    println!("GST 6%: RM{}", gst.round_dp(2));
-    println!("Jumlah: RM{}", (harga_produk + gst).round_dp(2));
-
-    // ── Statistik ─────────────────────────────────────────────
-    println!("\n📊 STATISTIK GAJI\n");
-
-    let gaji: Vec<Decimal> = vec![
-        dec!(4500.00), dec!(5000.00), dec!(3800.00),
-        dec!(6000.00), dec!(4200.00), dec!(5500.00),
-    ];
-
-    if let Some((min, max, purata)) = statistik_desimal(&gaji) {
-        println!("Gaji minimum: RM{}", min);
-        println!("Gaji maksimum: RM{}", max);
-        println!("Gaji purata:  RM{:.2}", purata.round_dp(2));
-    }
-
-    println!("\n{}", "═".repeat(60));
-    println!("Selesai!");
+    println!("{:.2}", dec!(2.349)); // ⚠️ memotong, tidak membundarkan
+    println!("{:?}", Decimal::MAX.checked_add(dec!(1)));
 }
 ```
+
+```text
+0.3 true
+0.3333333333333333333333333333
+0.9999999999999999999999999999
+2.34
+2.35
+2.34
+None
+```
+
+Tiga perkara yang mengejutkan:
+
+1. **Decimal bukan sihir.** Ia tepat untuk pecahan yang tamat dalam perpuluhan. 1/3 masih tidak. Bahagi **sekali**, di hujung.
+2. **`round_dp` membundarkan separuh ke digit genap** (*banker's rounding*): 2.345 → 2.34, tetapi 2.355 → 2.36. Invois anda mungkin mahukan 2.35. Nyatakan `RoundingStrategy`.
+3. **`{:.2}` memotong.** 2.349 dicetak sebagai 2.34. Dengan `f64`, format yang sama membundarkan. Panggil `round_dp…` **sebelum** mencetak.
+
+`+` dan `*` pada `Decimal` panic jika tidak muat, dalam release juga. `checked_add` dan `checked_mul` ada.
+
+**Wang: `Decimal`, atau integer dalam sen?** Kedua-duanya betul. Sen lebih laju dan mudah disimpan; `Decimal` lebih mudah untuk kadar dan peratus. Dan dengan sen, pembahagian juga memotong: 6% daripada 1,999 sen ialah `1999 * 6 / 100` = 119, sedangkan 119.94 patut menjadi 120. Butirannya: [Currency Handling](currency_handling_rust.md).
 
 ---
 
-# 📋 Rujukan Pantas — Large Numbers Cheat Sheet
+# BAB 7: BigUint: Tiada Had 🐘
 
-## Integer Types & Limits
-
-```
-Type     Bit  Min                    Max
-─────────────────────────────────────────────────────────
-u8        8   0                      255
-u16      16   0                      65,535
-u32      32   0                      4,294,967,295
-u64      64   0                      18,446,744,073,709,551,615
-u128    128   0                      3.4 × 10^38 (39 digit)
-i8        8   -128                   127
-i16      16   -32,768                32,767
-i32      32   -2,147,483,648        2,147,483,647
-i64      64   -9.2 × 10^18          9.2 × 10^18
-i128    128   -1.7 × 10^38          1.7 × 10^38
-f32      32   -3.4 × 10^38          3.4 × 10^38 (7 digit precision)
-f64      64   -1.8 × 10^308         1.8 × 10^308 (15-17 digit)
-```
-
-## Overflow Handling Methods
-
-```rust
-// Semak sama ada akan overflow SEBELUM buat operasi
-a.checked_add(b)       // → Option<T>: None jika overflow
-a.checked_sub(b)       // → Option<T>
-a.checked_mul(b)       // → Option<T>
-a.checked_div(b)       // → Option<T>: None jika div by 0
-a.checked_pow(n)       // → Option<T>
-
-// Tepu di sempadan (clamp ke MIN/MAX)
-a.saturating_add(b)    // → T: MAX jika overflow, MIN jika underflow
-a.saturating_sub(b)    // → T
-a.saturating_mul(b)    // → T
-
-// Wrap around (intentional overflow)
-a.wrapping_add(b)      // → T: wrap around
-a.wrapping_sub(b)      // → T
-a.wrapping_mul(b)      // → T
-a.wrapping_pow(n)      // → T
-
-// Dapatkan nilai DAN flag overflow
-a.overflowing_add(b)   // → (T, bool): (hasil, did_overflow)
-a.overflowing_sub(b)   // → (T, bool)
-a.overflowing_mul(b)   // → (T, bool)
-```
-
-## Crates untuk Nombor Besar
+Apabila `u128` pun tidak cukup, `num-bigint` memberi nombor yang membesar seperti `Vec`:
 
 ```toml
 [dependencies]
-# Arbitrary precision integer
-num-bigint    = "0.4"   # BigInt, BigUint
-num-traits    = "0.2"   # Zero, One, ToPrimitive
-
-# Decimal presisi (untuk wang)
-rust_decimal  = "1"     # Decimal type
-rust_decimal_macros = "1" # dec!() macro
-
-# Pecahan tepat
-num-rational  = "0.4"   # Ratio<T>
-
-# All-in-one math
-num           = "0.4"   # include semua di atas
+num-bigint = "0.4"
 ```
 
-## Panduan Pilih
+```rust
+use num_bigint::BigUint;
 
+fn faktorial(n: u32) -> BigUint {
+    (1..=n).fold(BigUint::from(1_u32), |hasil, i| hasil * i)
+}
+
+fn main() {
+    println!("{}", faktorial(35)); // u128 gagal di sini
+    println!("{} digit", faktorial(1000).to_string().len());
+
+    let a: BigUint = "123456789012345678901234567890".parse().unwrap();
+    println!("{}", &a + 1_u32); // & supaya a tidak dipindahkan
+    println!("{:?}", u64::try_from(&a).is_err()); // terlalu besar untuk kembali
+}
 ```
-Data                     Type yang sesuai
-─────────────────────────────────────────────────────────
-Umur, bilangan kecil     u8, u16
-ID, port, index          u32
-Saiz fail, timestamp     u64
-UUID                     u128
-Kriptografi, RSA         BigUint (num-bigint)
-Faktorial besar          BigUint
-Wang / kewangan          Decimal (rust_decimal) / i64 sen
-Saintifik normal         f64
-Saintifik besar/tepat    BigDecimal
-Pecahan tepat            Ratio (num-rational)
+
+```text
+10333147966386144929666651337523200000000
+2568 digit
+123456789012345678901234567891
+true
 ```
+
+- `BigUint` tidak boleh negatif: `1 - 2` **panic**, dalam release juga. Guna `BigInt`, atau semak `a >= b` dahulu.
+- Ia memegang ingatan di heap, jadi ia tidak `Copy`. Tulis `&a + &b`.
+- **Had panjang input.** "Tiada had" bermaksud pengguna boleh menghantar nombor dengan sejuta digit, dan membuat server anda bekerja keras. Semak `teks.len()` sebelum `parse`.
+- **Bukan untuk kriptografi.** Masa pengiraannya bergantung pada nilai rahsia, dan itu boleh membocorkannya. Guna crate kriptografi yang sudah diaudit.
 
 ---
 
-## 🏆 Cabaran Akhir
+# BAB 8: Pilih ⚖️
 
-Cuba implement salah satu:
+| Data | Jenis |
+|---|---|
+| kiraan, ID, saiz fail | `u64` (`i64` jika ke SQL) |
+| masa | `Duration`, `Instant`; bukan milisaat dalam `u32` |
+| beza, suhu, baki yang boleh negatif | `i64` |
+| wang | sen dalam `i64`, atau `Decimal` |
+| ukuran, purata, grafik | `f64` |
+| pengiraan tengah `u64 * u64` | `u128` |
+| lebih daripada 38 digit | `BigUint`, `BigInt` |
 
-1. **BigInteger Calculator** — kalkulator yang boleh kira faktorial 1000, fibonacci 500, dan kuasa 2^256
-2. **Kalkulator Faedah Kompaun Harian** — kira faedah dengan Decimal, dengan breakdown bulanan
-3. **Wang Converter** — convert antara USD, MYR, EUR dengan Decimal (tiada precision loss!)
-4. **Statistik Gaji** — min, max, median, purata, sisihan piawai dengan Decimal
-5. **Overflow Detector** — fungsi yang terima dua nombor dan operasi, check sama ada overflow akan berlaku
+Kos menjumlahkan 1,000,000 nombor, `--release`, satu PC, masa terbaik. **Nombor anda akan berlainan.**
+
+| Cara | Masa |
+|---|---|
+| `u64`, `wrapping_add` | 0.4 ms |
+| `u64`, `checked_add` | 0.5 ms |
+| `u128` | 0.5 ms |
+| `f64` | 1.3 ms |
+| `Decimal` | 13 ms |
+| `BigUint` | 14 ms |
+
+Dua baris pertama itu yang penting: semakan hampir percuma. "Kelajuan" bukan sebab untuk membiarkan jumlah bil berpusing. Dan `Decimal` yang 30 kali lebih perlahan masih 13 nanosaat setiap satu.
 
 ---
 
-*Large numbers dalam Rust — dari u8 yang kecil hingga BigInt yang tidak ada had.*
-*Pilih type yang betul, handle overflow dengan bijak.* 🦀
+# 🔬 Di Bawah Tabir
+
+- **Kenapa berpusing?** CPU menambah dalam bilangan bit yang tetap, dan bit yang ke-33 dibuang. Untuk `i32`, bit yang tertinggi bermaksud "negatif", jadi `i32::MAX + 1` menjadi `i32::MIN`.
+- **Overflow dalam Rust bukan *undefined behavior*.** Dalam C, overflow integer bertanda membenarkan compiler membuat apa sahaja. Dalam Rust, hanya dua kemungkinan: panic, atau berpusing.
+- **`checked_add` murah** kerana CPU sudah tahu. Selepas menambah, ia menyimpan satu tanda "tidak muat". Rust hanya membacanya.
+- **`Decimal`** ialah integer 96 bit, tanda, dan tempat titik perpuluhan: 16 bait, tanpa heap.
+- **Jika compiler boleh mengiranya, ia menolaknya.** `let a = i32::MAX; let b = a + 1;` tidak dibina langsung: `this arithmetic operation will overflow`. (`cargo check` tidak menangkapnya; `cargo build` menangkapnya.) Ia hanya menangkap nilai yang ia tahu semasa compile, dan nilai anda biasanya datang daripada pengguna.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: dua saiz dalam satu pengiraan
+
+```rust,compile_fail,E0308
+fn main() {
+    let harga: u32 = 1500;
+    let bilangan: u64 = 3;
+    println!("{}", harga * bilangan);
+}
+```
+
+```text
+error[E0308]: mismatched types
+4 |     println!("{}", harga * bilangan);
+  |                            ^^^^^^^^ expected `u32`, found `u64`
+```
+
+(Compiler juga memberi `E0277` untuk baris yang sama.)
+
+**Kenapa:** Rust tidak membesarkan nombor secara senyap. **Betulkan:** `u64::from(harga) * bilangan`. Jangan kecilkan yang besar dengan `bilangan as u32`: `as` membuang bit tanpa memberitahu.
+
+## Ralat 2: menukar jenis di hujung `sum`
+
+```rust,compile_fail,E0277
+fn main() {
+    let fail: Vec<u32> = vec![3_000_000_000, 2_000_000_000];
+    let jumlah: u64 = fail.iter().sum();
+    println!("{jumlah}");
+}
+```
+
+```text
+error[E0277]: a value of type `u64` cannot be made by summing an iterator over elements of type `&u32`
+```
+
+**Kenapa:** `sum` menambah dalam jenis hasilnya, dan ia tidak tahu cara menambah `&u32` ke `u64`. Ralat ini menyelamatkan anda. **Betulkan:** `fail.iter().map(|&f| u64::from(f)).sum()`.
+
+⚠️ Menukar `jumlah` kepada `u32` juga "membetulkan" ralat itu, dan memberi anda Senario.
+
+## Ralat 3: negatif pada `u32`
+
+```rust,compile_fail,E0600
+fn main() {
+    let baki: u32 = 5;
+    println!("{}", -baki);
+}
+```
+
+```text
+error[E0600]: cannot apply unary operator `-` to type `u32`
+3 |     println!("{}", -baki);
+  |                    ^^^^^ cannot apply unary operator `-`
+  = note: unsigned values cannot be negated
+```
+
+**Kenapa:** `u32` tiada nombor negatif. **Betulkan:** `-i64::from(baki)`. Jika nilainya boleh negatif, jenisnya patut `i64` dari awal.
+
+## Ralat 4: nombor tanpa jenis
+
+```rust,compile_fail,E0689
+fn main() {
+    let x = 200;
+    println!("{:?}", x.checked_add(100));
+}
+```
+
+```text
+error[E0689]: can't call method `checked_add` on ambiguous numeric type `{integer}`
+help: you must specify a type for this binding, like `i32`
+2 |     let x: i32 = 200;
+  |          +++++
+```
+
+**Kenapa:** jawapannya bergantung pada jenis: 300 muat dalam `i32`, tidak dalam `u8`. **Betulkan:** nyatakan jenis yang **anda** mahu, `let x: u8 = 200;` atau `200_u8`. `i32` hanyalah contoh daripada compiler.
+
+## Ralat 5: `BigUint` selepas `+`
+
+```rust,compile_fail,E0382
+use num_bigint::BigUint;
+
+fn main() {
+    let a = BigUint::from(2_u32).pow(200);
+    let b = a + 1_u32;
+    println!("{a} {b}");
+}
+```
+
+```text
+error[E0382]: borrow of moved value: `a`
+5 |     let b = a + 1_u32;
+  |             --------- `a` moved due to usage in operator
+6 |     println!("{a} {b}");
+  |                ^ value borrowed here after move
+note: calling this operator moves the left-hand side
+```
+
+**Kenapa:** `BigUint` memiliki ingatan di heap, jadi `+` mengambilnya. **Betulkan:** `&a + 1_u32`. Compiler mencadangkan `a.clone()`; ia betul, tetapi membuat salinan yang tidak perlu.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …`let had: i32 = 3_000_000_000;`? | Tidak compile: `literal out of range for i32`. |
+| …`sen * 1.06`, dengan `sen: i64`? | `E0277`. Integer dan float tidak bercampur. Guna `sen * 106 / 100`, dan fikirkan pembundaran. |
+| …`"300".parse::<u8>()`? | `Err`, dengan `kind()` = `PosOverflow`. `parse` tidak pernah berpusing. |
+| …`300_i32 as u8`? | 44, senyap. `u8::try_from(300)` → `Err`: [Type Conversions](type_conversions.md). |
+| …`-7 % 3`? | `-1`. Untuk 2 (hari dalam minggu, jam), guna `(-7_i32).rem_euclid(3)`. |
+| …`1e20 as i32`? | `i32::MAX`. Float ke integer berhenti di hujung; integer ke integer berpusing. |
+| …saya hidupkan `overflow-checks` dalam release? | `+` yang tidak muat menjadi panic. Lebih baik daripada senyap, tetapi masih gagal. |
+
+---
+
+# 🏗️ Makmal: Kuota Storan
+
+Storan awan. Semua saiz dalam KB, dalam `u32`. Mei baru menurunkan pelannya, dan kini menggunakan **lebih** daripada hadnya. Skrinnya menunjukkan ruang yang tinggal: 4.3 TB. Raj hampir penuh, dan skrinnya menunjukkan 4%.
+
+Lima fungsi, lima nombor yang tidak muat, dan **lima jawapan yang berlainan**. Ujian dengan nombor kecil semuanya lulus.
+
+## Kod Permulaan
+
+`cargo new kuota`, kemudian ganti `src/main.rs`:
+
+```rust
+use std::num::{IntErrorKind, ParseIntError};
+
+#[derive(Debug, PartialEq)]
+enum RalatSaiz {
+    Format,
+    TerlaluBesar,
+}
+
+/// Teks seperti "250 GB" kepada KB.
+fn baca(teks: &str) -> Result<u32, RalatSaiz> {
+    let (nombor, unit) = teks.split_once(' ').ok_or(RalatSaiz::Format)?;
+    let nombor: u32 = nombor.parse().map_err(|e: ParseIntError| match e.kind() {
+        IntErrorKind::PosOverflow => RalatSaiz::TerlaluBesar,
+        _ => RalatSaiz::Format,
+    })?;
+    let kb = match unit {
+        "KB" => 1,
+        "MB" => 1_000,
+        "GB" => 1_000_000,
+        "TB" => 1_000_000_000,
+        _ => return Err(RalatSaiz::Format),
+    };
+    Ok(nombor * kb)
+}
+
+/// Ruang yang tinggal. Had boleh diturunkan di bawah guna; ketika itu tiada yang tinggal.
+fn baki(had: u32, guna: u32) -> u32 {
+    had - guna
+}
+
+/// Peratus yang digunakan, dibundarkan ke bawah, paling tinggi 100. None jika had 0.
+fn peratus(guna: u32, had: u32) -> Option<u32> {
+    if had == 0 {
+        return None;
+    }
+    Some((guna * 100 / had).min(100))
+}
+
+/// Jumlah semua fail. None jika tidak muat.
+fn jumlah(fail: &[u32]) -> Option<u32> {
+    Some(fail.iter().sum())
+}
+
+/// Bait yang lalu antara dua bacaan meter. Meter itu u32, dan selepas
+/// 4,294,967,295 ia kembali ke 0.
+fn trafik(dahulu: u32, kini: u32) -> u32 {
+    kini - dahulu
+}
+
+fn main() {
+    println!("pelan 5 TB: {:?}", baca("5 TB"));
+    println!("baki Mei: {} KB", baki(10_000_000, 12_000_000));
+    println!("Raj guna (%): {:?}", peratus(45_000_000, 50_000_000));
+    println!("jumlah: {:?}", jumlah(&[3_000_000_000, 2_000_000_000]));
+    println!("trafik: {} bait", trafik(4_294_967_000, 500));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nilai_kecil() {
+        assert_eq!(baca("250 GB"), Ok(250_000_000));
+        assert_eq!(baki(500, 200), 300);
+        assert_eq!(peratus(1, 3), Some(33));
+        assert_eq!(peratus(29, 100), Some(29));
+        assert_eq!(jumlah(&[1, 2, 3]), Some(6));
+        assert_eq!(trafik(100, 250), 150);
+    }
+
+    #[test]
+    fn teks_yang_salah() {
+        for teks in ["", "250", "250GB", "-1 GB", "1.5 TB", "5 ZB"] {
+            assert_eq!(baca(teks), Err(RalatSaiz::Format), "{teks}");
+        }
+    }
+
+    #[test]
+    fn kes_tepi() {
+        assert_eq!(peratus(5, 0), None);
+        assert_eq!(peratus(12, 10), Some(100));
+        assert_eq!(jumlah(&[]), Some(0));
+        assert_eq!(baca("4294967295 KB"), Ok(u32::MAX));
+        assert_eq!(baca("4294967296 KB"), Err(RalatSaiz::TerlaluBesar));
+    }
+
+    #[test]
+    fn saiz_yang_tidak_muat() {
+        assert_eq!(baca("4 TB"), Ok(4_000_000_000));
+        assert_eq!(baca("5 TB"), Err(RalatSaiz::TerlaluBesar));
+    }
+
+    #[test]
+    fn guna_melebihi_had() {
+        assert_eq!(baki(10_000_000, 12_000_000), 0);
+    }
+
+    #[test]
+    fn peratus_untuk_pelan_besar() {
+        assert_eq!(peratus(45_000_000, 50_000_000), Some(90));
+        assert_eq!(peratus(u32::MAX, u32::MAX), Some(100));
+    }
+
+    #[test]
+    fn jumlah_yang_tidak_muat() {
+        assert_eq!(jumlah(&[u32::MAX, 0]), Some(u32::MAX));
+        assert_eq!(jumlah(&[3_000_000_000, 2_000_000_000]), None);
+    }
+
+    #[test]
+    fn meter_berpusing() {
+        assert_eq!(trafik(4_294_967_000, 500), 796);
+        assert_eq!(trafik(u32::MAX, 0), 1);
+    }
+}
+```
+
+`cargo test` sekarang: 3 lulus, 5 gagal.
+
+`cargo run` berhenti pada baris pertama. Untuk melihat apa yang **pelanggan** nampak, jalankan `cargo run --release`:
+
+```text
+pelan 5 TB: Ok(705032704)
+baki Mei: 4292967296 KB
+Raj guna (%): Some(4)
+jumlah: Some(705032704)
+trafik: 796 bait
+```
+
+Empat daripada lima salah, dan semuanya kelihatan munasabah.
+
+## Tugasan
+
+Jenis parameter dan hasil tidak berubah. Baca komen setiap fungsi: ia memberitahu apa jawapan yang betul apabila nombor tidak muat.
+
+1. **`baca`**: "5 TB" tidak muat dalam `u32`. Pulangkan `TerlaluBesar`.
+2. **`baki`**: tiada yang tinggal bermaksud 0.
+3. **`peratus`**: input muat, jawapan muat. Betulkan yang di tengah.
+4. **`jumlah`**: `None` jika tidak muat.
+5. **`trafik`**: meter itu memang berpusing. Bait yang lalu tetap boleh dikira.
+
+**Output yang dijangka** (`cargo run`):
+
+```text
+pelan 5 TB: Err(TerlaluBesar)
+baki Mei: 0 KB
+Raj guna (%): Some(90)
+jumlah: None
+trafik: 796 bait
+```
+
+<details>
+<summary>💡 Petunjuk 1 — baca</summary>
+
+`checked_mul` memberi `Option`. `ok_or` menukarnya kepada `Result`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — baki</summary>
+
+Di sini, hujung itu jawapan yang benar. Jadual dalam [Bab 2](#bab-2-empat-jawapan-apabila-tidak-muat-).
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — peratus</summary>
+
+Tukar kepada `u64` **sebelum** darab. Selepas `min(100)`, ia pasti muat semula. `f64` kelihatan mudah, tetapi 29 daripada 100 akan menjadi 28.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — jumlah</summary>
+
+`try_fold` + `checked_add`, seperti `faktorial` dalam Bab 1.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — trafik</summary>
+
+Meter 24 jam: dari pukul 23 ke pukul 2 ialah 3 jam. `2 - 23`, dipusingkan pada 24.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+`main` dan ujian tidak berubah.
+
+```rust,ignore
+/// Teks seperti "250 GB" kepada KB.
+fn baca(teks: &str) -> Result<u32, RalatSaiz> {
+    let (nombor, unit) = teks.split_once(' ').ok_or(RalatSaiz::Format)?;
+    let nombor: u32 = nombor.parse().map_err(|e: ParseIntError| match e.kind() {
+        IntErrorKind::PosOverflow => RalatSaiz::TerlaluBesar,
+        _ => RalatSaiz::Format,
+    })?;
+    let kb = match unit {
+        "KB" => 1,
+        "MB" => 1_000,
+        "GB" => 1_000_000,
+        "TB" => 1_000_000_000,
+        _ => return Err(RalatSaiz::Format),
+    };
+    nombor.checked_mul(kb).ok_or(RalatSaiz::TerlaluBesar)
+}
+
+/// Ruang yang tinggal. Had boleh diturunkan di bawah guna; ketika itu tiada yang tinggal.
+fn baki(had: u32, guna: u32) -> u32 {
+    had.saturating_sub(guna)
+}
+
+/// Peratus yang digunakan, dibundarkan ke bawah, paling tinggi 100. None jika had 0.
+fn peratus(guna: u32, had: u32) -> Option<u32> {
+    if had == 0 {
+        return None;
+    }
+    let peratus = u64::from(guna) * 100 / u64::from(had);
+    Some(peratus.min(100) as u32)
+}
+
+/// Jumlah semua fail. None jika tidak muat.
+fn jumlah(fail: &[u32]) -> Option<u32> {
+    fail.iter().try_fold(0_u32, |a, &b| a.checked_add(b))
+}
+
+/// Bait yang lalu antara dua bacaan meter. Meter itu u32, dan selepas
+/// 4,294,967,295 ia kembali ke 0.
+fn trafik(dahulu: u32, kini: u32) -> u32 {
+    kini.wrapping_sub(dahulu)
+}
+```
+
+`cargo test` → `8 passed`.
+
+**Kenapa begini:**
+
+- **Lima fungsi, lima keputusan.** Compiler tidak boleh memilih untuk anda, kerana kesemuanya "betul" dari segi jenis. Komen fungsi itulah spesifikasinya.
+- **`trafik` sudah betul dalam release, secara kebetulan.** `cargo test --release` hanya gagal empat ujian. `-` berpusing di sana, dan itulah yang kita mahu. `wrapping_sub` menjadikan kebetulan itu satu keputusan, dan ia sama dalam kedua-dua binaan.
+- **`trafik` mengandaikan satu pusingan sahaja.** Pada 1 Gbps, 4 GB lalu dalam 34 saat. Jika anda membaca meter seminit sekali, jawapannya salah dan tiada cara untuk mengetahuinya. Jika meter dimulakan semula, ia kelihatan seperti trafik yang sangat besar.
+- **`saturating_sub` menyembunyikan sesuatu:** Mei melebihi hadnya sebanyak 2 GB, dan 0 tidak menyebutnya. Itu betul **di sini**, kerana komen itu meminta "ruang yang tinggal". Untuk invois lebihan, anda perlukan fungsi lain.
+- **Kenapa tidak `u64` sahaja?** Itu patut anda buat, dan ia menyelesaikan `baca`, `peratus` dan `jumlah` untuk saiz yang munasabah. Tetapi `baki` masih boleh pergi ke bawah sifar, dan meter itu tetap `u32`, kerana perkakasannya begitu. Jenis yang besar menjauhkan hujungnya; ia tidak membuangnya.
+</details>
+
+## 🏆 Cabaran
+
+1. Tukar `baca` supaya menerima `"1.5 TB"`, tanpa `f64`. Keluarkan `"1.5 TB"` daripada ujian `teks_yang_salah` dahulu. Baca bahagian sebelum dan selepas titik secara berasingan. Apa jawapan untuk `"0.0000001 KB"`?
+2. Tulis `papar(kb: u32) -> String` yang memberi `"1.5 TB"` atau `"250 GB"`. Uji bahawa `baca(&papar(x))` hampir sama dengan `x`.
+3. `purata(&[u64]) -> Option<u64>` yang betul walaupun jumlahnya tidak muat dalam `u64`. Uji dengan `[u64::MAX, u64::MAX]`.
+4. Kira 2¹⁰⁰⁰ dengan `BigUint`, dan jumlahkan digitnya. Jawapannya 1366.
+5. Tulis `digit(teks: &str) -> Result<BigUint, _>` yang menolak lebih daripada 1,000 aksara **sebelum** `parse`.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Permainan menambah mata pemain. Skor maksimum yang **dipaparkan** ialah 999,999, dan selepas itu ia kekal di situ. Yang mana?
+
+- A) `checked_add`  B) `wrapping_add`  C) `saturating_add(x).min(999_999)`  D) `+`
+
+<details><summary>Jawapan</summary>
+
+**C.** Hujung itu memang jawapan yang benar mengikut peraturan permainan. `min` memberi had permainan, dan `saturating_add` menjaga had jenis.
+</details>
+
+**2. Ramal output.**
+
+```rust
+fn main() {
+    let a: u8 = 200;
+    println!("{:?} {} {}", a.checked_mul(2), a.saturating_mul(2), a.wrapping_mul(2));
+    println!("{}", u32::from(a) * 2);
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`None 255 144`, kemudian `400`. 400 − 256 = 144.
+</details>
+
+**3. Cari bug.** `let id = pengguna.id as i32;`, dengan `id: u64` daripada pangkalan data. Ia berfungsi selama tiga tahun.
+
+<details><summary>Jawapan</summary>
+
+`as` membuang bit. Selepas ID 2,147,483,647, nilainya menjadi negatif, dan kemudian menjadi ID **orang lain**. `i32::try_from(pengguna.id)?` gagal dengan jelas; membiarkannya `u64` tidak gagal langsung.
+</details>
+
+**4. Betulkan.** `println!("RM{:.2}", jumlah);`, dengan `jumlah: Decimal` = 10.999. Pelanggan melihat RM10.99.
+
+<details><summary>Jawapan</summary>
+
+`{:.2}` memotong pada `Decimal`. Bundarkan dahulu, dengan cara yang dipilih: `jumlah.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)` → 11.00.
+</details>
+
+**5. Terangkan.** Kenapa "kami sudah uji, tiada panic" bukan bukti tiada overflow di server?
+
+<details><summary>Jawapan</summary>
+
+Dua sebab. Ujian menggunakan nombor kecil. Dan server menjalankan binaan release, di mana `+` tidak panic: ia berpusing. Ketiadaan panic dalam release tidak memberitahu apa-apa. Uji dengan nilai di hujung (`u32::MAX`, 0, had + 1), dan pilih `checked_*` untuk yang penting.
+</details>
+
+**6. Senario.** Undian dalam talian. Pembangun menyimpan kiraan undi dalam `f32`, "supaya mudah mengira peratus". Selepas 16,777,216 undi, kiraan berhenti naik. Kenapa?
+
+<details><summary>Jawapan</summary>
+
+`f32` hanya tepat untuk semua integer sehingga 2²⁴ = 16,777,216. Pada nilai itu, `x + 1.0` dibundarkan semula kepada `x`. Kiraan ialah integer: `u64`. Tukar kepada `f64` hanya semasa memaparkan peratus.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Overflow: panic dalam debug, berpusing secara senyap dalam release.
+- Pilih saiz daripada nombor terbesar, termasuk yang di **tengah** pengiraan. Tukar jenis **sebelum** darab.
+- Pilih jawapan mengikut maksud: `checked`, `saturating`, `wrapping`, `strict`.
+- Integer melebihi 2⁵³ rosak dalam JavaScript. Hantar ID besar sebagai teks.
+- `f64` untuk yang diukur; integer atau `Decimal` untuk yang dikira.
+- `Decimal`: `{:.2}` memotong, dan `round_dp` memilih digit genap. Nyatakan cara membundarkan.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Null vs Rust](null_vs_rust.md) | **Seterusnya:** apabila tiada nilai langsung |
+| [Currency Handling](currency_handling_rust.md) | Wang, kadar tukaran, pembundaran |
+| [Type Conversions](type_conversions.md) | `as`, `From`, `TryFrom` |
+| [Cargo](cargo.md) | `overflow-checks` dalam release |
+| [Asas Bahasa](asas_bahasa.md) | Semua jenis integer dan float |
+
+---
+
+# 📋 Rujukan Pantas: Nombor
+
+| Mahu | Tulis | Hasil |
+|---|---|---|
+| tahu jika tidak muat | `a.checked_add(b)` | `Option<T>` |
+| berhenti di hujung | `a.saturating_sub(b)` | `T` |
+| pusing semula | `a.wrapping_sub(b)` | `T` |
+| panic, debug dan release | `a.strict_add(b)` | `T` |
+| nilai dan tanda | `a.overflowing_add(b)` | `(T, bool)` |
+| beza | `a.abs_diff(b)` | tidak bertanda |
+| purata dua | `a.midpoint(b)` | `T` |
+| jumlah yang disemak | `v.iter().try_fold(0_u32, \|a, &b\| a.checked_add(b))` | `Option<u32>` |
+| besarkan | `u64::from(x)` | sentiasa muat |
+| kecilkan | `u8::try_from(x)` | `Result` |
+| baki yang sentiasa positif | `x.rem_euclid(n)` | `T` |
+| had | `u32::MAX`, `i32::MIN` | |
+| perpuluhan tepat | `dec!(19.99)` | `Decimal` |
+| tiada had | `BigUint::from(x)`, `teks.parse()` | `BigUint` |
+
+---
+
+*Pada hari ke-50, server itu berumur tujuh jam. Ia tidak berbohong. Ia cuma kehabisan digit.* 🦀
