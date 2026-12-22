@@ -64,7 +64,7 @@ aplikasi web production:
 | File Config Reader | [Error Handling › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `thiserror`, `?` |
 | Rak Inventori Generik | [Generics › Makmal: Rak Inventori Generik](generics.md#-makmal-rak-inventori-generik) | generic, trait bound, `impl Trait`, method bersyarat |
 | Katalog Produk | [Derive › Makmal: Katalog Produk](derive_guide.md#-makmal-katalog-produk) | derive standard, `Ord` manual, `HashSet`, `Debug` selamat |
-| Error Handling yang Betul | [unwrap vs ? › BAB 10: Mini Project  Error Handling yang Betul](unwrap_vs_question_mark.md#bab-10-mini-project--error-handling-yang-betul-) | strategi ralat ikut lapisan |
+| Import Bayaran | [unwrap vs ? › Makmal: Import Bayaran](unwrap_vs_question_mark.md#-makmal-import-bayaran) | `?`, `map_err`, semak sebelum ubah, `ExitCode` |
 | Plugin System & Type-Safe Builder | [Trait System › Makmal: Plugin System & Type-Safe Builder](trait_system.md#-makmal-plugin-system--type-safe-builder) | trait, `dyn`, `PhantomData` |
 | Type-Safe Unit System | [Type Conversions › BAB 10: Mini Project  Type-Safe Unit System](type_conversions.md#bab-10-mini-project--type-safe-unit-system-) | `From`, newtype |
 | Graf Berarah | [Smart Pointers › Makmal: Graf Berarah dengan Rc dan Weak](smart_pointers.md#-makmal-graf-berarah-dengan-rc-dan-weak) | `Rc`, `RefCell`, `Weak` |

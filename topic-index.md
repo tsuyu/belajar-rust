@@ -95,7 +95,12 @@ menerangkan semula dari awal.
 | Bila `unwrap`/`expect` boleh diterima | [unwrap vs ? › BAB 2: unwrap(), expect(), dan panic!](unwrap_vs_question_mark.md#bab-2-unwrap-expect-dan-panic-) | — |
 | `panic!` | [Error Handling › BAB 1: panic! & Unrecoverable Errors](error_handling.md#bab-1-panic--unrecoverable-errors-) | — |
 | Jenis ralat sendiri, `thiserror` & `anyhow` | [Error Handling › BAB 7: thiserror & anyhow](error_handling.md#bab-7-thiserror--anyhow-) | [Error Handling › BAB 6: Custom Error Types](error_handling.md#bab-6-custom-error-types-) |
-| Strategi ralat mengikut lapisan | [unwrap vs ? › BAB 9: Strategi Mengikut Layer](unwrap_vs_question_mark.md#bab-9-strategi-mengikut-layer-) | — |
+| Strategi ralat mengikut lapisan | [unwrap vs ? › BAB 7: Strategi Mengikut Lapisan](unwrap_vs_question_mark.md#bab-7-strategi-mengikut-lapisan-) | [Axum Guide › AppError dengan IntoResponse](axum_guide.md#apperror-dengan-intoresponse) |
+| Ralat dalam gelung: langkau atau henti | [unwrap vs ? › BAB 4: Bila ? Salah](unwrap_vs_question_mark.md#bab-4-bila--salah-) | — |
+| Semak dahulu, kemudian ubah | [unwrap vs ? › Di Antara Dua Perubahan](unwrap_vs_question_mark.md#di-antara-dua-perubahan) | — |
+| Ralat yang disenyapkan (`.ok()`, `unwrap_or`) | [unwrap vs ? › BAB 5: Ralat yang Disenyapkan](unwrap_vs_question_mark.md#bab-5-ralat-yang-disenyapkan-) | — |
+| Kod keluar, `ExitCode` | [unwrap vs ? › BAB 6: Hujung Program](unwrap_vs_question_mark.md#bab-6-hujung-program-) | — |
+| Lint `unwrap_used` | [unwrap vs ? › BAB 8: Audit Kod Lama](unwrap_vs_question_mark.md#bab-8-audit-kod-lama-) | [Cargo & Projek](cargo.md) |
 | Generics & trait bound | [Generics](generics.md) | [Generics › BAB 3: Trait Bound  T Mesti Boleh...](generics.md#bab-3-trait-bound--t-mesti-boleh-) |
 | Trait & default method | [Trait System › BAB 1: Trait Asas & Default Methods](trait_system.md#bab-1-trait-asas--default-methods-) | [Advanced Traits](advanced_traits.md) |
 | Associated type | [Trait System › BAB 2: Associated Types vs Generic Parameters](trait_system.md#bab-2-associated-types-vs-generic-parameters-) | — |
