@@ -231,6 +231,10 @@ T3 = [
 ]
 T4 = [
  ("Baca/tulis fail, atomic write", ref("file_operations"), [ref("file_operations", "Atomic Write")]),
+ ("Laluan fail: `Path` & `PathBuf`", ref("file_operations", "Path & PathBuf"), [ref("deployment", "Laluan Fail")]),
+ ("Direktori, `read_dir`, `walkdir`", ref("file_operations", "BAB 5: Direktori"), []),
+ ("Nama fail daripada pengguna (path traversal)", ref("file_operations", "Nama Fail daripada Pengguna"), [ref("web_security", "Sanitize Input")]),
+ ("Semak kemudian guna (TOCTOU) pada fail", ref("file_operations", "Semak Kemudian Guna"), [ref("data_race_detection", "Race di Luar")]),
  ("JSON dengan serde", ref("serde"), []),
  ("Konfigurasi (env, `.env`, config berlapis)", ref("config_management"), [ref("serde", "TOML — Konfigurasi"), ref("struktur_aplikasi", "Konvensyen Fail .env")]),
  ("Rahsia dalam config (`secrecy`, `Debug` disorok)", ref("config_management", "BAB 4: Rahsia"), [ref("web_security")]),
@@ -365,7 +369,7 @@ P = {
   ("Async Web Scraper (perlu internet)", ref("async", "Projek Sebenar"), "Tokio, `reqwest`, cache, `join_all`"),
  ],
  "Tahap 4 · Production": [
-  ("Sistem Pengurusan Fail", ref("file_operations", "Mini Project"), "fail, direktori, walkdir"),
+  ("Peti Dokumen", ref("file_operations", "Makmal: Peti Dokumen"), "`create_new`, tulisan atom, nama fail jahat, `read_dir`"),
   ("Config & API", ref("serde", "Mini Project"), "serde JSON/TOML"),
   ("Pemuat Config", ref("config_management", "Makmal: Pemuat Config"), "env, validasi, rahsia, ujian tanpa `set_var`"),
   ("Sistem Laporan Gaji", ref("csv_manipulation", "Mini Project — Sistem Laporan Gaji"), "CSV + serde"),

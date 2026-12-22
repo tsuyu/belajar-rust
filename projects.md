@@ -97,7 +97,7 @@ aplikasi web production:
 
 | Projek | Di mana | Konsep yang digabung |
 |---|---|---|
-| Sistem Pengurusan Fail | [File Operations › BAHAGIAN 10: Mini Project  Sistem Pengurusan Fail](file_operations.md#bahagian-10-mini-project--sistem-pengurusan-fail-) | fail, direktori, walkdir |
+| Peti Dokumen | [File Operations › Makmal: Peti Dokumen](file_operations.md#-makmal-peti-dokumen) | `create_new`, tulisan atom, nama fail jahat, `read_dir` |
 | Config & API | [Serde (JSON/TOML) › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde JSON/TOML |
 | Pemuat Config | [Configuration Management › Makmal: Pemuat Config yang Mengumpul Semua Ralat](config_management.md#-makmal-pemuat-config-yang-mengumpul-semua-ralat) | env, validasi, rahsia, ujian tanpa `set_var` |
 | Sistem Laporan Gaji | [CSV Manipulation › BAHAGIAN 10: Mini Project  Sistem Laporan Gaji](csv_manipulation.md#bahagian-10-mini-project--sistem-laporan-gaji-) | CSV + serde |

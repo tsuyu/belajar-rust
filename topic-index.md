@@ -126,7 +126,7 @@ menerangkan semula dari awal.
 | `OnceLock` & `LazyLock` | [Interior Mutability › BAB 7: OnceCell & OnceLock](interior_mutability.md#bab-7-oncecell--oncelock-) | [Interior Mutability › BAB 8: LazyCell & LazyLock](interior_mutability.md#bab-8-lazycell--lazylock-) |
 | RAII & trait `Drop` | [Drop & Lifecycle](drop_lifecycle.md) | — |
 | Susunan drop | [Drop & Lifecycle › BAB 3: Drop Order  Siapa Di-drop Dulu?](drop_lifecycle.md#bab-3-drop-order--siapa-di-drop-dulu-) | — |
-| `BufWriter` dan ralat yang hilang semasa drop | [Drop & Lifecycle › BAB 5: File Handle  Bila Ia Ditutup?](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-) | [File Operations › BufReader & BufWriter](file_operations.md#bufreader--bufwriter) |
+| `BufWriter` dan ralat yang hilang semasa drop | [Drop & Lifecycle › BAB 5: File Handle  Bila Ia Ditutup?](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-) | [File Operations › BufReader & BufWriter: Kurangkan Perjalanan](file_operations.md#bufreader--bufwriter-kurangkan-perjalanan) |
 | Guard batal/sah (rollback secara lalai) | [Drop & Lifecycle › BAB 8: Guard Pattern](drop_lifecycle.md#bab-8-guard-pattern-) | — |
 | Bila `Drop` tidak berjalan (`process::exit`, abort) | [Drop & Lifecycle › BAB 10: Bila Drop Tidak Berjalan](drop_lifecycle.md#bab-10-bila-drop-tidak-berjalan-) | — |
 | Kos `clone()` & alternatifnya | [Clone vs Alternatif](clone_vs_alternatives.md) | [Clone dalam Hot Path (Ukur & Refactor)](clone_bottleneck_refactor.md) |
@@ -201,7 +201,11 @@ menerangkan semula dari awal.
 
 | Konsep | Bab canonical | Lihat juga |
 |---|---|---|
-| Baca/tulis fail, atomic write | [File Operations](file_operations.md) | [File Operations › Tulis Fail Selamat  Atomic Write](file_operations.md#tulis-fail-selamat--atomic-write) |
+| Baca/tulis fail, atomic write | [File Operations](file_operations.md) | [File Operations › BAB 4: Tulis Fail Selamat  Atomic Write](file_operations.md#bab-4-tulis-fail-selamat--atomic-write-) |
+| Laluan fail: `Path` & `PathBuf` | [File Operations › BAB 1: Path & PathBuf  Alamat, Bukan Teks](file_operations.md#bab-1-path--pathbuf--alamat-bukan-teks-) | [Deployment, CI/CD & Troubleshooting › Laluan Fail: Direktori Exe, Bukan Direktori Kerja](deployment.md#laluan-fail-direktori-exe-bukan-direktori-kerja) |
+| Direktori, `read_dir`, `walkdir` | [File Operations › BAB 5: Direktori](file_operations.md#bab-5-direktori-) | — |
+| Nama fail daripada pengguna (path traversal) | [File Operations › Nama Fail daripada Pengguna](file_operations.md#nama-fail-daripada-pengguna) | [Web Security › Sanitize Input](web_security.md#sanitize-input) |
+| Semak kemudian guna (TOCTOU) pada fail | [File Operations › BAB 6: Semak Kemudian Guna](file_operations.md#bab-6-semak-kemudian-guna-) | [Data Race Detection › Race di Luar Program](data_race_detection.md#race-di-luar-program) |
 | JSON dengan serde | [Serde (JSON/TOML)](serde.md) | — |
 | Konfigurasi (env, `.env`, config berlapis) | [Configuration Management](config_management.md) | [Serde (JSON/TOML) › TOML  Konfigurasi](serde.md#toml--konfigurasi), [Struktur Aplikasi › Konvensyen Fail .env](struktur_aplikasi.md#konvensyen-fail-env) |
 | Rahsia dalam config (`secrecy`, `Debug` disorok) | [Configuration Management › BAB 4: Rahsia](config_management.md#bab-4-rahsia-) | [Web Security](web_security.md) |

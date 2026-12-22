@@ -1,1636 +1,1410 @@
-# 📁 File Operations dalam Rust — Panduan Lengkap
+# 📁 File Operations: Fail Bukan Milik Anda Seorang
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Error Handling](error_handling.md)
 >
 > 🎯 **Anda akan boleh:**
-> - baca dan tulis fail dengan selamat (termasuk atomic write)
-> - urus direktori, metadata dan fail sementara
+> - bina laluan dengan `Path` dan `PathBuf`, dan kenal tiga perangkapnya
+> - baca fail kecil dan besar, dengan ralat yang menyebut nama fail
+> - pilih `write`, `append` atau `create_new` dengan sebab
+> - ganti fail tanpa sesiapa nampak kandungan separuh
+> - urus direktori dengan `read_dir` dan `walkdir`
+> - elak semak-kemudian-guna, dan nama fail yang jahat
+> - baca dan betulkan 5 ralat fail dan laluan
+> - tahu apa yang berbeza antara Windows dan Linux
 >
-> ➡️ **Seterusnya:** [Serde (JSON/TOML)](serde.md) · 🔗 **Berkaitan:** [Serde (JSON/TOML)](serde.md), [CSV Manipulation](csv_manipulation.md)
+> ➡️ **Seterusnya:** [Serde (JSON/TOML)](serde.md) · 🔗 **Berkaitan:** [Drop & Lifecycle](drop_lifecycle.md), [CSV Manipulation](csv_manipulation.md)
 <!-- meta:end -->
 
-> Semua tentang kerja dengan fail dan direktori dalam Rust:
-> baca, tulis, salin, pindah, watch, dan async I/O.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi laluan (`Path`), membaca dan menulis fail, tulisan atom, direktori, dan nama fail yang datang daripada pengguna.
+> `flush` semasa drop, guard dan fail kunci → [Drop & Lifecycle](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-). JSON dan TOML → [Serde](serde.md). CSV → [CSV](csv_manipulation.md). Folder sementara dalam ujian → [Unit Testing](unit_testing.md#pembersihan-yang-tetap-berjalan).
+>
+> Output daripada rustc 1.100.1, edition 2024. Setiap program dijalankan pada Windows 11 dan pada Ubuntu dalam WSL; di mana hasilnya berbeza, bab ini menyatakannya. Masa diukur pada satu PC. Pada Windows, larian yang sama kadang-kadang dua kali lebih lambat, jadi bab ini memberi julat. **Nombor anda akan berbeza.** Ralat ialah petikan.
+>
+> ⚠️ Contoh di sini menulis dan memadam fail dalam direktori kerja. Jalankannya dalam `cargo new` yang kosong.
 
 ---
 
-## Gambaran Besar
+## 🎬 Senario: Laman Rosak, Tetapi Hanya Semasa Admin Menekan Simpan
 
+Laman anda membaca `tetapan.txt` pada setiap permintaan. Admin menukar satu tetapan dan menekan Simpan. Pada saat yang sama, beberapa pelawat mendapat ralat. Admin muat semula laman itu, dan semuanya baik.
+
+Inilah yang berlaku, diperlahankan:
+
+```rust
+use std::fs::{self, File};
+use std::io::{self, Write};
+
+fn main() -> io::Result<()> {
+    fs::write("tetapan.txt", "mod=biasa\n")?;
+
+    // Admin menekan Simpan
+    let mut fail = File::create("tetapan.txt")?;
+    println!("pelawat nampak: {:?}", fs::read_to_string("tetapan.txt")?); // tepat di sini
+    fail.write_all(b"mod=senggara\n")?;
+    println!("selepas itu:    {:?}", fs::read_to_string("tetapan.txt")?);
+
+    fs::remove_file("tetapan.txt")
+}
 ```
-std::fs   → Operasi fail dan direktori standard
-std::path → Path manipulation (PathBuf, Path)
-std::io   → I/O traits (Read, Write, BufRead, BufWrite)
-tokio::fs → Async file operations
 
-Hierarki I/O Rust:
-  File  →  implements Read + Write
-  BufReader(File)  → implements BufRead (baris per baris)
-  BufWriter(File)  → implements Write (dengan buffer)
-
-Perbezaan Rust vs bahasa lain:
-  PHP:   $f = fopen("fail.txt", "r"); — global error handling
-  Rust:  File::open("fail.txt")?;     — explicit error handling
-         Tiada fail terbuka bocor!    — Drop auto-tutup fail
+```text
+pelawat nampak: ""
+selepas itu:    "mod=senggara\n"
 ```
+
+`File::create` **mengosongkan** fail lama dahulu. Kandungan baharu datang kemudian. Di antaranya, fail itu wujud, boleh dibaca, dan kosong.
+
+`fs::write` melakukan perkara yang sama dalam satu baris. Kami membiarkan satu thread menulis fail 160 KB berulang kali, dan satu thread lain membacanya 2000 kali. Pada Windows, antara satu perempat dan dua pertiga bacaan mendapat fail kosong. Pada Ubuntu, hampir semuanya kosong atau separuh siap.
+
+Tiada satu pun baris yang salah. Yang salah ialah satu andaian: *"tiada siapa menyentuh fail ini kecuali saya."*
+
+> 🐘 **Dari PHP:** `file_put_contents` juga mengosongkan fail dahulu.
+
+Pemboleh ubah milik program anda. Fail tidak. Proses lain, pengguna, pentadbir dan kegagalan elektrik semuanya boleh masuk di antara dua baris anda. Bab ini mengajar cara menulis kod yang tahan perkara itu.
+
+## 🤔 Fikir Dulu
+
+1. `Path::new("muat_naik").join(nama)`, dan `nama` datang daripada borang. Bolehkah hasilnya berada di luar `muat_naik`?
+2. `if laluan.exists() { fs::remove_file(laluan)? }`. Bilakah ia gagal dengan "fail tidak dijumpai"?
+3. Anda membuka satu fail, kemudian orang lain menggantinya. Apa yang anda baca?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Ya, dengan mudah. [Bab 1](#tiga-perangkap-laluan) dan [Bab 6](#nama-fail-daripada-pengguna).
+2. Apabila orang lain memadamnya di antara `exists` dan `remove_file`. [Bab 6](#bab-6-semak-kemudian-guna-).
+3. Fail **lama**, sehingga anda menutupnya. [Di Bawah Tabir](#nama-dan-fail-ialah-dua-perkara).
+</details>
+
+## 🗺️ Visual: Dua Cara Menyimpan
+
+```text
+ fs::write                               tulis, kemudian tukar nama
+
+ tetapan.txt  [ lama            ]        tetapan.txt  [ lama            ]
+      │ kosongkan                             │         .tetapan.tmp [ separuh…  ]
+ tetapan.txt  [                 ]  ◀─ 😱      │         .tetapan.tmp [ baharu    ]
+      │ tulis                                 │ rename
+ tetapan.txt  [ separuh…        ]  ◀─ 😱      ▼
+      │                                  tetapan.txt  [ baharu          ]
+ tetapan.txt  [ baharu          ]
+                                         pembaca nampak yang lama atau yang baharu
+```
+
+## 📌 Analogi: Papan Notis Pejabat
+
+| Papan notis | Fail |
+|---|---|
+| Koyakkan notis lama, kemudian mula menulis yang baharu **di papan** | `fs::write` |
+| Tulis di meja, kemudian tukar kertas itu sekali gus | tulis fail sementara, kemudian `rename` |
+| Orang yang sudah memegang salinan lama terus membacanya | fail yang sudah dibuka |
+| "Ruang itu kosong tadi, jadi saya boleh menampal di situ" | `exists()` kemudian `create()` |
+| "Tampal notis saya di bilik pengarah" | nama fail `../../rahsia` |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → Path & PathBuf
-Bahagian 2  → Baca Fail
-Bahagian 3  → Tulis Fail
-Bahagian 4  → Operasi Fail (salin, pindah, padam)
-Bahagian 5  → Direktori
-Bahagian 6  → Metadata & Permissions
-Bahagian 7  → Fail Sementara
-Bahagian 8  → Fail CSV, JSON, TOML
-Bahagian 9  → Async File I/O
-Bahagian 10 → Mini Project: Sistem Pengurusan Fail
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Di mana fail itu? (`Path`) |
+| 2 | Bagaimana membacanya, dan apa yang boleh gagal? |
+| 3 | Bagaimana menulisnya dengan laju? |
+| 4 | Bagaimana menulisnya dengan **selamat**? |
+| 5 | Bagaimana dengan seluruh folder? |
+| 6 | Bagaimana jika dunia berubah, atau pengguna berniat jahat? |
+| 7–8 | Kebenaran, fail sementara, async |
 
 ---
 
-# BAHAGIAN 1: Path & PathBuf 🗂️
+# BAB 1: Path & PathBuf — Alamat, Bukan Teks 🗺️
 
-## Path vs PathBuf
+| | Meminjam | Memiliki |
+|---|---|---|
+| Teks | `&str` | `String` |
+| Laluan | `&Path` | `PathBuf` |
+
+Simpan `PathBuf` dalam struct. Terima `&Path` dalam fungsi, atau `impl AsRef<Path>` supaya pemanggil boleh memberi `"nota.txt"` terus.
 
 ```rust
 use std::path::{Path, PathBuf};
 
 fn main() {
-    // Path     → &str (borrowed, tidak boleh ubah)
-    // PathBuf  → String (owned, boleh ubah)
+    let folder = PathBuf::from("laporan");
+    let fail = folder.join("jan.tar.gz"); // `/` atau `\`, ikut sistem
 
-    // ── Buat PathBuf ──────────────────────────────────────────
-    let mut laluan = PathBuf::new();
-    laluan.push("/home");
-    laluan.push("ali");
-    laluan.push("dokumen");
-    laluan.push("laporan.txt");
-    println!("{}", laluan.display()); // /home/ali/dokumen/laporan.txt
+    println!("{:?}", fail.parent());
+    println!("{:?}", fail.file_name());
+    println!("{:?}", fail.file_stem());
+    println!("{:?}", fail.extension());
 
-    // Cara lebih mudah
-    let laluan2 = PathBuf::from("/home/ali/dokumen/laporan.txt");
-    let laluan3: PathBuf = ["/home", "ali", "dokumen", "laporan.txt"]
-        .iter()
-        .collect();
-
-    // ── Path operations ───────────────────────────────────────
-    let p = Path::new("/home/ali/dokumen/laporan.txt");
-
-    println!("Fail wujud:  {}", p.exists());
-    println!("Adalah fail: {}", p.is_file());
-    println!("Adalah dir:  {}", p.is_dir());
-
-    // Komponen path
-    println!("Nama fail:  {:?}", p.file_name());    // Some("laporan.txt")
-    println!("Stem:       {:?}", p.file_stem());    // Some("laporan")
-    println!("Extension:  {:?}", p.extension());    // Some("txt")
-    println!("Parent:     {:?}", p.parent());       // Some("/home/ali/dokumen")
-
-    // Bina path relatif dari komponen
-    let direktori = Path::new("/data/kada");
-    let fail_penuh = direktori.join("laporan").join("2024.txt");
-    println!("{}", fail_penuh.display()); // /data/kada/laporan/2024.txt
-
-    // Tukar extension
-    let mut ubah = PathBuf::from("laporan.txt");
-    ubah.set_extension("pdf");
-    println!("{}", ubah.display()); // laporan.pdf
-
-    // Tukar nama fail sahaja
-    let mut ubah2 = PathBuf::from("/home/ali/fail.txt");
-    ubah2.set_file_name("fail_baru.txt");
-    println!("{}", ubah2.display()); // /home/ali/fail_baru.txt
-
-    // ── Convert antara Path & String ──────────────────────────
-    let laluan_str = "/home/ali/fail.txt";
-
-    let p = Path::new(laluan_str);       // &str → &Path
-    let pb = PathBuf::from(laluan_str);  // &str → PathBuf
-
-    let s: &str = p.to_str().unwrap();   // &Path → &str (mungkin gagal kalau bukan UTF-8)
-    let owned: String = p.to_string_lossy().into_owned(); // &Path → String (lossless)
-
-    // ── Cross-platform path ────────────────────────────────────
-    use std::path::MAIN_SEPARATOR;
-    println!("Path separator: {}", MAIN_SEPARATOR); // / pada Linux/Mac, \ pada Windows
-
-    // Guna join() untuk cross-platform!
-    let laluan_selamat = Path::new("data").join("fail.txt");
-    println!("{}", laluan_selamat.display()); // data/fail.txt (atau data\fail.txt pada Windows)
+    let nama = Path::new("jan.tar.gz");
+    println!("{}", nama.with_extension("tmp").display()); // MENGGANTI .gz
+    println!("{}", nama.with_added_extension("tmp").display()); // menambah
 }
 ```
 
----
+```text
+Some("laporan")
+Some("jan.tar.gz")
+Some("jan.tar")
+Some("gz")
+jan.tar.tmp
+jan.tar.gz.tmp
+```
 
-## Path Manipulation Lanjutan
+Perhatikan dua baris terakhir. `with_extension("tmp")` memberi nama yang sama kepada `data.csv` dan `data.json`. Dua kerja yang memakai "fail sementara" itu akan menulis di atas satu sama lain.
+
+Laluan relatif bermula dari **direktori kerja**, bukan dari folder program: [Deployment](deployment.md#laluan-fail-direktori-exe-bukan-direktori-kerja).
+
+## Tiga Perangkap Laluan
 
 ```rust
-use std::path::{Path, PathBuf, Component};
+use std::path::{Path, PathBuf};
 
 fn main() {
-    // ── Iterate komponen path ─────────────────────────────────
-    let p = Path::new("/home/ali/dokumen/laporan.txt");
+    let peti = Path::new("peti");
 
-    for komponen in p.components() {
-        match komponen {
-            Component::RootDir    => println!("Root: /"),
-            Component::Normal(n)  => println!("Dir/Fail: {:?}", n),
-            Component::CurDir     => println!("CurDir: ."),
-            Component::ParentDir  => println!("Parent: .."),
-            Component::Prefix(x)  => println!("Prefix: {:?}", x), // Windows sahaja
-        }
-    }
+    // 1. join dengan laluan mutlak MEMBUANG asasnya
+    println!("{}", peti.join("/etc/passwd").display());
 
-    // ── Normalize path (resolve ./ dan ../) ───────────────────
-    let kotor = Path::new("/home/ali/../ali/./dokumen");
-    // canonicalize() perlu path wujud!
-    // Untuk logik sahaja, guna:
-    let bersih: PathBuf = kotor.components().collect();
-    println!("{}", bersih.display()); // /home/ali/dokumen (on Linux)
+    // 2. starts_with membandingkan komponen. Ia tidak memahami `..`
+    println!("{}", Path::new("peti/../rahsia.txt").starts_with("peti"));
 
-    // ── Semak prefix ──────────────────────────────────────────
-    let asas = Path::new("/home/ali");
-    let anak = Path::new("/home/ali/dokumen/fail.txt");
-
-    if anak.starts_with(asas) {
-        // Dapatkan path relatif
-        let relatif = anak.strip_prefix(asas).unwrap();
-        println!("Relatif: {}", relatif.display()); // dokumen/fail.txt
-    }
-
-    // ── Direktori rumah ───────────────────────────────────────
-    if let Some(rumah) = dirs::home_dir() { // perlu crate 'dirs'
-        println!("Home: {}", rumah.display());
-    }
-
-    // Guna env::var sebagai alternatif
-    if let Ok(rumah) = std::env::var("HOME") {
-        println!("HOME: {}", rumah);
-    }
-
-    // ── Direktori semasa ──────────────────────────────────────
-    let semasa = std::env::current_dir().unwrap();
-    println!("CWD: {}", semasa.display());
-
-    let exe = std::env::current_exe().unwrap();
-    println!("Executable: {}", exe.display());
+    // 3. components() membuang `.`, tetapi BUKAN `..`
+    let kemas: PathBuf = Path::new("a/./b/../c").components().collect();
+    println!("{}", kemas == Path::new("a/b/../c"));
 }
 ```
 
----
-
-## 🧠 Brain Teaser #1
-
-Apakah yang berbeza antara `Path::new("data/fail.txt")` dan `PathBuf::from("data/fail.txt")`?
-
-<details>
-<summary>👀 Jawapan</summary>
-
+```text
+/etc/passwd
+true
+true
 ```
-Path      → seperti &str (borrow, tiada pemilikan)
-            - Ringan, tidak allocate
-            - Tidak boleh diubah
-            - Hidup selama rujukan asalnya
-            - Biasa untuk parameter fungsi
 
-PathBuf   → seperti String (owned, ada pemilikan)
-            - Boleh diubah (.push(), .set_extension(), dll)
-            - Allocate memori
-            - Boleh disimpan dalam struct
-            - Boleh dihantar tanpa lifetime issue
+Clippy memberi amaran tentang yang pertama, tetapi hanya apabila laluan itu ditulis terus dalam kod. Yang datang daripada pengguna tidak kelihatan kepadanya.
 
-fn baca_fail(path: &Path) { ... }  // ← guna &Path untuk parameter
-                                    //   boleh terima &PathBuf auto!
+`..` tidak boleh dikira daripada teks sahaja: jika `b` ialah symlink, `b/..` mungkin berada di tempat yang lain sama sekali. Untuk jawapan sebenar, tanya sistem fail dengan `fs::canonicalize`. Fail itu mesti wujud.
 
-struct Config {
-    laluan: PathBuf,  // ← simpan sebagai PathBuf dalam struct
-}
+Pada Windows ada satu lagi: `Path::new("/etc/passwd").is_absolute()` ialah `false`, kerana tiada huruf pemacu. `join` tetap membuang asasnya. Jadi semakan `is_absolute()` sahaja tidak melindungi anda.
 
-Analogi:
-  Path    = &str  → pinjam, ringan
-  PathBuf = String → milik, boleh ubah
+## Nama yang Bukan Teks
 
-Gunakan Path (&Path) dalam function parameters untuk flexibility.
-Gunakan PathBuf apabila perlu simpan atau ubah path.
-```
-</details>
+Pada Linux, nama fail ialah sebarang bait kecuali `/` dan sifar. Ia tidak semestinya UTF-8. Sebab itu `file_name()` memulangkan `OsStr`, bukan `str`.
+
+Kami mencipta fail bernama `r`, bait `0xFF`, `.t` pada Ubuntu:
+
+| Cara | Hasil | Guna untuk |
+|---|---|---|
+| `nama.to_str()` | `None` | apabila anda perlu tahu |
+| `nama.to_string_lossy()` | `"r�.t"` | paparan dan log |
+| `laluan.display()` | `r�.t` | paparan dan log |
+| `fs::read("r�.t")` | `NotFound` | |
+
+`lossy` bermaksud **ada yang hilang**. Buka fail dengan `PathBuf` yang asal. Jangan tukar kepada `String` dan kembali semula.
 
 ---
 
-# BAHAGIAN 2: Baca Fail 📖
+# BAB 2: Baca Fail 📖
 
-## Baca Semua Sekaligus
+| Keperluan | Guna | Memori |
+|---|---|---|
+| Fail teks yang kecil | `fs::read_to_string(p)?` | seluruh fail |
+| Fail binari yang kecil | `fs::read(p)?` | seluruh fail |
+| Baris demi baris, fail besar | `BufReader::new(File::open(p)?).lines()` | satu baris |
+| Salin terus ke tempat lain | `io::copy(&mut baca, &mut tulis)?` | satu buffer kecil |
+
+"Kecil" bermaksud *anda tahu saiznya*. Fail yang dimuat naik oleh pengguna tidak kecil sehingga anda menyemaknya.
+
+Untuk fail 1.9 MB, `read_to_string` kemudian `.lines()` lebih laju daripada `BufReader::lines()` (3 hingga 5 ms lawan 19 hingga 42 ms pada Windows), kerana ia tidak membuat satu `String` bagi setiap baris. `BufReader` menang pada memori, bukan pada masa.
+
+## Ralat Tidak Menyebut Nama Fail
 
 ```rust
 use std::fs;
-use std::io;
+use std::io::{self, ErrorKind};
+use std::path::Path;
 
-fn main() -> io::Result<()> {
-    // ── Cara paling mudah: baca semua ke String ───────────────
-    let kandungan = fs::read_to_string("fail.txt")?;
-    println!("Kandungan:\n{}", kandungan);
-    println!("Panjang: {} bytes", kandungan.len());
+fn baca(laluan: &Path) -> io::Result<String> {
+    fs::read_to_string(laluan)
+        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", laluan.display())))
+}
 
-    // ── Baca sebagai bytes ────────────────────────────────────
-    let bytes: Vec<u8> = fs::read("gambar.png")?;
-    println!("Saiz: {} bytes", bytes.len());
+fn main() {
+    let laluan = Path::new("tetapan.toml");
 
-    // ── Baca dengan pengendalian error yang lebih baik ────────
-    match fs::read_to_string("konfigurasi.toml") {
-        Ok(kandungan) => println!("Config:\n{}", kandungan),
-        Err(e) if e.kind() == io::ErrorKind::NotFound =>
-            println!("Fail tidak dijumpai, guna nilai lalai"),
-        Err(e) =>
-            eprintln!("Error: {}", e),
-    }
+    let asal = fs::read_to_string(laluan).unwrap_err();
+    println!("asal menyebut nama?  {}", asal.to_string().contains("tetapan"));
 
-    Ok(())
+    let kaya = baca(laluan).unwrap_err();
+    println!("baca() menyebutnya?  {}", kaya.to_string().contains("tetapan"));
+    println!("jenis masih boleh dipadankan: {}", kaya.kind() == ErrorKind::NotFound);
 }
 ```
 
----
+```text
+asal menyebut nama?  false
+baca() menyebutnya?  true
+jenis masih boleh dipadankan: true
+```
 
-## Baca Baris per Baris
+`io::Error` hanya berkata `No such file or directory (os error 2)`. Pada pukul 3 pagi, soalan pertama ialah *fail yang mana?* Tambah nama itu sekali, di fungsi yang tahu. Dalam aplikasi, `anyhow` dengan `.with_context(…)` melakukan perkara yang sama: [Error Handling](error_handling.md).
+
+Padankan `e.kind()`, bukan teksnya. Teksnya berbeza mengikut sistem, dan kadang-kadang jenisnya juga:
+
+| Perbuatan | Windows | Linux |
+|---|---|---|
+| baca fail yang tiada | `NotFound` | `NotFound` |
+| baca **folder** sebagai fail | `PermissionDenied` | `IsADirectory` |
+| `create_new` pada fail yang ada | `AlreadyExists` | `AlreadyExists` |
+| baca teks yang bukan UTF-8 | `InvalidData` | `InvalidData` |
+
+## Baris Demi Baris
 
 ```rust
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 
 fn main() -> io::Result<()> {
-    let fail = File::open("data.txt")?;
-    let pembaca = BufReader::new(fail);
+    fs::write("jualan.txt", "Aina 100\r\nBadrul 250\n\nChong 75")?;
 
-    // ── Iterate baris dengan lines() ──────────────────────────
-    for (no, baris) in pembaca.lines().enumerate() {
-        let baris = baris?; // lines() return Result<String>
-        println!("{:4}: {}", no + 1, baris);
+    let mut jumlah = 0;
+    for (i, baris) in BufReader::new(File::open("jualan.txt")?).lines().enumerate() {
+        let baris = baris?; // setiap bacaan boleh gagal
+        match baris.split_once(' ') {
+            Some((_, n)) => jumlah += n.parse::<u32>().unwrap_or(0),
+            None => println!("baris {} dilangkau: {baris:?}", i + 1),
+        }
     }
-
-    // ── Baca baris dengan filter ──────────────────────────────
-    let fail = File::open("data.txt")?;
-    let pembaca = BufReader::new(fail);
-
-    let baris_tidak_kosong: Vec<String> = pembaca
-        .lines()
-        .filter_map(|l| l.ok())
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-
-    println!("{} baris tidak kosong", baris_tidak_kosong.len());
-
-    // ── Baca baris dengan read_line() (manual) ─────────────────
-    let fail = File::open("data.txt")?;
-    let mut pembaca = BufReader::new(fail);
-    let mut baris = String::new();
-    let mut kiraan = 0;
-
-    loop {
-        baris.clear();
-        let n = pembaca.read_line(&mut baris)?;
-        if n == 0 { break; } // EOF
-        kiraan += 1;
-        print!("{}", baris);
-    }
-    println!("Total: {} baris", kiraan);
-
-    Ok(())
+    println!("jumlah: {jumlah}");
+    fs::remove_file("jualan.txt")
 }
 ```
 
----
-
-## Baca Fail Besar Secara Streaming
-
-```rust
-use std::fs::File;
-use std::io::{self, Read, BufReader};
-
-fn proses_fail_besar(laluan: &str) -> io::Result<u64> {
-    let fail = File::open(laluan)?;
-    let metadata = fail.metadata()?;
-    let saiz_fail = metadata.len();
-
-    println!("Memproses fail {} MB...", saiz_fail / 1024 / 1024);
-
-    let mut pembaca = BufReader::with_capacity(65536, fail); // buffer 64KB
-    let mut buf = vec![0u8; 65536];
-    let mut jumlah_bait: u64 = 0;
-    let mut jumlah_baris: u64 = 0;
-
-    loop {
-        let n = pembaca.read(&mut buf)?;
-        if n == 0 { break; }
-
-        jumlah_bait += n as u64;
-        jumlah_baris += buf[..n].iter().filter(|&&b| b == b'\n').count() as u64;
-
-        // Laporan kemajuan
-        let peratus = jumlah_bait * 100 / saiz_fail;
-        print!("\r{:3}% ({} MB diproses)", peratus, jumlah_bait / 1024 / 1024);
-    }
-
-    println!("\nSelesai! {} baris, {} bytes", jumlah_baris, jumlah_bait);
-    Ok(jumlah_baris)
-}
-
-// Memory-mapped files untuk fail SANGAT besar
-// (perlu crate 'memmap2')
-fn baca_mmap(laluan: &str) -> io::Result<()> {
-    let fail = File::open(laluan)?;
-    // let mmap = unsafe { memmap2::Mmap::map(&fail)? };
-    // Akses seperti slice: &mmap[0..100]
-    Ok(())
-}
+```text
+baris 3 dilangkau: ""
+jumlah: 425
 ```
 
+`lines()` membuang `\n` dan juga `\r\n`, jadi fail daripada Windows dan Linux sama sahaja. Baris terakhir tidak memerlukan `\n`.
+
+> ⚠️ **Jangan tulis `.lines().filter_map(Result::ok)`.** Ia membuang ralat, dan ia boleh berpusing **selama-lamanya**. Pada Linux, kami membuka satu folder sebagai fail: `lines()` memberi `Err(IsADirectory)` berulang kali, tanpa henti. Clippy memberi amaran tentangnya. Guna `?`.
+
+Bukan UTF-8? `lines()` memulangkan `InvalidData`. Baca bait dengan `.split(b'\n')`, dan putuskan sendiri. Fail daripada Excel atau Notepad mungkin bermula dengan BOM (`\u{feff}`), dan baris pertama anda tidak akan sepadan: `isi.trim_start_matches('\u{feff}')`.
+
 ---
 
-# BAHAGIAN 3: Tulis Fail ✍️
+# BAB 3: Tulis Fail ✍️
 
-## Tulis Mudah
+Satu soalan menentukan segalanya: **apa jadi kepada kandungan yang sudah ada?**
+
+| Cara | Fail tiada | Fail sudah ada |
+|---|---|---|
+| `fs::write(p, isi)` | cipta | **kosongkan**, kemudian tulis |
+| `File::create(p)` | cipta | **kosongkan** |
+| `File::create_new(p)` | cipta | `Err(AlreadyExists)` |
+| `File::open(p)` | `Err(NotFound)` | baca sahaja |
+| `OpenOptions::new().append(true).create(true)` | cipta | tambah di hujung |
+| `OpenOptions::new().write(true)` | `Err(NotFound)` | tulis **di atas** yang lama |
+
+Baris terakhir ialah perangkap:
 
 ```rust
-use std::fs;
-use std::io::{self, Write, BufWriter};
-use std::fs::{File, OpenOptions};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 
 fn main() -> io::Result<()> {
-    // ── Tulis String ke fail (OVERWRITE) ──────────────────────
-    fs::write("output.txt", "Hello, Rust!\n")?;
-    fs::write("output.txt", b"Boleh guna bytes juga\n")?;
+    fs::write("nota.txt", "kandungan panjang")?;
+    let mut fail = OpenOptions::new().write(true).open("nota.txt")?;
+    fail.write_all(b"XY")?;
+    println!("write:  {}", fs::read_to_string("nota.txt")?);
 
-    // ── Append ke fail yang sedia ada ─────────────────────────
-    let mut fail = OpenOptions::new()
-        .append(true)
-        .create(true)    // buat fail kalau tidak ada
-        .open("log.txt")?;
+    let mut log = OpenOptions::new().append(true).create(true).open("nota.txt")?;
+    log.write_all(b" +1")?;
+    println!("append: {}", fs::read_to_string("nota.txt")?);
 
-    writeln!(fail, "Log entry: {}", chrono_waktu())?;
-    writeln!(fail, "Lagi satu baris")?;
-
-    // ── Tulis dengan buffer (lebih cepat untuk banyak tulis) ──
-    let fail = File::create("besar.txt")?;
-    let mut penulis = BufWriter::new(fail);
-
-    for i in 0..10_000 {
-        writeln!(penulis, "Baris ke-{}: data penting", i)?;
-    }
-
-    penulis.flush()?; // pastikan semua dalam buffer ditulis ke disk!
-    // BufWriter flush() secara automatik bila di-drop, tapi explicit lebih baik
-
-    // ── OpenOptions — kawalan penuh ───────────────────────────
-    let fail = OpenOptions::new()
-        .read(true)       // boleh baca
-        .write(true)      // boleh tulis
-        .create(true)     // buat kalau tidak ada
-        .truncate(false)  // JANGAN padam kandungan lama
-        .open("data.txt")?;
-
-    Ok(())
-}
-
-fn chrono_waktu() -> String {
-    // Simplified — dalam realiti guna crate chrono
-    format!("{:?}", std::time::SystemTime::now())
+    let bercanggah = OpenOptions::new().append(true).truncate(true).open("nota.txt");
+    println!("{:?}", bercanggah.map_err(|e| e.kind()).err());
+    fs::remove_file("nota.txt")
 }
 ```
 
----
+```text
+write:  XYndungan panjang
+append: XYndungan panjang +1
+Some(InvalidInput)
+```
 
-## Tulis Fail Selamat — Atomic Write
+`append` bersama `truncate` tidak masuk akal, jadi `open` memulangkan `InvalidInput`. Clippy menolaknya lebih awal lagi.
+
+Untuk log, sentiasa `append`. Setiap tulisan pergi ke hujung fail, walaupun proses lain juga sedang menambah atau anda sudah memanggil `seek`.
+
+Tetapi "setiap tulisan" bukan "setiap baris". Lapan thread, setiap satu dengan `File` sendiri, menambah 1000 baris ke log yang sama:
+
+| Cara | Baris rosak daripada 8000 |
+|---|---|
+| `writeln!(log, "orang {t} baris {i} siap")` | **kira-kira 6300 hingga 8000** |
+| `writeln!` melalui `BufWriter` | 4 hingga 14 |
+| `log.write_all(format!("…\n").as_bytes())` | 0 |
+
+`writeln!` menghantar satu baris dalam beberapa kepingan (lihat bahagian seterusnya), dan kepingan orang lain masuk di antaranya. Bina **seluruh baris** dahulu, kemudian hantar dengan satu `write_all`. Untuk log aplikasi, crate `tracing` lebih sesuai.
+
+## BufReader & BufWriter: Kurangkan Perjalanan
+
+`File` tidak mempunyai buffer. Setiap `write` ialah satu perjalanan ke sistem operasi. Mari kita kira:
 
 ```rust
-use std::fs;
+use std::io::{self, BufWriter, Write};
+
+#[derive(Default)]
+struct Pengira {
+    panggilan: usize,
+    bait: usize,
+}
+
+impl Write for Pengira {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.panggilan += 1;
+        self.bait += data.len();
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut terus = Pengira::default();
+    for i in 0..1000 {
+        writeln!(terus, "baris {i}: data")?;
+    }
+
+    let mut dikumpul = BufWriter::new(Pengira::default());
+    for i in 0..1000 {
+        writeln!(dikumpul, "baris {i}: data")?;
+    }
+    dikumpul.flush()?;
+
+    println!("terus:     {} panggilan, {} bait", terus.panggilan, terus.bait);
+    let p = dikumpul.get_ref();
+    println!("BufWriter: {} panggilan, {} bait", p.panggilan, p.bait);
+    Ok(())
+}
+```
+
+```text
+terus:     3000 panggilan, 15890 bait
+BufWriter: 2 panggilan, 15890 bait
+```
+
+Satu `writeln!` ialah **tiga** tulisan: teks sebelum `{i}`, nombornya, dan teks selepasnya. Dengan fail sebenar dan 100,000 baris:
+
+| | Windows | Ubuntu (WSL) |
+|---|---|---|
+| `writeln!` terus ke `File` | 1300 hingga 2900 ms | 158 ms |
+| melalui `BufWriter` | 8 hingga 24 ms | 5 ms |
+
+Membaca juga sama. `serde_json::from_reader(File::open(p)?)` nampak cekap, tetapi ia meminta sedikit demi sedikit. Untuk 50,000 rekod pada Windows: **2.7 hingga 5.9 saat**. Dengan `BufReader::new(…)` di sekelilingnya: 10 hingga 20 ms. Dengan `read_to_string` dan `from_str`: 6 hingga 15 ms.
+
+Jika anda sudah mempunyai seluruh kandungan dalam satu `String`, `fs::write` sudah cukup. Tiada apa yang perlu dikumpul.
+
+Selepas tulisan terakhir, panggil `flush()?` sendiri. Jika tidak, ralat terakhir hilang semasa drop: [Drop & Lifecycle](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-).
+
+---
+
+# BAB 4: Tulis Fail Selamat — Atomic Write 🔐
+
+Pembaikan untuk Senario: jangan sentuh fail sebenar sehingga penggantinya siap.
+
+```rust
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::Path;
+use std::process;
+
+fn tulis_atom(sasaran: &Path, isi: &[u8]) -> io::Result<()> {
+    // 1. Folder yang SAMA, nama yang unik
+    let sementara = sasaran.with_added_extension(format!("{}.tmp", process::id()));
+    let mut fail = File::create_new(&sementara)?; // gagal di sini? Fail itu milik orang lain
+
+    let hasil = fail
+        .write_all(isi) // 2. tulis semuanya
+        .and_then(|()| fail.sync_all()) // 3. sampai ke cakera SEBELUM namanya bertukar
+        .and_then(|()| fs::rename(&sementara, sasaran)); // 4. tukar sekali gus
+
+    if hasil.is_err() {
+        let _ = fs::remove_file(&sementara); // ralat asal lebih penting
+    }
+    hasil
+}
+
+fn main() -> io::Result<()> {
+    let sasaran = Path::new("tetapan.txt");
+    tulis_atom(sasaran, b"mod=biasa\n")?;
+    tulis_atom(sasaran, b"mod=senggara\n")?; // menggantikan yang lama
+    println!("{:?}", fs::read_to_string(sasaran)?);
+    let sisa = fs::read_dir(".")?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "tmp"));
+    println!("sisa .tmp: {}", sisa.count());
+    fs::remove_file(sasaran)
+}
+```
+
+```text
+"mod=senggara\n"
+sisa .tmp: 0
+```
+
+Setiap langkah ada sebabnya:
+
+| Langkah | Jika ditinggalkan |
+|---|---|
+| Folder yang **sama** | `/tmp` mungkin cakera lain: `rename` gagal dengan `CrossesDevices` |
+| Nama yang unik, `create_new` | dua proses menulis ke dalam fail sementara yang sama |
+| `sync_all` sebelum `rename` | jika elektrik terputus, nama baharu mungkin menunjuk kepada data yang belum sampai |
+| Padam apabila gagal, **selepas** `create_new` berjaya | folder dipenuhi `.tmp`; atau anda memadam fail sementara orang lain |
+
+Nama di atas unik bagi setiap **proses**. Jika dua thread dalam proses yang sama menulis fail yang sama, tambah satu kaunter, seperti dalam [Makmal](#-makmal-peti-dokumen). Atau serahkan semuanya kepada crate `tempfile`:
+
+```rust
 use std::io::{self, Write};
 use std::path::Path;
 
-// Tulis ke fail sementara dulu, kemudian rename
-// Ini memastikan fail tidak corrupt kalau program crash semasa menulis!
-fn tulis_atom(laluan: &Path, kandungan: &[u8]) -> io::Result<()> {
-    let laluan_sementara = laluan.with_extension("tmp");
-
-    // Tulis ke fail sementara
-    fs::write(&laluan_sementara, kandungan)?;
-
-    // Atomic rename — ini adalah operasi atom pada kebanyakan OS!
-    fs::rename(&laluan_sementara, laluan)?;
-
-    println!("Tulis atom berjaya ke {}", laluan.display());
-    Ok(())
-}
-
-// ── Backup sebelum overwrite ──────────────────────────────────
-fn tulis_dengan_backup(laluan: &Path, kandungan: &str) -> io::Result<()> {
-    // Buat backup kalau fail sudah ada
-    if laluan.exists() {
-        let backup = laluan.with_extension("bak");
-        fs::copy(laluan, &backup)?;
-        println!("Backup dibuat: {}", backup.display());
-    }
-
-    // Tulis kandungan baru
-    fs::write(laluan, kandungan)?;
-    println!("Fail dikemaskini: {}", laluan.display());
+fn tulis_atom(sasaran: &Path, isi: &[u8]) -> io::Result<()> {
+    let folder = match sasaran.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let mut fail = tempfile::NamedTempFile::new_in(folder)?; // nama rawak; dipadam semasa drop
+    fail.write_all(isi)?;
+    fail.as_file().sync_all()?;
+    fail.persist(sasaran)?; // rename
     Ok(())
 }
 
 fn main() -> io::Result<()> {
-    let laluan = Path::new("penting.txt");
-
-    // Tulis atom
-    tulis_atom(laluan, b"Data penting yang tidak boleh corrupt!")?;
-
-    // Dengan backup
-    tulis_dengan_backup(laluan, "Kandungan baru yang selamat")?;
-
-    // Bersihkan
-    fs::remove_file(laluan)?;
-    if Path::new("penting.bak").exists() {
-        fs::remove_file("penting.bak")?;
-    }
-
-    Ok(())
+    tulis_atom(Path::new("tetapan.txt"), b"mod=biasa\n")?;
+    println!("{:?}", std::fs::read_to_string("tetapan.txt")?);
+    std::fs::remove_file("tetapan.txt")
 }
 ```
 
----
-
-## Seek dalam Fail
-
-```rust
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write, Seek, SeekFrom};
-
-fn main() -> io::Result<()> {
-    // Buat fail untuk demo
-    fs::write("seek_demo.txt", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")?;
-
-    let mut fail = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("seek_demo.txt")?;
-
-    // ── Seek ke kedudukan tertentu ────────────────────────────
-    fail.seek(SeekFrom::Start(5))?;  // ke byte ke-5 dari mula
-    let mut buf = [0u8; 5];
-    fail.read_exact(&mut buf)?;
-    println!("Baca dari byte 5: {}", String::from_utf8_lossy(&buf)); // FGHIJ
-
-    // Seek dari akhir
-    fail.seek(SeekFrom::End(-5))?;   // 5 byte sebelum akhir
-    fail.read_exact(&mut buf)?;
-    println!("5 byte terakhir: {}", String::from_utf8_lossy(&buf)); // VWXYZ
-
-    // Seek relatif
-    fail.seek(SeekFrom::Start(0))?;  // kembali ke mula
-    fail.seek(SeekFrom::Current(10))?; // maju 10 byte
-    fail.read_exact(&mut buf)?;
-    println!("Dari byte 10: {}", String::from_utf8_lossy(&buf)); // KLMNO
-
-    // Tulis di kedudukan tertentu
-    fail.seek(SeekFrom::Start(0))?;
-    fail.write_all(b"abcde")?;       // tukar 5 char pertama ke lowercase
-    fail.seek(SeekFrom::Start(0))?;
-    let mut semua = String::new();
-    fail.read_to_string(&mut semua)?;
-    println!("Selepas tulis: {}", semua); // abcdeFGHIJKLMNOPQRSTUVWXYZ
-
-    // Dapatkan kedudukan semasa
-    let pos = fail.seek(SeekFrom::Current(0))?; // atau fail.stream_position()?
-    println!("Kedudukan semasa: {}", pos);
-
-    // Bersihkan
-    fs::remove_file("seek_demo.txt")?;
-    Ok(())
-}
+```text
+"mod=biasa\n"
 ```
 
+## Adakah Ia Benar-benar Atom?
+
+Ujian Senario yang sama, 2000 bacaan semasa fail ditukar tanpa henti:
+
+| | Kosong atau separuh | `NotFound` |
+|---|---|---|
+| `fs::write`, Windows | 545 hingga 1286 | 0 |
+| `fs::write`, Ubuntu (WSL) | kira-kira 1950 | 0 |
+| tulis dan `rename`, Ubuntu (WSL) | **0** | 0 |
+| tulis dan `rename`, Windows | **0** | 0 hingga 618 |
+
+Pembaca tidak pernah nampak kandungan separuh. Tetapi pada Windows, pembaca kadang-kadang diberitahu fail itu tiada, tepat semasa ia ditukar. Ujian ini jauh lebih ganas daripada admin yang menekan Simpan. Untuk fail 800 bait, ia tidak berlaku langsung. Namun jika pembaca anda pada Windows tidak boleh gagal, cuba semula apabila mendapat `NotFound`: tidur beberapa milisaat setiap kali, dan berhenti selepas satu had masa. Mencuba semula tanpa jeda tidak mencukupi; kami pernah memerlukan 711 cubaan.
+
+> `rename` **menggantikan** sasaran yang sudah ada, pada Linux dan pada Windows. Jangan padam sasaran dahulu "supaya selamat". Itu mencipta semula tempoh tanpa fail yang anda cuba elakkan.
+
+## Apa yang Bertukar Sekali
+
+`rename` memberi nama itu kepada **fail yang baharu**. Ciri fail lama tidak dibawa bersama. Hasil ujian kami:
+
+| Fail lama | Selepas `rename` |
+|---|---|
+| kebenaran `600` (Linux) | `644`, iaitu lalai fail baharu |
+| symlink ke `asal.txt` | fail biasa; `asal.txt` tidak berubah |
+| hard link | dipisahkan; nama yang satu lagi masih kandungan lama |
+
+Yang pertama berbahaya untuk fail rahsia. Cipta fail sementara itu dengan kebenaran yang betul **dari awal** ([Bab 7](#bab-7-metadata--kebenaran-)). `tempfile` memilih arah yang selamat: `600`. Jika pelayan web mesti membaca fail itu, tetapkan kebenarannya sebelum `persist`.
+
+Selepas `rename`, adakah **nama** itu juga tahan elektrik terputus? Pada Linux, itu memerlukan satu langkah lagi: `File::open(folder)?.sync_all()?`. Pada Windows, membuka folder begitu memberi `PermissionDenied`. Kami tidak menguji elektrik terputus. Apa yang pasti: jika **program** anda mati di mana-mana baris, pembaca mendapat fail lama atau fail baharu, sentiasa lengkap. Paling teruk, satu `.tmp` tertinggal.
+
+Dan jika dua proses membaca, mengubah, dan menulis semula fail yang sama, tulisan atom tidak cukup: yang terakhir menang, dan perubahan yang satu lagi hilang. Anda memerlukan [kunci](drop_lifecycle.md#fail-kunci-satu-proses-sahaja), atau pangkalan data.
+
 ---
 
-# BAHAGIAN 4: Operasi Fail 🔧
-
-## Salin, Pindah, Padam
+# BAB 5: Direktori 📂
 
 ```rust
-use std::fs;
-use std::path::Path;
-use std::io;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
-fn main() -> io::Result<()> {
-    // Buat fail untuk demo
-    fs::write("asal.txt", "Ini kandungan asal")?;
-
-    // ── Salin fail ────────────────────────────────────────────
-    let saiz = fs::copy("asal.txt", "salinan.txt")?;
-    println!("Disalin: {} bytes", saiz);
-
-    // ── Pindah / Rename fail ──────────────────────────────────
-    fs::rename("salinan.txt", "dipindah.txt")?;
-    println!("Fail dipindah!");
-    // AWAS: fs::rename() pada Windows mungkin gagal kalau destinasi wujud!
-
-    // Cara lebih selamat untuk rename/pindah
-    fn pindah_selamat(dari: &Path, ke: &Path) -> io::Result<()> {
-        if ke.exists() {
-            fs::remove_file(ke)?; // padam dulu
+fn cari(folder: &Path, sambungan: &str, hasil: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entri in fs::read_dir(folder)? {
+        let entri = entri?;
+        let jenis = entri.file_type()?; // tidak mengikut symlink
+        if jenis.is_dir() {
+            cari(&entri.path(), sambungan, hasil)?;
+        } else if entri.path().extension().is_some_and(|e| e == sambungan) {
+            hasil.push(entri.path());
         }
-        fs::rename(dari, ke)?;
+    }
+    Ok(())
+}
+
+fn main() -> io::Result<()> {
+    fs::create_dir("projek")?; // gagal jika sudah ada
+    fs::create_dir_all("projek/src/db")?;
+    for nama in ["src/main.rs", "src/db/mod.rs", "README.md"] {
+        fs::write(Path::new("projek").join(nama), "")?;
+    }
+
+    let mut hasil = Vec::new();
+    cari(Path::new("projek"), "rs", &mut hasil)?;
+    hasil.sort(); // read_dir tidak menjanjikan susunan
+    for p in &hasil {
+        println!("{:?}", p.file_name());
+    }
+    fs::remove_dir_all("projek")
+}
+```
+
+```text
+Some("mod.rs")
+Some("main.rs")
+```
+
+- **Susunan `read_dir` tidak dijanjikan.** Pada Windows kami mendapat susunan abjad. Pada Ubuntu, `Z a 10 b 9 c`. Kod yang terlupa `sort` lulus pada satu dan gagal pada yang lain.
+- **`entri.file_type()` tidak mengikut symlink; `path.is_dir()` mengikut.** Dengan `is_dir()`, symlink yang menunjuk ke folder atasnya membawa anda berpusing.
+- `create_dir` gagal jika folder sudah ada. `create_dir_all` tidak, dan ia mencipta semua peringkat.
+- `remove_dir_all` tidak bertanya. Jangan sekali-kali beri ia laluan yang dibina daripada input pengguna.
+
+## walkdir
+
+Crate `walkdir` melakukan rekursi itu, dengan had kedalaman, susunan dan ralat yang menyebut laluannya:
+
+```rust
+use std::error::Error;
+use std::fs;
+use walkdir::{DirEntry, WalkDir};
+
+fn tersembunyi(e: &DirEntry) -> bool {
+    e.depth() > 0 && e.file_name().to_string_lossy().starts_with('.')
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    fs::create_dir("contoh")?; // gagal jika sudah ada: jangan sentuh folder orang
+    for folder in ["contoh/src", "contoh/.cache/a"] {
+        fs::create_dir_all(folder)?;
+    }
+    for fail in ["contoh/README.md", "contoh/src/main.rs", "contoh/.cache/a/1"] {
+        fs::write(fail, "")?;
+    }
+
+    // filter_entry: folder yang ditolak tidak dimasuki langsung
+    for entri in WalkDir::new("contoh").sort_by_file_name().into_iter().filter_entry(|e| !tersembunyi(e)) {
+        let entri = entri?;
+        println!("{}{}", "  ".repeat(entri.depth()), entri.file_name().to_string_lossy());
+    }
+
+    Ok(fs::remove_dir_all("contoh")?)
+}
+```
+
+```text
+contoh
+  README.md
+  src
+    main.rs
+```
+
+Perhatikan `e.depth() > 0`. Tanpanya, `WalkDir::new(".")` pula menolak **dirinya sendiri**, kerana nama `.` bermula dengan titik. Hasilnya sifar fail, dan tiada ralat.
+
+Crate `glob` pula menerima `src/**/*.rs`. Ia **tidak** menerima `*.{txt,md}`: pada ujian kami, corak itu memulangkan senarai kosong tanpa ralat.
+---
+
+# BAB 6: Semak Kemudian Guna 🕳️
+
+`exists()` memberitahu anda tentang **masa lalu**. Pada baris seterusnya, jawapannya mungkin sudah salah. Lebih baik lakukan sahaja, dan baca ralatnya:
+
+```rust
+use std::io::{self, ErrorKind};
+use std::path::Path;
+use std::fs;
+
+/// `true` jika kita yang memadamnya.
+fn padam_jika_ada(laluan: &Path) -> io::Result<bool> {
+    match fs::remove_file(laluan) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let laluan = Path::new("cache.txt");
+    fs::write(laluan, "x")?;
+    println!("{}", padam_jika_ada(laluan)?);
+    println!("{}", padam_jika_ada(laluan)?);
+    Ok(())
+}
+```
+
+```text
+true
+false
+```
+
+| Jangan | Buat |
+|---|---|
+| `if exists { remove_file }` | `remove_file`, terima `NotFound` |
+| `if !exists { create }` | `File::create_new`, terima `AlreadyExists` |
+| `if !exists { create_dir }` | `create_dir_all` |
+| `if exists { read }` | `read`, terima `NotFound` |
+
+`exists()` juga memulangkan `false` apabila ia **tidak dapat tahu**, contohnya kerana anda tiada kebenaran. Jika anda benar-benar perlu bertanya, `fs::exists(p)?` memulangkan `Result<bool>`.
+
+## Nama Fail daripada Pengguna
+
+Pengguna memuat naik fail, dan memberitahu anda namanya. Kami mencuba beberapa nama:
+
+| Nama | Apa yang berlaku |
+|---|---|
+| `../rahsia.txt` | keluar dari folder |
+| `/etc/passwd`, `C:\x` | `join` membuang folder anda |
+| `NUL` (Windows) | tulisan **berjaya**, dan datanya hilang |
+| `CON`, `COM1` (Windows) | pada PC kami, membacanya **menggantung** program |
+| `resit.` (Windows) | menjadi `resit`, dan menimpa fail itu |
+| `a.txt:b` (Windows) | tersembunyi di dalam `a.txt`; tidak kelihatan dalam folder |
+| `Nota.txt` dan `nota.txt` | dua fail pada Linux; biasanya satu pada Windows |
+
+Tiga pertahanan, daripada yang paling kuat:
+
+1. **Jangan guna nama itu langsung.** Jana nama sendiri (nombor ID atau UUID). Simpan nama asal dalam pangkalan data, sebagai teks untuk dipaparkan.
+2. **Senarai dibenarkan.** Terima huruf, nombor, `.`, `_`, `-` sahaja; tolak yang lain. Lihat [Web Security](web_security.md#sanitize-input), dan Makmal di bawah.
+3. **Semak hasilnya** dengan `canonicalize`, untuk fail yang sudah wujud:
+
+```rust
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::fs;
+
+fn dalam_folder(asas: &Path, nama: &str) -> io::Result<PathBuf> {
+    let asas = fs::canonicalize(asas)?;
+    let sebenar = fs::canonicalize(asas.join(nama))?; // `..` dan symlink diselesaikan
+    if sebenar.starts_with(&asas) {
+        Ok(sebenar)
+    } else {
+        Err(ErrorKind::PermissionDenied.into())
+    }
+}
+
+fn main() -> io::Result<()> {
+    fs::create_dir("awam")?;
+    fs::write("awam/menu.txt", "nasi lemak")?;
+    fs::write("rahsia.txt", "kata laluan")?;
+
+    for nama in ["menu.txt", "../rahsia.txt", "tiada.txt"] {
+        println!("{nama}: {:?}", dalam_folder(Path::new("awam"), nama).map(|_| "ok").map_err(|e| e.kind()));
+    }
+
+    fs::remove_dir_all("awam")?;
+    fs::remove_file("rahsia.txt")
+}
+```
+
+```text
+menu.txt: Ok("ok")
+../rahsia.txt: Err(PermissionDenied)
+tiada.txt: Err(NotFound)
+```
+
+`canonicalize` pada **kedua-dua** belah. Pada Windows ia menambah awalan `\\?\`, jadi membandingkannya dengan laluan biasa sentiasa gagal.
+
+Ia masih "semak kemudian guna". Jika orang jahat boleh mencipta symlink di dalam folder itu, mereka boleh menukarnya selepas semakan. Pertahanan 1 tidak mempunyai masalah itu.
+
+---
+
+# BAB 7: Metadata & Kebenaran 📊
+
+```rust
+use std::{fs, io};
+
+fn main() -> io::Result<()> {
+    fs::write("laporan.txt", "RM 250")?;
+    let meta = fs::metadata("laporan.txt")?;
+    println!("{} bait, fail: {}, baca sahaja: {}", meta.len(), meta.is_file(), meta.permissions().readonly());
+
+    // Jam boleh diundurkan, jadi elapsed() memulangkan Result
+    let umur = meta.modified()?.elapsed().unwrap_or_default();
+    println!("lama (>30 hari): {}", umur.as_secs() > 30 * 86_400);
+    fs::remove_file("laporan.txt")
+}
+```
+
+```text
+6 bait, fail: true, baca sahaja: false
+lama (>30 hari): false
+```
+
+`fs::metadata` mengikut symlink. `fs::symlink_metadata` memberitahu tentang symlink itu sendiri.
+
+Pada Linux, tetapkan kebenaran **semasa** mencipta fail rahsia, bukan selepasnya:
+
+```rust,ignore
+use std::fs::{OpenOptions, Permissions};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+// Sejak saat pertama, hanya pemiliknya boleh membaca
+let fail = OpenOptions::new().write(true).create_new(true).mode(0o600).open("kunci.pem")?;
+
+// Fail yang sudah ada
+std::fs::set_permissions("skrip.sh", Permissions::from_mode(0o755))?;
+```
+
+> ⚠️ `set_readonly(false)` pada Linux memberi kebenaran menulis kepada **semua orang**: `444` menjadi `666` dalam ujian kami. Clippy memberi amaran. Guna `from_mode`.
+
+---
+
+# BAB 8: Fail Sementara & Async ⚡
+
+| Keperluan | Guna | Dipadam |
+|---|---|---|
+| Ruang kerja, tiada nama diperlukan | `tempfile::tempfile()?` | apabila ditutup |
+| Fail yang akan menjadi fail sebenar | `NamedTempFile::new_in(folder)?`, kemudian `persist` | semasa drop, jika tidak di-`persist` |
+| Folder untuk banyak fail | `tempfile::tempdir()?` | semasa drop, termasuk isinya |
+
+`NamedTempFile` dan `tempdir` bergantung pada `Drop`. `process::exit` dan proses yang dibunuh meninggalkan sisa: [Drop & Lifecycle](drop_lifecycle.md#bab-10-bila-drop-tidak-berjalan-).
+
+## tokio::fs
+
+`tokio::fs` mempunyai fungsi yang sama nama, dengan `.await`. Contoh asas: [Async](async.md#bacatulis-fail-secara-async). Dua perkara yang mengejutkan orang:
+
+**1. Ia tidak lebih laju.** Di sebaliknya, `std::fs` berjalan pada thread lain. Setiap panggilan membayar perjalanan itu. Membaca 5000 fail kecil, satu demi satu (tanpa mengira bacaan pertama):
+
+| | Windows | Ubuntu (WSL) |
+|---|---|---|
+| `std::fs::read` | 320 hingga 1150 ms | 19 ms |
+| `tokio::fs::read(…).await` | 480 hingga 1820 ms | 345 ms |
+| satu `spawn_blocking` untuk semuanya | 320 hingga 1130 ms | 19 ms |
+
+Ia wujud supaya permintaan lain tidak terhenti sementara cakera bekerja. Untuk satu fail, guna `tokio::fs`. Untuk beribu fail, bungkus **seluruh gelung** dalam `spawn_blocking`.
+
+**2. `write_all` belum bermaksud siap.** Kami menulis dengan `tokio::fs::File`, membiarkannya di-drop, dan terus membaca fail itu. Daripada 200 percubaan, kandungannya belum lengkap dalam 196 hingga 200 pada Ubuntu, dan 0 hingga 23 pada Windows. Dengan `flush`, sifar pada kedua-duanya:
+
+```rust,ignore
+let mut fail = tokio::fs::File::create("laporan.txt").await?;
+fail.write_all(isi).await?;
+fail.flush().await?; // wajib
+```
+
+---
+
+# 🔬 Di Bawah Tabir
+
+## Perjalanan Satu Baris
+
+```text
+ writeln!(buf, …)     buf.flush()?            fail.sync_all()?
+      │                    │                        │
+      ▼                    ▼                        ▼
+ ┌───────────┐       ┌───────────────┐        ┌───────────┐
+ │ BufWriter │ ────▶ │ sistem operasi│ ─────▶ │  cakera   │
+ │ (program) │       │ (page cache)  │        │           │
+ └───────────┘       └───────────────┘        └───────────┘
+ hilang jika          selamat jika program     selamat jika
+ program mati         mati; program lain       elektrik terputus
+                      sudah boleh membacanya
+```
+
+`flush` **tidak** menulis ke cakera. Ia menyerahkan data kepada sistem operasi. Untuk kebanyakan fail, itu cukup.
+
+## Nama dan Fail ialah Dua Perkara
+
+Direktori ialah senarai: *nama → fail*. `File` memegang **fail** itu, bukan namanya:
+
+```rust
+use std::fs::{self, File};
+use std::io::{self, Read};
+
+fn main() -> io::Result<()> {
+    fs::write("harga.txt", "RM10")?;
+    let mut sudah_dibuka = File::open("harga.txt")?;
+
+    fs::write("harga.tmp", "RM12")?;
+    fs::rename("harga.tmp", "harga.txt")?; // nama itu kini menunjuk fail lain
+
+    let mut lama = String::new();
+    sudah_dibuka.read_to_string(&mut lama)?;
+    println!("yang sudah dibuka: {lama}");
+    println!("dibuka sekarang:   {}", fs::read_to_string("harga.txt")?);
+    fs::remove_file("harga.txt")
+}
+```
+
+```text
+yang sudah dibuka: RM10
+dibuka sekarang:   RM12
+```
+
+Inilah sebabnya tulisan atom berfungsi. Pembaca yang sudah bermula menghabiskan fail lama. Pembaca baharu mendapat fail baharu. Tiada sesiapa mendapat campuran.
+
+Ia juga menerangkan kes log yang "tidak mahu mengecil" di Linux: jika fail log dipadam sementara servis masih membukanya, servis itu terus menulis ke fail yang tiada nama, dan ruang cakera tidak kembali sehingga ia ditutup.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Mencetak Laluan dengan `{}`
+
+```rust,compile_fail,E0277
+use std::path::PathBuf;
+
+fn main() {
+    let folder = PathBuf::from("laporan");
+    println!("Simpan ke {folder}");
+}
+```
+
+```text
+error[E0277]: `PathBuf` doesn't implement `std::fmt::Display`
+ --> src/main.rs:5:25
+  |
+5 |     println!("Simpan ke {folder}");
+  |                         ^^^^^^^^ `PathBuf` cannot be formatted with the default formatter; call `.display()` on it
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `PathBuf`
+  = note: call `.display()` or `.to_string_lossy()` to safely print paths, as they may contain non-Unicode data
+```
+
+**Baca:** laluan mungkin bukan UTF-8. Rust mahu anda memilih untuk kehilangan maklumat itu, bukan melakukannya secara senyap.
+
+**Betulkan:** `folder.display()` untuk manusia, `{folder:?}` untuk log.
+
+## Ralat 2: `writeln!` Tanpa `Write`
+
+```rust,compile_fail,E0599
+use std::fs::File;
+
+fn main() -> std::io::Result<()> {
+    let mut fail = File::create("nota.txt")?;
+    writeln!(fail, "satu")?;
+    Ok(())
+}
+```
+
+```text
+error[E0599]: cannot write into `File`
+   --> src/main.rs:5:14
+    |
+  5 |     writeln!(fail, "satu")?;
+    |              ^^^^
+help: trait `Write` which provides `write_fmt` is implemented but not in scope; perhaps you want to import it
+    |
+  1 + use std::io::Write;
+```
+
+**Baca:** `File` memang boleh ditulis, tetapi kaedahnya datang daripada trait `Write`. Trait mesti di-`use` dahulu.
+
+**Betulkan:** `use std::io::Write;`. Untuk `.lines()`, traitnya ialah `BufRead`.
+
+## Ralat 3: Terlupa Setiap Baris ialah `Result`
+
+```rust,compile_fail,E0599
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+
+fn main() -> std::io::Result<()> {
+    let fail = BufReader::new(File::open("nota.txt")?);
+    for baris in fail.lines() {
+        println!("{}", baris.trim());
+    }
+    Ok(())
+}
+```
+
+```text
+error[E0599]: no method named `trim` found for enum `Result<T, E>` in the current scope
+    --> src/main.rs:7:30
+     |
+   7 |         println!("{}", baris.trim());
+     |                              ^^^^ method not found in `Result<String, std::io::Error>`
+help: use the `?` operator to extract the `String` value, propagating a `Result::Err` value to the caller
+     |
+   7 |         println!("{}", baris?.trim());
+     |                             +
+```
+
+**Baca:** fail dibaca sedikit demi sedikit, jadi cakera boleh gagal pada baris ke-900.
+
+**Betulkan:** `let baris = baris?;` pada permulaan gelung.
+
+## Ralat 4: Membandingkan Sambungan dengan `&str`
+
+```rust,compile_fail,E0308
+use std::fs;
+
+fn main() -> std::io::Result<()> {
+    for entri in fs::read_dir(".")? {
+        let entri = entri?;
+        if entri.path().extension() == Some("csv") {
+            println!("{:?}", entri.path());
+        }
+    }
+    Ok(())
+}
+```
+
+```text
+error[E0308]: mismatched types
+   --> src/main.rs:6:45
+    |
+  6 |         if entri.path().extension() == Some("csv") {
+    |                                        ---- ^^^^^ expected `&OsStr`, found `&str`
+    = note: expected reference `&OsStr`
+               found reference `&'static str`
+```
+
+**Betulkan:** `.extension().is_some_and(|e| e == "csv")`. `OsStr` boleh dibandingkan dengan `str`; `Option<&OsStr>` dengan `Option<&str>` tidak.
+
+Jangan ambil jalan pintas `laluan.ends_with(".csv")`. Ia compile, dan sentiasa `false` untuk `jan.csv`: `Path::ends_with` membandingkan **komponen penuh**, bukan huruf.
+
+## Ralat 5: Memulangkan `&Path` daripada `join`
+
+```rust,compile_fail,E0515
+use std::path::Path;
+
+fn fail_data(nama: &str) -> &Path {
+    let penuh = Path::new("data").join(nama);
+    penuh.as_path()
+}
+
+fn main() {
+    println!("{}", fail_data("a.txt").display());
+}
+```
+
+```text
+error[E0515]: cannot return value referencing local variable `penuh`
+ --> src/main.rs:5:5
+  |
+5 |     penuh.as_path()
+  |     -----^^^^^^^^^^
+  |     |
+  |     returns a value referencing data owned by the current function
+  |     `penuh` is borrowed here
+```
+
+**Baca:** `join` mencipta `PathBuf` baharu. Ia di-drop di hujung fungsi, dan rujukan itu akan menunjuk ke tempat kosong.
+
+**Betulkan:** pulangkan `PathBuf`. Peraturan yang sama seperti `String` dan `&str`.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Maka… |
+|---|---|
+| …saya menyalin fail ke atas dirinya sendiri, `fs::copy(p, p)`? | Pada Ubuntu, fail itu menjadi **kosong**, dan `copy` memulangkan `Ok(0)`. Pada Windows, ralat. |
+| …saya menyalin folder ke dalam subfoldernya sendiri? | Salinan itu menyalin dirinya, tanpa henti. Bandingkan laluan `canonicalize` dahulu. |
+| …dua program membuka fail yang sama untuk menulis? | Kedua-duanya berjaya. Tiada kunci secara lalai. |
+| …`rename` merentas cakera? | `Err(CrossesDevices)` pada Linux. Salin, kemudian padam. |
+| …cakera penuh di tengah `fs::write`? | `Err`, dan fail lama sudah tiada. Dengan tulisan atom, fail lama kekal. |
+| …saya tidak memanggil `close`? | Tiada `close`. `File` ditutup apabila di-drop. |
+
+---
+
+# 🏗️ Makmal: Peti Dokumen
+
+Pekerja menyimpan dokumen dalam satu peti: simpan, ganti, baca, senaraikan. Kod ini compile, dan berfungsi apabila anda mencubanya seorang diri. Pemeriksanya mencuba enam perkara yang berlaku dalam dunia sebenar.
+
+## Kod Permulaan
+
+`cargo new peti`, kemudian `src/main.rs`. Tiada crate diperlukan. Semuanya berlaku dalam folder sementara, dan dibersihkan sendiri.
+
+```rust
+//! Peti dokumen: simpan, ganti, baca, senaraikan.
+
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+use std::{env, process, thread};
+
+struct Peti {
+    folder: PathBuf,
+}
+
+impl Peti {
+    fn buka(folder: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        Ok(Peti { folder: folder.to_path_buf() })
+    }
+
+    /// Alamat sebenar bagi satu nama. Nama datang daripada pengguna.
+    fn laluan(&self, nama: &str) -> io::Result<PathBuf> {
+        Ok(self.folder.join(nama))
+    }
+
+    /// Dokumen baharu. Nama yang sudah dipakai mesti ditolak.
+    fn simpan(&self, nama: &str, isi: &str) -> io::Result<()> {
+        fs::write(self.laluan(nama)?, isi)
+    }
+
+    /// Ganti kandungan. Jika `sumber` gagal, dokumen lama mesti kekal.
+    fn ganti(&self, nama: &str, mut sumber: impl Read) -> io::Result<()> {
+        let mut fail = File::create(self.laluan(nama)?)?;
+        io::copy(&mut sumber, &mut fail)?;
         Ok(())
     }
 
-    // ── Padam fail ────────────────────────────────────────────
-    fs::remove_file("dipindah.txt")?;
-    println!("Fail dipadam");
-
-    // Padam dengan semak kewujudan dulu
-    let fail_padam = Path::new("mungkin_tiada.txt");
-    if fail_padam.exists() {
-        fs::remove_file(fail_padam)?;
-    }
-    // Atau:
-    match fs::remove_file(fail_padam) {
-        Ok(())                                                  => println!("Dipadam"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => println!("Memang tiada"),
-        Err(e)                                                  => return Err(e),
+    fn baca(&self, nama: &str) -> io::Result<String> {
+        fs::read_to_string(self.laluan(nama)?)
     }
 
-    // ── Hardlink ──────────────────────────────────────────────
-    fs::write("asal.txt", "Kandungan")?;
-    fs::hard_link("asal.txt", "hardlink.txt")?;
-    // Kedua-dua fail kongsi data yang sama!
-
-    // ── Symlink ───────────────────────────────────────────────
-    #[cfg(unix)]
-    std::os::unix::fs::symlink("asal.txt", "symlink.txt")?;
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file("asal.txt", "symlink.txt")?;
-
-    // Bersihkan
-    fs::remove_file("asal.txt")?;
-    fs::remove_file("hardlink.txt")?;
-
-    Ok(())
-}
-```
-
----
-
-## Salin Direktori Secara Rekursif
-
-```rust
-use std::fs;
-use std::path::Path;
-use std::io;
-
-fn salin_direktori(dari: &Path, ke: &Path) -> io::Result<u64> {
-    fs::create_dir_all(ke)?;
-    let mut jumlah_bait = 0u64;
-
-    for entri in fs::read_dir(dari)? {
-        let entri = entri?;
-        let jenis = entri.file_type()?;
-        let dari_laluan = entri.path();
-        let ke_laluan = ke.join(entri.file_name());
-
-        if jenis.is_dir() {
-            jumlah_bait += salin_direktori(&dari_laluan, &ke_laluan)?;
-        } else {
-            jumlah_bait += fs::copy(&dari_laluan, &ke_laluan)?;
-            println!("  Salin: {}", dari_laluan.display());
+    /// Nama semua dokumen, ikut abjad.
+    fn senarai(&self) -> io::Result<Vec<String>> {
+        let mut semua = Vec::new();
+        if let Ok(isi_folder) = fs::read_dir(&self.folder) {
+            for entri in isi_folder.flatten() {
+                semua.push(entri.file_name().to_string_lossy().into_owned());
+            }
         }
+        Ok(semua)
     }
-
-    Ok(jumlah_bait)
 }
 
-fn padam_direktori_rekursif(laluan: &Path) -> io::Result<()> {
-    if laluan.is_dir() {
-        fs::remove_dir_all(laluan)?; // padam direktori dan semua kandungannya
-        println!("Direktori dipadam: {}", laluan.display());
+// ─── Pemeriksa: jangan ubah ───────────────────────────────────
+
+/// Talian terputus: sumber yang gagal selepas beberapa bait.
+struct TalianPutus;
+
+impl Read for TalianPutus {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(ErrorKind::ConnectionReset.into())
     }
-    Ok(())
+}
+
+/// Lapan orang menyimpan nama yang sama serentak. Berapa yang diberitahu "berjaya"?
+fn berebut(peti: &Peti, nama: &str) -> usize {
+    let mula = Barrier::new(8);
+    let cuba = || {
+        mula.wait();
+        peti.simpan(nama, "RM10").is_ok()
+    };
+    thread::scope(|s| {
+        let orang: Vec<_> = (0..8).map(|_| s.spawn(cuba)).collect();
+        orang.into_iter().map(|o| o.join()).filter(|r| matches!(r, Ok(true))).count()
+    })
+}
+
+fn periksa(asas: &Path) -> io::Result<Vec<(&'static str, bool)>> {
+    let peti = Peti::buka(&asas.join("peti"))?;
+    let mutlak = asas.join("curi2.txt");
+    let jahat = ["", "../curi.txt", "a/../../curi.txt", mutlak.to_str().unwrap_or("/"), "nota.txt:rahsia", "NUL", "a."];
+    let semua_ditolak = jahat.iter().all(|nama| peti.simpan(nama, "x").is_err());
+    let di_luar = asas.join("curi.txt").exists() || mutlak.exists();
+
+    let bersih = Peti::buka(&asas.join("bersih"))?;
+    let satu_pemenang = (0..50).filter(|i| berebut(&bersih, &format!("resit-{i:02}.txt")) == 1).count() == 50;
+    for i in 5..50 {
+        let _ = fs::remove_file(bersih.folder.join(format!("resit-{i:02}.txt")));
+    }
+
+    bersih.simpan("alamat.txt", "Jalan Lama")?;
+    let gagal = bersih.ganti("alamat.txt", "Jalan B".as_bytes().chain(TalianPutus)).is_err();
+    let kekal = bersih.baca("alamat.txt")? == "Jalan Lama";
+    let tiada_sisa = fs::read_dir(&bersih.folder)?.count() == 6; // alamat dan lima resit
+    bersih.ganti("alamat.txt", "Jalan Baharu".as_bytes())?;
+    let bertukar = bersih.baca("alamat.txt")? == "Jalan Baharu";
+
+    fs::create_dir(asas.join("bersih").join("arkib"))?;
+    let senarai = bersih.senarai()?;
+    let jangkaan = ["alamat.txt", "resit-00.txt", "resit-01.txt", "resit-02.txt", "resit-03.txt", "resit-04.txt"];
+
+    let ralat = bersih.baca("tiada.txt").map_err(|e| e.to_string());
+    let hilang = Peti::buka(&asas.join("hilang"))?;
+    fs::remove_dir(&hilang.folder)?;
+
+    Ok(vec![
+        ("nama jahat ditolak", semua_ditolak && !di_luar),
+        ("lapan orang, satu resit", satu_pemenang),
+        ("talian putus: dokumen lama kekal", gagal && kekal && tiada_sisa && bertukar),
+        ("senarai: dokumen sahaja, ikut abjad", senarai == jangkaan),
+        ("ralat menyebut nama fail", ralat.is_err_and(|e| e.contains("tiada.txt"))),
+        ("folder hilang ialah ralat", hilang.senarai().is_err()),
+    ])
 }
 
 fn main() -> io::Result<()> {
-    // Buat struktur untuk demo
-    fs::create_dir_all("ujian/sub")?;
-    fs::write("ujian/a.txt", "fail A")?;
-    fs::write("ujian/b.txt", "fail B")?;
-    fs::write("ujian/sub/c.txt", "fail C dalam sub")?;
+    let asas = env::temp_dir().join(format!("peti-dokumen-{}", process::id()));
+    fs::create_dir_all(&asas)?;
+    let keputusan = periksa(&asas);
+    fs::remove_dir_all(&asas)?; // sebelum `?`, supaya sentiasa dibersihkan
 
-    // Salin direktori
-    let bait = salin_direktori(Path::new("ujian"), Path::new("ujian_salinan"))?;
-    println!("Disalin: {} bytes", bait);
-
-    // Bersihkan
-    fs::remove_dir_all("ujian")?;
-    fs::remove_dir_all("ujian_salinan")?;
+    let keputusan = keputusan?;
+    for (nama, lulus) in &keputusan {
+        println!("[{}] {nama}", if *lulus { "x" } else { " " });
+    }
+    println!("{}/{} lulus", keputusan.iter().filter(|(_, l)| *l).count(), keputusan.len());
     Ok(())
 }
 ```
 
----
-
-# BAHAGIAN 5: Direktori 📂
-
-## Buat, Baca, Urus Direktori
-
-```rust
-use std::fs;
-use std::path::Path;
-use std::io;
-
-fn main() -> io::Result<()> {
-    // ── Buat direktori ────────────────────────────────────────
-    fs::create_dir("direktori_baru")?;         // GAGAL jika ibu bapa tidak ada
-    fs::create_dir_all("a/b/c/d")?;            // buat semua peringkat sekaligus
-
-    // ── Baca kandungan direktori ──────────────────────────────
-    for entri in fs::read_dir(".")? {
-        let entri = entri?;
-        let laluan = entri.path();
-        let metadata = entri.metadata()?;
-
-        let jenis = if metadata.is_dir() { "DIR " }
-                    else if metadata.is_file() { "FAIL" }
-                    else { "LAIN" };
-
-        println!("[{}] {:30} {:>10} bytes",
-            jenis,
-            laluan.display(),
-            metadata.len()
-        );
-    }
-
-    // ── Cari fail dengan pattern ──────────────────────────────
-    fn cari_fail_rekursif(dir: &Path, sambungan: &str) -> io::Result<Vec<std::path::PathBuf>> {
-        let mut dijumpai = Vec::new();
-
-        for entri in fs::read_dir(dir)? {
-            let entri = entri?;
-            let laluan = entri.path();
-
-            if laluan.is_dir() {
-                dijumpai.extend(cari_fail_rekursif(&laluan, sambungan)?);
-            } else if laluan.extension().map_or(false, |e| e == sambungan) {
-                dijumpai.push(laluan);
-            }
-        }
-
-        Ok(dijumpai)
-    }
-
-    let fail_rust = cari_fail_rekursif(Path::new("src"), "rs")?;
-    println!("Fail .rs dijumpai:");
-    for f in &fail_rust {
-        println!("  {}", f.display());
-    }
-
-    // ── Padam direktori ───────────────────────────────────────
-    fs::remove_dir("direktori_baru")?;        // GAGAL jika tidak kosong
-    fs::remove_dir_all("a")?;                 // padam walaupun tidak kosong
-
-    Ok(())
-}
+```text
+[ ] nama jahat ditolak
+[ ] lapan orang, satu resit
+[ ] talian putus: dokumen lama kekal
+[ ] senarai: dokumen sahaja, ikut abjad
+[ ] ralat menyebut nama fail
+[ ] folder hilang ialah ralat
+0/6 lulus
 ```
 
----
+## Tugasan
 
-## Glob Pattern dengan walkdir
+Ubah `impl Peti` sahaja. Tambah fungsi pembantu jika perlu. Jangan ubah pemeriksa.
 
-```toml
-[dependencies]
-walkdir = "2"
-glob    = "0.3"
-```
-
-```rust
-use walkdir::{WalkDir, DirEntry};
-use std::path::Path;
-
-fn main() {
-    // ── WalkDir — rekursif dengan lebih kawalan ────────────────
-    for entri in WalkDir::new(".")
-        .max_depth(3)            // maksimum 3 peringkat dalam
-        .follow_links(false)     // jangan ikut symlinks
-        .sort_by_file_name()     // sort mengikut nama
-    {
-        match entri {
-            Ok(e) => {
-                let inden = "  ".repeat(e.depth());
-                let nama = e.file_name().to_string_lossy();
-                println!("{}{}", inden, nama);
-            }
-            Err(e) => eprintln!("Error: {}", e),
-        }
-    }
-
-    // ── Filter dalam WalkDir ──────────────────────────────────
-    fn adalah_tersembunyi(e: &DirEntry) -> bool {
-        e.file_name()
-            .to_str()
-            .map(|s| s.starts_with('.'))
-            .unwrap_or(false)
-    }
-
-    let fail_tanpa_tersembunyi = WalkDir::new(".")
-        .into_iter()
-        .filter_entry(|e| !adalah_tersembunyi(e)) // skip folder .git, .vscode dll
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .filter(|e| e.path().extension().map_or(false, |ext| ext == "rs"));
-
-    println!("\nFail .rs (tanpa tersembunyi):");
-    for entri in fail_tanpa_tersembunyi {
-        println!("  {}", entri.path().display());
-    }
-
-    // ── Glob pattern ──────────────────────────────────────────
-    for laluan in glob::glob("src/**/*.rs").expect("Pattern tidak sah") {
-        match laluan {
-            Ok(p)  => println!("{}", p.display()),
-            Err(e) => eprintln!("{}", e),
-        }
-    }
-
-    // Pattern lebih kompleks
-    for laluan in glob::glob("**/*.{txt,md,toml}").unwrap().flatten() {
-        println!("Dokumen: {}", laluan.display());
-    }
-}
-```
-
----
-
-# BAHAGIAN 6: Metadata & Permissions 📊
-
-## Baca Metadata Fail
-
-```rust
-use std::fs;
-use std::time::SystemTime;
-use std::path::Path;
-
-fn main() -> std::io::Result<()> {
-    let laluan = Path::new("Cargo.toml");
-
-    if !laluan.exists() {
-        fs::write(laluan, "[package]\nname = \"demo\"")?;
-    }
-
-    let meta = fs::metadata(laluan)?;
-
-    println!("Jenis:         {}", if meta.is_file() { "Fail" } else { "Direktori" });
-    println!("Saiz:          {} bytes", meta.len());
-    println!("Baca sahaja:   {}", meta.permissions().readonly());
-
-    // Tarikh/masa
-    let ubah = meta.modified()?;
-    let cipta = meta.created();       // mungkin tidak disokong semua platform
-    let akses = meta.accessed();      // mungkin tidak disokong semua platform
-
-    fn format_masa(masa: SystemTime) -> String {
-        let saat = masa.duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        // Simplified — guna chrono untuk format betul
-        format!("Unix: {}", saat)
-    }
-
-    println!("Ubah:          {}", format_masa(ubah));
-
-    // ── Permission (Unix) ─────────────────────────────────────
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mod_bit = meta.permissions().mode();
-        println!("Mode:          {:o}", mod_bit & 0o777);
-        // 644 = rw-r--r-- (owner baca+tulis, group+lain baca sahaja)
-        // 755 = rwxr-xr-x (owner semua, group+lain baca+laksana)
-        // 600 = rw------- (owner sahaja)
-
-        // Semak permission
-        println!("Owner readable:   {}", mod_bit & 0o400 != 0);
-        println!("Owner writable:   {}", mod_bit & 0o200 != 0);
-        println!("Owner executable: {}", mod_bit & 0o100 != 0);
-
-        // Set permission
-        let mut kebenaran = meta.permissions();
-        kebenaran.set_mode(0o755);
-        // fs::set_permissions(laluan, kebenaran)?;
-    }
-
-    // ── Set baca sahaja ───────────────────────────────────────
-    let mut kebenaran = meta.permissions();
-    kebenaran.set_readonly(true);
-    // fs::set_permissions(laluan, kebenaran)?;
-
-    Ok(())
-}
-```
-
----
-
-## Symlink dan Hardlink Info
-
-```rust
-use std::fs;
-use std::path::Path;
-
-#[cfg(unix)]
-fn main() -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    use std::os::unix::fs::FileTypeExt;
-
-    let laluan = Path::new("Cargo.toml");
-    let meta = fs::metadata(laluan)?;
-    let meta_symlink = fs::symlink_metadata(laluan)?; // tidak follow symlink!
-
-    // Maklumat Unix-specific
-    println!("inode:    {}", meta.ino());
-    println!("nlinks:   {}", meta.nlink()); // bilangan hardlinks
-    println!("uid:      {}", meta.uid());   // user ID
-    println!("gid:      {}", meta.gid());   // group ID
-    println!("blocks:   {}", meta.blocks()); // bilangan 512-byte blocks
-
-    // Semak jenis fail
-    let jenis = meta_symlink.file_type();
-    println!("Adalah symlink: {}", jenis.is_symlink());
-    println!("Adalah socket:  {}", jenis.is_socket());
-    println!("Adalah FIFO:    {}", jenis.is_fifo());
-
-    // Baca destinasi symlink
-    if jenis.is_symlink() {
-        let dest = fs::read_link(laluan)?;
-        println!("Symlink → {}", dest.display());
-    }
-
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn main() { println!("Unix sahaja untuk demo ini"); }
-```
-
----
-
-# BAHAGIAN 7: Fail Sementara 🗒️
-
-## tempfile crate
-
-```toml
-[dependencies]
-tempfile = "3"
-```
-
-```rust
-use tempfile::{tempfile, NamedTempFile, TempDir};
-use std::io::{Write, Read, Seek, SeekFrom};
-
-fn main() -> std::io::Result<()> {
-    // ── Fail sementara tanpa nama ─────────────────────────────
-    // Auto-padam bila File di-drop!
-    let mut fail_temp = tempfile()?;
-    writeln!(fail_temp, "Data sementara")?;
-    fail_temp.seek(SeekFrom::Start(0))?;
-
-    let mut kandungan = String::new();
-    fail_temp.read_to_string(&mut kandungan)?;
-    println!("Sementara: {}", kandungan);
-    // fail_temp di-drop di sini → auto-padam!
-
-    // ── Named temporary file ──────────────────────────────────
-    let mut fail_bernama = NamedTempFile::new()?;
-    println!("Laluan: {}", fail_bernama.path().display());
-    // Biasanya dalam /tmp/ (Linux) atau %TEMP% (Windows)
-
-    writeln!(fail_bernama, "Data dengan nama")?;
-
-    // Boleh "persist" (kekal) fail ini
-    let laluan_kekal = std::path::PathBuf::from("data_kekal.txt");
-    fail_bernama.persist(&laluan_kekal)?;
-    println!("Dipersist ke: {}", laluan_kekal.display());
-    std::fs::remove_file(&laluan_kekal)?;
-
-    // ── Direktori sementara ───────────────────────────────────
-    let dir_temp = TempDir::new()?;
-    println!("Dir temp: {}", dir_temp.path().display());
-
-    // Buat fail dalam direktori temp
-    let fail_dalam = dir_temp.path().join("data.txt");
-    std::fs::write(&fail_dalam, "Data dalam temp dir")?;
-
-    // dir_temp di-drop → direktori dan semua kandungannya auto-padam!
-
-    Ok(())
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Mengapa menggunakan `BufWriter` adalah lebih baik dari menulis terus ke `File` untuk banyak operasi tulis kecil?
+1. **Nama jahat.** `laluan()` mesti menolak nama yang boleh keluar dari peti, atau yang istimewa pada Windows. Lihat [jadual Bab 6](#nama-fail-daripada-pengguna).
+2. **Lapan orang, satu resit.** `simpan` mesti berjaya untuk **tepat seorang**. Cuba `if laluan.exists()` dahulu dan lihat apa yang berlaku.
+3. **Talian putus.** `ganti` yang gagal di tengah jalan mesti meninggalkan dokumen lama, dan **tiada sisa** dalam folder.
+4. **Senarai.** Fail sahaja, ikut abjad.
+5. **Ralat yang berguna.** Ralat `baca` mesti menyebut nama fail.
+6. **Folder hilang** bukan "sifar dokumen".
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1: siapa dahulu?</summary>
 
+`exists()` dan `write()` ialah dua langkah. Bab 3 mempunyai satu fungsi yang menyemak dan mencipta dalam satu langkah.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: ganti</summary>
+
+`io::copy` ke fail sementara dalam folder yang sama. `rename` hanya jika semuanya `Ok`. Jika ada `Err` selepas fail sementara itu dicipta, padam fail sementara itu, dan pulangkan ralat **asal**. Dua thread mungkin mengganti nama yang sama serentak, jadi nama sementara memerlukan nombor yang unik.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: senarai</summary>
+
+Tiga perkara menyembunyikan ralat dalam kod permulaan: `if let Ok`, `.flatten()`, dan `to_string_lossy`. Jika nama fail sementara bermula dengan `.`, dan `laluan()` menolak nama yang bermula dengan `.`, satu fungsi `nama_sah` boleh menapis kedua-duanya.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Tambah `Write` pada `use std::io::{…}`, dan `use std::sync::atomic::{AtomicU64, Ordering::Relaxed};`. Kemudian gantikan `impl Peti`:
+
+```rust,ignore
+static NOMBOR: AtomicU64 = AtomicU64::new(0);
+
+fn nama_sah(nama: &str) -> bool {
+    !nama.is_empty()
+        && !nama.starts_with('.')
+        && !nama.ends_with('.') // Windows membuang titik terakhir
+        && !nama_peranti(nama)
+        && nama.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Pada Windows, `NUL` ialah peranti: tulisan "berjaya", dan hilang.
+fn nama_peranti(nama: &str) -> bool {
+    let dasar = nama.split('.').next().unwrap_or(nama).to_ascii_uppercase();
+    matches!(dasar.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(dasar.as_bytes(), [b'C', b'O', b'M', b'0'..=b'9'] | [b'L', b'P', b'T', b'0'..=b'9'])
+}
+
+fn dengan_nama(e: io::Error, laluan: &Path) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", laluan.display()))
+}
+
+impl Peti {
+    fn buka(folder: &Path) -> io::Result<Self> {
+        fs::create_dir_all(folder)?;
+        Ok(Peti { folder: folder.to_path_buf() })
+    }
+
+    /// Alamat sebenar bagi satu nama. Nama datang daripada pengguna.
+    fn laluan(&self, nama: &str) -> io::Result<PathBuf> {
+        if !nama_sah(nama) {
+            return Err(io::Error::new(ErrorKind::InvalidInput, format!("nama ditolak: {nama:?}")));
+        }
+        Ok(self.folder.join(nama))
+    }
+
+    /// Dokumen baharu. Nama yang sudah dipakai mesti ditolak.
+    fn simpan(&self, nama: &str, isi: &str) -> io::Result<()> {
+        let laluan = self.laluan(nama)?;
+        // create_new: semak dan cipta dalam SATU langkah
+        let mut fail = File::create_new(&laluan).map_err(|e| dengan_nama(e, &laluan))?;
+        let hasil = fail.write_all(isi.as_bytes());
+        if hasil.is_err() {
+            let _ = fs::remove_file(&laluan); // jangan tinggalkan resit separuh
+        }
+        hasil
+    }
+
+    /// Ganti kandungan. Jika `sumber` gagal, dokumen lama mesti kekal.
+    fn ganti(&self, nama: &str, mut sumber: impl Read) -> io::Result<()> {
+        let sasaran = self.laluan(nama)?;
+        let n = NOMBOR.fetch_add(1, Relaxed);
+        let sementara = self.folder.join(format!(".{nama}.{}-{n}.tmp", process::id()));
+
+        let mut fail = File::create_new(&sementara)?;
+        let hasil = io::copy(&mut sumber, &mut fail)
+            .and_then(|_| fail.sync_all())
+            .and_then(|()| fs::rename(&sementara, &sasaran));
+        if hasil.is_err() {
+            let _ = fs::remove_file(&sementara); // ralat asal lebih penting
+        }
+        hasil
+    }
+
+    fn baca(&self, nama: &str) -> io::Result<String> {
+        let laluan = self.laluan(nama)?;
+        fs::read_to_string(&laluan).map_err(|e| dengan_nama(e, &laluan))
+    }
+
+    /// Nama semua dokumen, ikut abjad.
+    fn senarai(&self) -> io::Result<Vec<String>> {
+        let mut semua = Vec::new();
+        for entri in fs::read_dir(&self.folder).map_err(|e| dengan_nama(e, &self.folder))? {
+            let entri = entri?;
+            // Nama yang bukan UTF-8 atau tidak sah bukan milik peti ini
+            if let Ok(nama) = entri.file_name().into_string()
+                && nama_sah(&nama)
+                && entri.file_type()?.is_file()
+            {
+                semua.push(nama);
+            }
+        }
+        semua.sort();
+        Ok(semua)
+    }
+}
 ```
-Tanpa BufWriter (tulis terus ke File):
-  Setiap writeln!() → system call ke OS!
-  1000 writeln!() = 1000 system calls = LAMBAT!
 
-  write() → syscall → kernel → disk
-  write() → syscall → kernel → disk
-  write() → syscall → kernel → disk
-  ... × 1000
-
-Dengan BufWriter:
-  Tulis ke BUFFER dalam memory dulu.
-  Bila buffer penuh (8KB default) → SATU syscall ke OS.
-  1000 writeln!() ≈ 4-5 syscalls sahaja = LAJU!
-
-  write() → buffer
-  write() → buffer
-  write() → buffer (penuh!)
-             → syscall → kernel → disk  (sekali sahaja!)
-
-Benchmark biasa:
-  Tanpa buffer: ~100ms untuk 10,000 baris
-  Dengan BufWriter: ~5ms untuk 10,000 baris (20× lebih laju!)
-
-AWAS: Ingat flush() bila selesai!
-  - BufWriter.flush() → paksa tulis semua buffer ke disk
-  - BufWriter auto-flush bila di-drop, tapi mungkin lose data
-    kalau program crash sebelum drop
-  - Explicit flush() adalah lebih selamat untuk data kritikal
+```text
+[x] nama jahat ditolak
+[x] lapan orang, satu resit
+[x] talian putus: dokumen lama kekal
+[x] senarai: dokumen sahaja, ikut abjad
+[x] ralat menyebut nama fail
+[x] folder hilang ialah ralat
+6/6 lulus
 ```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **`if exists()` kelihatan betul.** Ia lulus jika anda mencuba sendiri. Dengan lapan thread yang bermula serentak, ia gagal dalam semua 20 larian kami, pada Windows dan pada Ubuntu.
+- **Terlupa `sort()` lulus pada Windows** dalam ujian kami, dan gagal pada Ubuntu. Uji pada sistem yang akan menjalankannya.
+- Pembaca masih boleh nampak dokumen **baharu** yang separuh ditulis semasa `simpan`. `create_new` memilih seorang pemenang, tetapi tulisannya tidak atom. `NamedTempFile::persist_noclobber` memberi kedua-duanya.
+- `Nota.txt` dan `nota.txt` masih dua nama bagi peti ini, dan biasanya satu fail pada Windows.
+
+## 🏆 Cabaran
+
+1. Tambah `padam(nama)`, yang memulangkan sama ada dokumen itu memang ada.
+2. Hadkan saiz dokumen kepada 1 MB, tanpa membaca semuanya ke memori. (`Read::take`)
+3. `cargo add tempfile`, dan tukar `simpan` kepada `persist_noclobber`. Pemeriksa mesti masih memberi 6/6.
+4. Cari dokumen **pendua**. Saiz yang sama bukan bukti: bandingkan saiz dahulu, kemudian kandungannya.
+5. Pusingan log: apabila `app.log` melebihi 1 MB, namakan semula kepada `app.1.log`, dan simpan tiga yang terbaharu.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Banyak permintaan web menulis ke satu fail log. Cara mana?
+
+- A) `fs::write`  B) `OpenOptions` dengan `write(true)`  C) `OpenOptions` dengan `append(true).create(true)`  D) `read_to_string`, tambah, `fs::write`
+
+<details><summary>Jawapan</summary>
+
+**C.** A memadam log. B menulis di atas permulaannya. D kehilangan baris apabila dua permintaan membaca serentak. Dengan C pun, hantar seluruh baris dalam **satu** `write_all`.
+</details>
+
+**2. Ramal output.**
+
+```rust,ignore
+let p = Path::new("jan.tar.gz");
+println!("{:?} {:?}", p.extension(), p.file_stem());
+println!("{}", Path::new("peti").join("/tmp/x").display());
+```
+
+<details><summary>Jawapan</summary>
+
+`Some("gz") Some("jan.tar")`, kemudian `/tmp/x`. Laluan mutlak membuang asasnya.
+</details>
+
+**3. Cari bug.** `let baris: Vec<String> = BufReader::new(f).lines().flatten().collect();`
+
+<details><summary>Jawapan</summary>
+
+`flatten` membuang setiap `Err`. Data hilang tanpa sesiapa tahu, dan jika ralat itu berulang, gelung tidak berhenti. Guna `.collect::<io::Result<Vec<String>>>()?`.
+</details>
+
+**4. Betulkan.** Program menyimpan `stok.json` ke `/tmp/stok.json`, kemudian `rename` ke `/data/stok.json`. Pada pelayan, ia gagal dengan `CrossesDevices`.
+
+<details><summary>Jawapan</summary>
+
+`/tmp` dan `/data` ialah sistem fail yang berbeza. Cipta fail sementara di `/data`. Menukar `rename` kepada `copy` menghilangkan ralat itu, dan juga sifat atomnya.
+</details>
+
+**5. Terangkan.** Kenapa `File::create_new` lebih selamat daripada `exists` diikuti `create`?
+
+<details><summary>Jawapan</summary>
+
+Sistem operasi menyemak dan mencipta dalam satu langkah, jadi tiada celah untuk orang lain. Hanya seorang mendapat `Ok`.
+</details>
+
+**6. Senario.** Rakan anda mahu menyimpan muat naik di `uploads/{nama_asal}`, "supaya senang dicari". Apa cadangan anda?
+
+<details><summary>Jawapan</summary>
+
+Jana nama sendiri, seperti `uploads/8f3a….pdf`, dan simpan nama asal dalam pangkalan data. Ia menyelesaikan `..`, nama Windows yang istimewa, dan dua orang dengan `resume.pdf`, sekali gus. Mencari melalui pangkalan data juga lebih senang.
 </details>
 
 ---
 
-# BAHAGIAN 8: Fail CSV, JSON, TOML 📋
+# 📌 Intipati
 
-## CSV
+- Fail dikongsi dengan dunia. Apa-apa boleh berubah di antara dua baris.
+- `fs::write` mengosongkan dahulu. Untuk fail yang penting: tulis fail sementara di folder yang **sama**, `sync_all`, kemudian `rename`.
+- Lakukan, dan padankan ralatnya. Jangan tanya `exists()` dahulu.
+- `create_new` memilih seorang pemenang.
+- Nama daripada pengguna ialah data, bukan laluan. Jana nama sendiri.
+- `File` tiada buffer: guna `BufReader` dan `BufWriter`, dan `flush()?` pada akhirnya.
+- Tambah nama fail pada setiap `io::Error`.
+- Uji pada sistem operasi yang akan menjalankannya. Beberapa perkara dalam bab ini hanya gagal pada satu daripadanya.
 
-```toml
-[dependencies]
-csv   = "1"
-serde = { version = "1", features = ["derive"] }
-```
+# 🔗 Sambung Pengetahuan
 
-```rust
-use csv::{Reader, Writer};
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Pekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-    aktif:      bool,
-}
-
-fn tulis_csv(fail: &str, pekerja: &[Pekerja]) -> csv::Result<()> {
-    let mut penulis = Writer::from_path(fail)?;
-
-    for p in pekerja {
-        penulis.serialize(p)?;
-    }
-
-    penulis.flush()?;
-    println!("CSV ditulis: {}", fail);
-    Ok(())
-}
-
-fn baca_csv(fail: &str) -> csv::Result<Vec<Pekerja>> {
-    let mut pembaca = Reader::from_path(fail)?;
-    let mut rekod = Vec::new();
-
-    for hasil in pembaca.deserialize() {
-        let pekerja: Pekerja = hasil?;
-        rekod.push(pekerja);
-    }
-
-    Ok(rekod)
-}
-
-fn main() -> csv::Result<()> {
-    let pekerja = vec![
-        Pekerja { no_pekerja: "KADA001".into(), nama: "Ali Ahmad".into(),
-                  bahagian: "ICT".into(), gaji: 4500.0, aktif: true },
-        Pekerja { no_pekerja: "KADA002".into(), nama: "Siti Hawa".into(),
-                  bahagian: "HR".into(), gaji: 3800.0, aktif: true },
-    ];
-
-    tulis_csv("pekerja.csv", &pekerja)?;
-
-    let dibaca = baca_csv("pekerja.csv")?;
-    for p in &dibaca {
-        println!("{}: {} (RM{:.2})", p.no_pekerja, p.nama, p.gaji);
-    }
-
-    std::fs::remove_file("pekerja.csv")?;
-    Ok(())
-}
-```
+| Bab | Bila |
+|---|---|
+| [Serde](serde.md) | **Seterusnya:** menukar kandungan fail kepada struct |
+| [CSV](csv_manipulation.md) | Fail jadual |
+| [Drop & Lifecycle](drop_lifecycle.md) | `flush`, guard, fail kunci |
+| [Data Race](data_race_detection.md#race-di-luar-program) | Semak-kemudian-guna di tempat lain |
+| [Web Security](web_security.md) | Input pengguna secara umum |
+| [Error Handling](error_handling.md) | Konteks pada ralat |
 
 ---
 
-## JSON
+# 📋 Rujukan Pantas: File Operations
 
-```toml
-[dependencies]
-serde      = { version = "1", features = ["derive"] }
-serde_json = "1"
-```
-
-```rust
-use serde::{Serialize, Deserialize};
-use serde_json;
-use std::fs;
-use std::path::Path;
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Konfigurasi {
-    versi:   String,
-    pekerja: Vec<PekerjaMudah>,
-    tetapan: Tetapan,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct PekerjaMudah {
-    nama:     String,
-    bahagian: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Tetapan {
-    debug: bool,
-    port:  u16,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let konfig = Konfigurasi {
-        versi: "2.0".into(),
-        pekerja: vec![
-            PekerjaMudah { nama: "Ali".into(), bahagian: "ICT".into() },
-        ],
-        tetapan: Tetapan { debug: false, port: 8080 },
-    };
-
-    // Tulis JSON ke fail
-    let json = serde_json::to_string_pretty(&konfig)?;
-    fs::write("konfig.json", &json)?;
-    println!("JSON:\n{}", json);
-
-    // Baca dari fail
-    let kandungan = fs::read_to_string("konfig.json")?;
-    let dibaca: Konfigurasi = serde_json::from_str(&kandungan)?;
-    println!("Port: {}", dibaca.tetapan.port);
-
-    // Baca terus dari fail (lebih efisien)
-    let fail = fs::File::open("konfig.json")?;
-    let dibaca2: Konfigurasi = serde_json::from_reader(fail)?;
-    println!("Versi: {}", dibaca2.versi);
-
-    // Tulis terus ke fail
-    let fail = fs::File::create("konfig2.json")?;
-    serde_json::to_writer_pretty(fail, &konfig)?;
-
-    // Bersihkan
-    fs::remove_file("konfig.json")?;
-    fs::remove_file("konfig2.json")?;
-    Ok(())
-}
-```
+| Mahu | Tulis |
+|---|---|
+| baca teks | `fs::read_to_string(p)?` |
+| baca baris | `for b in BufReader::new(File::open(p)?).lines() { let b = b?; }` |
+| tulis (kosongkan dahulu) | `fs::write(p, isi)?` |
+| tulis atom | `NamedTempFile::new_in(folder)?`, tulis, `sync_all`, `persist(p)?` |
+| tambah pada log | `OpenOptions::new().append(true).create(true).open(p)?`, satu `write_all` setiap baris |
+| cipta, gagal jika ada | `File::create_new(p)?` |
+| banyak tulisan kecil | `BufWriter::new(f)`, kemudian `flush()?` |
+| salin, pindah, padam | `fs::copy`, `fs::rename`, `fs::remove_file` |
+| folder | `fs::create_dir_all`, `fs::read_dir`, `fs::remove_dir_all` |
+| seluruh pokok | `WalkDir::new(p)` |
+| wujudkah? | `fs::exists(p)?` |
+| sambungan ialah csv? | `p.extension().is_some_and(\|e\| e == "csv")` |
+| lompat dalam fail | `f.seek(SeekFrom::Start(n))?`, `f.rewind()?` |
+| laluan sebenar | `fs::canonicalize(p)?` |
 
 ---
 
-## TOML
-
-```toml
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-toml  = "0.9"
-```
-
-```rust
-use serde::{Serialize, Deserialize};
-use std::fs;
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AppConfig {
-    aplikasi: AppSection,
-    pangkalan: DbSection,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AppSection {
-    nama:  String,
-    port:  u16,
-    debug: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct DbSection {
-    url:     String,
-    pool:    u32,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let toml_str = r#"
-        [aplikasi]
-        nama  = "KADA API"
-        port  = 8080
-        debug = false
-
-        [pangkalan]
-        url  = "mysql://localhost/kada_db"
-        pool = 10
-    "#;
-
-    // Parse TOML
-    let konfig: AppConfig = toml::from_str(toml_str)?;
-    println!("{} pada :{}", konfig.aplikasi.nama, konfig.aplikasi.port);
-
-    // Tulis TOML
-    fs::write("konfig.toml", toml_str)?;
-    let kandungan = fs::read_to_string("konfig.toml")?;
-    let dibaca: AppConfig = toml::from_str(&kandungan)?;
-    println!("DB: {}", dibaca.pangkalan.url);
-
-    // Serialize ke TOML
-    let toml_output = toml::to_string_pretty(&konfig)?;
-    println!("TOML:\n{}", toml_output);
-
-    fs::remove_file("konfig.toml")?;
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 9: Async File I/O ⚡
-
-```toml
-[dependencies]
-tokio = { version = "1", features = ["full"] }
-```
-
-```rust
-use tokio::fs;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, AsyncBufReadExt, BufReader};
-
-#[tokio::main]
-async fn main() -> std::io::Result<()> {
-    // ── Baca fail async ───────────────────────────────────────
-    let kandungan = fs::read_to_string("Cargo.toml").await?;
-    println!("Panjang: {}", kandungan.len());
-
-    let bytes = fs::read("Cargo.toml").await?;
-    println!("Bytes: {}", bytes.len());
-
-    // ── Tulis fail async ──────────────────────────────────────
-    fs::write("output.txt", "Hello async!\n").await?;
-
-    // ── Buka fail dan baca baris per baris async ──────────────
-    let fail = fs::File::open("Cargo.toml").await?;
-    let mut pembaca = BufReader::new(fail);
-    let mut baris = String::new();
-
-    loop {
-        baris.clear();
-        let n = pembaca.read_line(&mut baris).await?;
-        if n == 0 { break; }
-        print!("{}", baris);
-    }
-
-    // ── Async operasi fail lain ───────────────────────────────
-    fs::copy("Cargo.toml", "Cargo.toml.bak").await?;
-    fs::rename("Cargo.toml.bak", "bak.toml").await?;
-    fs::remove_file("bak.toml").await?;
-    fs::create_dir_all("temp/sub").await?;
-    fs::remove_dir_all("temp").await?;
-
-    // ── Serentak — baca banyak fail sekaligus! ────────────────
-    let (r1, r2) = tokio::join!(
-        fs::read_to_string("Cargo.toml"),
-        fs::read_to_string("Cargo.lock"),
-    );
-
-    println!("Cargo.toml: {} bytes", r1.unwrap_or_default().len());
-    println!("Cargo.lock: {} bytes", r2.unwrap_or_default().len());
-
-    // ── Spawn concurrent tasks ────────────────────────────────
-    let mut tugasan = Vec::new();
-    for i in 0..5 {
-        tugasan.push(tokio::spawn(async move {
-            let nama = format!("fail_{}.txt", i);
-            fs::write(&nama, format!("Kandungan fail {}", i)).await?;
-            let kandungan = fs::read_to_string(&nama).await?;
-            fs::remove_file(&nama).await?;
-            Ok::<_, std::io::Error>(kandungan.len())
-        }));
-    }
-
-    for (i, t) in tugasan.into_iter().enumerate() {
-        println!("Fail {}: {} bytes", i, t.await.unwrap().unwrap());
-    }
-
-    fs::remove_file("output.txt").await?;
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 10: Mini Project — Sistem Pengurusan Fail 📂
-
-```toml
-[dependencies]
-walkdir   = "2"
-chrono    = "0.4"
-serde     = { version = "1", features = ["derive"] }
-serde_json = "1"
-```
-
-```rust
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::io;
-use serde::{Serialize, Deserialize};
-use std::collections::HashMap;
-use walkdir::WalkDir;
-
-// ─── Types ────────────────────────────────────────────────────
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct InfoFail {
-    laluan:      String,
-    nama:        String,
-    sambungan:   Option<String>,
-    saiz:        u64,
-    ubah_pada:   u64,  // Unix timestamp
-    adalah_dir:  bool,
-}
-
-#[derive(Debug, Serialize)]
-struct LaporanDirektori {
-    direktori:     String,
-    jumlah_fail:   usize,
-    jumlah_dir:    usize,
-    jumlah_saiz:   u64,
-    mengikut_ext:  HashMap<String, (usize, u64)>, // ext → (kiraan, saiz)
-    fail_terbesar: Vec<InfoFail>,
-    fail_terkini:  Vec<InfoFail>,
-}
-
-// ─── Fungsi Utama ─────────────────────────────────────────────
-
-fn kumpul_info(direktori: &Path, max_depth: usize) -> io::Result<Vec<InfoFail>> {
-    let mut senarai = Vec::new();
-
-    for entri in WalkDir::new(direktori)
-        .max_depth(max_depth)
-        .into_iter()
-        .filter_map(|e| e.ok())
-    {
-        let meta = entri.metadata()?;
-        let laluan = entri.path();
-
-        let ubah_pada = meta.modified()
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        senarai.push(InfoFail {
-            laluan:    laluan.to_string_lossy().to_string(),
-            nama:      entri.file_name().to_string_lossy().to_string(),
-            sambungan: laluan.extension().map(|e| e.to_string_lossy().to_string()),
-            saiz:      if meta.is_file() { meta.len() } else { 0 },
-            ubah_pada,
-            adalah_dir: meta.is_dir(),
-        });
-    }
-
-    Ok(senarai)
-}
-
-fn jana_laporan(direktori: &Path) -> io::Result<LaporanDirektori> {
-    let semua = kumpul_info(direktori, usize::MAX)?;
-
-    let mut mengikut_ext: HashMap<String, (usize, u64)> = HashMap::new();
-    let mut fail_sahaja: Vec<&InfoFail> = Vec::new();
-
-    let mut jumlah_fail = 0;
-    let mut jumlah_dir = 0;
-    let mut jumlah_saiz = 0u64;
-
-    for info in &semua {
-        if info.adalah_dir {
-            jumlah_dir += 1;
-        } else {
-            jumlah_fail += 1;
-            jumlah_saiz += info.saiz;
-            fail_sahaja.push(info);
-
-            let ext = info.sambungan.clone().unwrap_or_else(|| "(tiada)".into());
-            let rekod = mengikut_ext.entry(ext).or_insert((0, 0));
-            rekod.0 += 1;
-            rekod.1 += info.saiz;
-        }
-    }
-
-    // 5 fail terbesar
-    let mut ikut_saiz = fail_sahaja.clone();
-    ikut_saiz.sort_by(|a, b| b.saiz.cmp(&a.saiz));
-    let fail_terbesar: Vec<InfoFail> = ikut_saiz.iter().take(5).map(|&f| f.clone()).collect();
-
-    // 5 fail terkini
-    let mut ikut_masa = fail_sahaja;
-    ikut_masa.sort_by(|a, b| b.ubah_pada.cmp(&a.ubah_pada));
-    let fail_terkini: Vec<InfoFail> = ikut_masa.iter().take(5).map(|&f| f.clone()).collect();
-
-    Ok(LaporanDirektori {
-        direktori:   direktori.to_string_lossy().to_string(),
-        jumlah_fail,
-        jumlah_dir,
-        jumlah_saiz,
-        mengikut_ext,
-        fail_terbesar,
-        fail_terkini,
-    })
-}
-
-fn format_saiz(bait: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * KB;
-    const GB: u64 = 1024 * MB;
-
-    if bait >= GB      { format!("{:.2} GB", bait as f64 / GB as f64) }
-    else if bait >= MB { format!("{:.2} MB", bait as f64 / MB as f64) }
-    else if bait >= KB { format!("{:.2} KB", bait as f64 / KB as f64) }
-    else               { format!("{} bytes", bait) }
-}
-
-fn cari_fail_duplikat(direktori: &Path) -> io::Result<HashMap<u64, Vec<String>>> {
-    // Cari fail dengan saiz yang sama (mungkin duplikat)
-    let mut ikut_saiz: HashMap<u64, Vec<String>> = HashMap::new();
-
-    for entri in WalkDir::new(direktori)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-    {
-        let saiz = entri.metadata()?.len();
-        if saiz > 0 { // ignore fail kosong
-            ikut_saiz
-                .entry(saiz)
-                .or_default()
-                .push(entri.path().to_string_lossy().to_string());
-        }
-    }
-
-    // Hanya simpan yang ada lebih dari 1 fail (mungkin duplikat)
-    Ok(ikut_saiz.into_iter().filter(|(_, v)| v.len() > 1).collect())
-}
-
-fn bersih_fail_lama(direktori: &Path, hari: u64) -> io::Result<(usize, u64)> {
-    let had_masa = std::time::SystemTime::now()
-        .duration_since(std::time::SystemTime::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-        - (hari * 86400);
-
-    let mut dipadam = 0;
-    let mut saiz_dikitar = 0u64;
-
-    for entri in WalkDir::new(direktori)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-    {
-        let meta = entri.metadata()?;
-        let ubah = meta.modified()
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
-            .duration_since(std::time::SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-
-        if ubah < had_masa {
-            println!("  Padam: {}", entri.path().display());
-            saiz_dikitar += meta.len();
-            // fs::remove_file(entri.path())?; // uncomment untuk padam betul
-            dipadam += 1;
-        }
-    }
-
-    Ok((dipadam, saiz_dikitar))
-}
-
-// ─── Main ──────────────────────────────────────────────────────
-
-fn main() -> io::Result<()> {
-    let direktori = Path::new(".");
-
-    println!("{}", "═".repeat(60));
-    println!("{:^60}", "SISTEM PENGURUSAN FAIL KADA");
-    println!("{}", "═".repeat(60));
-
-    // Jana laporan
-    println!("\n📊 Jana laporan untuk: {}\n", direktori.display());
-
-    let laporan = jana_laporan(direktori)?;
-
-    println!("Ringkasan:");
-    println!("  Jumlah fail:      {:>10}", laporan.jumlah_fail);
-    println!("  Jumlah direktori: {:>10}", laporan.jumlah_dir);
-    println!("  Jumlah saiz:      {:>10}", format_saiz(laporan.jumlah_saiz));
-
-    // Mengikut sambungan
-    println!("\nSambungan fail:");
-    let mut ext_senarai: Vec<(&String, &(usize, u64))> = laporan.mengikut_ext.iter().collect();
-    ext_senarai.sort_by(|a, b| b.1.1.cmp(&a.1.1)); // sort by saiz
-
-    for (ext, (kiraan, saiz)) in ext_senarai.iter().take(10) {
-        println!("  .{:<12} {:>5} fail  {:>12}",
-            ext, kiraan, format_saiz(*saiz));
-    }
-
-    // Fail terbesar
-    println!("\nFail terbesar:");
-    for fail in &laporan.fail_terbesar {
-        println!("  {:>12}  {}", format_saiz(fail.saiz), fail.laluan);
-    }
-
-    // Fail terkini
-    println!("\nFail terkini diubah:");
-    for fail in &laporan.fail_terkini {
-        println!("  {}", fail.laluan);
-    }
-
-    // Simpan laporan
-    let laporan_json = serde_json::to_string_pretty(&laporan)?;
-    fs::write("laporan_fail.json", &laporan_json)?;
-    println!("\n✔ Laporan disimpan: laporan_fail.json");
-
-    // Cari kemungkinan duplikat
-    println!("\nMencari kemungkinan duplikat...");
-    let duplikat = cari_fail_duplikat(direktori)?;
-    if duplikat.is_empty() {
-        println!("  Tiada duplikat dijumpai");
-    } else {
-        for (saiz, fail_list) in duplikat.iter().take(5) {
-            println!("  Saiz {} — {} fail mungkin duplikat:",
-                format_saiz(*saiz), fail_list.len());
-            for f in fail_list {
-                println!("    {}", f);
-            }
-        }
-    }
-
-    // Bersihkan fail lama (demo — tidak padam sebenar)
-    println!("\nSemak fail lama (>30 hari)...");
-    let (kiraan, saiz) = bersih_fail_lama(direktori, 30)?;
-    println!("  {} fail ({}) akan dipadam",
-        kiraan, format_saiz(saiz));
-
-    // Bersihkan
-    fs::remove_file("laporan_fail.json")?;
-
-    println!("\n{}", "═".repeat(60));
-    println!("Selesai!");
-
-    Ok(())
-}
-```
-
----
-
-# 📋 Rujukan Pantas — File Operations Cheat Sheet
-
-## Operasi Fail Asas
-
-```rust
-// Baca
-fs::read_to_string("fail.txt")?      // → String
-fs::read("fail.bin")?                 // → Vec<u8>
-
-// Tulis (overwrite)
-fs::write("fail.txt", "kandungan")?
-fs::write("fail.bin", &bytes)?
-
-// Append
-OpenOptions::new().append(true).create(true).open("log.txt")?
-
-// Salin
-fs::copy("dari.txt", "ke.txt")?       // → u64 (bytes)
-
-// Pindah/Rename
-fs::rename("lama.txt", "baru.txt")?
-
-// Padam
-fs::remove_file("fail.txt")?
-
-// Metadata
-fs::metadata("fail.txt")?             // → Metadata
-```
-
-## Buka Fail dengan Pilihan
-
-```rust
-use std::fs::OpenOptions;
-
-OpenOptions::new()
-    .read(true)       // boleh baca
-    .write(true)      // boleh tulis
-    .create(true)     // buat kalau tiada
-    .create_new(true) // buat BARU sahaja (gagal kalau ada)
-    .append(true)     // tambah di hujung
-    .truncate(true)   // kosongkan fail bila buka
-    .open("fail.txt")?
-```
-
-## Path Operations
-
-```rust
-Path::new("dir/fail.txt")
-PathBuf::from("dir/fail.txt")
-path.join("subfail")           // gabung path
-path.exists()                  // semak kewujudan
-path.is_file()                 // adakah fail?
-path.is_dir()                  // adakah direktori?
-path.file_name()               // nama fail → Option<OsStr>
-path.file_stem()               // nama tanpa ext → Option<OsStr>
-path.extension()               // sambungan → Option<OsStr>
-path.parent()                  // direktori ibu → Option<&Path>
-path.with_extension("pdf")     // tukar sambungan
-path.to_str()                  // → Option<&str>
-path.display()                 // untuk println!
-```
-
-## Direktori
-
-```rust
-fs::create_dir("baru")?
-fs::create_dir_all("a/b/c")?   // rekursif
-fs::remove_dir("kosong")?
-fs::remove_dir_all("penuh")?   // rekursif (padam semua!)
-fs::read_dir(".")?             // → iterator DirEntry
-```
-
-## BufReader & BufWriter
-
-```rust
-// Baca baris per baris
-let pembaca = BufReader::new(File::open("fail.txt")?);
-for baris in pembaca.lines() {
-    let baris = baris?; // String
-}
-
-// Tulis dengan buffer (lebih laju!)
-let penulis = BufWriter::new(File::create("fail.txt")?);
-writeln!(penulis, "Baris {}", n)?;
-penulis.flush()?; // penting!
-```
-
-## Async (Tokio)
-
-```rust
-tokio::fs::read_to_string("fail.txt").await?
-tokio::fs::write("fail.txt", data).await?
-tokio::fs::copy("dari", "ke").await?
-tokio::fs::rename("lama", "baru").await?
-tokio::fs::remove_file("fail.txt").await?
-tokio::fs::create_dir_all("a/b").await?
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **Log Rotator** — rotate fail log bila saiz melebihi had, simpan N log lama
-2. **File Synchronizer** — sync fail antara dua direktori (hanya tulis yang berubah)
-3. **Fail Encryptor** — encrypt/decrypt fail dengan XOR atau AES
-4. **CSV to JSON Converter** — baca CSV, tukar ke JSON, dengan progress bar
-5. **Directory Watcher** — detect perubahan dalam direktori (fail baru, ubah, padam)
-
----
-
-*File operations dalam Rust — selamat, cekap, dan expressive.*
-*Drop menutup fail automatik. BufWriter mempercepatkan I/O.*
-*Atomic write melindungi data anda dari corruption.* 🦀
+*Admin menekan Simpan lagi. Pada saat itu juga, seorang pelawat membuka laman. Dia mendapat tetapan lama, dan tidak perasan apa-apa.* 🦀
