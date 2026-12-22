@@ -120,6 +120,7 @@ menerangkan semula dari awal.
 | Enum ↔ nombor | [Type Conversions › Enum  Nombor](type_conversions.md#enum--nombor) | — |
 | Closure & `move` | [Closures & Iterators › BAB 2: Closure Menangkap Variable](closures_iterators.md#bab-2-closure-menangkap-variable-) | [Syntax Tradeoffs › BAB 9: Closures  Tiga Jenis yang Mengelirukan](syntax_tradeoffs.md#bab-9-closures--tiga-jenis-yang-mengelirukan-) |
 | Iterator & sifat malas (lazy) | [Closures & Iterators › BAB 6: Iterator Itu Malas (Lazy)](closures_iterators.md#bab-6-iterator-itu-malas-lazy-) | [Chaining & Idiomatic](chaining_idiomatic.md) |
+| `size_hint` & alokasi `collect()` | [Chaining & Idiomatic › Di Bawah Tabir](chaining_idiomatic.md#-di-bawah-tabir) | — |
 | `Box`, `Rc`, `Arc`, `Weak` | [Smart Pointers](smart_pointers.md) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
 | Kitaran `Rc`, `upgrade()`, `new_cyclic` | [Smart Pointers › BAB 6: Weak<T>  Elak Reference Cycle](smart_pointers.md#bab-6-weakt--elak-reference-cycle-) | [Linked List › Rc ke Dua-dua Arah: Bocor](linkedlists.md#rc-ke-dua-dua-arah-bocor) |
 | `Rc::get_mut`, `Rc::make_mut`, `Rc::try_unwrap` | [Smart Pointers › BAB 4: Mengubah Isi Rc](smart_pointers.md#bab-4-mengubah-isi-rc-) | [Smart Pointers › BAB 5: Mengambil Semula Isinya](smart_pointers.md#bab-5-mengambil-semula-isinya-) |
@@ -131,6 +132,7 @@ menerangkan semula dari awal.
 | `OnceLock` & `LazyLock` | [Interior Mutability › BAB 7: OnceCell & OnceLock](interior_mutability.md#bab-7-oncecell--oncelock-) | [Interior Mutability › BAB 8: LazyCell & LazyLock](interior_mutability.md#bab-8-lazycell--lazylock-) |
 | RAII & trait `Drop` | [Drop & Lifecycle](drop_lifecycle.md) | — |
 | Susunan drop | [Drop & Lifecycle › BAB 3: Drop Order  Siapa Di-drop Dulu?](drop_lifecycle.md#bab-3-drop-order--siapa-di-drop-dulu-) | — |
+| *Drop glue* & pembersihan semasa panic | [Drop & Lifecycle › Di Bawah Tabir](drop_lifecycle.md#-di-bawah-tabir) | — |
 | `BufWriter` dan ralat yang hilang semasa drop | [Drop & Lifecycle › BAB 5: File Handle  Bila Ia Ditutup?](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-) | [File Operations › BufReader & BufWriter: Kurangkan Perjalanan](file_operations.md#bufreader--bufwriter-kurangkan-perjalanan) |
 | Guard batal/sah (rollback secara lalai) | [Drop & Lifecycle › BAB 8: Guard Pattern](drop_lifecycle.md#bab-8-guard-pattern-) | — |
 | Bila `Drop` tidak berjalan (`process::exit`, abort) | [Drop & Lifecycle › BAB 10: Bila Drop Tidak Berjalan](drop_lifecycle.md#bab-10-bila-drop-tidak-berjalan-) | — |
@@ -139,6 +141,7 @@ menerangkan semula dari awal.
 | Ujian lemah & mutasi (adakah ujian boleh merah?) | [Unit Testing › BAHAGIAN 10: Ujian untuk Ujian Anda](unit_testing.md#bahagian-10-ujian-untuk-ujian-anda-) | — |
 | Fixture, ujian jadual, `#[track_caller]` | [Unit Testing › BAHAGIAN 3: Test Helpers & Fixtures](unit_testing.md#bahagian-3-test-helpers--fixtures-) | — |
 | Ujian yang saling mengganggu | [Unit Testing › BAHAGIAN 4: Setup & Teardown](unit_testing.md#bahagian-4-setup--teardown-) | — |
+| Apa yang `cargo test` bina, tangkapan output | [Unit Testing › Di Bawah Tabir](unit_testing.md#-di-bawah-tabir) | — |
 | Property testing (`proptest`) | [Unit Testing › Periksa Sifat, Bukan Contoh](unit_testing.md#periksa-sifat-bukan-contoh) | — |
 | Integration test | [Unit Testing › BAHAGIAN 7: Integration Tests](unit_testing.md#bahagian-7-integration-tests-) | — |
 | Doc test | [Unit Testing › BAHAGIAN 8: Doc Tests](unit_testing.md#bahagian-8-doc-tests-) | [Cargo & Projek › Doc Tests](cargo.md#doc-tests) |
@@ -170,6 +173,7 @@ menerangkan semula dari awal.
 | FFI (panggil C) | [Unsafe Rust › BAB 6: FFI: Bercakap dengan C dan PHP](unsafe_rust.md#bab-6-ffi-bercakap-dengan-c-dan-php-) | — |
 | Panggil Rust daripada PHP | [Unsafe Rust › Dipanggil oleh PHP](unsafe_rust.md#dipanggil-oleh-php) | — |
 | Undefined behavior & Miri | [Unsafe Rust › BAB 3: Undefined Behavior dan Miri](unsafe_rust.md#bab-3-undefined-behavior-dan-miri-) | [Data Race Detection › BAB 5: Miri, Penterjemah yang Curiga](data_race_detection.md#bab-5-miri-penterjemah-yang-curiga-) |
+| `noalias`: kenapa dua `&mut` memberi jawapan salah | [Unsafe Rust › Di Bawah Tabir](unsafe_rust.md#-di-bawah-tabir) | — |
 | `// SAFETY:` & API *sound* | [Unsafe Rust › BAB 5: API Selamat di Atas Kod Unsafe](unsafe_rust.md#bab-5-api-selamat-di-atas-kod-unsafe-) | [Unsafe Rust › BAB 4: Kontrak: unsafe fn dan // SAFETY:](unsafe_rust.md#bab-4-kontrak-unsafe-fn-dan--safety-) |
 | `static mut` & penggantinya | [Unsafe Rust › BAB 7: static mut, dan Penggantinya](unsafe_rust.md#bab-7-static-mut-dan-penggantinya-) | — |
 | `transmute` & `union` | [Unsafe Rust › BAB 9: transmute dan union](unsafe_rust.md#bab-9-transmute-dan-union-) | — |

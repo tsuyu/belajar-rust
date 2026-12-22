@@ -844,6 +844,55 @@ Membina derive yang lengkap, langkah demi langkah: [Derive Guide](derive_guide.m
 
 ---
 
+# 🔬 Di Bawah Tabir
+
+**Input macro ialah token, bukan kod.** Ia dipecahkan kepada token dahulu, dan itu sahaja syaratnya:
+
+```rust
+macro_rules! lima {
+    () => { 5 };
+}
+
+macro_rules! teks {
+    ($($t:tt)*) => { stringify!($($t)*) };
+}
+
+macro_rules! buang {
+    ($($t:tt)*) => {};
+}
+
+buang! { ini bukan Rust: 5 + + jika (maka) { lain } @ ; }
+
+fn main() {
+    println!("{}", lima!() + 1);
+    println!("{}", teks!(lima!() + 1));
+}
+```
+
+```text
+6
+lima!() + 1
+```
+
+- `buang!` menerima ayat mengarut, kerana setiap perkataannya token yang sah. Ia menolak `( ]` (`mismatched closing delimiter`) dan `don't` (``prefix `don` is unknown``): kedua-duanya gagal sebelum macro itu bermula.
+- **Macro luar berjalan dahulu.** `teks!` menerima token `lima!()`, bukan `5`. Ini bertentangan dengan fungsi, yang hujahnya siap dikira dahulu. Sebab itu anda tidak boleh memberi hasil satu macro kepada macro lain untuk dipadankan.
+
+**Tanda di belakang hygiene.** [Bab 5](#bab-5-hygiene-) berkata compiler menanda setiap nama. Tanda itu boleh dilihat. Bagi `ganda!(hasil + 1)` (ringkasan output `-Zunpretty=expanded,hygiene`, bendera nightly):
+
+```text
+let hasil#0 = 100;
+let y = {
+    let hasil#4 = (hasil#0 + 1) * 2;
+    hasil#4
+};
+```
+
+`#0` ialah kod yang anda tulis. `#4` ialah nama yang lahir daripada kembangan ini. Bagi compiler, `hasil#0` dan `hasil#4` sama berbezanya dengan `a` dan `b`. Kembangan seterusnya mendapat nombor yang lain.
+
+**Kosnya semasa compile.** Tiada macro yang tinggal dalam program siap. Yang tinggal ialah kod hasilnya, **satu salinan bagi setiap panggilan**. Macro lima puluh baris yang dipanggil seratus kali ialah lima ribu baris untuk diperiksa. Letak kerja sebenar dalam fungsi biasa, dan biarkan macro hanya memanggilnya.
+
+---
+
 # 🧪 Dari Salah ke Betul: 5 Ralat
 
 Kebanyakan ralat macro tidak mempunyai kod `E0…`, jadi `rustc --explain` tidak membantu. Baca dua tempat: baris panggilan, dan baris di dalam macro.

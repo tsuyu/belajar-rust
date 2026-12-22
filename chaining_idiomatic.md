@@ -1232,6 +1232,49 @@ fn main() {
 
 ---
 
+# 🔬 Di Bawah Tabir
+
+Rantai ialah struct bersarang yang malas ([Closures & Iterators](closures_iterators.md#-di-bawah-tabir-apa-sebenarnya-berlaku)). Yang jarang diceritakan: bagaimana `collect()` tahu **berapa besar** `Vec` yang perlu dibuat? Ia bertanya kepada rantai itu, melalui `size_hint()`: sekurang-kurangnya berapa, dan paling banyak berapa.
+
+```rust
+fn main() {
+    let v: Vec<u32> = (0..1000).collect();
+    println!("map     : {:?}", v.iter().map(|n| n * 2).size_hint());
+    println!("filter  : {:?}", v.iter().filter(|n| **n < 1000).size_hint());
+    println!("take    : {:?}", v.iter().take(10).size_hint());
+    println!("flat_map: {:?}", v.iter().flat_map(|n| vec![*n]).size_hint());
+
+    let sedikit: Vec<u32> = v.into_iter().filter(|n| n % 100 == 0).collect();
+    println!("len {}, capacity {}", sedikit.len(), sedikit.capacity());
+}
+```
+
+```text
+map     : (1000, Some(1000))
+filter  : (0, Some(1000))
+take    : (10, Some(10))
+flat_map: (0, None)
+len 10, capacity 1000
+```
+
+Kami mengira alokasi bagi 1000 nombor, dengan allocator seperti dalam [Clone dalam Hot Path](clone_bottleneck_refactor.md) (rustc 1.100.1):
+
+| Rantai | Alokasi | Kenapa |
+|---|---|---|
+| `iter().map(…).collect()` | 1 | saiznya sudah pasti |
+| `iter().copied().filter(…).collect()`, semua lulus | 9 | ruangnya membesar: 4, 8, 16 … 1024 |
+| `Vec::with_capacity(v.len())`, kemudian `extend(rantai filter)` | 1 | anda yang memberitahunya |
+| `map(…).collect()`, kemudian `map(…).collect()` lagi | 2 | satu `Vec` bagi setiap `collect` |
+| `into_iter().map(…).collect()` | **0** | `Vec` asal digunakan semula |
+
+- `filter` tidak tahu berapa yang akan lulus, jadi ia menjawab dengan jujur: "mungkin sifar". `collect` ke dalam `Result` juga begitu, kerana ia mungkin berhenti awal.
+- **Baris terakhir program itu perangkap.** `into_iter()` memberikan `Vec` lama, dan `collect` menggunakan semula ruangnya: sepuluh nombor, dalam ruang untuk seribu. Tiada masalah jika ia segera dibuang. Jika ia disimpan lama, panggil `shrink_to_fit()`.
+- Penggunaan semula itu keputusan std, bukan janji. Jangan tulis kod yang bergantung padanya.
+
+Sembilan alokasi untuk seribu item biasanya tidak penting. Ia mula penting di dalam gelung yang berjalan sejuta kali, dan ketika itu anda mengukurnya dahulu.
+
+---
+
 # 📌 Intipati
 
 - Rantai yang baik: satu langkah setiap baris, nama closure yang bermakna, tiada kesan

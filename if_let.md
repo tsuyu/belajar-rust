@@ -115,6 +115,7 @@ Bab 6  → if let dengan Enums
 Bab 7  → if let dalam Struct Methods
 Bab 8  → if let vs match — Bila Pilih Apa
 Bab 9  → Skop temporari, async
+🔬     → Di Bawah Tabir
 🧪     → Dari Salah ke Betul: 5 Ralat
 🏗️     → Makmal: Pengurai Log
 ```
@@ -967,6 +968,62 @@ Output:
 [10, 20, 6]
 ```
 </details>
+
+---
+
+# 🔬 Di Bawah Tabir
+
+**Satu soalan, tiga ejaan.** Kami mengkompil tiga fungsi ini dengan `-O` (x86-64, Windows, rustc 1.100.1):
+
+```rust,noplayground
+pub fn guna_if_let(x: Option<u32>) -> u32 {
+    if let Some(n) = x { n + 1 } else { 0 }
+}
+
+pub fn guna_match(x: Option<u32>) -> u32 {
+    match x {
+        Some(n) => n + 1,
+        None => 0,
+    }
+}
+
+pub fn guna_let_else(x: Option<u32>) -> u32 {
+    let Some(n) = x else { return 0 };
+    n + 1
+}
+```
+
+```text
+guna_if_let:
+	incl	%edx            ; n + 1
+	xorl	%eax, %eax      ; 0
+	testb	$1, %cl         ; Some?
+	cmovnel	%edx, %eax      ; jika ya, ambil n + 1
+	retq
+
+guna_let_else = guna_if_let
+guna_match = guna_if_let
+```
+
+(Ulasan ditambah oleh kami. Untuk mencubanya sendiri, letak `#[unsafe(no_mangle)]` di atas setiap fungsi. Tanpanya, fungsi sekecil ini tidak muncul dalam assembly sebuah library.) Tiga nama, satu fungsi. Malah tiada lompatan: kedua-dua jawapan disediakan, kemudian satu dipilih. Pilih bentuk yang paling mudah dibaca, bukan yang "paling laju".
+
+**`while let` menilai semula ungkapannya.** Bagi `while let Some(n) = v.pop() { j += n; }`, MIR (dipendekkan) ialah satu bulatan:
+
+```text
+bb1: _3 = Vec::<u32>::pop(copy _1)            ← setiap pusingan bermula di SINI
+bb2: _4 = discriminant(_3);
+     switchInt(move _4) -> [1: bb3, 0: bb5]   ← 1 = Some, 0 = None
+bb3: _5 = copy ((_3 as Some).0: u32); …       ← badan
+     goto -> bb1
+bb5: … return
+```
+
+Anak panah kembali ke `bb1`, iaitu ke **ungkapan** itu, bukan ke badan. Dua perkara dalam bab ini datang dari situ:
+
+- `while let Some(x) = v.iter().next()` tidak pernah tamat, kerana `v.iter()` dibina semula setiap pusingan.
+- Nilai sementara dalam ungkapan itu (guard daripada `lock()`) dibuat setiap pusingan, dan hidup sepanjang badan: [Skop Temporari](#-skop-temporari-dalam-while-let-dan-if-let).
+
+"Kod mesin yang sama" berlaku untuk nilai biasa seperti di atas. Jika ungkapan itu mencipta guard, `if let … else` dan `match` melepaskannya pada **masa yang berbeza** dalam edition 2024, jadi kedua-duanya tidak boleh ditukar ganti tanpa berfikir.
 
 ---
 

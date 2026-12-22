@@ -54,6 +54,7 @@ Bahagian 6  → Type State Pattern
 Bahagian 7  → Command Pattern
 Bahagian 8  → State Machine
 Bahagian 9  → Extension Trait
+🔬          → Di Bawah Tabir
 🏗️          → Makmal: Undo/Redo dengan Command Pattern
 ```
 
@@ -1041,6 +1042,64 @@ fn main() {
 
 Trait itu mesti di-`use` di tempat method dipanggil. Kenapa pattern ini dibenarkan oleh orphan
 rule, `ResultExt`, dan contoh lebih besar: [Orphan Rule › Extension Trait](orphan_rule.md#bab-5-cara-kerja-sekeliling-3-extension-trait-).
+
+---
+
+# 🔬 Di Bawah Tabir
+
+Berapa kos pattern ini semasa program berjalan? Ukur saiznya:
+
+```rust
+# #![allow(dead_code)]
+use std::marker::PhantomData;
+use std::mem::size_of;
+
+struct PekerjaId(u32);
+struct AlamatEmel(String);
+
+struct Tiada;
+struct Ada;
+struct Pembina<N, G> {
+    nama: Option<String>,
+    bahagian: String,
+    gaji: Option<f64>,
+    _phantom: PhantomData<(N, G)>,
+}
+
+trait Strategi {}
+struct HargaPenuh;
+struct Diskaun {
+    peratus: f64,
+    kuantiti_min: u32,
+}
+impl Strategi for HargaPenuh {}
+impl Strategi for Diskaun {}
+
+struct Pengira<S: Strategi> {
+    strategi: S,
+}
+
+fn main() {
+    println!("newtype   : {} {}", size_of::<PekerjaId>(), size_of::<AlamatEmel>());
+    println!("type state: {} {}", size_of::<Pembina<Tiada, Tiada>>(), size_of::<Pembina<Ada, Ada>>());
+    println!("generik   : {} {}", size_of::<Pengira<HargaPenuh>>(), size_of::<Pengira<Diskaun>>());
+    println!("dyn       : {}", size_of::<Box<dyn Strategi>>());
+}
+```
+
+```text
+newtype   : 4 24
+type state: 64 64
+generik   : 0 16
+dyn       : 16
+```
+
+- **Newtype** sama saiznya dengan `u32` dan `String` di dalamnya. Perlindungan itu berlaku semasa compile sahaja.
+- **Type state** tidak menyimpan penandanya. `Tiada` dan `Ada` wujud semasa compile sahaja. `Option<String>` masih ada, dan `bina()` masih memanggil `unwrap()`; jenis itulah yang menjamin `unwrap()` itu tidak gagal. Harganya: `Pembina<Tiada, Tiada>` dan `Pembina<Ada, Ada>` ialah dua jenis, jadi satu `Vec` tidak boleh menyimpan kedua-duanya. Jika keadaan datang daripada pangkalan data, guna [enum](#bahagian-8-state-machine-).
+- **Strategy generik** ialah strategi itu sendiri. `HargaPenuh` tiada medan, jadi ia tidak mengambil ruang.
+- **Strategy `dyn`** ialah dua penunjuk: data dan [vtable](trait_system.md#-di-bawah-tabir-monomorphization-vtable-dan-fat-pointer). Kami mengira alokasi: `Box::new` bagi strategi tanpa medan membuat **0**, dan bagi strategi yang ada medan, 1. Jadi `Box<dyn …>` untuk struct kosong lebih murah daripada rupanya.
+
+Pilih `dyn` apabila strategi ditukar semasa program berjalan, seperti `tukar_strategi`. Itu keperluan, bukan soal prestasi.
 
 ---
 

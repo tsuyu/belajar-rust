@@ -891,6 +891,55 @@ Projek yang tidak memerlukannya langsung boleh menulis `#![forbid(unsafe_code)]`
 
 ---
 
+# 🔬 Di Bawah Tabir
+
+Kenapa wang dalam senario hanya muncul dalam `--release`? Dua fungsi ini membuat kerja yang sama. Yang satu menerima `&mut`, yang satu lagi raw pointer:
+
+```rust,noplayground
+pub fn rujukan(a: &mut i64, b: &mut i64) -> i64 {
+    *a = 1;
+    *b = 2;
+    *a
+}
+
+/// # Safety
+/// `a` dan `b` mesti sah untuk dibaca dan ditulis. Kedua-duanya boleh menunjuk ke tempat yang sama.
+pub unsafe fn penunjuk(a: *mut i64, b: *mut i64) -> i64 {
+    // SAFETY: dijamin oleh pemanggil.
+    unsafe {
+        *a = 1;
+        *b = 2;
+        *a
+    }
+}
+```
+
+Dengan `-O` (x86-64, Windows, rustc 1.100.1; `#[unsafe(no_mangle)]` ditambah pada kedua-duanya supaya namanya kekal, dan ulasan ditambah oleh kami):
+
+```text
+rujukan:                          penunjuk:
+	movq	$1, (%rcx)                	movq	$1, (%rcx)
+	movq	$2, (%rdx)                	movq	$2, (%rdx)
+	movl	$1, %eax   ; "mesti 1"    	movq	(%rcx), %rax   ; baca semula
+	retq                              	retq
+```
+
+`rujukan` tidak membaca `*a` semula. Ia menulis jawapan `1` terus ke dalam kod. Compiler berhak berbuat demikian kerana ia memberitahu LLVM janji anda, dalam satu perkataan (`--emit=llvm-ir`, dipendekkan):
+
+```text
+@rujukan (ptr noalias … %a, ptr noalias … %b)
+@penunjuk(ptr … %a,         ptr … %b)
+```
+
+- **`noalias`** bermaksud "tiada jalan lain ke data ini". Ia datang daripada **jenis** `&mut`. Raw pointer tidak berjanji apa-apa, jadi ia dibaca semula.
+- Jika seseorang menghasilkan dua `&mut` ke tempat yang sama, nilai sebenarnya 2 dan `rujukan` menjawab 1. Itulah senario tadi. Dalam binaan debug, pengoptimuman ini tidak dijalankan, jadi jawapannya kelihatan betul.
+- **Perkataan `unsafe` sendiri tidak menghasilkan kod.** Ia tidak melajukan dan tidak memperlahankan apa-apa. Yang berubah ialah operasi yang anda pilih: dengan `-O`, `v[i]` ialah perbandingan, lompatan dan bacaan, manakala `get_unchecked(i)` ialah satu bacaan. Perbandingan itulah yang menyelamatkan anda.
+- Data di dalam `UnsafeCell` dikecualikan daripada anggapan "tidak berubah": [Interior Mutability](interior_mutability.md#-di-bawah-tabir).
+
+Kod mesin di atas ialah hasil satu versi. Yang tetap ialah peraturannya: compiler **boleh** menggunakan janji itu pada bila-bila masa, dan versi seterusnya mungkin lebih bijak.
+
+---
+
 # 🧪 Dari Salah ke Betul: 5 Ralat
 
 Lima kesilapan ini baik: compiler menangkapnya. Yang buruk ialah yang ia tidak tangkap.

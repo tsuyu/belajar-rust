@@ -991,6 +991,74 @@ Jadi rancang untuk kedua-duanya:
 
 ---
 
+# 🔬 Di Bawah Tabir
+
+**Siapa memanggil `drop` untuk medan?** Bagi setiap jenis yang perlu dibersihkan, compiler menjana satu fungsi tersembunyi, *drop glue*. Kerjanya: panggil `Drop::drop` anda jika ada, kemudian glue bagi setiap medan.
+
+```rust
+use std::mem::{needs_drop, size_of};
+
+struct Log(&'static str);
+
+impl Drop for Log {
+    fn drop(&mut self) {
+        println!("  tutup {}", self.0);
+    }
+}
+
+struct Pelayan {
+    _akses: Log,
+    _ralat: Log,
+    _port: u16,
+}
+
+impl Drop for Pelayan {
+    fn drop(&mut self) {
+        println!("  Pelayan::drop");
+    }
+}
+
+struct Biasa(#[allow(dead_code)] u64);
+struct DenganDrop(#[allow(dead_code)] u64);
+
+impl Drop for DenganDrop {
+    fn drop(&mut self) {}
+}
+
+fn main() {
+    println!("{} {}", needs_drop::<Pelayan>(), needs_drop::<u16>());
+    println!("{} {}", size_of::<Biasa>(), size_of::<DenganDrop>());
+    let _p = Pelayan { _akses: Log("akses"), _ralat: Log("ralat"), _port: 80 };
+}
+```
+
+```text
+true false
+8 8
+  Pelayan::drop
+  tutup akses
+  tutup ralat
+```
+
+- `drop` anda hanya **langkah pertama** glue itu. Sebab itu semua medan masih hidup di dalamnya, dan anda tidak perlu membersihkannya sendiri.
+- `u16` tiada apa-apa untuk dibersihkan, jadi medan `_port` tidak menambah kerja.
+- `impl Drop` tidak menambah satu bait pun pada nilai itu. Jika compiler perlu mengingat sama ada sesuatu sudah dipindahkan, *drop flag* disimpan dalam fungsi, bukan dalam struct: [Move vs Copy](move_vs_copy.md#siapa-yang-drop--drop-flag).
+- `Box<dyn Trait>` tidak tahu jenis isinya. Alamat glue yang betul ada dalam [vtable](trait_system.md#-di-bawah-tabir-monomorphization-vtable-dan-fat-pointer).
+
+**Bagaimana panic pun membersihkan?** Tiada pencarian ajaib semasa panic. Compiler menulis laluan **kedua** bagi setiap panggilan yang boleh panic. Bagi `fn kerja(f: fn()) { let _l = Log(…); f(); }`, perwakilan dalaman compiler (MIR, `rustc --emit=mir`, rustc 1.100.1, dipendekkan) ialah:
+
+```text
+_4 = copy _1() -> [return: bb2, unwind: bb4];     // panggil f()
+
+bb2:           drop(_2) -> …                      // f pulang seperti biasa
+bb4 (cleanup): drop(_2) -> [return: bb5, unwind terminate(cleanup)];   // f panic
+bb5 (cleanup): resume;                            // teruskan panic ke pemanggil
+```
+
+Dua `drop(_2)`, satu bagi setiap laluan, dan hanya satu yang berjalan. `terminate` ialah peraturan dalam [Bab 2](#bab-2-drop-trait--custom-destructor-): panic yang keluar daripada `drop` semasa pembersihan mematikan proses. Dengan `panic = "abort"`, laluan kedua itu tidak diperlukan.
+
+---
+
 # 🧪 Dari Salah ke Betul: 5 Ralat
 
 Empat ralat berkaitan sudah ada rumah: [E0040](smart_pointers.md#ralat-5-e0040--memanggil-drop-secara-terus) (`x.drop()`), [E0184](move_vs_copy.md#ralat-2-e0184--copy-bersama-drop) (`Copy` + `Drop`), [E0509](move_vs_copy.md#ralat-3-e0509--memindahkan-medan-keluar-daripada-jenis-yang-ada-drop) (memindahkan medan keluar) dan [E0716](references_lifetimes.md#ralat-3-e0716--temporary-value-dropped-while-borrowed) (nilai sementara). Di sini lima yang lain.

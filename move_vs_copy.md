@@ -114,6 +114,7 @@ Bab 6  → Copy Trait — Implement Sendiri (dan perangkapnya)
 Bab 7  → Move dalam Fungsi, Return & Closure
 Bab 8  → Move dalam Struct & Enum
 Bab 9  → Partial Move
+🔬     → Di Bawah Tabir
 🧪     → Dari Salah ke Betul: 5 Ralat
 🏗️     → Makmal: Kaunter Kehadiran
 ```
@@ -781,6 +782,44 @@ destructure 5 Farid [1, 2, 3]
 
 Dengan `&mut self`, anda **tidak boleh** memindahkan medan keluar walaupun sebentar (E0507): `take` dan
 `replace` ialah jawapannya. Untuk medan `Option<T>`, `self.medan.take()` melakukan perkara yang sama.
+
+---
+
+# 🔬 Di Bawah Tabir
+
+Bab 4 menunjukkan alamat dan saiz. Di sini kita lihat apa yang compiler **catat**. Fungsi ini menggunakan `n` dua kali dan `s` sekali:
+
+```rust,noplayground
+fn lihat(n: u64) {
+    println!("{n}");
+}
+
+fn guna(s: String) {
+    println!("{s}");
+}
+
+pub fn hantar(s: String, n: u64) {
+    lihat(n);
+    lihat(n);
+    guna(s);
+}
+```
+
+`rustc --emit=mir` (rustc 1.100.1, dipendekkan; `_1` ialah `s`, `_2` ialah `n`):
+
+```text
+_3 = lihat(copy _2) -> …
+_4 = lihat(copy _2) -> …
+_6 = move _1;
+_5 = guna(move _6) -> …
+```
+
+- Anda tidak menulis `copy` atau `move`. Compiler memilihnya daripada **jenis**: `u64` ialah `Copy`, `String` bukan.
+- Borrow checker bekerja pada versi MIR yang **lebih awal**. Di situ, menggunakan `_1` selepas `move _1` ialah E0382. Selepas `copy _2`, `_2` masih sah.
+- Yang dicetak oleh `--emit=mir` sudah dikemaskan. Bagi `fn pindah(a: String) -> String { let b = a; b }`, kami melihat `_0 = copy _1`, walaupun itu satu move. Pada masa itu peraturannya sudah disemak, dan yang tinggal hanyalah menyalin bait.
+- Dalam program siap, perkataan itu hilang. Kami mengkompil dua fungsi dengan `-O` dan `#[unsafe(no_mangle)]` (supaya namanya kekal). `sekali` memulangkan `String` yang diterimanya. `tiga_kali` memindahkannya melalui `b`, `c` dan `d` dahulu. Assembly-nya mengandungi baris `tiga_kali = sekali`: tiga move tambahan itu tidak meninggalkan satu arahan pun.
+
+Baris terakhir itu keputusan optimizer dalam binaan ini, bukan jaminan bahasa.
 
 ---
 

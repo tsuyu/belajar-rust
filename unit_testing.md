@@ -690,7 +690,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 
 # BAHAGIAN 8: Doc Tests 📖
 
-Contoh dalam `///` dikompil dan dijalankan sebagai program kecil yang berasingan:
+Contoh dalam `///` dikompil dan dijalankan, setiap satu dalam prosesnya sendiri:
 
 ```rust
 /// Denda dalam sen, daripada bilangan hari lewat.
@@ -939,6 +939,52 @@ Sifat yang baik: pergi dan balik (`baca(tulis(x)) == x`), jumlah yang kekal, has
 3. **Kemas.** Ubah struktur. Ujian kekal hijau.
 
 Langkah 1 bukan upacara. Ia satu-satunya masa anda pasti ujian itu boleh merah. Jika anda menulis ujian selepas kod, rosakkan kod itu sebentar untuk mendapat bukti yang sama.
+
+---
+
+# 🔬 Di Bawah Tabir
+
+**`cargo test` membina program lain.** `rustc --test` menghidupkan `cfg(test)`, mengumpul setiap `#[test]`, dan menulis `main` untuk anda. Bagi module dengan empat ujian (kembangan sebenar, dipendekkan):
+
+```text
+pub static a: test::TestDescAndFn = … name: "tests::a", should_panic: No, testfn: || assert_test_result(a()) …
+
+#[rustc_main]
+pub fn main() -> test::ExitCode {
+    test::test_main_env_args(&[&a, &b, &c, &d])
+}
+```
+
+Jadi ujian ialah satu **senarai**, dan hasilnya fail `.exe` biasa. Itulah yang ditunjukkan oleh baris `Running unittests src\lib.rs (…)`. Anda boleh menjalankan fail itu terus, dengan `--list` atau nama ujian. Setiap fail dalam `tests/` pula menjadi satu lagi program, dengan `main` sendiri.
+
+**Setiap ujian mendapat thread sendiri.** Panic berhenti di situ, dan harness mencatat `FAILED`. Sebab itu ujian lain diteruskan. Selepas semuanya selesai, satu kegagalan sudah cukup untuk kod keluar 101, dan itulah yang dibaca oleh CI.
+
+**Output ditangkap di `println!`, bukan di terminal.**
+
+```rust
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    #[test]
+    fn mencetak() {
+        println!("melalui println!");
+        writeln!(std::io::stdout(), "terus ke stdout").unwrap();
+    }
+}
+```
+
+`cargo test -- --test-threads=1`:
+
+```text
+running 1 test
+test tests::mencetak ... terus ke stdout
+ok
+```
+
+Ujian itu lulus, jadi baris `println!` disimpan dan tidak ditunjukkan. `stdout()` menulis terus, dan menyelit di tengah laporan. Jika log aplikasi anda bersepah di tengah output ujian, inilah puncanya. `tracing-subscriber` menyediakan `with_test_writer()` untuk hal ini.
+
+**Doc test: compile bersama, jalan berasingan.** Dalam edition 2024, rustdoc menggabungkan contoh-contoh menjadi satu program supaya compile lebih cepat (`merged doctests compilation took …`). Setiap contoh masih dijalankan dalam **proses** sendiri: dalam ujian kami, tiga contoh memberi tiga ID proses. Contoh yang tidak boleh digabungkan ditanda ` ```standalone_crate `.
 
 ---
 

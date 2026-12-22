@@ -1256,6 +1256,74 @@ Purata kelas: 81.7
 
 ---
 
+# 🔬 Di Bawah Tabir
+
+"Lebih idiomatik" kedengaran seperti soal selera. Tiga nasihat dalam bab ini boleh dikira.
+
+```rust
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::hash::{BuildHasher, DefaultHasher};
+
+/// Hasher biasa yang mengira berapa kali ia digunakan.
+#[derive(Default)]
+struct Kira(Cell<u32>);
+
+impl BuildHasher for Kira {
+    type Hasher = DefaultHasher;
+
+    fn build_hasher(&self) -> DefaultHasher {
+        self.0.set(self.0.get() + 1);
+        DefaultHasher::new()
+    }
+}
+
+fn main() {
+    let teks = "hello world hello rust hello world";
+
+    let mut a = HashMap::with_capacity_and_hasher(16, Kira::default());
+    for kata in teks.split(' ') {
+        if a.contains_key(kata) {
+            *a.get_mut(kata).unwrap() += 1;
+        } else {
+            a.insert(kata, 1);
+        }
+    }
+
+    let mut b: HashMap<&str, u32, Kira> = HashMap::with_capacity_and_hasher(16, Kira::default());
+    for kata in teks.split(' ') {
+        *b.entry(kata).or_default() += 1;
+    }
+    println!("contains_key: {} hash, entry: {} hash", a.hasher().0.get(), b.hasher().0.get());
+
+    let s = String::from("hello");
+    let alamat = s.as_ptr();
+    let t: String = s.into(); // seperti di dalam `Mesej::baru(impl Into<String>)`
+    println!("teks yang sama? {}", t.as_ptr() == alamat);
+}
+```
+
+```text
+contains_key: 11 hash, entry: 6 hash
+teks yang sama? true
+```
+
+- **`entry`**: enam perkataan, enam hash. Cara lama mengira hash dua kali bagi setiap perkataan. (Sebelas, bukan dua belas: peta yang masih kosong menjawab `contains_key` tanpa hash.)
+- **`impl Into<String>`**: pemanggil yang sudah ada `String` tidak membayar apa-apa, kerana `String` itu hanya berpindah. Hanya `&str` yang memerlukan satu alokasi, dan alokasi itu memang perlu.
+- **`&str`, bukan `&String`**: `&String` ialah alamat kepada `String`, yang menyimpan alamat teks. Itu dua langkah. `&str` membawa alamat teks dan panjangnya terus. Dengan `-O`, `s.len()` ialah satu bacaan memori bagi `&String`, dan tiada bacaan langsung bagi `&str`.
+
+**Dan gelung indeks?** Kami memeriksa assembly bagi tiga cara menjumlahkan `&[u32]` (`-O`, x86-64, rustc 1.100.1):
+
+| Gelung | Semakan sempadan masih ada? |
+|---|---|
+| `for n in v` | tiada |
+| `for i in 0..v.len()` dengan `v[i]` | tiada: compiler dapat membuktikan `i` sentiasa sah |
+| `for i in 0..n` dengan `v[i]` | **ada**: `n` boleh jadi apa sahaja |
+
+Jadi sebab utama memilih iterator bukan kelajuan. Dalam baris ketiga, `n` yang salah ialah panic. Dalam baris pertama, `n` itu tidak wujud untuk disalahkan.
+
+---
+
 # 📌 Intipati
 
 - Ikut konvensyen penamaan (`snake_case`, `CamelCase`, `as_`/`to_`/`into_`) supaya API
