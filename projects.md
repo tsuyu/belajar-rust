@@ -50,7 +50,7 @@ aplikasi web production:
 | Projek | Di mana | Konsep yang digabung |
 |---|---|---|
 | Senarai Main | [Vector › Makmal: Senarai Main](vector.md#-makmal-senarai-main) | `Vec`, `retain`, `chunks`, simpan `id` bukan kedudukan |
-| Papan Catur Mini | [Array › BAB 10: Mini Project  Papan Catur Mini](array.md#bab-10-mini-project--papan-catur-mini-) | array 2D, enum |
+| Tempahan Dewan | [Array › Makmal: Tempahan Dewan](array.md#-makmal-tempahan-dewan) | grid `[[bool; L]; B]`, const generic, salinan lawan `&mut` |
 | Sistem Markah Pelajar | [HashMap › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API |
 | Sistem Kehadiran | [HashSet › BAB 10: Mini Project  Sistem Kehadiran](hashsets.md#bab-10-mini-project--sistem-kehadiran-) | `HashSet`, operasi set |
 | Task Scheduler | [BinaryHeap › BAB 10: Mini Project  Task Scheduler](binaryheap.md#bab-10-mini-project--task-scheduler-) | `BinaryHeap`, `Ord` |

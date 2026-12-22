@@ -49,7 +49,9 @@ menerangkan semula dari awal.
 | `Vec<T>`, `len` vs `capacity` | [Vector](vector.md) | [Vector › BAB 6: len vs capacity](vector.md#bab-6-len-vs-capacity-) |
 | Susun (`sort`) & `binary_search` | [Vector › BAB 7: Susun dan Cari](vector.md#bab-7-susun-dan-cari-) | [Teknik Array PHP → Rust](array_techniques.md) |
 | Buang item dengan selamat (`retain`, `drain`) | [Vector › BAB 2: Tambah dan Buang](vector.md#bab-2-tambah-dan-buang-) | — |
-| Array & const generic | [Array](array.md) | [Array › Const Generic  Fungsi Universal](array.md#const-generic--fungsi-universal) |
+| Array `[T; N]` vs `Vec<T>` | [Array › Array vs Vec  Bila Guna Yang Mana?](array.md#array-vs-vec--bila-guna-yang-mana) | [Vector](vector.md) |
+| Grid 2D (baris, lajur, jiran) | [Array › BAB 5: Grid  Baris dan Lajur](array.md#bab-5-grid--baris-dan-lajur-) | — |
+| Const generic | [Array › BAB 6: Const Generic  Fungsi untuk Semua Panjang](array.md#bab-6-const-generic--fungsi-untuk-semua-panjang-) | [Generics](generics.md) |
 | Teknik array PHP → Rust | [Teknik Array PHP → Rust](array_techniques.md) | [Cheat Sheet (PHP → Rust) › 9. Arrays](cheat-sheet.md#9-arrays) |
 | `HashMap` & Entry API | [HashMap › BAB 5: Entry API  Pattern Paling Power](hashmap.md#bab-5-entry-api--pattern-paling-power-) | — |
 | `HashSet` & operasi set | [HashSet › BAB 5: Set Operations  Union, Intersection, Difference](hashsets.md#bab-5-set-operations--union-intersection-difference-) | — |

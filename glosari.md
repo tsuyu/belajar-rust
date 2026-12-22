@@ -56,7 +56,7 @@
 | **Result** | Hasil | `Ok(x)` atau `Err(e)` — ganti exception | [Option & Result](option_result.md) |
 | **Scope** | Skop | Kawasan `{ ... }` di mana nama sah | [Ownership](ownership.md) |
 | **Shadowing** | Bayangan | `let x = ...;` sekali lagi — nama sama, nilai/jenis baru | [Head First](head-first.md) |
-| **Slice** | Hirisan | Pinjaman sebahagian koleksi: `&v[1..3]`, `&str` | [Array](array.md), [Strings](strings.md) |
+| **Slice** | Hirisan | Pinjaman sebahagian koleksi: `&v[1..3]`, `&str` | [References & Lifetimes](references_lifetimes.md), [Vector](vector.md) |
 | **Smart pointer** | Penunjuk pintar | Jenis yang berkelakuan seperti rujukan + ciri tambahan (`Box`, `Rc`, `Arc`) | [Smart Pointers](smart_pointers.md) |
 | **Stack** | Tindanan | Memori laju untuk data bersaiz tetap | [Ownership](ownership.md) |
 | **`&str` (string slice)** | Hirisan string | Pinjaman teks UTF-8 | [Strings](strings.md) |
