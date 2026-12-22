@@ -16,7 +16,7 @@
 
 > Bab ini rumah **canonical** bagi `rustup`, editor, `cargo check`/`fmt`/`clippy` harian, dan **edition**.
 > Dependency, profile, `rustfmt.toml`, `clippy.toml` dan CI → [Cargo](cargo.md); membaca mesej ralat dan mencari bug →
-> [Debugging](debugging_guide.md); memasang Rust → [Head First › Setup](head-first.md#setup-dalam-3-minit).
+> [Debugging](debugging_guide.md); memasang Rust → [Head First › Setup](head-first.md#setup).
 >
 > Semua output daripada rustc 1.100.1, edition 2024 (kecuali dinyatakan), Windows. Laluan ditulis dengan `/`, dan laluan projek dipendekkan kepada
 > `/projek/…`. **Kecuali Bab 2:** langkah editor diambil daripada dokumentasi rust-analyzer dan tidak dijalankan untuk bab ini.
@@ -590,7 +590,7 @@ sudah sama, bandingkan `rustc --version`: Clippy yang lebih baru ada lint yang l
 | Kalau… | Jawapan |
 |---|---|
 | …`Blocking waiting for file lock on build directory` muncul? | Bukan ralat. Cargo lain sedang bekerja dalam projek yang sama, selalunya rust-analyzer. Tunggu. |
-| …`link.exe not found` (Windows)? | Visual Studio Build Tools belum dipasang: [Head First › Setup](head-first.md#setup-dalam-3-minit). |
+| …`link.exe not found` (Windows)? | Visual Studio Build Tools belum dipasang: [Head First › Setup](head-first.md#setup). |
 | …terminal kata `cargo` tidak dijumpai selepas memasang? | `PATH` belum dimuat semula. Tutup dan buka terminal, termasuk VS Code. |
 | …saya buka satu fail `.rs` sahaja dalam VS Code? | rust-analyzer tidak menemui `Cargo.toml`, jadi banyak ciri mati. Buka foldernya. |
 | …saya ubah `edition` tanpa `cargo fix --edition`? | Kod kecil sering terus berjaya. Jika tidak, ralatnya seperti Ralat 3. |

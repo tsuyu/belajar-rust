@@ -15,13 +15,13 @@ menerangkan semula dari awal.
 
 | Konsep | Bab canonical | Lihat juga |
 |---|---|---|
-| Pasang Rust & program pertama | [Head First Rust (Lawatan Pantas) › Setup Dalam 3 Minit](head-first.md#setup-dalam-3-minit) | [Tooling: Editor, fmt, clippy › BAB 1: rustup  Urus Versi Rust](tooling.md#bab-1-rustup--urus-versi-rust-) |
+| Pasang Rust & program pertama | [Head First Rust (Lawatan Pantas) › Setup](head-first.md#setup) | [Tooling: Editor, fmt, clippy › BAB 1: rustup  Urus Versi Rust](tooling.md#bab-1-rustup--urus-versi-rust-) |
 | Editor, `cargo fmt`, `cargo clippy` | [Tooling: Editor, fmt, clippy › BAB 3: Trio Harian  check, fmt, clippy](tooling.md#bab-3-trio-harian--check-fmt-clippy-) | — |
 | Cargo & `Cargo.toml` | [Cargo & Projek › Anatomy Cargo.toml](cargo.md#anatomy-cargotoml) | [Tooling: Editor, fmt, clippy](tooling.md) |
 | Edition 2021 vs 2024 | [Tooling: Editor, fmt, clippy › BAB 4: Edition  2021 vs 2024](tooling.md#bab-4-edition--2021-vs-2024-) | — |
-| Variables, mutability & shadowing | [Asas Bahasa › BAB 1: Pembolehubah](asas_bahasa.md#bab-1-pembolehubah-) | [Head First Rust (Lawatan Pantas) › Variables  Kotak Untuk Simpan Data](head-first.md#variables--kotak-untuk-simpan-data) |
+| Variables, mutability & shadowing | [Asas Bahasa › BAB 1: Pembolehubah](asas_bahasa.md#bab-1-pembolehubah-) | [Head First Rust (Lawatan Pantas) › BAB 2: Nama dan Nilai](head-first.md#bab-2-nama-dan-nilai-) |
 | Jenis data asas (integer, float, bool, char, tuple) | [Asas Bahasa › BAB 2: Jenis Skalar](asas_bahasa.md#bab-2-jenis-skalar-) | [Asas Bahasa › BAB 3: Jenis Majmuk](asas_bahasa.md#bab-3-jenis-majmuk-), [Nombor Besar & Overflow › Semua Integer Types](large_numbers.md#semua-integer-types) |
-| Fungsi, statement vs expression | [Asas Bahasa › BAB 4: Fungsi](asas_bahasa.md#bab-4-fungsi-) | [Head First Rust (Lawatan Pantas) › BAB 3: Functions & Control Flow](head-first.md#bab-3-functions--control-flow-) |
+| Fungsi, statement vs expression | [Asas Bahasa › BAB 4: Fungsi](asas_bahasa.md#bab-4-fungsi-) | [Head First Rust (Lawatan Pantas) › BAB 3: Fungsi dan Aliran](head-first.md#bab-3-fungsi-dan-aliran-) |
 | Control flow (`if`, `loop`, `while`, `for`, label) | [Asas Bahasa › BAB 5: Aliran Kawalan](asas_bahasa.md#bab-5-aliran-kawalan-) | [Match & Pattern Matching](match_advanced.md) |
 | Baca mesej error compiler | [Debugging & Baca Error Compiler › TAHAP 2: Baca Mesej Error Compiler](debugging_guide.md#tahap-2-baca-mesej-error-compiler-) | [Glosari](glosari.md) |
 | Stack vs heap | [Ownership › BAB 1: Memory Asas  Stack vs Heap](ownership.md#bab-1-memory-asas--stack-vs-heap-) | [Move vs Copy (Pendalaman) › BAB 1: Ulang Kaji  Stack vs Heap](move_vs_copy.md#bab-1-ulang-kaji--stack-vs-heap-) |

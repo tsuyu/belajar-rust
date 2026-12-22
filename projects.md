@@ -13,7 +13,7 @@ aplikasi web production:
 
 | # | Projek | Konsep baru | Bina atas |
 |---|---|---|---|
-| 1 | [CLI Todo App › BAB 9: Mini Project  CLI Todo App](head-first.md#bab-9-mini-project--cli-todo-app-) | struct, enum, `Vec`, `match` | — |
+| 1 | [CLI Todo App › Makmal: Todo CLI](head-first.md#-makmal-todo-cli) | struct, enum, `Vec`, `match` | — |
 | 2 | [Sistem Markah Pelajar › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API | 1 |
 | 3 | [File Config Reader › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `?`, fail | 1–2 |
 | 4 | [Config & API › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde, konfigurasi | 3 |
@@ -34,7 +34,7 @@ aplikasi web production:
 |---|---|---|
 | Resit (empat bug, empat alat) | [Debugging & Baca Error Compiler › Makmal: Resit](debugging_guide.md#-makmal-resit) | amaran, backtrace, `dbg!`, ujian sempadan |
 | Kalkulator Bil Elektrik | [Asas Bahasa › Makmal: Kalkulator Bil Elektrik](asas_bahasa.md#-makmal-kalkulator-bil-elektrik) | `const`, fungsi, `if` expression, `for` |
-| CLI Todo App | [Head First Rust (Lawatan Pantas) › BAB 9: Mini Project  CLI Todo App](head-first.md#bab-9-mini-project--cli-todo-app-) | struct, enum, `Vec`, `match`, Result |
+| CLI Todo App | [Head First Rust (Lawatan Pantas) › Makmal: Todo CLI](head-first.md#-makmal-todo-cli) | enum, `match`, `&mut`, `Result`, input tamat, ujian |
 | Inventory System | [Ownership › Makmal: Sistem Inventori Kedai](ownership.md#-makmal-sistem-inventori-kedai) | ownership, move, borrow |
 | Kaunter Kehadiran | [Move vs Copy (Pendalaman) › Makmal: Kaunter Kehadiran](move_vs_copy.md#-makmal-kaunter-kehadiran) | move, `Copy`, `mem::take`, `Err(nilai)` |
 | Text Analyser | [References & Lifetimes › Makmal: Text Analyser  Pinjam, Jangan Salin](references_lifetimes.md#-makmal-text-analyser--pinjam-jangan-salin) | slice, lifetime |

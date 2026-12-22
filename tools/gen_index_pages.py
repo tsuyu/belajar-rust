@@ -53,13 +53,13 @@ PLANNED = "🚧 *bab/seksyen dirancang*"
 
 # (konsep, canonical, [lihat juga])  canonical = ref(...) or PLANNED + ref
 T1 = [
- ("Pasang Rust & program pertama", ref("head-first", "Setup Dalam 3 Minit"), [ref("tooling", "rustup")]),
+ ("Pasang Rust & program pertama", ref("head-first", "Setup"), [ref("tooling", "rustup")]),
  ("Editor, `cargo fmt`, `cargo clippy`", ref("tooling", "Trio Harian"), []),
  ("Cargo & `Cargo.toml`", ref("cargo", "Anatomy Cargo.toml"), [ref("tooling")]),
  ("Edition 2021 vs 2024", ref("tooling", "Edition"), []),
- ("Variables, mutability & shadowing", ref("asas_bahasa", "BAB 1: Pembolehubah"), [ref("head-first", "Variables — Kotak")]),
+ ("Variables, mutability & shadowing", ref("asas_bahasa", "BAB 1: Pembolehubah"), [ref("head-first", "BAB 2: Nama dan Nilai")]),
  ("Jenis data asas (integer, float, bool, char, tuple)", ref("asas_bahasa", "BAB 2: Jenis Skalar"), [ref("asas_bahasa", "BAB 3: Jenis Majmuk"), ref("large_numbers", "Semua Integer Types")]),
- ("Fungsi, statement vs expression", ref("asas_bahasa", "BAB 4: Fungsi"), [ref("head-first", "Functions & Control Flow")]),
+ ("Fungsi, statement vs expression", ref("asas_bahasa", "BAB 4: Fungsi"), [ref("head-first", "BAB 3: Fungsi dan Aliran")]),
  ("Control flow (`if`, `loop`, `while`, `for`, label)", ref("asas_bahasa", "BAB 5: Aliran Kawalan"), [ref("match_advanced")]),
  ("Baca mesej error compiler", ref("debugging_guide", "Baca Mesej Error"), [ref("glosari")]),
  ("Stack vs heap", ref("ownership", "Stack vs Heap"), [ref("move_vs_copy", "Stack vs Heap")]),
@@ -246,7 +246,7 @@ P = {
  "Tahap 1 · Asas": [
   ("Resit (empat bug, empat alat)", ref("debugging_guide", "Makmal: Resit"), "amaran, backtrace, `dbg!`, ujian sempadan"),
   ("Kalkulator Bil Elektrik", ref("asas_bahasa", "Makmal: Kalkulator Bil"), "`const`, fungsi, `if` expression, `for`"),
-  ("CLI Todo App", ref("head-first", "Mini Project — CLI Todo"), "struct, enum, `Vec`, `match`, Result"),
+  ("CLI Todo App", ref("head-first", "Makmal: Todo CLI"), "enum, `match`, `&mut`, `Result`, input tamat, ujian"),
   ("Inventory System", ref("ownership", "Makmal: Sistem Inventori"), "ownership, move, borrow"),
   ("Kaunter Kehadiran", ref("move_vs_copy", "Makmal: Kaunter Kehadiran"), "move, `Copy`, `mem::take`, `Err(nilai)`"),
   ("Text Analyser", ref("references_lifetimes", "Makmal: Text Analyser"), "slice, lifetime"),
@@ -340,7 +340,7 @@ aplikasi web production:
 
 | 12 | {p12} | health check, graceful shutdown, deploy | 7, 11 |
 """.format(
-    p1=ref("head-first", "Mini Project — CLI Todo", "CLI Todo App"),
+    p1=ref("head-first", "Makmal: Todo CLI", "CLI Todo App"),
     p2=ref("hashmap", "Mini Project — Sistem Markah", "Sistem Markah Pelajar"),
     p3=ref("error_handling", "Mini Project — File Config Reader", "File Config Reader"),
     p4=ref("serde", "Mini Project", "Config & API"),
