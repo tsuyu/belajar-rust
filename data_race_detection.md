@@ -1,1197 +1,1262 @@
-# 🔍 Strategi Detect Data Race dalam Rust — Panduan Lengkap
+# 🏁 Data Race: Selamat, tetapi Salah
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Multithreading](multithreading.md)
 >
 > 🎯 **Anda akan boleh:**
-> - faham peranan `Send` dan `Sync`
-> - kesan race dengan ThreadSanitizer, Miri dan Loom
+> - bezakan data race dengan race condition
+> - terangkan bagaimana `Send`, `Sync` dan borrow checker menghalang data race
+> - kenal tiga bentuk race logik, dan baiki setiap satu
+> - pilih antara satu operasi atomic, satu `Mutex`, dan satu pernyataan SQL
+> - baca laporan Miri dan ThreadSanitizer
+> - tulis ujian Loom yang mencuba semua susunan thread
+> - kenal apa yang setiap alat **tidak** nampak
+> - baca dan betulkan 5 ralat `Send`/`Sync` yang halus
 >
 > ➡️ **Seterusnya:** [Atomic & Cache](atomic_cache.md) · 🔗 **Berkaitan:** [Multithreading](multithreading.md), [Unsafe Rust](unsafe_rust.md)
 <!-- meta:end -->
 
-> "Rust menjanjikan tiada data race — tapi bagaimana?"
-> Faham garanti compiler, alat pengesanan, pattern selamat,
-> dan cara debug bila sesuatu tidak kena.
+> Bab ini rumah **canonical** bagi `Send` dan `Sync`, beza data race dengan race condition, dan tiga alat yang mencarinya: Miri, ThreadSanitizer dan Loom.
+> Thread, kunci, *poisoning* dan deadlock → [Multithreading](multithreading.md). Jenis atomic, CAS dan memory ordering → [Atomic & Cache](atomic_cache.md). `unsafe` dan *undefined behavior* → [Unsafe Rust](unsafe_rust.md).
+>
+> Output daripada rustc 1.100.1, edition 2024, Windows. Miri dan ThreadSanitizer daripada nightly 1.103.0 (2026-12-21); ThreadSanitizer dijalankan dalam Ubuntu 24.04 (WSL). Loom 0.7.3. Ralat dan laporan ialah petikan: kami membuang alamat memori, nombor alokasi, ID proses, ID thread dan laluan fail yang panjang.
 
 ---
 
-## Apa itu Data Race?
+## 🎬 Senario: Tiket Terakhir, Dua Pembeli
 
+Tinggal satu tiket konsert. Dua orang menekan "Beli" pada saat yang sama. Kodnya tiada `unsafe`, dan setiap akses menggunakan atomic yang paling ketat, `SeqCst`:
+
+```rust
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::thread;
+
+fn main() {
+    let baki = AtomicU32::new(1);
+    let kedua_dua_sudah_semak = Barrier::new(2); // memaksa saat malang itu berlaku
+
+    let beli = || {
+        if baki.load(SeqCst) == 0 {
+            return false;
+        }
+        kedua_dua_sudah_semak.wait();
+        baki.fetch_sub(1, SeqCst);
+        true
+    };
+
+    let hasil = thread::scope(|s| {
+        let ali = s.spawn(beli);
+        let siti = s.spawn(beli);
+        (ali.join().unwrap(), siti.join().unwrap())
+    });
+    println!("{hasil:?}, baki {}", baki.load(SeqCst));
+}
 ```
-Data Race berlaku bila:
-  1. Dua atau lebih thread SERENTAK akses memori yang SAMA
-  2. Sekurang-kurangnya SATU akses adalah TULIS
-  3. Tiada SYNCHRONIZATION
 
-Kesan:
-  - Output yang tidak konsisten
-  - Program crash tanpa sebab yang jelas
-  - Bug yang hanya muncul pada timing tertentu
-  - Sangat sukar untuk direproduce dan debug
-
-Contoh dalam C (undefined behavior!):
-  int kiraan = 0;
-  // Thread 1: kiraan++
-  // Thread 2: kiraan++
-  // Hasil mungkin 1, bukan 2!
-  // Sebab: read-modify-write bukan atomic
+```text
+(true, true), baki 4294967295
 ```
 
----
+Dua resit untuk satu kerusi. Baki pula menjadi 4.29 bilion, kerana `0 - 1` berpusing ke nombor terbesar `u32`.
 
-## Rust vs Bahasa Lain
+Sekarang bahagian yang menakutkan:
 
+| Siapa memeriksa | Apa katanya |
+|---|---|
+| Compiler | tiada ralat, tiada amaran |
+| Miri | tiada aduan |
+| ThreadSanitizer | tiada aduan |
+| Ujian biasa, tanpa `Barrier` di tengah | gagal 6 kali dalam 10,000 (debug), 0 kali (release) |
+
+Alat-alat itu tidak rosak. Program ini memang **tiada data race**. Ia ada **race condition**, dan itu dua perkara yang berbeza. Bab ini tentang beza itu, dan tentang alat yang sesuai untuk setiap satu.
+
+## 🤔 Fikir Dulu
+
+1. Semua akses dalam program di atas atomic. Jadi di mana salahnya?
+2. "Rust menghalang data race." Bolehkah program Rust yang compile masih mempunyai data race?
+3. Ujian anda lulus 300 kali berturut-turut. Apa yang sudah anda buktikan?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Setiap operasi selamat, tetapi ada **jarak** antara `load` dengan `fetch_sub`. Orang lain boleh masuk di situ. [Bab 2](#bab-2-data-race-lawan-race-condition-).
+2. Ya, melalui `unsafe`: kod anda sendiri, atau library yang salah. [Bab 4](#bab-4-bila-janji-itu-palsu-).
+3. Bahawa saat malang itu tidak berlaku dalam 300 larian itu. [Bab 7](#bab-7-loom-cuba-semua-susunan-) menunjukkan cara yang lebih baik.
+</details>
+
+## 🗺️ Visual: Jarak Antara Dua Langkah
+
+```text
+ baki = 1
+          ALI                          SITI
+           │ load → 1  (ada!)           │
+           │                            │ load → 1  (ada!)
+           │ fetch_sub → 0              │
+           │ "terjual"                  │ fetch_sub → 4294967295
+           ▼                            ▼ "terjual"
+
+ Setiap kotak kecil: selamat.
+ Jarak antara load dengan fetch_sub: tiada sesiapa menjaganya.
 ```
-C/C++:  Programmmer bertanggungjawab sepenuhnya
-        Compiler tidak bagi amaran
-        ThreadSanitizer perlu diaktif secara manual
-        Data race = undefined behavior = apa sahaja boleh berlaku
 
-Java:   Ada thread safety primitif (synchronized, volatile)
-        Tapi programmer boleh lupa guna
-        Java Memory Model complicated
-        Tool: FindBugs, PMD, Checkstyle
+## 🎟️ Analogi: Kaunter Tiket
 
-Python: GIL (Global Interpreter Lock) elak data race di CPython
-        Tapi GIL boleh dilepas (numpy, C extensions)
-        Tiada garanti di PyPy
-
-Rust:   COMPILER TANGKAP data race pada compile time!
-        Send + Sync traits enforce thread safety
-        Ownership + Borrowing = tiada dua mut access serentak
-        Masih ada: logical races, deadlock, dan livelock
-```
+| Kaunter | Rust |
+|---|---|
+| Dua kerani menulis pada baris buku yang sama, serentak: tulisan bertindih, tidak boleh dibaca | data race |
+| Setiap kerani menulis dengan kemas, tetapi kedua-duanya sudah menjual kerusi yang sama | race condition |
+| Peraturan "seorang satu pen, seorang satu baris" | `Send`, `Sync`, borrow checker |
+| Kerani menyemak **dan** mencoret dalam satu gerakan | `try_update`, atau satu kunci |
+| Penyelia yang mencuba setiap urutan giliran yang mungkin | Loom |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Garanti Compiler: Send & Sync
-Bab 2  → Borrow Checker — Pencegah Pertama
-Bab 3  → Kes yang Compiler Tidak Tangkap
-Bab 4  → Atomic Operations — Lock-free
-Bab 5  → Mutex & RwLock — Dengan Mutex
-Bab 6  → Channel — Komunikasi Selamat
-Bab 7  → ThreadSanitizer (TSan)
-Bab 8  → Miri — Undefined Behavior Detector
-Bab 9  → Loom — Model Checking untuk Concurrency
-Bab 10 → Mini Project: Audit Data Race
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Apa yang compiler jamin, dan bagaimana? |
+| 2–3 | Apa yang ia tidak jamin, dan bagaimana membaikinya? |
+| 4 | Bila jaminan itu sendiri boleh pecah? |
+| 5–7 | Bagaimana setiap alat mencari, dan apa yang ia terlepas? |
+| 8 | Alat mana untuk projek saya? |
 
 ---
 
 # BAB 1: Garanti Compiler — Send & Sync 🛡️
 
-## Auto Traits yang Menjamin Thread Safety
+**Data race** berlaku apabila semua ini benar serentak:
+
+1. Dua thread mengakses lokasi memori yang sama.
+2. Sekurang-kurangnya satu **menulis**.
+3. Sekurang-kurangnya satu akses itu **bukan atomic**.
+4. Tiada apa-apa yang menentukan siapa dahulu: tiada kunci, `join` atau channel di antaranya.
+
+Data race ialah *undefined behavior*. Rust menghalangnya dengan menutup syarat itu satu demi satu:
+
+| Penjaga | Apa yang dijaga | Ralat |
+|---|---|---|
+| Borrow checker | satu `&mut`, atau banyak `&`, bukan kedua-duanya | E0499, E0502, E0506 |
+| `Send` | bolehkah nilai ini **berpindah** ke thread lain? | E0277 |
+| `Sync` | bolehkah `&T` **dikongsi** antara thread? | E0277 |
+
+`T` ialah `Sync` tepat apabila `&T` ialah `Send`. Compiler memberi kedua-duanya secara automatik jika **setiap medan** memilikinya ([auto trait](trait_system.md#bab-7-auto-traits--send--sync-)). Satu medan yang salah menjangkiti seluruh struct.
+
+| Jenis | `Send` | `Sync` | Kenapa |
+|---|---|---|---|
+| `i32`, `String`, `Vec<i32>` | ✅ | ✅ | `&` tidak boleh mengubahnya |
+| `Arc<T>`, `Mutex<T>`, `AtomicU32` | ✅ | ✅ | dibina untuk ini (`Arc` memerlukan `T: Send + Sync`, `Mutex` memerlukan `T: Send`) |
+| `Cell<i32>`, `RefCell<i32>` | ✅ | ❌ | mengubah melalui `&` tanpa kunci |
+| `Rc<T>` | ❌ | ❌ | kiraannya bukan atomic |
+| `MutexGuard<T>` | ❌ | ✅ | kunci mesti dilepaskan oleh thread yang mengambilnya |
+| `*const T`, `*mut T` | ❌ | ❌ | compiler tidak tahu apa yang ditunjuk |
+
+(`MutexGuard` ialah `Sync` jika `T: Sync`.)
+
+## Uji Janji Itu Semasa Compile
+
+Struct anda `Sync` hari ini. Enam bulan lagi, seseorang menambah medan `Rc`, dan ralatnya muncul di tempat yang jauh. Letakkan penjaga di sebelah struct:
 
 ```rust
-// Send: selamat untuk HANTAR ke thread lain
-// Sync: selamat untuk SHARE (&T) antara thread
-
-// Rust auto-derive Send + Sync berdasarkan field types
-// Tiada apa yang perlu tulis!
-
+use std::sync::Mutex;
 use std::thread;
 
-// ── Apa yang BOLEH dihantar ke thread ────────────────────────
+struct Sesi {
+    id: u32,
+    token: Mutex<String>,
+}
 
-// i32, f64, bool, String, Vec<T> — semua Send!
-let nombor = 42i32;
-let teks   = String::from("hello");
+// Tidak menghasilkan kod. Ia hanya gagal compile jika Sesi hilang Send atau Sync.
+const _: () = {
+    const fn boleh_dikongsi<T: Send + Sync>() {}
+    boleh_dikongsi::<Sesi>();
+};
 
-thread::spawn(move || {
-    println!("{} {}", nombor, teks); // OK! Send
-});
+fn main() {
+    let sesi = Sesi { id: 7, token: Mutex::new("lama".into()) };
+    thread::scope(|s| {
+        s.spawn(|| *sesi.token.lock().unwrap() = "baharu".into());
+    });
+    println!("sesi {}: {}", sesi.id, sesi.token.lock().unwrap());
+}
+```
 
-// Arc<T> — Send kalau T: Send + Sync
-use std::sync::Arc;
-let dikongsi = Arc::new(vec![1, 2, 3]);
-let klon = Arc::clone(&dikongsi);
-thread::spawn(move || {
-    println!("{:?}", klon); // OK!
-});
+```text
+sesi 7: baharu
+```
 
-// ── Apa yang TIDAK BOLEH ──────────────────────────────────────
+[Ralat 1](#ralat-1-satu-medan-menjangkiti-seluruh-struct) menunjukkan mesejnya. Cara menggunakan jenis-jenis ini dalam thread ada di [Multithreading](multithreading.md#bab-5-mutex--thread-safe-mutability-).
 
-// Rc<T> — BUKAN Send (reference counting tidak atomic)
-use std::rc::Rc;
-let rc = Rc::new(42);
-// thread::spawn(move || println!("{}", rc));
-// ERROR: `Rc<i32>` cannot be sent between threads safely
+---
 
-// RefCell<T> — BUKAN Sync (runtime borrow check tidak thread-safe)
-use std::cell::RefCell;
-let rf = Arc::new(RefCell::new(0));
-// let klon = Arc::clone(&rf);
-// thread::spawn(move || { *klon.borrow_mut() += 1; });
-// ERROR: `RefCell<i32>` cannot be shared between threads safely
+# BAB 2: Data Race lawan Race Condition 🏁
 
-// *mut T — BUKAN Send (raw pointer)
-let ptr: *mut i32 = Box::into_raw(Box::new(42));
-// thread::spawn(move || unsafe { *ptr += 1; });
-// ERROR: `*mut i32` cannot be sent between threads safely
+| | Data race | Race condition |
+|---|---|---|
+| Apa | dua akses memori yang bertembung | keputusan bergantung pada siapa sampai dahulu |
+| Akibat | *undefined behavior*: apa-apa boleh berlaku | jawapan salah, tetapi program masih "betul" di mata compiler |
+| Rust tanpa `unsafe` | **mustahil**, jika library yang digunakan betul | **mungkin** |
+| Siapa tahu ia salah | Rust: peraturannya sama untuk semua program | hanya anda: "satu tiket, satu pembeli" ialah peraturan **anda** |
 
-// ── Implikasi: compile error = pengesahan ────────────────────
-println!("Kalau compile → tiada data race (berkaitan ownership)!");
+Baris terakhir itu menjelaskan segalanya. Tiada alat boleh tahu tiket tidak boleh dijual dua kali, kecuali anda menulisnya sebagai `assert!`.
+
+## Tiga Bentuk yang Biasa
+
+| Bentuk | Kod | Apa yang hilang |
+|---|---|---|
+| **Kemas kini hilang** | baca `n`, kemudian tulis `n + 1` | tambahan orang lain |
+| **Semak, kemudian buat** | `if ada { ambil }` | syarat itu sudah basi |
+| **Bacaan koyak** | baca `a`, kemudian baca `b` | `a` dan `b` daripada dua saat berbeza |
+
+Yang pertama ada di [Interior Mutability](interior_mutability.md#dua-kunci-yang-betul-satu-kiraan-yang-salah), dengan `Mutex`. Yang kedua ialah Senario. Ini yang ketiga:
+
+```rust
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::thread;
+
+fn main() {
+    let bilangan = AtomicU32::new(0);
+    let kutipan = AtomicU32::new(0);
+    let separuh_jalan = Barrier::new(2);
+
+    thread::scope(|s| {
+        s.spawn(|| {
+            bilangan.fetch_add(1, SeqCst);
+            separuh_jalan.wait(); // laporan dibaca di sini
+            separuh_jalan.wait();
+            kutipan.fetch_add(50, SeqCst);
+        });
+        separuh_jalan.wait();
+        println!("{} jualan, RM{}", bilangan.load(SeqCst), kutipan.load(SeqCst));
+        separuh_jalan.wait();
+    });
+}
+```
+
+```text
+1 jualan, RM0
+```
+
+Laporan itu menunjukkan keadaan yang tidak patut dilihat oleh sesiapa. `SeqCst` tidak membantu: ia menyusun operasi, tetapi tidak **menggabungkannya**.
+
+## Race di Luar Program
+
+Dua pelayan, atau dua salinan aplikasi yang sama, juga boleh berlumba. Di situ `Mutex` tidak membantu, kerana setiap proses mempunyai `Mutex` sendiri. Dua permintaan PHP yang serentak mempunyai masalah yang sama.
+
+| Tempat | Salah | Betul |
+|---|---|---|
+| Pangkalan data | `SELECT baki`, semak dalam kod, kemudian `UPDATE` | `UPDATE tiket SET baki = baki - 1 WHERE id = ? AND baki > 0`, kemudian semak **satu** baris berubah |
+| Fail | `if !path.exists() { File::create(path) }` | `File::create_new(path)`: `Err(AlreadyExists)` jika orang lain dahulu |
+| Pendaftaran | `SELECT` e-mel, kemudian `INSERT` | kekangan `UNIQUE`, dan tangani ralatnya |
+
+Polanya sama: serahkan semakan dan perubahan kepada **satu** operasi, di tempat data itu tinggal.
+
+---
+
+# BAB 3: Baiki Race Logik 🔧
+
+Dua cara yang paling biasa: satu operasi atomic, atau satu kunci yang meliputi semuanya. (Cara ketiga: beri data itu kepada [satu thread sahaja](multithreading.md#satu-pemilik-banyak-peminta), dan yang lain meminta melalui channel.)
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::thread;
+
+fn beli(baki: &AtomicU32) -> bool {
+    // checked_sub memberi None apabila baki 0, dan try_update tidak mengubah apa-apa
+    baki.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok()
+}
+
+fn main() {
+    let baki = AtomicU32::new(50);
+    let terjual: u32 = thread::scope(|s| {
+        let pembeli: Vec<_> = (0..200).map(|_| s.spawn(|| beli(&baki))).collect();
+        pembeli.into_iter().map(|p| u32::from(p.join().unwrap())).sum()
+    });
+    println!("terjual {terjual}, baki {}", baki.load(SeqCst));
+}
+```
+
+```text
+terjual 50, baki 0
+```
+
+`try_update` membaca, memanggil closure anda, dan menulis **hanya jika** nilainya masih sama seperti yang dibaca tadi. Jika tidak, ia mengulang. Jadi closure itu mungkin dipanggil beberapa kali: jangan cetak atau hantar apa-apa di dalamnya.
+
+> `try_update` stabil sejak Rust 1.95. Dalam versi lebih lama namanya `fetch_update`, yang ditandakan *deprecated* sejak 1.99.
+
+| Anda menulis | Tukar kepada |
+|---|---|
+| `load`, kemudian `store(n + 1)` | `fetch_add(1, …)` |
+| `if x > maks.load(…) { maks.store(x) }` | `fetch_max(x, …)` |
+| `if !siap.load(…) { siap.store(true); … }` | `if !siap.swap(true, …) { … }` |
+| semak, kemudian tolak | `try_update(…, \|n\| n.checked_sub(1))` |
+| dua atomic yang mesti sepadan | satu `Mutex` yang memegang kedua-duanya |
+| satu nombor yang boleh dikira daripada yang lain | simpan satu sahaja |
+
+`Mutex` pun boleh salah, jika kunci diambil dua kali:
+
+```rust,ignore
+if *baki.lock().unwrap() > 0 {
+    // kunci sudah dilepaskan di sini
+    *baki.lock().unwrap() -= 1;
+}
+```
+
+Ambil sekali, simpan guard itu, semak dan ubah melaluinya:
+
+```rust,ignore
+let mut baki = baki.lock().unwrap();
+if *baki > 0 {
+    *baki -= 1;
+}
 ```
 
 ---
 
-## Buat Type yang Send + Sync
+# BAB 4: Bila Janji Itu Palsu ⚠️
+
+Compiler menghalang data race dengan mempercayai `Send` dan `Sync`. `unsafe impl` membolehkan anda **menipunya**. Kotak ini menghantar satu nombor dengan bendera "sudah sedia":
 
 ```rust
-use std::sync::{Arc, Mutex};
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::thread;
 
-// Struct biasa — auto Send + Sync kalau semua field Send + Sync
-#[derive(Debug)]
-struct DataSelamat {
-    nilai: i32,        // Send + Sync ✔
-    nama:  String,     // Send + Sync ✔
+struct Kotak {
+    sedia: AtomicBool,
+    data: UnsafeCell<u32>,
 }
-// DataSelamat auto: Send + Sync ✔
 
-// Struct dengan Mutex — Send + Sync
-struct KiraanSelamat {
-    nilai: Mutex<i32>, // Mutex<T>: Send + Sync kalau T: Send
+// SAFETY (kononnya): data hanya dibaca selepas `sedia` menjadi true.
+unsafe impl Sync for Kotak {}
+
+impl Kotak {
+    fn isi(&self, n: u32) {
+        unsafe { *self.data.get() = n };
+        self.sedia.store(true, Relaxed);
+    }
+
+    fn ambil(&self) -> Option<u32> {
+        if !self.sedia.load(Relaxed) {
+            return None;
+        }
+        Some(unsafe { *self.data.get() })
+    }
 }
-// KiraanSelamat auto: Send + Sync ✔
 
-// Bila perlu implement manual (UNSAFE!)
-// Hanya bila kita PASTI ia selamat tapi compiler tidak tahu
-struct PetunjukKhas(*mut i32);
-
-// SANGAT BAHAYA — pastikan benar-benar selamat sebelum ini!
-// unsafe impl Send for PetunjukKhas {}
-// unsafe impl Sync for PetunjukKhas {}
+fn main() {
+    let kotak = Kotak { sedia: AtomicBool::new(false), data: UnsafeCell::new(0) };
+    thread::scope(|s| {
+        s.spawn(|| kotak.isi(42));
+        s.spawn(|| {
+            loop {
+                if let Some(n) = kotak.ambil() {
+                    println!("{n}");
+                    break;
+                }
+                thread::yield_now();
+            }
+        });
+    });
+}
 ```
+
+```text
+42
+```
+
+Betul! Kami menjalankannya 20,000 kali dalam release, dan setiap kali jawapannya 42. **Ia tetap data race.**
+
+`Relaxed` hanya menjamin bendera itu sendiri. Ia tidak menjanjikan bahawa thread yang nampak `sedia = true` juga nampak `data = 42`. Pada CPU x86, perkakasan kebetulan lebih ketat daripada janji itu. Pada ARM, atau dengan compiler yang lain, tiada jaminan.
+
+Pembetulannya: `store(true, Release)` dan `load(Acquire)`. Pasangan itulah yang bermaksud "semua yang saya tulis sebelum ini, anda akan nampak". Penerangan penuh ada di [Atomic & Cache](atomic_cache.md#a3-memory-ordering--yang-paling-mengelirukan-).
+
+Pembetulan yang lebih baik: buang `unsafe`. `OnceLock` ialah `Kotak` yang sudah diuji orang lain:
+
+```rust
+use std::sync::OnceLock;
+use std::thread;
+
+fn main() {
+    let kotak = OnceLock::new();
+    thread::scope(|s| {
+        s.spawn(|| kotak.set(42).unwrap());
+        s.spawn(|| println!("{}", kotak.wait()));
+    });
+}
+```
+
+```text
+42
+```
+
+## Perlukah Saya Risau?
+
+Data race hanya boleh datang daripada `unsafe`. Cari dalam projek anda:
+
+```bash
+grep -rnE "unsafe|static mut" src/
+```
+
+Jika kosong, kunci keadaan itu dengan satu baris di atas `main.rs` atau `lib.rs`:
+
+```rust,ignore
+#![forbid(unsafe_code)]
+```
+
+Sekarang data race hanya boleh datang daripada library. Race logik pula masih sepenuhnya tanggungjawab anda. Janji palsu yang lain, seperti `Cell` yang dipaksa menjadi `Sync`, ada di [Unsafe Rust](unsafe_rust.md).
 
 ---
 
-## 🧠 Brain Teaser #1
+# BAB 5: Miri, Penterjemah yang Curiga 🧪
 
-Kenapa `Arc<Mutex<T>>` selamat tetapi `Rc<RefCell<T>>` tidak?
+Miri menjalankan program anda langkah demi langkah, dan mengingati thread mana menyentuh setiap bait. Ia memerlukan nightly ([pemasangan](unsafe_rust.md#miri-penyemak-janji)):
+
+```bash
+cargo +nightly miri run
+cargo +nightly miri test
+```
+
+Pada `Kotak` tadi, yang memberi 42 sebanyak 20,000 kali, satu larian sudah cukup:
+
+```text
+error: Undefined Behavior: Data race detected between (1) non-atomic write on thread `unnamed-1` and (2) non-atomic read on thread `unnamed-2` at alloc
+  --> src/main.rs:23:23
+   |
+23 |         Some(unsafe { *self.data.get() })
+   |                       ^^^^^^^^^^^^^^^^ (2) just happened here
+   |
+help: and (1) occurred earlier here
+  --> src/main.rs:15:18
+   |
+15 |         unsafe { *self.data.get() = n };
+   |                  ^^^^^^^^^^^^^^^^^^^^
+```
+
+Ia menunjukkan kedua-dua belah: siapa menulis, dan siapa membaca. Dengan `Release`/`Acquire`, Miri senyap.
+
+## Banyak Jadual
+
+Satu larian Miri mencuba satu jadual thread. `-Zmiri-many-seeds` mencuba banyak:
+
+```bash
+MIRIFLAGS="-Zmiri-many-seeds=0..256" cargo +nightly miri run
+```
+
+Pada Senario, Miri senyap: tiada peraturan **Rust** dilanggar. Tetapi jika anda menulis peraturan **anda**, contohnya `assert!(terjual <= 1)`, jadual yang malang akan membuatnya panic. Kami membuang `Barrier` di tengah daripada Senario, menambah `assert`, dan Miri menemui jadual yang gagal dalam julat 256 benih itu. Ia berhenti di situ, jadi kami tidak tahu berapa banyak lagi yang gagal.
+
+Had Miri: ia perlahan, tidak boleh memanggil kebanyakan kod C, dan hanya melihat laluan yang dijalankan.
+
+---
+
+# BAB 6: ThreadSanitizer, Pemerhati di Lapangan 🔭
+
+ThreadSanitizer (TSan) memasukkan semakan ke dalam program yang dikompil. Ia lebih laju daripada Miri, dan boleh berjalan bersama kod C jika kod itu juga dikompil dengan TSan.
+
+```bash
+rustup toolchain install nightly --component rust-src
+
+RUSTFLAGS="-Zsanitizer=thread" \
+  cargo +nightly run -Zbuild-std --target x86_64-unknown-linux-gnu
+```
+
+Pada `Kotak`:
+
+```text
+WARNING: ThreadSanitizer: data race
+  Read of size 4 by thread T2:
+    #0 <kotak::Kotak>::ambil src/main.rs:23
+    #1 kotak::main::{closure#0}::{closure#1} src/main.rs:33
+  Previous write of size 4 by thread T1:
+    #0 <kotak::Kotak>::isi src/main.rs:15
+    #1 kotak::main::{closure#0}::{closure#0} src/main.rs:30
+```
+
+Program itu tetap mencetak 42, kemudian tamat dengan kod 66, jadi CI akan gagal.
+
+Empat perkara yang menjerat orang:
+
+| Perangkap | Butiran |
+|---|---|
+| **Tanpa `-Zbuild-std`** | Compile gagal: ``mixing `-Zsanitizer` will cause an ABI mismatch``. Mesej itu mencadangkan `-Cunsafe-allow-abi-mismatch=sanitizer`. **Jangan.** Kami mencubanya, dan TSan mengadu tentang program yang **betul**, kerana ia tidak nampak penyegerakan di dalam `std`. |
+| **Windows** | `thread sanitizer is not supported for this target`. Guna Linux, WSL atau macOS. |
+| **`fence`** | TSan tidak memahami `std::sync::atomic::fence`. `Kotak` yang dibaiki dengan `fence` adalah betul (Miri bersetuju), tetapi TSan tetap mengadu. |
+| **Race logik** | Senario menjual tiket dua kali dalam **setiap** larian, dan TSan tamat dengan kod 0. |
+
+---
+
+# BAB 7: Loom, Cuba Semua Susunan 🔬
+
+Ujian biasa berharap saat malang itu berlaku. Loom **memaksanya**: ia menjalankan ujian anda berulang kali, setiap kali dengan susunan thread yang berbeza, sehingga habis.
+
+Loom perlu mengawal setiap atomic dan kunci, jadi kod anda mesti menggunakan versi Loom semasa diuji:
+
+```rust,ignore
+#[cfg(loom)]
+use loom::sync::atomic::{AtomicU32, Ordering::SeqCst};
+#[cfg(not(loom))]
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+```
+
+Ujiannya biasa, dibungkus dalam `loom::model`:
+
+```rust,ignore
+#[cfg(all(test, loom))]
+#[test]
+fn tiket_terakhir() {
+    use loom::{sync::Arc, thread};
+
+    loom::model(|| {
+        let baki = Arc::new(AtomicU32::new(1));
+        let baki2 = Arc::clone(&baki);
+        let lain = thread::spawn(move || beli(&baki2));
+        let saya = beli(&baki);
+        let lain = lain.join().unwrap();
+        assert!(saya != lain, "tepat seorang patut berjaya");
+    });
+}
+```
+
+```bash
+RUSTFLAGS="--cfg loom" cargo test --release
+```
+
+Tidak perlu `Barrier`, dan tidak perlu nasib. [Makmal](#-makmal-kaunter-yang-lulus-semua-ujian) menjalankannya dari awal, termasuk `Cargo.toml`.
+
+## Harga Mencuba Semua
+
+Bilangan susunan meletup. Ini `beli` yang betul (`try_update` dengan `Relaxed`), dan `main` dikira sebagai satu thread:
+
+| Thread | Semua susunan | `LOOM_MAX_PREEMPTIONS=2` |
+|---|---|---|
+| 2 | 7 | |
+| 3 | 1,583 (0.1 s) | 118 |
+| 4 | tidak siap dalam 60 s | 2,296 (0.2 s) |
+
+`LOOM_MAX_PREEMPTIONS=2` hanya mencuba susunan dengan paling banyak dua gangguan. Dokumentasi Loom mengatakan had 2 atau 3 sudah menangkap kebanyakan bug. Loom menerima paling banyak 5 thread. Jadi ujilah **bahagian terkecil**: dua thread, satu atau dua operasi setiap satu.
+
+## Bila Hijau Tidak Bermakna
+
+| Apa yang berlaku | Kenapa |
+|---|---|
+| Kod rosak, Loom **lulus** | Kod itu masih menggunakan `std::sync`. Loom tidak mengawal akses itu, jadi ia tidak pernah mencuba susunan yang mendedahkan bug. |
+| `0 tests`, atau ujian Loom tidak disenaraikan | Anda terlupa `RUSTFLAGS="--cfg loom"`. |
+| `cannot access Loom execution state from outside a Loom model` | Jenis Loom digunakan di luar `loom::model`, contohnya melalui `cargo run` dengan `RUSTFLAGS` itu masih terpasang. |
+| Kod betul, Loom **gagal** | Loom menganggap `SeqCst` sebagai `AcqRel`, jadi algoritma yang benar-benar memerlukan `SeqCst` boleh diadu secara palsu. |
+| Bug `Relaxed` yang jarang terlepas | Loom tidak meniru semua susunan semula yang dibenarkan. |
+
+Dan yang paling penting: Loom hanya menguji senario yang anda tulis. Makmal akan menunjukkannya.
+
+---
+
+# BAB 8: Alat Mana, Bila? 🧰
+
+Setiap petak datang daripada larian kami sendiri, dengan program dalam bab ini:
+
+| Bug | Compiler | Ujian biasa | Miri | TSan | Loom |
+|---|---|---|---|---|---|
+| Data race tanpa `unsafe` | **menolak** | | | | |
+| Data race melalui `unsafe` (`Kotak`) | senyap | lulus 20,000 kali | **lapor** | **lapor** | **lapor**, dengan `loom::cell::UnsafeCell` |
+| Race logik (tiket) | senyap | jarang gagal | senyap; `assert` + banyak benih boleh | senyap | `assert` **gagal** |
+| Deadlock dua kunci | senyap | tergantung | **lapor**, jika berlaku dalam larian itu | tergantung, tiada laporan | **lapor** |
+
+Baca baris demi baris. Tiada satu lajur pun yang penuh.
+
+> Pada Windows, ujian deadlock kami di bawah Loom mati dengan `STATUS_STACK_BUFFER_OVERRUN`. Mesej sebenarnya, `deadlock; threads = …`, hanya kelihatan dengan `cargo test --release -- --nocapture`.
+
+| Projek anda | Cadangan |
+|---|---|
+| Aplikasi web tanpa `unsafe` | Semakan kod untuk "semak, kemudian buat". Peraturan dalam SQL. Tiada alat khas diperlukan. |
+| Ada `unsafe`, `static mut` atau FFI | `cargo +nightly miri test` pada setiap perubahan. TSan jika ada kod C. |
+| Anda menulis struktur data serentak sendiri | Loom untuk terasnya, Miri untuk yang lain. Dahulu, tanya: bukankah sudah ada crate? |
+
+---
+
+# 🔬 Di Bawah Tabir
+
+**Siapa dahulu?** Miri dan TSan menjawab soalan yang sama: adakah sesuatu memaksa akses A berlaku sebelum akses B? Hubungan itu dipanggil *happens-before*. `unlock` → `lock`, `spawn` → permulaan thread, akhir thread → `join`, `send` → `recv`, dan `Release` → `Acquire` semuanya mewujudkannya. Setiap thread membawa "jam" yang dikemas kini pada setiap pertemuan itu. Jika dua akses menyentuh tempat yang sama, sekurang-kurangnya satu menulis, sekurang-kurangnya satu bukan atomic, dan jamnya tidak menunjukkan siapa dahulu, itulah data race. Ia dilaporkan walaupun nilainya kebetulan betul.
+
+**Kenapa TSan perlahan.** Setiap baca dan tulis disertai semakan dan rekod. Dokumentasi TSan menganggarkan 5 hingga 15 kali lebih perlahan, dan 5 hingga 10 kali lebih banyak memori.
+
+**Bagaimana Loom mengulang.** Thread Loom bukan thread OS. Ia *coroutine* yang bertukar giliran pada setiap operasi atomic atau kunci. Loom merekod setiap pilihan, kemudian kembali dan memilih yang lain. Sebab itu closure dalam `loom::model` mesti melakukan perkara yang sama setiap kali: tiada masa, tiada nombor rawak.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+`Rc`, `Arc<RefCell>` dan `&self` ke dalam `spawn` ada di [Multithreading](multithreading.md#-dari-salah-ke-betul-5-ralat). Di sini, lima yang lebih halus.
+
+## Ralat 1: Satu Medan Menjangkiti Seluruh Struct
+
+```rust,compile_fail,E0277
+use std::rc::Rc;
+
+struct Sesi {
+    nama: Rc<str>,
+}
+
+fn boleh_dikongsi<T: Send + Sync>() {}
+
+fn main() {
+    boleh_dikongsi::<Sesi>();
+}
+```
+
+```text
+error[E0277]: `Rc<str>` cannot be sent between threads safely
+  --> src/main.rs:10:22
+   |
+10 |     boleh_dikongsi::<Sesi>();
+   |                      ^^^^ `Rc<str>` cannot be sent between threads safely
+   |
+   = help: within `Sesi`, the trait `Send` is not implemented for `Rc<str>`
+note: required because it appears within the type `Sesi`
+  --> src/main.rs:4:5
+   |
+ 3 | struct Sesi {
+ 4 |     nama: Rc<str>,
+   |     ^^^^^^^^^^^^^ required by this field
+```
+
+**Baca:** `Sesi` tidak pernah disebut dalam baris pertama. Cari `required because it appears within the type`: di situlah medan yang bersalah. (Ralat kedua, tentang `Sync`, serupa.)
+
+**Betulkan:** `Arc<str>` menggantikan `Rc<str>`.
+
+## Ralat 2: `Box<dyn Fn()>` Lupa Janjinya
+
+```rust,compile_fail,E0277
+use std::thread;
+
+fn main() {
+    let kerja: Vec<Box<dyn Fn()>> = vec![Box::new(|| println!("hantar emel"))];
+    thread::spawn(move || kerja[0]()).join().unwrap();
+}
+```
+
+```text
+error[E0277]: `dyn Fn()` cannot be sent between threads safely
+   --> src/main.rs:5:19
+    |
+  5 |     thread::spawn(move || kerja[0]()).join().unwrap();
+    |     ------------- ^^^^^^^^^^^^^^^^^^ `dyn Fn()` cannot be sent between threads safely
+    |     |
+    |     required by a bound introduced by this call
+    |
+    = help: the trait `Send` is not implemented for `dyn Fn()`
+```
+
+**Baca:** closure itu sebenarnya `Send`. Tetapi `dyn Fn()` memadam jenis asalnya, dan compiler hanya tahu apa yang tertulis.
+
+**Betulkan:** tulis janji itu: `Vec<Box<dyn Fn() + Send>>`.
+
+## Ralat 3: Guard Dihantar ke Thread Lain
+
+```rust,compile_fail,E0277
+use std::sync::Mutex;
+use std::thread;
+
+fn main() {
+    let stok = Mutex::new(5);
+    let guard = stok.lock().unwrap();
+    thread::scope(|s| {
+        s.spawn(move || println!("{guard}"));
+    });
+}
+```
+
+```text
+error[E0277]: `std::sync::MutexGuard<'_, i32>` cannot be sent between threads safely
+   --> src/main.rs:8:17
+    |
+  8 |         s.spawn(move || println!("{guard}"));
+    |           ----- -------^^^^^^^^^^^^^^^^^^^^
+    |           |     |
+    |           |     `std::sync::MutexGuard<'_, i32>` cannot be sent between threads safely
+    |           |     within this `{closure@src/main.rs:8:17: 8:24}`
+    |           required by a bound introduced by this call
+    |
+    = help: within `{closure@src/main.rs:8:17: 8:24}`, the trait `Send` is not implemented for `std::sync::MutexGuard<'_, i32>`
+note: required because `guard` is used within this closure
+   --> src/main.rs:8:36
+    |
+  8 |         s.spawn(move || println!("{guard}"));
+    |                                    ^^^^^
+```
+
+**Baca:** sesetengah sistem operasi mewajibkan thread yang mengunci juga yang membuka. Jadi `MutexGuard` bukan `Send` di mana-mana.
+
+**Betulkan:** kunci di **dalam** thread itu: `s.spawn(|| println!("{}", stok.lock().unwrap()))`. Atau salin nilainya keluar dahulu.
+
+## Ralat 4: Mengubah Sesuatu yang Sedang Dibaca
+
+```rust,compile_fail,E0506
+use std::thread;
+
+fn main() {
+    let mut baki = 100;
+    thread::scope(|s| {
+        s.spawn(|| println!("{baki}"));
+        baki -= 30;
+    });
+}
+```
+
+```text
+error[E0506]: cannot assign to `baki` because it is borrowed
+   --> src/main.rs:7:9
+    |
+  5 |     thread::scope(|s| {
+    |                    - has type `&'1 Scope<'1, '_>`
+  6 |         s.spawn(|| println!("{baki}"));
+    |         ------------------------------
+    |         |       |             |
+    |         |       |             borrow occurs due to use in closure
+    |         |       `baki` is borrowed here
+    |         argument requires that `baki` is borrowed for `'1`
+  7 |         baki -= 30;
+    |         ^^^^^^^^^^ `baki` is assigned to here but it was already borrowed
+```
+
+**Baca:** inilah data race yang sebenar, ditangkap sebelum ia wujud. Satu thread membaca, `main` menulis, dan tiada siapa menentukan yang mana dahulu.
+
+**Betulkan:** ubah selepas `scope` tamat, atau beri thread itu salinan: `let asal = baki;` dan `move || println!("{asal}")`.
+
+## Ralat 5: `unsafe impl Sync`, Tetapi Masih Ditolak
+
+```rust,compile_fail,E0277
+use std::cell::UnsafeCell;
+use std::thread;
+
+struct Kotak {
+    data: UnsafeCell<u32>,
+}
+unsafe impl Sync for Kotak {}
+
+fn main() {
+    let kotak = Kotak { data: UnsafeCell::new(0) };
+    thread::scope(|s| {
+        s.spawn(|| unsafe { *kotak.data.get() = 42 });
+    });
+}
+```
+
+```text
+error[E0277]: `UnsafeCell<u32>` cannot be shared between threads safely
+   --> src/main.rs:12:17
+    |
+ 12 |         s.spawn(|| unsafe { *kotak.data.get() = 42 });
+    |           ----- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `UnsafeCell<u32>` cannot be shared between threads safely
+    |           |
+    |           required by a bound introduced by this call
+    |
+    = help: the trait `Sync` is not implemented for `UnsafeCell<u32>`
+note: required because `kotak.data` is used within this closure
+   --> src/main.rs:12:30
+    |
+ 12 |         s.spawn(|| unsafe { *kotak.data.get() = 42 });
+    |                              ^^^^^^^^^^
+```
+
+**Baca:** `Kotak` ialah `Sync`, tetapi closure tidak menangkap `kotak`. Sejak edition 2021, ia menangkap **medan** yang digunakan sahaja: `kotak.data`, iaitu `UnsafeCell`.
+
+**Betulkan:** letak akses itu dalam method, seperti `kotak.isi(42)` di Bab 4. Closure kemudian menangkap `&kotak`. `unsafe` pula kini berada di sebelah janji yang menjaganya.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Maka… |
+|---|---|
+| …saya menukar semua `Relaxed` kepada `SeqCst`? | Race logik tetap ada. Dalam Makmal, ketiga-tiga ujian tetap gagal. |
+| …saya menambah `sleep` supaya ujian "stabil"? | Anda menukar kebarangkalian, bukan bug itu. Guna `Barrier` untuk memaksa saat itu, atau Loom. |
+| …saya menjalankan ujian dalam release sahaja? | Race mungkin lebih jarang. Dalam ukuran kami, 16 kali turun menjadi 3 kali daripada 20,000. |
+| …Miri senyap? | Tiada data race pada jadual yang dijalankan. Peraturan perniagaan anda tidak disemak. |
+| …TSan mengadu tentang `std`? | Semak `-Zbuild-std` dahulu, sebelum menyalahkan `std`. |
+| …closure dalam `try_update` mencetak sesuatu? | Ia mungkin tercetak beberapa kali. |
+| …`cfg(loom)` dipasang untuk seluruh projek? | Dependency yang mengenalnya, seperti `tokio`, turut berubah. Letak teras yang diuji dalam crate kecil sendiri. |
+
+---
+
+# 🏗️ Makmal: Kaunter yang Lulus Semua Ujian
+
+Kaunter tiket ini tiada `unsafe` dan tiada data race. Ujiannya, yang hanya menguji `jual`, lulus: kami menjalankannya 300 kali tanpa satu kegagalan. Pengurus pula melaporkan tiga perkara:
+
+1. Kadangkala dua orang memegang tiket terakhir.
+2. Kadangkala tiket yang dibatalkan hilang.
+3. Kadangkala laporan menunjukkan lebih banyak tiket daripada kerusi.
+
+Setiap aduan ialah satu bug. Cari dengan Loom, bukan dengan nasib.
+
+## Kod Permulaan
+
+```bash
+cargo new kaunter
+cd kaunter
+```
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "kaunter"
+version = "0.1.0"
+edition = "2024"
+
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
+```
+
+`[target.'cfg(loom)'.dependencies]` bermaksud Loom hanya dimuat turun untuk ujian Loom. `check-cfg` memberitahu Cargo bahawa `loom` bukan salah eja.
+
+`src/main.rs`:
 
 ```rust
-// Kedua-dua boleh "share mutable data"
-// Tapi hanya satu selamat untuk thread
+//! Kaunter tiket konsert.
 
-use std::rc::Rc;
-use std::cell::RefCell;
-use std::sync::{Arc, Mutex};
+#[cfg(loom)]
+use loom::sync::atomic::{AtomicU32, Ordering::Relaxed};
+#[cfg(not(loom))]
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-// A: Rc<RefCell<T>>
-let a = Rc::new(RefCell::new(0));
+pub struct Kaunter {
+    baki: AtomicU32,
+    terjual: AtomicU32,
+}
 
-// B: Arc<Mutex<T>>
-let b = Arc::new(Mutex::new(0));
+impl Kaunter {
+    pub fn baharu(tiket: u32) -> Self {
+        Kaunter { baki: AtomicU32::new(tiket), terjual: AtomicU32::new(0) }
+    }
 
-// Mana yang selamat untuk multi-thread?
+    /// Jual `n` tiket. `false` jika baki tidak cukup.
+    pub fn jual(&self, n: u32) -> bool {
+        if self.baki.load(Relaxed) < n {
+            return false;
+        }
+        self.baki.fetch_sub(n, Relaxed);
+        self.terjual.fetch_add(n, Relaxed);
+        true
+    }
+
+    /// Pulangkan `n` tiket yang sudah dijual.
+    pub fn batal(&self, n: u32) {
+        let baki = self.baki.load(Relaxed);
+        self.baki.store(baki + n, Relaxed);
+        self.terjual.fetch_sub(n, Relaxed);
+    }
+
+    /// (baki, terjual). Jumlahnya mesti sentiasa sama dengan bilangan asal.
+    pub fn laporan(&self) -> (u32, u32) {
+        (self.baki.load(Relaxed), self.terjual.load(Relaxed))
+    }
+}
+
+fn main() {
+    let k = Kaunter::baharu(5);
+    println!("jual 3: {}", k.jual(3));
+    println!("jual 4: {}", k.jual(4));
+    k.batal(1);
+    let (baki, terjual) = k.laporan();
+    println!("baki {baki}, terjual {terjual}");
+}
+
+#[cfg(all(test, not(loom)))]
+mod ujian {
+    use super::*;
+    use std::thread;
+
+    #[test]
+    fn seratus_pembeli() {
+        let k = Kaunter::baharu(50);
+        thread::scope(|s| {
+            for _ in 0..100 {
+                s.spawn(|| k.jual(1));
+            }
+        });
+        assert_eq!(k.laporan(), (0, 50));
+    }
+}
+
+#[cfg(all(test, loom))]
+mod ujian_loom {
+    use super::*;
+    use loom::sync::Arc;
+    use loom::thread;
+
+    #[test]
+    fn tiket_terakhir() {
+        loom::model(|| {
+            let k = Arc::new(Kaunter::baharu(1));
+            let k2 = Arc::clone(&k);
+            let lain = thread::spawn(move || k2.jual(1));
+            let saya = k.jual(1);
+            let lain = lain.join().unwrap();
+            assert!(saya != lain, "saya: {saya}, lain: {lain}");
+        });
+    }
+}
+```
+
+## Langkah 1: Tiket Terakhir
+
+Jalankan ujian biasa, kemudian ujian Loom.
+
+Linux, macOS atau Git Bash:
+
+```bash
+cargo test
+RUSTFLAGS="--cfg loom" cargo test --release
+```
+
+PowerShell:
+
+```powershell
+cargo test
+$env:RUSTFLAGS = "--cfg loom"; cargo test --release; Remove-Item Env:RUSTFLAGS
+```
+
+Yang pertama lulus. Yang kedua:
+
+```text
+running 1 test
+test ujian_loom::tiket_terakhir ... FAILED
+
+---- ujian_loom::tiket_terakhir stdout ----
+
+thread 'ujian_loom::tiket_terakhir' panicked at src/main.rs:81:13:
+saya: true, lain: true
+```
+
+(Nombor baris bergantung pada fail anda.)
+
+Baiki `jual`. Ujian Loom mesti lulus, dan `cargo run` mesti tetap mencetak:
+
+```text
+jual 3: true
+jual 4: false
+baki 3, terjual 2
+```
+
+Lihat baris terakhir itu, dan baca `laporan` sekali lagi: 3 + 2 = 5. Betul. Sekarang Loom hijau. **Dua bug masih ada.** Loom tidak menguji apa yang tidak anda minta.
+
+## Langkah 2: Pembatalan yang Hilang
+
+Tulis ujian Loom kedua, `dua_pembatalan`: kaunter dengan 2 tiket, jual kedua-duanya, kemudian dua thread membatalkan satu tiket setiap satu. Akhirnya `laporan()` mesti `(2, 0)`.
+
+Lihat ia gagal dahulu:
+
+```text
+running 2 tests
+test ujian_loom::dua_pembatalan ... FAILED
+test ujian_loom::tiket_terakhir ... ok
+
+---- ujian_loom::dua_pembatalan stdout ----
+
+thread 'ujian_loom::dua_pembatalan' panicked at src/main.rs:94:13:
+assertion `left == right` failed
+  left: (1, 0)
+ right: (2, 0)
+```
+
+Kemudian baiki `batal`.
+
+## Langkah 3: Laporan yang Mustahil
+
+Tulis ujian ketiga, `laporan_semasa_jualan`: 1 tiket, satu thread menjual, dan `main` memanggil `laporan()` pada masa yang sama. `baki + terjual` mesti sentiasa 1.
+
+```text
+running 3 tests
+test ujian_loom::dua_pembatalan ... ok
+test ujian_loom::laporan_semasa_jualan ... FAILED
+test ujian_loom::tiket_terakhir ... ok
+
+---- ujian_loom::laporan_semasa_jualan stdout ----
+
+thread 'ujian_loom::laporan_semasa_jualan' panicked at src/main.rs:104:13:
+assertion `left == right` failed: baki 1, terjual 1
+  left: 2
+ right: 1
+```
+
+Setiap atomic kini betul. Gabungannya tidak. Tiada `fetch_…` yang boleh membaca dua atomic serentak. Pilih reka bentuk lain, supaya ketiga-tiga ujian lulus:
+
+```text
+running 3 tests
+test ujian_loom::dua_pembatalan ... ok
+test ujian_loom::laporan_semasa_jualan ... ok
+test ujian_loom::tiket_terakhir ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1: jual</summary>
 
+`checked_sub` memberi `None` apabila tidak cukup. `try_update` berhenti dengan `Err` apabila closure memberi `None`. Lihat [Bab 3](#bab-3-baiki-race-logik-).
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: menulis ujian</summary>
+
+Salin bentuk `tiket_terakhir`: `Arc`, satu `spawn`, kerja anda sendiri, `join`, kemudian `assert`. Untuk Langkah 3, panggil `laporan()` **sebelum** `join`, jika tidak tiada apa-apa yang berlumba.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: laporan</summary>
+
+Letak `baki` dan `terjual` dalam satu struct, dan struct itu dalam satu `Mutex`. Import `Mutex` daripada `loom::sync` di bawah `cfg(loom)`. Jika anda terlupa, ujian akan lulus walaupun kodnya salah.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+**Langkah 1:**
+
+```rust,ignore
+    /// Jual `n` tiket. `false` jika baki tidak cukup.
+    pub fn jual(&self, n: u32) -> bool {
+        // Semak dan tolak dalam satu operasi.
+        if self.baki.try_update(Relaxed, Relaxed, |baki| baki.checked_sub(n)).is_err() {
+            return false;
+        }
+        self.terjual.fetch_add(n, Relaxed);
+        true
+    }
 ```
-Arc<Mutex<T>> = SELAMAT untuk multi-thread:
 
-  Arc = Atomic Reference Counted
-    - Increment/decrement reference count menggunakan ATOMIC operations
-    - Atomic = thread-safe pada hardware level
-    - Selamat untuk clone dan hantar ke thread lain
+**Langkah 2:**
 
-  Mutex = Mutual Exclusion
-    - Hanya SATU thread boleh pegang lock pada satu masa
-    - Thread lain BLOCK sehingga lock dilepas
-    - OS menjamin exclusivity
-
-  Gabungan: satu memory location, dilindungi oleh lock yang dijamin oleh OS
-
-Rc<RefCell<T>> = TIDAK SELAMAT untuk multi-thread:
-
-  Rc = Reference Counted (bukan atomic!)
-    - Increment/decrement count adalah OPERASI BIASA
-    - Dua thread boleh increment serentak → race condition pada count!
-    - Rc::clone() tidak atomic → data race!
-
-  RefCell = Runtime Borrow Check
-    - Simpan "borrow flag" untuk track siapa sedang borrow
-    - Flag ini diakses tanpa synchronization!
-    - Dua thread boleh borrow serentak → data race pada flag!
-
-Analogi:
-  Arc<Mutex<T>> = Bank vault dengan keselamatan bank (ada teller, only one at a time)
-  Rc<RefCell<T>> = Drawer bilik tidur (tiada kunci, siapa-siapa boleh buka serentak)
-
-Rust compiler TAHU perbezaan ini:
-  Rc<T>: impl !Send, !Sync (explicitly not thread-safe)
-  Arc<T>: impl Send, impl Sync (thread-safe!)
-  RefCell<T>: impl !Sync (not shareable between threads)
-  Mutex<T>: impl Sync (shareable and safe)
+```rust,ignore
+    /// Pulangkan `n` tiket yang sudah dijual.
+    pub fn batal(&self, n: u32) {
+        self.baki.fetch_add(n, Relaxed);
+        self.terjual.fetch_sub(n, Relaxed);
+    }
 ```
+
+dan ujiannya:
+
+```rust,ignore
+    #[test]
+    fn dua_pembatalan() {
+        loom::model(|| {
+            let k = Arc::new(Kaunter::baharu(2));
+            assert!(k.jual(2));
+            let k2 = Arc::clone(&k);
+            let lain = thread::spawn(move || k2.batal(1));
+            k.batal(1);
+            lain.join().unwrap();
+            assert_eq!(k.laporan(), (2, 0));
+        });
+    }
+```
+
+**Langkah 3**, ujiannya:
+
+```rust,ignore
+    #[test]
+    fn laporan_semasa_jualan() {
+        loom::model(|| {
+            let k = Arc::new(Kaunter::baharu(1));
+            let k2 = Arc::clone(&k);
+            let lain = thread::spawn(move || k2.jual(1));
+            let (baki, terjual) = k.laporan();
+            assert_eq!(baki + terjual, 1, "baki {baki}, terjual {terjual}");
+            lain.join().unwrap();
+        });
+    }
+```
+
+dan kaunter yang baharu, menggantikan segalanya di atas `fn main`:
+
+```rust,ignore
+#[cfg(loom)]
+use loom::sync::Mutex;
+#[cfg(not(loom))]
+use std::sync::Mutex;
+
+struct Rekod {
+    baki: u32,
+    terjual: u32,
+}
+
+pub struct Kaunter {
+    rekod: Mutex<Rekod>,
+}
+
+impl Kaunter {
+    pub fn baharu(tiket: u32) -> Self {
+        Kaunter { rekod: Mutex::new(Rekod { baki: tiket, terjual: 0 }) }
+    }
+
+    /// Jual `n` tiket. `false` jika baki tidak cukup.
+    pub fn jual(&self, n: u32) -> bool {
+        let mut r = self.rekod.lock().unwrap();
+        if r.baki < n {
+            return false;
+        }
+        r.baki -= n;
+        r.terjual += n;
+        true
+    }
+
+    /// Pulangkan `n` tiket yang sudah dijual.
+    pub fn batal(&self, n: u32) {
+        let mut r = self.rekod.lock().unwrap();
+        r.baki += n;
+        r.terjual -= n;
+    }
+
+    /// (baki, terjual). Jumlahnya mesti sentiasa sama dengan bilangan asal.
+    pub fn laporan(&self) -> (u32, u32) {
+        let r = self.rekod.lock().unwrap();
+        (r.baki, r.terjual)
+    }
+}
+```
+
+`main` dan semua ujian tidak berubah.
+</details>
+
+## Kenapa Ia Gagal: Baca Jadualnya
+
+Loom memberitahu **bahawa** ia gagal. Anda perlu menulis jadualnya sendiri. Kiri dan kanan ialah dua thread:
+
+```text
+ Bug 1: jual (baki 1)           Bug 2: batal (baki 0)        Bug 3: laporan (baki 1, terjual 0)
+
+ load 1  │                      load 0  │                    laporan    │ jual
+         │ load 1                       │ load 0             load baki 1│
+ sub → 0 │                      store 1 │                               │ sub baki → 0
+         │ sub → 4294967295             │ store 1                       │ add terjual → 1
+                                                             load terj. 1
+ dua "true"                     baki 1, bukan 2              1 + 1 = 2
+```
+
+Berapa kerap ini berlaku tanpa Loom? Kami menjalankan setiap senario 20,000 kali dengan thread sebenar, dilepaskan serentak oleh `Barrier`:
+
+| Bug | Debug | Release |
+|---|---|---|
+| 1: jual | 16 | 3 |
+| 2: batal | 8 | 0 |
+| 3: laporan | 3 | 0 |
+
+Loom menemui setiap satu dalam sesaat. Angka anda akan berbeza, dan itulah masalahnya.
+
+## 🏆 Cabaran
+
+1. `terjual` sentiasa sama dengan jumlah asal tolak `baki`. Buang `Mutex`, dan simpan **satu** atomic sahaja. Adakah ketiga-tiga ujian lulus?
+2. Dalam penyelesaian, tulis `jual` yang mengunci dua kali: sekali untuk menyemak, sekali untuk menolak (guna `wrapping_sub`). Ujian mana yang menangkapnya?
+3. Tukar import kepada `std::sync::atomic` tanpa `cfg` dalam **kod permulaan**. Jalankan Loom. Kenapa ia lulus?
+4. Apa jadi jika seseorang memanggil `batal(10)` apabila hanya 2 terjual? Ubah `batal` supaya memulangkan `bool`.
+5. Uji tiga pembeli serentak untuk dua tiket. Berapa lama Loom mengambil masa? Cuba `LOOM_MAX_PREEMPTIONS=2`.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Yang mana **mustahil** dalam Rust tanpa `unsafe`, jika semua library betul?
+
+- A) Dua thread menjual tiket yang sama  B) Dua thread menulis pada `u32` biasa yang sama serentak  C) Laporan yang tidak seimbang  D) Deadlock
+
+<details><summary>Jawapan</summary>
+
+**B.** Itu data race. A dan C ialah race condition, dan D ialah thread yang saling menunggu. Ketiga-tiganya compile.
+</details>
+
+**2. Ramal output.** Berapa nilai yang mungkin dicetak?
+
+```rust,ignore
+let n = AtomicU32::new(0);
+thread::scope(|s| {
+    for _ in 0..2 {
+        s.spawn(|| { let x = n.load(SeqCst); n.store(x + 1, SeqCst); });
+    }
+});
+println!("{}", n.load(SeqCst));
+```
+
+<details><summary>Jawapan</summary>
+
+`2` biasanya, dan `1` jika kedua-duanya membaca 0. Tidak pernah 0, dan bukan *undefined behavior*. `fetch_add` sentiasa memberi 2.
+</details>
+
+**3. Cari bug.** `if !peta.lock().unwrap().contains_key(&id) { peta.lock().unwrap().insert(id, kira(id)); }`
+
+<details><summary>Jawapan</summary>
+
+Kunci dilepaskan antara semakan dengan `insert`. Dua thread boleh mengira dan menulis `id` yang sama. Ambil satu guard, dan guna `entry(id).or_insert_with(…)`. Jika `kira` lambat, pilih: kunci lebih lama, atau terima kerja berganda.
+</details>
+
+**4. Betulkan.** `if maks.load(SeqCst) < x { maks.store(x, SeqCst); }`
+
+<details><summary>Jawapan</summary>
+
+`maks.fetch_max(x, SeqCst);`. Dalam versi asal, nilai kecil boleh menimpa nilai besar yang baru ditulis oleh thread lain.
+</details>
+
+**5. Terangkan.** Kenapa TSan tidak boleh menemui bug dalam Senario, walaupun ia berlaku di depan matanya?
+
+<details><summary>Jawapan</summary>
+
+TSan mencari akses memori yang tidak disusun. Setiap akses di situ atomic, jadi tiada data race. Bahawa satu tiket tidak boleh dijual dua kali ialah peraturan program anda, dan TSan tidak mengetahuinya.
+</details>
+
+**6. Senario.** Rakan anda berkata: "Aplikasi web kita ada race pada stok. Mari tambah `Mutex` dalam `AppState`." Aplikasi itu berjalan pada dua pelayan. Apa respons anda?
+
+<details><summary>Jawapan</summary>
+
+`Mutex` hanya melindungi satu proses. Dua pelayan mempunyai dua `Mutex`. Letak semakan itu di tempat data dikongsi: `UPDATE … SET stok = stok - 1 WHERE id = ? AND stok > 0`, dan semak satu baris berubah.
 </details>
 
 ---
 
-# BAB 2: Borrow Checker — Pencegah Pertama 🔒
+# 📌 Intipati
 
-## Kes yang Compiler Tangkap
+- Data race: dua akses memori bertembung, dan itu *undefined behavior*. Race condition: jawapan bergantung pada giliran.
+- Rust tanpa `unsafe` menghalang yang pertama. Yang kedua compile dengan senang hati, kerana compiler tidak tahu peraturan anda.
+- Semak dan ubah mesti menjadi **satu** operasi, atau berada di bawah **satu** kunci.
+- Dua atomic yang betul boleh memberi satu laporan yang salah. `SeqCst` tidak menggabungkannya.
+- Miri dan TSan mencari pelanggaran peraturan Rust. Loom dengan `assert!` mencari pelanggaran peraturan anda.
+- Jawapan betul 20,000 kali bukan bukti. Senyap juga bukan bukti: tanya dahulu apa yang alat itu boleh nampak.
 
-```rust
-use std::thread;
+# 🔗 Sambung Pengetahuan
 
-fn main() {
-    let mut data = vec![1, 2, 3];
-
-    // ── Data race: tulis semasa read ─────────────────────────
-    let rujukan = &data[0];      // immutable borrow
-    // data.push(4);             // ERROR: cannot borrow `data` as mutable
-                                 // because it is also borrowed as immutable
-    println!("{}", rujukan);
-
-    // ── Data race: dua thread akses ──────────────────────────
-    let mut kiraan = 0;
-
-    // Ini tidak compile!
-    // let t1 = thread::spawn(|| kiraan += 1); // borrow kiraan
-    // let t2 = thread::spawn(|| kiraan += 1); // borrow lagi — ERROR!
-    // ERROR: closure may outlive the current function,
-    //        but it borrows `kiraan`, which is owned by the current function
-
-    // Penyelesaian: move ownership
-    // Atau guna Arc<Mutex<T>>
-
-    // ── Move semantics elak sharing ──────────────────────────
-    let s1 = String::from("hello");
-    let s2 = String::from("world");
-
-    let t1 = thread::spawn(move || {
-        println!("Thread 1: {}", s1); // s1 MOVE ke thread 1
-    });
-
-    let t2 = thread::spawn(move || {
-        println!("Thread 2: {}", s2); // s2 MOVE ke thread 2
-    });
-
-    // println!("{}", s1); // ERROR! s1 sudah move
-    // println!("{}", s2); // ERROR! s2 sudah move
-
-    t1.join().unwrap();
-    t2.join().unwrap();
-
-    // ── Lifetime elak dangling reference ─────────────────────
-    let teks: &String; // jenis perlu ditulis sebab baris yang memberi nilai dikomen
-    {
-        let s = String::from("sementara");
-        // teks = &s; // ERROR! `s` tidak hidup cukup lama
-    }
-    // println!("{}", teks); // Kalau boleh, s sudah drop!
-}
-```
+| Bab | Bila |
+|---|---|
+| [Atomic & Cache](atomic_cache.md) | **Seterusnya:** `Relaxed`, `Acquire`, `Release`, dan harga setiap satu |
+| [Multithreading](multithreading.md) | Kunci, channel, deadlock |
+| [Interior Mutability](interior_mutability.md) | `Cell`, `RefCell`, `OnceLock` |
+| [Unsafe Rust](unsafe_rust.md) | Menulis janji `unsafe` yang benar |
+| [Unit Testing](unit_testing.md) | Tempat ujian Loom tinggal |
 
 ---
 
-# BAB 3: Kes yang Compiler Tidak Tangkap ⚠️
+# 📋 Rujukan Pantas: Mencari Race
 
-## Logical Race dan Kes Kompleks
-
-```rust
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::collections::HashMap;
-
-// ── Kes 1: Check-Then-Act Race ────────────────────────────────
-// Compiler puas hati, tapi ada race condition logik!
-
-struct DaftarAkaun {
-    baki: Arc<Mutex<HashMap<String, f64>>>,
-}
-
-impl DaftarAkaun {
-    fn pemindahan_tidak_selamat(&self, dari: &str, ke: &str, jumlah: f64) {
-        // MASALAH: Dua operasi berasingan — race boleh berlaku antaranya!
-        let baki_dari = {
-            let baki = self.baki.lock().unwrap();
-            *baki.get(dari).unwrap_or(&0.0)
-        }; // ← lock dilepas di sini!
-
-        if baki_dari >= jumlah {
-            // ANTARA check dan withdraw, thread lain boleh withdraw dulu!
-            let mut baki = self.baki.lock().unwrap();
-            let entry = baki.entry(dari.into()).or_insert(0.0);
-            *entry -= jumlah; // Mungkin jadi negatif!
-
-            let entry_ke = baki.entry(ke.into()).or_insert(0.0);
-            *entry_ke += jumlah;
-        }
-    }
-
-    fn pemindahan_selamat(&self, dari: &str, ke: &str, jumlah: f64) -> Result<(), String> {
-        // Pegang lock sepanjang operasi!
-        let mut baki = self.baki.lock().unwrap();
-
-        let baki_dari = *baki.get(dari).unwrap_or(&0.0);
-        if baki_dari < jumlah {
-            return Err("Baki tidak mencukupi".into());
-        }
-
-        *baki.entry(dari.into()).or_insert(0.0) -= jumlah;
-        *baki.entry(ke.into()).or_insert(0.0)   += jumlah;
-        Ok(())
-    }
-}
-
-// ── Kes 2: Deadlock ───────────────────────────────────────────
-// Compile OK, tapi program hang!
-
-fn deadlock_contoh() {
-    let mutex_a = Arc::new(Mutex::new(()));
-    let mutex_b = Arc::new(Mutex::new(()));
-
-    let (a1, b1) = (Arc::clone(&mutex_a), Arc::clone(&mutex_b));
-    let t1 = thread::spawn(move || {
-        let _ga = a1.lock().unwrap();         // pegang A
-        thread::sleep(std::time::Duration::from_millis(10));
-        let _gb = b1.lock().unwrap();         // tunggu B ← DEADLOCK!
-    });
-
-    let (a2, b2) = (Arc::clone(&mutex_a), Arc::clone(&mutex_b));
-    let t2 = thread::spawn(move || {
-        let _gb = b2.lock().unwrap();         // pegang B
-        thread::sleep(std::time::Duration::from_millis(10));
-        let _ga = a2.lock().unwrap();         // tunggu A ← DEADLOCK!
-    });
-
-    // Ini tidak akan selesai!
-    t1.join().unwrap();
-    t2.join().unwrap();
-}
-
-// ── Kes 3: Livelock ───────────────────────────────────────────
-// Dua thread sentiasa "mengalah" kepada satu sama lain
-// Program berjalan tapi tiada kemajuan
-
-// ── Kes 4: Starvation ─────────────────────────────────────────
-// Satu thread tidak pernah dapat akses kerana thread lain sentiasa
-// dapat lock dahulu
-```
+| Mahu | Tulis |
+|---|---|
+| pastikan `T` boleh dikongsi | `const _: () = { const fn f<T: Send + Sync>() {} f::<T>(); };` |
+| trait object untuk thread | `Box<dyn Fn() + Send>` |
+| tambah | `n.fetch_add(1, …)` |
+| nilai terbesar | `n.fetch_max(x, …)` |
+| sekali sahaja | `if !siap.swap(true, …) { … }` |
+| semak dan ubah | `n.try_update(…, …, \|n\| n.checked_sub(1))` |
+| beberapa nilai yang mesti sepadan | `Mutex<Struct>` |
+| paksa saat malang dalam ujian | `Barrier::new(2)` |
+| larang `unsafe` | `#![forbid(unsafe_code)]` |
+| cari UB dan data race | `cargo +nightly miri test` |
+| cuba banyak jadual | `MIRIFLAGS="-Zmiri-many-seeds=0..256"` |
+| ThreadSanitizer (Linux/macOS) | `RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -Zbuild-std --target …` |
+| cuba semua susunan | `RUSTFLAGS="--cfg loom" cargo test --release` |
 
 ---
 
-# BAB 4: Atomic Operations — Lock-free 🔬
-
-## Guna Atomic untuk Counter
-
-```rust
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicBool, Ordering};
-use std::thread;
-
-fn main() {
-    // ── AtomicU64 — counter tanpa Mutex ──────────────────────
-    let kiraan = Arc::new(AtomicU64::new(0));
-
-    let mut handles = Vec::new();
-    for _ in 0..10 {
-        let k = Arc::clone(&kiraan);
-        handles.push(thread::spawn(move || {
-            for _ in 0..1000 {
-                // fetch_add adalah ATOMIC — tidak ada race!
-                k.fetch_add(1, Ordering::Relaxed);
-            }
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-    println!("Kiraan: {}", kiraan.load(Ordering::Relaxed)); // SELALU 10000
-
-    // Bandingkan dengan versi tidak selamat (C-like):
-    // static mut KIRAAN: u64 = 0;
-    // unsafe { KIRAAN += 1; } // DATA RACE! Undefined behavior!
-
-    // ── Ordering — Memory Ordering ────────────────────────────
-    // Relaxed:  Tiada synchronization, hanya atomicity (paling laju)
-    // Acquire:  Operasi selepas tidak boleh gerak sebelum ini
-    // Release:  Operasi sebelum tidak boleh gerak selepas ini
-    // AcqRel:   Gabungan Acquire + Release
-    // SeqCst:   Paling ketat, semua thread nampak sama order (paling lambat)
-
-    // ── AtomicBool — flag tanpa Mutex ─────────────────────────
-    let berjalan = Arc::new(AtomicBool::new(true));
-
-    let bendera = Arc::clone(&berjalan);
-    let pekerja = thread::spawn(move || {
-        while bendera.load(Ordering::Acquire) {
-            // Buat kerja...
-            thread::sleep(std::time::Duration::from_millis(10));
-        }
-        println!("Pekerja berhenti!");
-    });
-
-    thread::sleep(std::time::Duration::from_millis(50));
-    berjalan.store(false, Ordering::Release); // signal berhenti
-
-    pekerja.join().unwrap();
-
-    // ── Compare-and-Swap (CAS) ────────────────────────────────
-    let nilai = Arc::new(AtomicU64::new(0));
-    let v = Arc::clone(&nilai);
-
-    thread::spawn(move || {
-        // Hanya set kepada 100 kalau nilai semasa adalah 0
-        match v.compare_exchange(0, 100, Ordering::SeqCst, Ordering::Relaxed) {
-            Ok(lama) => println!("CAS berjaya: {} → 100", lama),
-            Err(semasa) => println!("CAS gagal: nilai semasa = {}", semasa),
-        }
-    }).join().unwrap();
-}
-```
-
----
-
-## Struktur Lock-free dengan Atomic
-
-```rust
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-// Stack lock-free yang mudah (untuk ilustrasi)
-// NOTA: Dalam production, guna crate `crossbeam` yang sudah diuji!
-
-struct KiraanBerfasa {
-    dibuat:   AtomicUsize,
-    diproses: AtomicUsize,
-    gagal:    AtomicUsize,
-}
-
-impl KiraanBerfasa {
-    fn baru() -> Arc<Self> {
-        Arc::new(KiraanBerfasa {
-            dibuat:   AtomicUsize::new(0),
-            diproses: AtomicUsize::new(0),
-            gagal:    AtomicUsize::new(0),
-        })
-    }
-
-    fn rekod_dibuat(&self)   { self.dibuat.fetch_add(1, Ordering::Relaxed); }
-    fn rekod_diproses(&self) { self.diproses.fetch_add(1, Ordering::Relaxed); }
-    fn rekod_gagal(&self)    { self.gagal.fetch_add(1, Ordering::Relaxed); }
-
-    fn laporan(&self) {
-        println!("Dibuat:   {}", self.dibuat.load(Ordering::Relaxed));
-        println!("Diproses: {}", self.diproses.load(Ordering::Relaxed));
-        println!("Gagal:    {}", self.gagal.load(Ordering::Relaxed));
-    }
-}
-
-fn main() {
-    let kiraan = KiraanBerfasa::baru();
-    let mut handles = Vec::new();
-
-    for i in 0..5 {
-        let k = Arc::clone(&kiraan);
-        handles.push(std::thread::spawn(move || {
-            for j in 0..100 {
-                k.rekod_dibuat();
-                if (i + j) % 7 == 0 {
-                    k.rekod_gagal();
-                } else {
-                    k.rekod_diproses();
-                }
-            }
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-    kiraan.laporan();
-}
-```
-
----
-
-# BAB 5: Mutex & RwLock — Cara Selamat 🔐
-
-## Pattern Mutex yang Betul
-
-```rust
-use std::sync::{Arc, Mutex, RwLock, MutexGuard};
-use std::thread;
-use std::time::Duration;
-
-// ── Elak Deadlock: Lock dalam urutan yang konsisten ──────────
-
-struct DuaMutex {
-    a: Mutex<i32>,
-    b: Mutex<i32>,
-}
-
-impl DuaMutex {
-    fn operasi_selamat(&self) -> i32 {
-        // SELALU lock dalam urutan yang sama: A dulu, kemudian B
-        let a = self.a.lock().unwrap();
-        let b = self.b.lock().unwrap();
-        *a + *b
-    }
-    // Jangan ada fungsi yang lock B dulu kemudian A!
-}
-
-// ── Lock scope yang minimum ───────────────────────────────────
-
-struct Cache {
-    data: Mutex<std::collections::HashMap<u32, String>>,
-}
-
-impl Cache {
-    // ❌ BURUK: Lock terlalu lama
-    fn proses_dan_simpan_buruk(&self, id: u32) {
-        let mut data = self.data.lock().unwrap();
-        // Operasi mahal DALAM lock!
-        let hasil = std::thread::sleep(Duration::from_millis(100));
-        // Ini block semua thread lain selama 100ms!
-        data.insert(id, "nilai".into());
-    }
-
-    // ✔ BAIK: Lock sesingkat mungkin
-    fn proses_dan_simpan_baik(&self, id: u32) {
-        // Proses SEBELUM ambil lock
-        let hasil = {
-            // lakukan pengiraan tanpa lock
-            std::thread::sleep(Duration::from_millis(100));
-            format!("nilai_{}", id)
-        };
-
-        // Lock hanya untuk insert (sangat pantas)
-        let mut data = self.data.lock().unwrap();
-        data.insert(id, hasil);
-        // Lock dilepas terus
-    }
-
-    // ✔ Baca tanpa lock kalau boleh (guna RwLock)
-    fn baca(&self, id: u32) -> Option<String> {
-        self.data.lock().unwrap().get(&id).cloned()
-        // Lock dilepas selepas .cloned()
-    }
-}
-
-// ── RwLock untuk read-heavy workload ──────────────────────────
-
-struct KonfigApp {
-    data: RwLock<std::collections::HashMap<String, String>>,
-}
-
-impl KonfigApp {
-    fn baca(&self, kunci: &str) -> Option<String> {
-        // BANYAK thread boleh baca serentak!
-        self.data.read().unwrap().get(kunci).cloned()
-    }
-
-    fn tulis(&self, kunci: &str, nilai: &str) {
-        // Hanya SATU thread boleh tulis
-        self.data.write().unwrap().insert(kunci.into(), nilai.into());
-    }
-}
-
-// ── Poison Mutex ─────────────────────────────────────────────
-// Bila thread panic semasa pegang lock → Mutex "poisoned"
-
-fn kendalikan_poison() {
-    let m = Arc::new(Mutex::new(0i32));
-    let m2 = Arc::clone(&m);
-
-    let _ = thread::spawn(move || {
-        let _guard = m2.lock().unwrap();
-        panic!("Panic dalam lock!"); // Mutex jadi poisoned!
-    }).join();
-
-    // lock() akan return Err pada poisoned mutex
-    match m.lock() {
-        Ok(v)  => println!("OK: {}", *v),
-        Err(e) => {
-            println!("Mutex poisoned! Cuba recover...");
-            let v = e.into_inner(); // boleh recover dengan into_inner()
-            println!("Nilai: {}", *v);
-        }
-    }
-}
-```
-
----
-
-# BAB 6: Channel — Komunikasi Selamat 📡
-
-## Hantar Data, Bukan Share Data
-
-```rust
-use std::sync::mpsc;
-use std::thread;
-
-// Prinsip: "Do not communicate by sharing memory;
-//           instead, share memory by communicating."
-//           — Go proverb, tapi berlaku untuk Rust juga
-
-fn main() {
-    // ── Fan-out: satu producer, banyak consumer ───────────────
-    let (tx, rx) = mpsc::channel::<i32>();
-    let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
-
-    for id in 0..4 {
-        let rx = std::sync::Arc::clone(&rx);
-        thread::spawn(move || {
-            loop {
-                let nilai = rx.lock().unwrap().recv();
-                match nilai {
-                    Ok(v)  => println!("Worker {}: proses {}", id, v),
-                    Err(_) => { println!("Worker {} berhenti", id); break; }
-                }
-            }
-        });
-    }
-
-    for i in 0..20 {
-        tx.send(i).unwrap();
-    }
-    drop(tx); // signal semua worker berhenti
-
-    thread::sleep(std::time::Duration::from_millis(100));
-
-    // ── Fan-in: banyak producer, satu consumer ────────────────
-    let (tx2, rx2) = mpsc::channel::<(usize, String)>();
-
-    for i in 0..3 {
-        let tx = tx2.clone();
-        thread::spawn(move || {
-            let hasil = format!("Hasil dari thread {}", i);
-            tx.send((i, hasil)).unwrap();
-        });
-    }
-    drop(tx2);
-
-    let mut semua: Vec<(usize, String)> = rx2.iter().collect();
-    semua.sort_by_key(|(i, _)| *i);
-    for (i, h) in semua { println!("{}: {}", i, h); }
-}
-```
-
----
-
-# BAB 7: ThreadSanitizer (TSan) 🔧
-
-## Detect Data Race pada Runtime
-
-```bash
-# TSan adalah alat yang SANGAT berguna untuk detect data race
-# yang compiler tidak nampak (logical races, unsafe code, dll)
-
-# Aktifkan TSan semasa build
-RUSTFLAGS="-Z sanitizer=thread" cargo +nightly test
-RUSTFLAGS="-Z sanitizer=thread" cargo +nightly run
-
-# Atau dalam Cargo.toml untuk nightly:
-# [profile.dev]
-# debug = true
-```
-
-```rust
-// Contoh: TSan akan detect ini walaupun compile OK!
-
-use std::cell::UnsafeCell;
-use std::sync::Arc;
-use std::thread;
-
-// Arc<UnsafeCell<i32>> sahaja TIDAK compile — UnsafeCell bukan `Sync`, jadi
-// compiler tetap halang. Untuk "menipu", seseorang perlu tulis `unsafe impl Sync`:
-struct Kongsi(UnsafeCell<i32>);
-unsafe impl Sync for Kongsi {} // ❌ janji palsu — compiler percaya, tak boleh semak
-
-fn main() {
-    // Selepas janji palsu di atas, compiler tidak tangkap race ini!
-    let data = Arc::new(Kongsi(UnsafeCell::new(0)));
-
-    let d1 = Arc::clone(&data);
-    let d2 = Arc::clone(&data);
-
-    let t1 = thread::spawn(move || {
-        unsafe {
-            // Tulis tanpa synchronization!
-            *d1.0.get() = 1;
-        }
-    });
-
-    let t2 = thread::spawn(move || {
-        unsafe {
-            // Tulis serentak — DATA RACE!
-            *d2.0.get() = 2;
-        }
-    });
-
-    t1.join().unwrap();
-    t2.join().unwrap();
-
-    // TSan Output:
-    // WARNING: ThreadSanitizer: data race (pid=12345)
-    //   Write of size 4 at 0x... by thread T2:
-    //     #0 main::{{closure}} src/main.rs:18
-    //   Previous write of size 4 at 0x... by thread T1:
-    //     #0 main::{{closure}} src/main.rs:12
-}
-
-// Cara guna TSan dalam test:
-// #[test]
-// fn test_thread_safety() {
-//     // Jalankan dengan: RUSTFLAGS="-Z sanitizer=thread" cargo +nightly test
-//     // TSan akan detect race semasa test!
-// }
-```
-
-## TSan dalam CI/CD
-
-```yaml
-# .github/workflows/tsan.yml
-name: ThreadSanitizer
-
-on: [push, pull_request]
-
-jobs:
-  tsan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - uses: dtolnay/rust-toolchain@nightly
-      - run: |
-          RUSTFLAGS="-Z sanitizer=thread" \
-          TSAN_OPTIONS="halt_on_error=1" \
-          cargo +nightly test --target x86_64-unknown-linux-gnu
-```
-
----
-
-# BAB 8: Miri — Undefined Behavior Detector 🧪
-
-## Detect UB Termasuk Data Race dalam unsafe
-
-```bash
-# Install Miri
-rustup component add miri
-
-# Jalankan
-cargo miri test
-cargo miri run
-```
-
-```rust
-// Miri detect berbagai masalah:
-// - Data race
-// - Use after free
-// - Buffer overflow
-// - Uninitialized memory access
-// - Invalid pointer dereference
-
-// Contoh yang Miri akan tangkap:
-
-fn main() {
-    let v = vec![1, 2, 3];
-    let ptr = v.as_ptr();
-
-    drop(v); // v di-drop, pointer tidak valid!
-
-    unsafe {
-        // USE AFTER FREE — Miri akan detect ini!
-        println!("{}", *ptr);
-    }
-
-    // Miri Output:
-    // error: Undefined Behavior: pointer to alloc... is dangling
-    //        (was later deallocated) at alloc...+0x0
-}
-
-// Guna dalam test:
-// cargo miri test -- test_thread_safety
-
-// Konfigurasi Miri dalam .cargo/config.toml:
-// [target.x86_64-unknown-linux-gnu]
-// runner = "cargo miri run --"
-```
-
----
-
-# BAB 9: Loom — Model Checking 🔬
-
-## Test Semua Kemungkinan Concurrent Execution
-
-```toml
-[dev-dependencies]
-loom = "0.7"
-```
-
-```rust
-// Loom adalah alat yang paling canggih untuk menguji kod concurrent
-// Ia explore SEMUA kemungkinan thread interleaving!
-// Sesuai untuk test struktur data concurrent dan lock-free algorithms
-
-#[cfg(test)]
-mod tests {
-    use loom::sync::{Arc, Mutex};
-    use loom::thread;
-
-    // Guna loom::sync bukan std::sync dalam test!
-    #[test]
-    fn test_dengan_loom() {
-        // loom::model explore semua kemungkinan execution!
-        loom::model(|| {
-            let kiraan = Arc::new(Mutex::new(0));
-
-            let k1 = Arc::clone(&kiraan);
-            let t1 = thread::spawn(move || {
-                *k1.lock().unwrap() += 1;
-            });
-
-            let k2 = Arc::clone(&kiraan);
-            let t2 = thread::spawn(move || {
-                *k2.lock().unwrap() += 1;
-            });
-
-            t1.join().unwrap();
-            t2.join().unwrap();
-
-            assert_eq!(2, *kiraan.lock().unwrap());
-            // Loom akan pastikan ini SELALU 2 dalam SEMUA kemungkinan ordering
-        });
-    }
-
-    // Test struktur data lock-free
-    #[test]
-    fn test_atomic_counter_loom() {
-        use loom::sync::atomic::{AtomicUsize, Ordering};
-
-        loom::model(|| {
-            let kiraan = Arc::new(AtomicUsize::new(0));
-
-            let k1 = Arc::clone(&kiraan);
-            let t1 = thread::spawn(move || k1.fetch_add(1, Ordering::SeqCst));
-
-            let k2 = Arc::clone(&kiraan);
-            let t2 = thread::spawn(move || k2.fetch_add(1, Ordering::SeqCst));
-
-            t1.join().unwrap();
-            t2.join().unwrap();
-
-            assert_eq!(2, kiraan.load(Ordering::SeqCst));
-        });
-    }
-}
-```
-
----
-
-# BAB 10: Mini Project — Audit Data Race 🏗️
-
-```rust
-// Panduan komprehensif: Audit kod untuk data race
-
-use std::sync::{Arc, Mutex, RwLock};
-use std::sync::atomic::{AtomicU64, AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
-
-// ─── SENARAI SEMAK AUDIT ────────────────────────────────────────
-
-// ✅ 1. Semua akses thread menggunakan Arc?
-// ✅ 2. Shared mutable data dalam Mutex atau RwLock?
-// ✅ 3. Simple counters menggunakan Atomic?
-// ✅ 4. Channel untuk hantar ownership bukan share?
-// ✅ 5. Lock scope diminimumkan?
-// ✅ 6. Lock order konsisten (elak deadlock)?
-// ✅ 7. Tiada unsafe yang berbahaya?
-// ✅ 8. Jalankan dengan TSan atau Loom?
-
-// ─── Contoh Audit: SEBELUM dan SELEPAS ─────────────────────────
-
-// SEBELUM audit (ada masalah):
-mod sebelum {
-    use std::sync::{Arc, Mutex};
-    use std::collections::HashMap;
-    use std::thread;
-
-    struct StatistikBuruk {
-        // ❌ MASALAH 1: Data terlalu besar dalam satu Mutex
-        data: Mutex<HashMap<String, Vec<u64>>>,
-    }
-
-    impl StatistikBuruk {
-        fn rekod(&self, kunci: &str, nilai: u64) {
-            let mut data = self.data.lock().unwrap();
-            data.entry(kunci.into()).or_default().push(nilai);
-            // ❌ MASALAH 2: Lock semasa sort yang mahal!
-            let entry = data.get_mut(kunci).unwrap();
-            entry.sort();
-        }
-
-        fn purata(&self, kunci: &str) -> Option<f64> {
-            let data = self.data.lock().unwrap();
-            let v = data.get(kunci)?;
-            let jumlah: u64 = v.iter().sum();
-            Some(jumlah as f64 / v.len() as f64)
-            // ❌ MASALAH 3: Clone dalam lock tidak perlu
-        }
-    }
-}
-
-// SELEPAS audit (diperbaiki):
-mod selepas {
-    use std::sync::{Arc, RwLock};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::collections::HashMap;
-
-    // ✅ Pisahkan concerns dengan struct berasingan
-    struct KiraanStatistik {
-        kiraan: AtomicU64,  // lock-free untuk counter
-        jumlah: AtomicU64,  // lock-free untuk sum
-        min:    AtomicU64,  // lock-free untuk min
-        maks:   AtomicU64,  // lock-free untuk max
-    }
-
-    impl KiraanStatistik {
-        fn baru() -> Self {
-            KiraanStatistik {
-                kiraan: AtomicU64::new(0),
-                jumlah: AtomicU64::new(0),
-                min:    AtomicU64::new(u64::MAX),
-                maks:   AtomicU64::new(0),
-            }
-        }
-
-        fn rekod(&self, nilai: u64) {
-            self.kiraan.fetch_add(1, Ordering::Relaxed);
-            self.jumlah.fetch_add(nilai, Ordering::Relaxed);
-
-            // Update min dengan CAS loop
-            let mut min = self.min.load(Ordering::Relaxed);
-            while nilai < min {
-                match self.min.compare_exchange(min, nilai, Ordering::SeqCst, Ordering::Relaxed) {
-                    Ok(_)  => break,
-                    Err(x) => min = x,
-                }
-            }
-
-            // Update max dengan CAS loop
-            let mut maks = self.maks.load(Ordering::Relaxed);
-            while nilai > maks {
-                match self.maks.compare_exchange(maks, nilai, Ordering::SeqCst, Ordering::Relaxed) {
-                    Ok(_)  => break,
-                    Err(x) => maks = x,
-                }
-            }
-        }
-
-        fn purata(&self) -> f64 {
-            let k = self.kiraan.load(Ordering::Relaxed);
-            let j = self.jumlah.load(Ordering::Relaxed);
-            if k == 0 { 0.0 } else { j as f64 / k as f64 }
-        }
-
-        fn ringkasan(&self) -> (u64, u64, u64, f64) {
-            let k = self.kiraan.load(Ordering::Relaxed);
-            let j = self.jumlah.load(Ordering::Relaxed);
-            let min = if k > 0 { self.min.load(Ordering::Relaxed) } else { 0 };
-            let maks = if k > 0 { self.maks.load(Ordering::Relaxed) } else { 0 };
-            (k, min, maks, if k > 0 { j as f64 / k as f64 } else { 0.0 })
-        }
-    }
-
-    // ✅ RwLock untuk data yang jarang berubah
-    struct RegistriStatistik {
-        registry: RwLock<HashMap<String, Arc<KiraanStatistik>>>,
-    }
-
-    impl RegistriStatistik {
-        fn baru() -> Arc<Self> {
-            Arc::new(RegistriStatistik { registry: RwLock::new(HashMap::new()) })
-        }
-
-        fn rekod(&self, kunci: &str, nilai: u64) {
-            // Cuba baca dulu (cekap — boleh ada banyak reader)
-            {
-                let registry = self.registry.read().unwrap();
-                if let Some(stat) = registry.get(kunci) {
-                    stat.rekod(nilai);
-                    return;
-                }
-            } // read lock dilepas
-
-            // Perlu tulis (hanya bila kunci baru)
-            {
-                let mut registry = self.registry.write().unwrap();
-                // Double-check selepas dapat write lock
-                let stat = registry.entry(kunci.into())
-                    .or_insert_with(|| Arc::new(KiraanStatistik::baru()));
-                stat.rekod(nilai);
-            } // write lock dilepas
-        }
-
-        fn ringkasan(&self, kunci: &str) -> Option<(u64, u64, u64, f64)> {
-            let registry = self.registry.read().unwrap();
-            registry.get(kunci).map(|s| s.ringkasan())
-        }
-    }
-
-    pub fn demo() {
-        let registry = RegistriStatistik::baru();
-        let mut handles = Vec::new();
-
-        for i in 0..10 {
-            let r = Arc::clone(&registry);
-            handles.push(std::thread::spawn(move || {
-                for j in 0..1000 {
-                    r.rekod("latency_ms", (i * 10 + j % 100) as u64);
-                    r.rekod("request_size", ((i + 1) * 100 + j) as u64);
-                }
-            }));
-        }
-
-        for h in handles { h.join().unwrap(); }
-
-        if let Some((k, min, maks, purata)) = registry.ringkasan("latency_ms") {
-            println!("Latency:");
-            println!("  Kiraan:  {}", k);
-            println!("  Min:     {}ms", min);
-            println!("  Maks:    {}ms", maks);
-            println!("  Purata:  {:.2}ms", purata);
-        }
-    }
-}
-
-// ─── Checklist dan Panduan ─────────────────────────────────────
-
-fn papar_checklist() {
-    println!("\n{}", "═".repeat(60));
-    println!("{:^60}", "CHECKLIST AUDIT DATA RACE");
-    println!("{}", "═".repeat(60));
-
-    let senarai = [
-        ("COMPILER CHECKS", vec![
-            ("✔", "Compile tanpa warning"),
-            ("✔", "Tiada unsafe block yang tidak diperiksa"),
-            ("✔", "Guna Send + Sync dengan betul"),
-        ]),
-        ("SYNCHRONIZATION", vec![
-            ("✔", "Arc untuk shared ownership"),
-            ("✔", "Mutex/RwLock untuk shared mutable state"),
-            ("✔", "Atomic untuk simple counters/flags"),
-            ("✔", "Channel untuk hantar ownership"),
-        ]),
-        ("LOCK HYGIENE", vec![
-            ("✔", "Lock scope diminimumkan"),
-            ("✔", "Tiada operasi mahal dalam lock"),
-            ("✔", "Lock order konsisten (elak deadlock)"),
-            ("✔", "Guna RwLock untuk read-heavy workload"),
-        ]),
-        ("TOOLS", vec![
-            ("✔", "cargo clippy -- -W clippy::all"),
-            ("✔", "ThreadSanitizer (TSan) pada nightly"),
-            ("✔", "Miri untuk unsafe code"),
-            ("✔", "Loom untuk concurrent algorithm"),
-        ]),
-    ];
-
-    for (kategori, items) in &senarai {
-        println!("\n  {}:", kategori);
-        for (icon, item) in items {
-            println!("    {} {}", icon, item);
-        }
-    }
-
-    println!("\n{}", "═".repeat(60));
-}
-
-fn main() {
-    selepas::demo();
-    papar_checklist();
-}
-```
-
----
-
-# 📋 Rujukan Pantas — Data Race Detection
-
-## Lapisan Pertahanan
-
-```
-LAPISAN 1: Compiler (compile time)
-  ✔ Send + Sync traits — type system tangkap race
-  ✔ Borrow checker — tiada dua mutable access serentak
-  ✔ Lifetime — tiada dangling reference
-
-LAPISAN 2: Synchronization Primitif (runtime)
-  ✔ Mutex<T>     — exclusive access
-  ✔ RwLock<T>    — multiple readers, one writer
-  ✔ Atomic*      — lock-free untuk primitive types
-  ✔ Channel      — hantar ownership, bukan share
-
-LAPISAN 3: Testing Tools
-  ✔ TSan          — detect race pada runtime
-  ✔ Miri          — detect UB + race dalam unsafe
-  ✔ Loom          — model checking, semua permutasi
-  ✔ cargo clippy  — static analysis
-
-LAPISAN 4: Code Review
-  ✔ Semak setiap unsafe block
-  ✔ Semak lock order (deadlock prevention)
-  ✔ Semak scope lock (lama lock = contention)
-  ✔ Semak check-then-act patterns
-```
-
-## Alat & Arahan
-
-```bash
-# Compile check
-cargo build
-cargo clippy -- -W clippy::all
-
-# ThreadSanitizer (perlu nightly)
-RUSTFLAGS="-Z sanitizer=thread" \
-  cargo +nightly test
-
-# Miri (UB detector)
-cargo miri test
-
-# Loom (model checking)
-# Tambah dalam test: use loom::sync::*;
-# Jalankan: LOOM_MAX_PREEMPTIONS=3 cargo test
-
-# Address Sanitizer
-RUSTFLAGS="-Z sanitizer=address" \
-  cargo +nightly test
-```
-
-## Panduan Pilih Synchronization
-
-```
-Data yang dibaca sahaja → tiada sync diperlukan (immutable!)
-Counter/flag → AtomicU64 / AtomicBool (paling laju)
-Complex state, write-heavy → Mutex<T>
-Complex state, read-heavy → RwLock<T>
-Hantar data antara thread → mpsc::channel / tokio::mpsc
-Share besar immutable data → Arc<T>
-Share besar mutable data → Arc<Mutex<T>> atau Arc<RwLock<T>>
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement dan audit salah satu:
-
-1. **Lock-free Queue** — implement ring buffer dengan Atomic, test dengan Loom
-2. **Read-Copy-Update (RCU)** — pattern yang baca tanpa lock, tulis dengan clone
-3. **Connection Pool** — manage pool of connections dengan Mutex, detect deadlock
-4. **Rate Limiter** — token bucket yang thread-safe dengan Atomic
-5. **Event System** — subscriber pattern yang thread-safe, test dengan TSan
-
----
-
-*Rust menjamin tiada data race dalam safe code.*
-*Tapi logical race, deadlock, dan unsafe code perlu tools tambahan.*
-*Lapisan pertahanan: Compiler → Primitif → Testing → Review.* 🦀
+*Tiket terakhir kini milik seorang sahaja. Dan kali ini kita tahu, bukan berharap.* 🦀

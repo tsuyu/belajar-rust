@@ -87,7 +87,7 @@ aplikasi web production:
 | Kaunter Tanpa Ulangan | [Macros Deklaratif › Makmal: Kaunter Tanpa Ulangan](macros_declarative.md#-makmal-kaunter-tanpa-ulangan) | `macro_rules!`, enum daripada satu senarai |
 | Pembungkus Stok yang Tidak Boleh Disalahguna | [Unsafe Rust › Makmal: Pembungkus Stok yang Tidak Boleh Disalahguna](unsafe_rust.md#-makmal-pembungkus-stok-yang-tidak-boleh-disalahguna) | FFI, `unsafe`, `NonNull`, `Drop` |
 | Dokumen yang Hilang | [Multithreading › Makmal: Dokumen yang Hilang](multithreading.md#-makmal-dokumen-yang-hilang) | `Mutex`, panic, `catch_unwind`, `thread::scope` |
-| Audit Data Race | [Data Race Detection › BAB 10: Mini Project  Audit Data Race](data_race_detection.md#bab-10-mini-project--audit-data-race-) | Send/Sync, atomic, TSan |
+| Kaunter yang Lulus Semua Ujian | [Data Race Detection › Makmal: Kaunter yang Lulus Semua Ujian](data_race_detection.md#-makmal-kaunter-yang-lulus-semua-ujian) | race condition, `try_update`, `Mutex`, Loom |
 | High-Performance Counter | [Atomic & Cache › B5: Mini Project  High-Performance Counter](atomic_cache.md#b5-mini-project--high-performance-counter-) | atomic, false sharing |
 | Pemproses Pesanan Serentak | [Async/Await Asas › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | `spawn`, `Arc`, `Semaphore`, `timeout` |
 | Async Web Scraper (perlu internet) | [Async/Await Asas › Projek Sebenar: Async Web Scraper (perlu internet)](async.md#-projek-sebenar-async-web-scraper-perlu-internet) | Tokio, `reqwest`, cache, `join_all` |

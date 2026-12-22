@@ -161,7 +161,7 @@ menerangkan semula dari awal.
 | `unsafe` & raw pointer | [Unsafe Rust](unsafe_rust.md) | — |
 | FFI (panggil C) | [Unsafe Rust › BAB 6: FFI: Bercakap dengan C dan PHP](unsafe_rust.md#bab-6-ffi-bercakap-dengan-c-dan-php-) | — |
 | Panggil Rust daripada PHP | [Unsafe Rust › Dipanggil oleh PHP](unsafe_rust.md#dipanggil-oleh-php) | — |
-| Undefined behavior & Miri | [Unsafe Rust › BAB 3: Undefined Behavior dan Miri](unsafe_rust.md#bab-3-undefined-behavior-dan-miri-) | [Data Race Detection › BAB 8: Miri  Undefined Behavior Detector](data_race_detection.md#bab-8-miri--undefined-behavior-detector-) |
+| Undefined behavior & Miri | [Unsafe Rust › BAB 3: Undefined Behavior dan Miri](unsafe_rust.md#bab-3-undefined-behavior-dan-miri-) | [Data Race Detection › BAB 5: Miri, Penterjemah yang Curiga](data_race_detection.md#bab-5-miri-penterjemah-yang-curiga-) |
 | `// SAFETY:` & API *sound* | [Unsafe Rust › BAB 5: API Selamat di Atas Kod Unsafe](unsafe_rust.md#bab-5-api-selamat-di-atas-kod-unsafe-) | [Unsafe Rust › BAB 4: Kontrak: unsafe fn dan // SAFETY:](unsafe_rust.md#bab-4-kontrak-unsafe-fn-dan--safety-) |
 | `static mut` & penggantinya | [Unsafe Rust › BAB 7: static mut, dan Penggantinya](unsafe_rust.md#bab-7-static-mut-dan-penggantinya-) | — |
 | `transmute` & `union` | [Unsafe Rust › BAB 9: transmute dan union](unsafe_rust.md#bab-9-transmute-dan-union-) | — |
@@ -175,9 +175,11 @@ menerangkan semula dari awal.
 | Channel (`std::sync::mpsc`) | [Multithreading › BAB 7: Channels  Komunikasi Antara Thread](multithreading.md#bab-7-channels--komunikasi-antara-thread-) | [Queue › BAB 6: Antara Thread](queue_operations.md#bab-6-antara-thread-) |
 | Rayon (data parallelism) | [Multithreading › BAB 9: Thread Pool & Rayon](multithreading.md#bab-9-thread-pool--rayon-) | — |
 | `Send` & `Sync` | [Data Race Detection › BAB 1: Garanti Compiler  Send & Sync](data_race_detection.md#bab-1-garanti-compiler--send--sync-) | [Trait System › BAB 7: Auto Traits  Send & Sync](trait_system.md#bab-7-auto-traits--send--sync-) |
+| Data race lawan race condition | [Data Race Detection › BAB 2: Data Race lawan Race Condition](data_race_detection.md#bab-2-data-race-lawan-race-condition-) | [Interior Mutability › Dua Kunci yang Betul, Satu Kiraan yang Salah](interior_mutability.md#dua-kunci-yang-betul-satu-kiraan-yang-salah) |
+| Semak-kemudian-buat (TOCTOU) & `try_update` | [Data Race Detection › BAB 3: Baiki Race Logik](data_race_detection.md#bab-3-baiki-race-logik-) | [Data Race Detection › Race di Luar Program](data_race_detection.md#race-di-luar-program) |
 | Atomic & memory ordering | [Atomic & Cache › A3: Memory Ordering  Yang Paling Mengelirukan](atomic_cache.md#a3-memory-ordering--yang-paling-mengelirukan-) | — |
 | False sharing & cache line | [Atomic & Cache › B2: Cache Line & False Sharing](atomic_cache.md#b2-cache-line--false-sharing-) | — |
-| ThreadSanitizer, Miri, Loom | [Data Race Detection › BAB 7: ThreadSanitizer (TSan)](data_race_detection.md#bab-7-threadsanitizer-tsan-) | [Data Race Detection › BAB 8: Miri  Undefined Behavior Detector](data_race_detection.md#bab-8-miri--undefined-behavior-detector-), [Data Race Detection › BAB 9: Loom  Model Checking](data_race_detection.md#bab-9-loom--model-checking-) |
+| ThreadSanitizer, Miri, Loom | [Data Race Detection › BAB 6: ThreadSanitizer, Pemerhati di Lapangan](data_race_detection.md#bab-6-threadsanitizer-pemerhati-di-lapangan-) | [Data Race Detection › BAB 5: Miri, Penterjemah yang Curiga](data_race_detection.md#bab-5-miri-penterjemah-yang-curiga-), [Data Race Detection › BAB 7: Loom, Cuba Semua Susunan](data_race_detection.md#bab-7-loom-cuba-semua-susunan-) |
 | `async`/`.await` & Future asas | [Async/Await Asas › BAB 1: Future & async/await Asas](async.md#bab-1-future--asyncawait-asas-) | — |
 | Runtime Tokio | [Async/Await Asas › BAB 2: Tokio Runtime](async.md#bab-2-tokio-runtime-) | [Async Rust Lanjutan › 4. Executors dan Runtimes](async_rust_guide.md#4-executors-dan-runtimes) |
 | `join!` & `select!` | [Async/Await Asas › BAB 4: join! & select!  Concurrent Execution](async.md#bab-4-join--select--concurrent-execution-) | [Async/Await Asas › Dari Salah ke Betul: 5 Ralat Async Biasa](async.md#-dari-salah-ke-betul-5-ralat-async-biasa) |
