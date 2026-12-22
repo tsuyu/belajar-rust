@@ -1,1589 +1,1605 @@
-# 🔄 Type Conversions dalam Rust — Panduan Lengkap
+# 🔄 Type Conversions: Muat, Gagal, atau Dipotong Senyap?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Trait System](trait_system.md)
 >
 > 🎯 **Anda akan boleh:**
-> - tukar jenis dengan `as`, `From`/`Into` dan `TryFrom`
-> - parse string dengan `FromStr`
+> - pilih antara `as`, `From`, `TryFrom` dan `FromStr` dengan dua soalan
+> - ramal apa yang `as` potong, dan gantikannya bila ia salah
+> - tulis `From` hanya bila penukaran itu pasti, tepat dan jelas
+> - bina jenis yang mustahil salah dengan `TryFrom` dan medan peribadi
+> - parse teks tanpa menerima `NaN` atau panic, dan uji pergi-balik dengan `Display`
+> - bezakan coercion, `AsRef` dan penukaran sebenar
+> - baca nombor daripada bait dengan tanda dan susunan yang betul
+> - baca dan betulkan 5 ralat penukaran yang biasa
 >
-> ➡️ **Seterusnya:** [Closures & Iterators](closures_iterators.md) · 🔗 **Berkaitan:** [String vs &str](strings.md), [Nombor Besar & Overflow](large_numbers.md)
+> ➡️ **Seterusnya:** [Closures & Iterators](closures_iterators.md) · 🔗 **Berkaitan:** [String vs &str](strings.md), [Nombor Besar & Overflow](large_numbers.md), [Orphan Rule](orphan_rule.md)
 <!-- meta:end -->
 
-> Semua cara untuk convert satu type ke type lain dalam Rust:
-> `as`, `From`, `Into`, `TryFrom`, `TryInto`, `ToString`, `FromStr`, dan lebih.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi menukar satu jenis kepada jenis lain: `as`, `From`/`Into`, `TryFrom`/`TryInto`, `FromStr`/`parse`, deref coercion, dan bait ↔ nombor.
+> Overflow semasa mengira → [Nombor Besar](large_numbers.md). `&str` ↔ `String` dan UTF-8 → [String vs &str](strings.md#bab-2-tukar-antara-keduanya-). `impl From` untuk ralat → [Error Handling](error_handling.md#from-trait-untuk-error-conversion). `Vec<Result<T, E>>` → `Result<Vec<T>, E>` → [Option & Result](option_result.md). Pointer mentah dan `transmute` → [Unsafe Rust](unsafe_rust.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows 64-bit; output PHP daripada PHP 8.3. Beberapa mesej compiler hanya menunjukkan baris yang penting.
 
 ---
 
-## Gambaran Besar
+## 🎬 Senario: Bil RM900 untuk Orang yang Salah
 
+Syarikat anda berpindah daripada sistem lama. Sistem lama menghantar nombor pelanggan 64-bit. Pangkalan data baharu menyimpannya sebagai 32-bit. Compiler mengadu jenisnya tidak sama, jadi seseorang menambah dua patah perkataan: `as u32`.
+
+```rust
+use std::collections::BTreeMap;
+
+fn main() {
+    // (nombor pelanggan, sen)
+    let sistem_lama: [(u64, i64); 3] = [(1, 5_000), (2, 1_200), (4_294_967_298, 90_000)];
+
+    let mut bil: BTreeMap<u32, i64> = BTreeMap::new();
+    for (pelanggan, sen) in sistem_lama {
+        *bil.entry(pelanggan as u32).or_default() += sen;
+    }
+    println!("{bil:?}");
+}
 ```
-Rust tidak buat implicit conversion (berbeza dari C/Java/PHP!).
-Setiap conversion mesti EXPLICIT — tiada hidden type coercion.
 
-PHP:  $x = 5 + "3";  → 8  (silently convert string ke int!)
-Java: int x = 5; long y = x;  → OK, implicit widening
-Rust: let x: i32 = 5;
-      let y: i64 = x;  // ERROR! mesti explicit!
-      let y: i64 = x as i64;  // ✔ explicit conversion
-
-Kenapa explicit?
-  ✔ Tiada "surprise" conversion yang tidak dijangka
-  ✔ Jelas pada pembaca kod — "di sini ada conversion"
-  ✔ Compiler boleh warn tentang lossy conversion
-  ✔ Lebih selamat dan predictable
+```text
+{1: 5000, 2: 91200}
 ```
 
----
+Tiga pelanggan masuk, dan dua keluar. Pelanggan 2 kini berhutang RM912. RM900 daripadanya milik orang lain.
 
-## Peta Conversions
+Tiada panic, tiada `Err`, tiada amaran. Clippy pun diam. `4_294_967_298` tidak muat dalam 32 bit, jadi `as` membuang bit yang terlebih. Yang tinggal ialah `2`, dan `2` ialah nombor pelanggan yang sah.
 
+Inilah versi yang menjawab soalan yang sebenar:
+
+```rust
+use std::collections::BTreeMap;
+
+fn main() {
+    let sistem_lama: [(u64, i64); 3] = [(1, 5_000), (2, 1_200), (4_294_967_298, 90_000)];
+
+    let mut bil: BTreeMap<u32, i64> = BTreeMap::new();
+    for (pelanggan, sen) in sistem_lama {
+        match u32::try_from(pelanggan) {
+            Ok(id) => *bil.entry(id).or_default() += sen,
+            Err(e) => println!("pelanggan {pelanggan} DITOLAK: {e}"),
+        }
+    }
+    println!("{bil:?}");
+}
 ```
-                    NUMERIC
-                   ┌─────────────────────────────────┐
-  i8,i16,i32,i64   │  as casting (boleh lossy!)       │
-  u8,u16,u32,u64   │  From/Into (hanya safe/widening) │
-  f32, f64         └─────────────────────────────────┘
 
-                    FALLIBLE
-                   ┌─────────────────────────────────┐
-  Mungkin gagal    │  TryFrom / TryInto               │
-                   └─────────────────────────────────┘
-
-                    STRING
-                   ┌─────────────────────────────────┐
-  T → String       │  ToString / format! / Display    │
-  String → T       │  FromStr / parse()               │
-  &str ↔ String    │  &str, to_string(), as_str()     │
-                   └─────────────────────────────────┘
-
-                    CUSTOM
-                   ┌─────────────────────────────────┐
-  Struct ↔ Struct  │  From / Into / TryFrom           │
-  Newtype          │  From / Deref                    │
-                   └─────────────────────────────────┘
+```text
+pelanggan 4294967298 DITOLAK: number too large to fit in target type
+{1: 5000, 2: 1200}
 ```
+
+Compiler tidak pernah meminta `as`. Ia bertanya: *"nombor ini mungkin tidak muat. Apa yang anda mahu?"* `as u32` bermaksud *"diam, dan potong"*.
+
+## 🤔 Fikir Dulu
+
+Ramal hasilnya sebelum membaca jawapan:
+
+1. `-5_i8 as u32`, dan `-5_i8 as u8 as u32`. Samakah?
+2. Anda mahu nombor yang terlalu besar menjadi 255: `u8::try_from(n).unwrap_or(u8::MAX)`. Apa hasilnya bagi `n = -1`?
+3. Borang web memerlukan berat dalam kg. Pengguna menaip `NaN`. Apa kata `"NaN".parse::<f64>()`?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Tidak sama: `4294967291` dan `251`. [Bab 2](#bab-2-as-pantas-dan-senyap-).
+2. `255`. Semua yang tidak muat menjadi 255, termasuk yang terlalu **kecil**. [Bab 2](#bab-2-as-pantas-dan-senyap-).
+3. `Ok(NaN)`. Bagi `f64`, itu nilai yang sah. [Bab 5](#bab-5-teks--nilai-).
+</details>
+
+## 🗺️ Visual: Empat Pintu
+
+```text
+                    daripada TEKS?
+                   ┌──── ya ────► FromStr      "42".parse::<u32>()        → Result
+                   │
+   nilai anda ─────┤
+                   │              boleh GAGAL, atau HILANG maklumat?
+                   └─── tidak ───┬── tidak ──► From / Into     u64::from(5_u32)
+                                 │
+                                 ├── ya ─────► TryFrom         u32::try_from(n)  → Result
+                                 │
+                                 └── ya, dan saya MEMANG
+                                     mahu ia dipotong ─► as    hash as u32
+
+   Pintu terakhir tidak berkunci, dan tidak berbunyi.
+```
+
+## 🧾 Analogi: Memindahkan Barang ke Kotak Lain
+
+| Cara | Kod |
+|---|---|
+| Kotak baharu lebih besar. Letak sahaja. | `From` / `Into` |
+| Ukur dahulu. Tidak muat? Pulangkan kepada tuannya. | `TryFrom` / `TryInto` |
+| Baca label, dan bina barang itu daripadanya. Label tidak masuk akal? Tolak. | `FromStr` / `parse` |
+| Gergaji apa yang terkeluar, dan tutup kotak. | `as` |
+| Tidak memindahkan apa-apa. Tunjuk isinya melalui tingkap. | `&String` → `&str` (coercion) |
+
+Gergaji ada gunanya. Tetapi tiada siapa menggunakannya kerana malas mengukur.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → as Casting — Numeric Conversions
-Bab 2  → From & Into — Infallible Conversion
-Bab 3  → TryFrom & TryInto — Fallible Conversion
-Bab 4  → String Conversions
-Bab 5  → Deref Coercions
-Bab 6  → Custom Type Conversions
-Bab 7  → Pointer & Reference Conversions
-Bab 8  → Collection Conversions
-Bab 9  → Advanced Patterns
-Bab 10 → Mini Project: Type-Safe Unit System
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Dua soalan yang memilih pintu |
+| 2 | Apa sebenarnya yang `as` buat? |
+| 3 | `From`/`Into`: bila penukaran sentiasa berjaya |
+| 4 | `TryFrom`: tolak di pintu masuk, dan percaya selepas itu |
+| 5 | Teks → nilai, dan kembali semula |
+| 6 | Coercion dan `AsRef`: penukaran yang bukan penukaran |
+| 7 | Bait daripada rangkaian atau fail |
+| 8 | Penukaran untuk jenis anda sendiri |
 
 ---
 
-# BAB 1: as Casting — Numeric Conversions 🔢
+# BAB 1: Dua Soalan ❓
 
-## Asas as Casting
+Sebelum menukar apa-apa, tanya:
+
+1. **Bolehkah ia gagal?** Adakah nilai yang tiada jawapan yang munasabah?
+2. **Bolehkah ia hilang maklumat?** Jika saya tukar kembali, dapatkah saya nilai asal?
+
+| Penukaran | Gagal? | Hilang? | Pintu |
+|---|---|---|---|
+| `u32` → `u64` | tidak | tidak | `u64::from(n)` |
+| `u64` → `u32` | ya | – | `u32::try_from(n)?` |
+| `u32` → `i32` | ya, di atas `i32::MAX` | – | `i32::try_from(n)?` |
+| `i32` → `f64` | tidak | tidak | `f64::from(n)` |
+| `i64` → `f64` | tidak | **ya**, di atas 2⁵³ | `n as f64`, dengan sedar |
+| `&str` → `u32` | ya | – | `teks.parse()?` |
+| `char` → `u32` | tidak | tidak | `u32::from(c)` |
+| `u32` → `char` | ya | – | `char::from_u32(n)` → `Option` |
+| `Kilometer` → `Meter` | tidak | tidak* | `From` yang anda tulis |
+| borang → `Tempahan` | ya | – | `TryFrom` yang anda tulis |
+
+\* Selain pembundaran biasa `f64`.
+
+## Berbanding PHP
+
+PHP juga menukar jenis. Bezanya, ia jarang memberitahu anda.
+
+| Teks | PHP `(int)$t` | Rust `t.parse::<i64>()` |
+|---|---|---|
+| `"12"` | 12 | `Ok(12)` |
+| `"12abc"` | **12** | `Err` |
+| `"abc"` | **0** | `Err` |
+| `""` | **0** | `Err` |
+| `" 12"` | 12 | `Err`: `trim()` dahulu |
+| `"1e3"` | **1000** | `Err` |
+| `"99999999999999999999"` | **9223372036854775807** | `Err` |
+
+> 🐘 `(bool)"false"` dalam PHP ialah `true`. Dalam Rust, `"false".parse::<bool>()` ialah `Ok(false)`, dan `"1"` pula `Err`: hanya `true` dan `false` diterima.
+>
+> Padanan PHP yang terdekat dengan `parse` ialah `filter_var($t, FILTER_VALIDATE_INT)`, tetapi ia menerima ruang di hujung dan memulangkan `false`, bukan sebabnya.
+
+Rust **tidak** menukar nombor secara automatik, walaupun `i32` → `i64` yang selamat ([Ralat 1](#ralat-1-nombor-tidak-membesar-sendiri)). Yang automatik ialah **coercion**, contohnya `&String` → `&str` ([Bab 6](#bab-6-coercion-dan-asref-)).
+
+---
+
+# BAB 2: `as`: Pantas dan Senyap 🪚
+
+`as` tidak pernah gagal. Ia sentiasa memberi **sesuatu**:
+
+| Daripada → kepada | Peraturan |
+|---|---|
+| integer → integer lebih kecil | simpan bit bawah, buang yang lain |
+| integer → integer lebih besar | tambah bit, mengikut tanda jenis **asal** |
+| sama saiz (`i32` ↔ `u32`) | bit yang sama, dibaca dengan cara lain |
+| float → integer | potong ke arah sifar; di luar julat berhenti di had; `NaN` → 0 |
+| integer → float | bundarkan kepada float yang terdekat |
+| `f64` → `f32` | bundarkan; terlalu besar → `inf` |
+| `bool`, `char`, enum tanpa data → integer | 0/1, nombor Unicode, discriminant |
+
+Contoh asas (`300 as u8`, `-1 as u32`, `NaN as u32`) ada dalam [Asas Bahasa](asas_bahasa.md#integer). Ini yang selalu mengejutkan:
 
 ```rust
 fn main() {
-    // Numeric as casting
-    let x: i32  = 1000;
-    let y: i64  = x as i64;   // widening — selamat
-    let z: i16  = x as i16;   // narrowing — mungkin lossy!
-    let w: u32  = x as u32;   // i32 → u32 (negatif boleh jadi besar!)
-    let f: f64  = x as f64;   // int → float
-    let i: i32  = 3.99f64 as i32; // float → int (truncate, bukan round!)
+    // 1. Tanda mengikut jenis ASAL, bukan jenis sasaran
+    println!("{} {}", -5_i8 as u32, -5_i8 as u8 as u32);
 
-    println!("i32 1000 as i64  = {}", y);  // 1000
-    println!("i32 1000 as i16  = {}", z);  // 1000 (ok dalam julat)
-    println!("i32 1000 as f64  = {}", f);  // 1000.0
-    println!("f64 3.99 as i32  = {}", i);  // 3 (truncate, bukan 4!)
+    // 2. f64 hanya tepat sehingga 2^53
+    println!("{}", 9_007_199_254_740_993_i64 as f64);
 
-    // Overflow dengan as — wrapping!
-    let besar: i32 = 300;
-    let kecil: u8  = besar as u8; // 300 → 44 (300 % 256)
-    println!("300 as u8 = {}", kecil); // 44 — lossy!
+    // 3. char → u8 membuang bit, dan memberi aksara lain
+    let simbol = '€';
+    println!("{:?}", simbol as u8 as char);
 
-    let negatif: i32 = -1;
-    let positif: u32 = negatif as u32; // -1 → 4294967295
-    println!("-1 as u32 = {}", positif); // 4294967295!
+    // 4. f64 → f32 tidak membundar kepada nombor bulat
+    println!("{} {}", 3.999_f64 as f32, 1e40_f64 as f32);
 
-    // Float ke int — special cases
-    let inf  = f64::INFINITY;
-    let nan  = f64::NAN;
-    println!("inf as i32 = {}", inf as i32); // i32::MAX
-    println!("nan as i32 = {}", nan as i32); // 0
+    // 5. Float: potong, kemudian berhenti di had
+    println!("{} {}", 4.999_f64 as u8, -3.0_f64 as u8);
 }
 ```
 
----
+```text
+4294967291 251
+9007199254740992
+'¬'
+3.999 inf
+4 0
+```
 
-## as Casting — Semua Kombinasi
+Baris 1: `i8` → `u32` membesar dahulu **dengan tanda** (`-5` sebagai 32 bit), kemudian dibaca sebagai nombor positif. Melalui `u8`, tandanya hilang lebih awal, dan yang ditambah hanya sifar.
+
+## Apa Gantinya?
+
+| Anda mahu | Tulis |
+|---|---|
+| jenis yang lebih besar | `u64::from(n)` |
+| jenis yang mungkin tidak muat | `u32::try_from(n)?` |
+| dihadkan pada julat | `n.clamp(0, 255) as u8` |
+| bundarkan float | `x.round()`, semak julat, kemudian `as` |
+| indeks daripada `u32` | `usize::try_from(i)?`, atau `as usize` |
+| memang mahu bit bawah (hash, checksum) | `n as u32`, dengan komen kenapa |
+
+`u32` → `usize` tiada `From`, kerana Rust turut menyokong sasaran yang `usize`-nya 16 bit. Pada komputer 32-bit dan 64-bit, `i as usize` daripada `u32` tidak kehilangan apa-apa. Arah sebaliknya, `usize as u32`, boleh.
+
+Dan inilah "had" yang tidak menghadkan:
 
 ```rust
 fn main() {
-    // ─── Integer widening (selamat) ───────────────────────────
-    let a: u8  = 200;
-    let b: u16 = a as u16;  // 200 → 200 ✔
-    let c: u32 = a as u32;  // 200 → 200 ✔
-    let d: u64 = a as u64;  // 200 → 200 ✔
-
-    let e: i8  = -5;
-    let f: i16 = e as i16;  // -5 → -5 ✔ (sign extended)
-    let g: i64 = e as i64;  // -5 → -5 ✔
-
-    // ─── Integer narrowing (LOSSY!) ───────────────────────────
-    let big: u32 = 1000;
-    let small: u8 = big as u8; // 1000 % 256 = 232
-
-    let signed: i32 = -1;
-    let uns: u8 = signed as u8; // bit pattern: 255
-
-    // ─── Signed ↔ Unsigned (sama bit pattern) ─────────────────
-    let pos: u8 = 200;
-    let neg: i8 = pos as i8;    // 200 → -56 (bit pattern sama)
-    println!("u8 200 as i8 = {}", neg); // -56
-
-    let neg2: i8 = -56;
-    let pos2: u8 = neg2 as u8;  // -56 → 200
-    println!("i8 -56 as u8 = {}", pos2); // 200
-
-    // ─── Float ↔ Integer ──────────────────────────────────────
-    let f32val: f32 = 3.7;
-    let i32val: i32 = f32val as i32; // truncate → 3 (bukan 4!)
-
-    let i: i32 = 42;
-    let f: f32 = i as f32; // 42 → 42.0
-
-    // Pointer casting
-    let n = 42i32;
-    let ptr = &n as *const i32;  // reference → raw pointer
-    let addr = ptr as usize;     // pointer → usize (alamat)
-    println!("Alamat: {:#x}", addr);
-
-    // bool → int
-    let t = true as i32;  // 1
-    let f = false as i32; // 0
-    println!("{} {}", t, f);
+    for n in [100_i32, 300, -1] {
+        let salah = u8::try_from(n).unwrap_or(u8::MAX);
+        let betul = n.clamp(0, 255) as u8;
+        println!("{n}: {salah} {betul}");
+    }
 }
 ```
 
----
+```text
+100: 100 100
+300: 255 255
+-1: 255 0
+```
+
+`unwrap_or` tidak tahu **kenapa** penukaran itu gagal. `-1` terlalu kecil, dan menjadi nilai yang paling besar. `clamp` membandingkan dahulu. Selepas itu `as` selamat, kerana anda sudah membuktikan bahawa nilainya muat.
+
+## Suruh Clippy Mencari
+
+Secara lalai, clippy hanya menegur beberapa kes yang jelas, seperti `'€' as u8` pada literal. Penukaran nombor antara pemboleh ubah dibiarkan. Lint ini perlu dihidupkan:
+
+```toml
+[lints.clippy]
+cast_possible_truncation = "warn" # u64 as u32, f64 as i32
+cast_sign_loss = "warn"           # i32 as u32
+cast_possible_wrap = "warn"       # u64 as i64
+cast_precision_loss = "warn"      # i64 as f64
+cast_lossless = "warn"            # u8 as u32: guna u32::from
+```
+
+Dalam kod lama, amaran pertama ialah yang paling berbaloi. Ia menunjukkan tepat ke baris `pelanggan as u32` dalam senario tadi.
+
+`cast_lossless` nampak cerewet: `u8 as u32` memang selamat. Tetapi jika esok seseorang menukar `u8` itu kepada `u64`, `as` terus compile dan mula memotong. `u32::from` berhenti compile, dan memberitahu anda.
 
 ## 🧠 Brain Teaser #1
 
-Apakah output kod ini?
-
 ```rust
 fn main() {
-    let a: i32  = -1;
-    let b: u32  = a as u32;
-    let c: i64  = b as i64;
-    let d: u8   = 256u32 as u8;
-    let e: f32  = 3.999f64 as f32;
-    let f: i32  = 3.999f64 as i32;
-
-    println!("{} {} {} {} {}", b, c, d, e, f);
+    let baki: i64 = -3;
+    let harga: u32 = 1050;
+    println!("{}", harga as u8);
+    println!("{}", baki as u64);
+    println!("{}", (0.29_f64 * 100.0) as u32);
+    let huruf = 'A';
+    println!("{}", huruf as u8 + 1);
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
+```text
+26
+18446744073709551613
+28
+66
 ```
-4294967295 4294967295 0 4.0 3
-```
 
-Penjelasan:
-- `a = -1 as u32` → **4294967295** (u32::MAX — bit pattern -1 dalam two's complement)
-- `b as i64` → **4294967295** (widening u32 ke i64 — nilai sama)
-- `256u32 as u8` → **0** (256 % 256 = 0 — overflow wraps!)
-- `3.999f64 as f32` → **4.0** (f64 → f32 rounding — nilai 3.999 dibulatkan ke 4.0 dalam f32 precision!)
-- `3.999f64 as i32` → **3** (float ke int = TRUNCATE bukan round! Potong bahagian desimal)
-
-**Insight penting:**
-- `as` dengan float ke integer = **truncate** (potong), bukan round
-- `as` dengan integer overflow = **wrapping** (bukan panic, bukan saturate)
-- `as` dengan f64 ke f32 = rounding (kerana precision f32 berbeza)
-
-Kalau nak **saturating** cast: `u8::try_from(val).unwrap_or(u8::MAX)`
-Kalau nak **checked** cast: `u8::try_from(val)` (return Result)
+- `1050` = 4 × 256 + **26**.
+- `-3` dibaca sebagai nombor positif: 2⁶⁴ − 3. Baki negatif menjadi baki yang sangat besar.
+- `0.29 * 100.0` ialah sedikit kurang daripada 29, dan `as` memotong. Tulis `.round() as u32`, atau jangan simpan wang sebagai float: [Pengendalian Wang](currency_handling_rust.md).
+- `'A'` ialah 65. Bagi huruf ASCII yang tetap, tulis `b'A'`, yang memang `u8`.
 </details>
 
 ---
 
-# BAB 2: From & Into — Infallible Conversion 🔄
+# BAB 3: `From` dan `Into`: Sentiasa Berjaya 🔄
 
-## Kefahaman From & Into
-
-```
-From<T>:  "Saya boleh buat diri saya DARI T"
-Into<T>:  "Saya boleh jadi T"
-
-HUBUNGAN: Implement From<A> untuk B
-          → Rust AUTO-implement Into<B> untuk A
-          Jadi hanya implement From — dapat Into percuma!
-
-Bila guna From vs Into:
-  From  → dalam function implementation / constructor
-  Into  → dalam function signature untuk flexibility
-
-Rule: impl From<A> for B
-      Then: A::into() → B    (auto-generated Into)
-            B::from(a)       (manual From)
-```
+`From<A> for B` ialah janji: **setiap** `A` ada `B`-nya.
 
 ```rust
-// From<T> — implement ini
-#[derive(Debug)]
-struct Celsius(f64);
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Kilometer(f64);
 
-#[derive(Debug)]
-struct Fahrenheit(f64);
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Meter(f64);
 
-impl From<Celsius> for Fahrenheit {
-    fn from(c: Celsius) -> Self {
-        Fahrenheit(c.0 * 9.0 / 5.0 + 32.0)
+impl From<Kilometer> for Meter {
+    fn from(km: Kilometer) -> Self {
+        Meter(km.0 * 1000.0)
     }
 }
 
-impl From<Fahrenheit> for Celsius {
-    fn from(f: Fahrenheit) -> Self {
-        Celsius((f.0 - 32.0) * 5.0 / 9.0)
+fn pagar(panjang: Meter) -> String {
+    format!("beli {} m pagar", panjang.0)
+}
+
+fn main() {
+    let jarak = Kilometer(1.5);
+    println!("{:?}", Meter::from(jarak));
+
+    // Into datang percuma: jenis sasaran diketahui daripada parameter `pagar`
+    println!("{}", pagar(jarak.into()));
+}
+```
+
+```text
+Meter(1500.0)
+beli 1500 m pagar
+```
+
+`pagar(jarak)` tanpa `.into()` tidak compile. Itulah gunanya dua jenis: anda tidak boleh membeli 1.5 meter pagar untuk 1.5 kilometer.
+
+## Tulis Satu, Dapat Tiga
+
+```text
+anda tulis:   impl From<Kilometer> for Meter
+
+std beri:     Kilometer: Into<Meter>       jarak.into()
+              Meter: TryFrom<Kilometer>    Meter::try_from(jarak)   → sentiasa Ok
+              Kilometer: TryInto<Meter>    jarak.try_into()         → sentiasa Ok
+
+std TIDAK beri:  Meter → Kilometer         arah itu perlu impl sendiri
+```
+
+Jadi, tulis `From`, jangan `Into`. Clippy (`from_over_into`) akan mengingatkan anda. `From` atau `Into` di tempat panggilan? `Meter::from(x)` menunjukkan sasarannya, dan `.into()` pendek apabila sasaran sudah jelas daripada konteks.
+
+## Yang Sudah Ada, dan yang Sengaja Tiada
+
+```rust
+use std::net::Ipv4Addr;
+
+fn main() {
+    println!("{} {} {}", u64::from(7_u32), f64::from(3_i32), u8::from(true));
+    println!("{} {:?}", u32::from('A'), char::from(65_u8));
+    println!("{}", Ipv4Addr::from([192, 0, 2, 1]));
+
+    let bait: Vec<u8> = String::from("ab").into(); // tanpa salinan
+    let kongsi: Box<str> = "ab".into();
+    println!("{bait:?} {kongsi}");
+}
+```
+
+```text
+7 3 1
+65 'A'
+192.0.2.1
+[97, 98] ab
+```
+
+| Tiada `From` | Sebab | Guna |
+|---|---|---|
+| `u64` → `u32` | mungkin tidak muat | `u32::try_from(n)` |
+| `i64` → `f64` | hilang ketepatan di atas 2⁵³ | `n as f64` |
+| `i32` → `String` | ada banyak cara menulis nombor | `n.to_string()`, `format!` |
+| `&str` → `i32` | mungkin bukan nombor | `t.parse()` |
+
+## Bila `From` Pilihan yang Salah
+
+`From` patut memenuhi **tiga** syarat: tidak gagal, tidak hilang maklumat, dan **maknanya jelas**. Syarat ketiga paling kerap dilupakan:
+
+```rust,ignore
+impl From<u64> for Ringgit { … }
+
+let harga: Ringgit = 5000.into(); // RM5000, atau 5000 sen?
+```
+
+Compiler gembira. Pembaca meneka. Apabila satu nombor boleh bermaksud dua perkara, beri nama:
+
+```rust
+#[derive(Debug, PartialEq)]
+struct Ringgit {
+    sen: u64,
+}
+
+impl Ringgit {
+    fn dari_sen(sen: u64) -> Self {
+        Ringgit { sen }
+    }
+
+    fn dari_rm(rm: u32) -> Self {
+        Ringgit { sen: u64::from(rm) * 100 }
     }
 }
 
 fn main() {
-    let titik_didih = Celsius(100.0);
-
-    // Guna From
-    let f = Fahrenheit::from(Celsius(100.0));
-    println!("100°C = {:?}", f); // Fahrenheit(212.0)
-
-    // Guna Into (auto-generated!)
-    let f2: Fahrenheit = Celsius(100.0).into();
-    println!("{:?}", f2); // Fahrenheit(212.0)
-
-    // Balik arah
-    let c: Celsius = Fahrenheit(98.6).into();
-    println!("98.6°F = {:.2}°C", c.0); // 37.00°C
-
-    // Standard library examples
-    let s1 = String::from("hello");    // From<&str> for String
-    let s2: String = "hello".into();   // Into<String> for &str
-
-    let v: Vec<i32> = vec![1, 2, 3];
-    let s: std::collections::HashSet<i32> = v.into_iter().collect();
+    println!("{:?} {:?}", Ringgit::dari_sen(5000), Ringgit::dari_rm(5000));
 }
 ```
 
+```text
+Ringgit { sen: 5000 } Ringgit { sen: 500000 }
+```
+
+Std pun begitu: `Duration` tiada `From<u64>`. Ia ada `from_secs` dan `from_millis`.
+
+> `fn baru(nama: impl Into<String>)` membolehkan pemanggil memberi `&str` atau `String`. Bila ia berbaloi, dan bila tidak: [Rust Idiomatik](idiomatic_rust.md#into--from-untuk-flexible-parameters).
+
 ---
 
-## From dalam Standard Library
+# BAB 4: `TryFrom`: Tolak di Pintu Masuk 🛡️
+
+Bagi integer, `TryFrom` sudah ada. Begitu juga slice → array:
 
 ```rust
 fn main() {
-    // String conversions
-    let s1 = String::from("hello");    // &str → String
-    let s2 = String::from('A');         // char → String
-    let s3: String = vec!['a', 'b'].into_iter().collect(); // Vec<char> → String (tiada From — guna collect)
+    println!("{:?} {:?}", u8::try_from(200), u8::try_from(300));
+    println!("{:?}", u8::try_from(-1));
 
-    // Number → String
-    // (tiada From<i32> for String, guna .to_string())
+    // TryInto: sasaran daripada jenis pemboleh ubah
+    let port: Result<u16, _> = 70_000_i32.try_into();
+    println!("{}", port.unwrap_err());
 
-    // Vec dari array
-    let arr = [1, 2, 3, 4, 5];
-    let v: Vec<i32> = Vec::from(arr);
-    let v2: Vec<i32> = arr.into();     // Into (auto dari From)
-
-    // Box
-    let boxed: Box<i32> = Box::from(42);
-    let boxed2: Box<str> = Box::from("hello");
-    let boxed3: Box<[i32]> = Box::from([1, 2, 3]);
-
-    // Option
-    let opt: Option<i32> = Some(42);
-    // Some(x) adalah From<T> untuk Option<T> — auto-wrapping
-
-    // PathBuf
-    use std::path::PathBuf;
-    let path = PathBuf::from("/tmp/file.txt");
-    let path2: PathBuf = "/tmp/other.txt".into();
-
-    // Error wrapping (paling penting!)
-    // impl From<io::Error> for MyError { ... }
-    // Membolehkan ? operator auto-convert errors!
+    let data = [1_u8, 2, 3, 4, 5];
+    let empat: Result<[u8; 4], _> = data[..4].try_into();
+    println!("{empat:?}");
 }
 ```
 
----
+```text
+Ok(200) Err(TryFromIntError(PosOverflow))
+Err(TryFromIntError(NegOverflow))
+number too large to fit in target type
+Ok([1, 2, 3, 4])
+```
 
-## impl From untuk Custom Types
+Mesejnya tidak menyebut nilai yang ditolak. Tambah sendiri: `.map_err(|_| format!("port {n} tidak sah"))`. `TryFrom` dan `TryInto` sudah berada dalam prelude sejak edition 2021, jadi `use std::convert::TryFrom` dalam kod lama boleh dibuang.
+
+## Semak Sekali, Percaya Selamanya
+
+Kuasa sebenar `TryFrom` muncul apabila jenis itu **tidak boleh wujud** dalam keadaan salah:
 
 ```rust
-// ─── Newtype Pattern ──────────────────────────────────────────
-struct UserId(u32);
-struct Emel(String);
+mod umur {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct Umur(u8); // medan ini tidak `pub`
 
-impl From<u32> for UserId {
-    fn from(id: u32) -> Self { UserId(id) }
-}
+    impl TryFrom<i32> for Umur {
+        type Error = String;
 
-impl From<String> for Emel {
-    fn from(s: String) -> Self { Emel(s) }
-}
+        fn try_from(n: i32) -> Result<Self, String> {
+            match u8::try_from(n) {
+                Ok(tahun @ 0..=150) => Ok(Umur(tahun)),
+                _ => Err(format!("umur {n} di luar 0 hingga 150")),
+            }
+        }
+    }
 
-impl From<&str> for Emel {
-    fn from(s: &str) -> Self { Emel(s.to_string()) }
-}
-
-// ─── Enum conversion ──────────────────────────────────────────
-#[derive(Debug)]
-enum Warna { Merah, Hijau, Biru, Khas(u8, u8, u8) }
-
-impl From<(u8, u8, u8)> for Warna {
-    fn from((r, g, b): (u8, u8, u8)) -> Self {
-        match (r, g, b) {
-            (255, 0, 0) => Warna::Merah,
-            (0, 255, 0) => Warna::Hijau,
-            (0, 0, 255) => Warna::Biru,
-            (r, g, b)   => Warna::Khas(r, g, b),
+    impl From<Umur> for u8 {
+        fn from(umur: Umur) -> u8 {
+            umur.0
         }
     }
 }
 
-// ─── Struct conversion ────────────────────────────────────────
-#[derive(Debug)]
-struct PenggunaCsv { nama: String, umur: u32 }
+use umur::Umur;
 
-#[derive(Debug)]
-struct PenggunaDb { id: u64, nama: String, umur: u32, aktif: bool }
-
-impl From<PenggunaCsv> for PenggunaDb {
-    fn from(csv: PenggunaCsv) -> Self {
-        PenggunaDb {
-            id:    0, // akan assign oleh DB
-            nama:  csv.nama,
-            umur:  csv.umur,
-            aktif: true,
-        }
-    }
+// Tiada semakan di sini. Jenisnya ialah bukti.
+fn harga_tiket(umur: Umur) -> u32 {
+    if u8::from(umur) < 12 { 800 } else { 1600 }
 }
 
 fn main() {
-    let id: UserId = 42u32.into();
-    let emel: Emel = "ali@email.com".into();
-    let emel2: Emel = String::from("siti@email.com").into();
-
-    let merah: Warna = (255u8, 0, 0).into();
-    let hijau: Warna = (0u8, 255, 0).into();
-    let khas:  Warna = (100u8, 150, 200).into();
-    println!("{:?}", merah); // Merah
-    println!("{:?}", khas);  // Khas(100, 150, 200)
-
-    let csv = PenggunaCsv { nama: "Ali".into(), umur: 25 };
-    let db: PenggunaDb = csv.into();
-    println!("{:?}", db);
-}
-```
-
----
-
-# BAB 3: TryFrom & TryInto — Fallible Conversion 🛡️
-
-## Bila From Tidak Cukup
-
-```
-From<T>:    Sentiasa berjaya — tiada failure case
-TryFrom<T>: Mungkin gagal — return Result<Self, Error>
-
-Guna TryFrom bila:
-  - Nilai mungkin luar julat
-  - Validasi diperlukan
-  - Conversion mungkin tidak masuk akal
-```
-
-```rust
-use std::convert::{TryFrom, TryInto};
-
-// Standard library TryFrom
-fn main() {
-    // i32 → u8: mungkin gagal (overflow atau negatif)
-    let ok: Result<u8, _>  = u8::try_from(200i32);
-    let err: Result<u8, _> = u8::try_from(300i32);
-    let neg: Result<u8, _> = u8::try_from(-1i32);
-
-    println!("{:?}", ok);  // Ok(200)
-    println!("{:?}", err); // Err(TryFromIntError(PosOverflow))
-    println!("{:?}", neg); // Err(TryFromIntError(NegOverflow))
-
-    // TryInto (auto dari TryFrom)
-    let hasil: Result<u8, _> = 100i32.try_into();
-    println!("{:?}", hasil); // Ok(100)
-
-    // Dengan proper error handling
-    let cuba: Result<u8, _> = 300i32.try_into(); // jenis sasaran (u8) mesti dinyatakan
-    match cuba {
-        Ok(n)  => println!("OK: u8 = {}", n),
-        Err(e) => println!("Err: {}", e), // number too large to fit in target type
-    }
-
-    // Guna dalam fungsi
-    fn masuk_port(port: i32) -> Result<u16, String> {
-        u16::try_from(port).map_err(|_| format!("Port tidak sah: {}", port))
-    }
-
-    println!("{:?}", masuk_port(8080));  // Ok(8080)
-    println!("{:?}", masuk_port(-1));    // Err("Port tidak sah: -1")
-    println!("{:?}", masuk_port(70000)); // Err("Port tidak sah: 70000")
-}
-```
-
----
-
-## Custom TryFrom
-
-```rust
-use std::convert::TryFrom;
-
-#[derive(Debug)]
-struct Umur(u8);
-
-#[derive(Debug)]
-struct UmurError {
-    nilai: i32,
-    sebab: &'static str,
-}
-
-impl std::fmt::Display for UmurError {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "Umur tidak sah ({}): {}", self.nilai, self.sebab)
-    }
-}
-
-impl TryFrom<i32> for Umur {
-    type Error = UmurError;
-
-    fn try_from(nilai: i32) -> Result<Self, Self::Error> {
-        match nilai {
-            n if n < 0    => Err(UmurError { nilai: n, sebab: "negatif" }),
-            n if n > 150  => Err(UmurError { nilai: n, sebab: "tidak munasabah" }),
-            n             => Ok(Umur(n as u8)),
+    for n in [8, 30, -1, 300] {
+        match Umur::try_from(n) {
+            Ok(umur) => println!("{n}: {} sen", harga_tiket(umur)),
+            Err(sebab) => println!("{n}: {sebab}"),
         }
     }
 }
-
-// TryFrom untuk struct validation
-#[derive(Debug)]
-struct Emel(String);
-
-#[derive(Debug, thiserror::Error)]
-#[error("Format emel tidak sah: '{0}'")]
-struct EmelError(String);
-
-impl TryFrom<String> for Emel {
-    type Error = EmelError;
-
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        if s.contains('@') && s.contains('.') && s.len() > 5 {
-            Ok(Emel(s))
-        } else {
-            Err(EmelError(s))
-        }
-    }
-}
-
-impl TryFrom<&str> for Emel {
-    type Error = EmelError;
-
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        Emel::try_from(s.to_string())
-    }
-}
-
-fn main() {
-    // Umur
-    println!("{:?}", Umur::try_from(25));   // Ok(Umur(25))
-    println!("{:?}", Umur::try_from(-1));   // Err(...)
-    println!("{:?}", Umur::try_from(200));  // Err(...)
-
-    // Emel
-    let e1: Result<Emel, _> = "ali@email.com".try_into();
-    let e2: Result<Emel, _> = "bukan-emel".try_into();
-    println!("{:?}", e1); // Ok(Emel("ali@email.com"))
-    println!("{:?}", e2); // Err(EmelError("bukan-emel"))
-}
 ```
 
----
+```text
+8: 800 sen
+30: 1600 sen
+-1: umur -1 di luar 0 hingga 150
+300: umur 300 di luar 0 hingga 150
+```
+
+Dua butiran menjadikannya berfungsi:
+
+- **Medan yang peribadi.** Di luar `mod umur`, `Umur(200)` gagal compile dengan `E0423`. Satu-satunya jalan masuk ialah `try_from`. Jika anda menulis `pub struct Umur(pub u8)`, semakan itu menjadi cadangan sahaja.
+- **`From` ke arah luar.** Setiap `Umur` ialah `u8` yang sah, jadi arah itu tidak boleh gagal. Dua arah, dua trait yang berbeza. Itu biasa.
+
+> ⚠️ Menyemak `f64`? `if x < 0.0 { return Err(…) }` membenarkan `NaN` masuk, kerana setiap perbandingan dengan `NaN` ialah `false`. Tulis syarat yang **diterima**: `if (0.0..=1000.0).contains(&x) { Ok(…) } else { Err(…) }`.
 
 ## 🧠 Brain Teaser #2
 
-Bila nak guna `From` vs `TryFrom`?
+Pilih pintu bagi setiap satu: `From`, `TryFrom`, `FromStr`, atau fungsi bernama.
 
-```rust
-// Scenario A: Convert Meter ke Centimeter
-// Scenario B: Convert i32 ke u8
-// Scenario C: Convert &str ke Email (validate format)
-// Scenario D: Convert String ke u32 (parse)
-// Scenario E: Convert Celsius ke Fahrenheit
-// Scenario F: Convert u8 ke u32
-```
+1. `Celsius` → `Fahrenheit`
+2. `i64` (epoch, saat) → `Tarikh`, yang hanya menerima tahun 2000 hingga 2100
+3. `"10MB"` → `SaizFail`
+4. `f64` → `Berat`, dan `f64` itu mungkin kg atau paun
 
 <details>
 <summary>👀 Jawapan</summary>
 
-```
-A. Meter → Centimeter:
-   From ✔ — sentiasa berjaya (nilai × 100, tiada possibility gagal)
-   impl From<Meter> for Centimeter { fn from(m) -> Self { Centimeter(m.0 * 100.0) } }
-
-B. i32 → u8:
-   TryFrom ✔ — mungkin gagal (overflow, negatif)
-   Standard library dah provide: u8::try_from(val)
-
-C. &str → Email (validate):
-   TryFrom ✔ — validation boleh gagal
-   impl TryFrom<&str> for Email { ... }
-
-D. String → u32 (parse):
-   FromStr / parse() ✔ — parse boleh gagal
-   "42".parse::<u32>() — ini bukan From/TryFrom, tapi FromStr trait
-
-E. Celsius → Fahrenheit:
-   From ✔ — formula matematik, sentiasa berjaya
-   impl From<Celsius> for Fahrenheit { ... }
-
-F. u8 → u32:
-   From ✔ — u8 (0-255) selalu muat dalam u32, tiada loss
-   Standard library dah provide: u32::from(val: u8)
-
-RINGKASAN:
-  Sentiasa berjaya + tiada loss → From
-  Mungkin gagal ATAU ada loss    → TryFrom
-  String parsing                  → FromStr / parse()
-```
+1. `From`. Satu formula, sentiasa berjaya, dan jenisnya menyebut unitnya.
+2. `TryFrom`. Ada `i64` yang ditolak.
+3. `FromStr`. Ia teks, dan `"10MB".parse::<SaizFail>()` dibaca dengan baik.
+4. Fungsi bernama: `Berat::dari_kg(x)` dan `Berat::dari_paun(x)`, yang memulangkan `Result` kerana `NaN` dan nilai negatif.
 </details>
 
 ---
 
-# BAB 4: String Conversions 🔤
+# BAB 5: Teks → Nilai 🔤
 
-## &str ↔ String ↔ &[u8] ↔ Vec\<u8\>
+## `parse` Itu Tegas, Kecuali `f64`
 
 ```rust
 fn main() {
-    // ─── &str ↔ String ────────────────────────────────────────
-
-    // &str → String
-    let s1: String = "hello".to_string();       // paling common
-    let s2: String = String::from("hello");      // explicit From
-    let s3: String = "hello".to_owned();         // semantik "buat owned copy"
-    let s4: String = format!("{}", "hello");     // via format!
-    let s5: String = ["hel", "lo"].concat();     // gabung &str
-
-    // String → &str
-    let owned = String::from("hello");
-    let borrowed: &str = &owned;                 // auto-deref
-    let borrowed2: &str = owned.as_str();        // explicit
-    let borrowed3: &str = &owned[..];            // slice
-
-    // ─── String ↔ Bytes ───────────────────────────────────────
-
-    // String → Vec<u8>
-    let s = String::from("hello");
-    let bytes: Vec<u8> = s.into_bytes();         // consume String
-    let bytes2 = "hello".as_bytes();             // &[u8], borrow
-
-    // Vec<u8> → String (fallible — mungkin bukan UTF-8!)
-    let v = vec![104u8, 101, 108, 108, 111]; // "hello"
-    let s = String::from_utf8(v).unwrap();        // Result<String, FromUtf8Error>
-    let s2 = unsafe { String::from_utf8_unchecked(b"hello".to_vec()) }; // unsafe!
-
-    // &[u8] → &str (fallible)
-    let bytes = b"hello world";  // &[u8]
-    let s: &str = std::str::from_utf8(bytes).unwrap(); // Result<&str, Utf8Error>
-
-    println!("{}", s);
-
-    // ─── char ↔ String ────────────────────────────────────────
-
-    let c: char = 'A';
-    let s: String = c.to_string();
-    let s2: String = String::from(c);
-    let s3 = format!("{}", c);
-
-    // String → char (kalau satu char)
-    let single = "A";
-    let ch: Option<char> = single.chars().next();
-    println!("{:?}", ch); // Some('A')
+    for t in ["12", "+12", " 12", "1_000", "12.0", "0x1F", ""] {
+        println!("{t:?} → {:?}", t.parse::<i32>());
+    }
+    for t in ["1e3", ".5", "NaN", "inf", "1e999", "1,5"] {
+        println!("{t:?} → {:?}", t.parse::<f64>());
+    }
+    println!("{:?}", i64::from_str_radix("1F", 16));
 }
 ```
 
----
+```text
+"12" → Ok(12)
+"+12" → Ok(12)
+" 12" → Err(ParseIntError { kind: InvalidDigit })
+"1_000" → Err(ParseIntError { kind: InvalidDigit })
+"12.0" → Err(ParseIntError { kind: InvalidDigit })
+"0x1F" → Err(ParseIntError { kind: InvalidDigit })
+"" → Err(ParseIntError { kind: Empty })
+"1e3" → Ok(1000.0)
+".5" → Ok(0.5)
+"NaN" → Ok(NaN)
+"inf" → Ok(inf)
+"1e999" → Ok(inf)
+"1,5" → Err(ParseFloatError { kind: Invalid })
+Ok(31)
+```
 
-## T → String: to_string() dan Display
+| Perangkap | Tindakan |
+|---|---|
+| ruang di hujung (termasuk `\n` daripada `read_line`) | `t.trim().parse()` |
+| `f64` menerima `NaN`, `inf`, dan `1e999` menjadi `inf` | selepas `parse`, semak `x.is_finite()` dan julatnya |
+| `+12` diterima, juga dalam `from_str_radix` | semak digit sendiri jika formatnya ketat |
+| `1,5` ditolak | tentukan format borang; jangan `replace(',', ".")` tanpa berfikir, kerana `1,500` mungkin seribu lima ratus |
 
-```rust
-use std::fmt;
+Compiler perlu tahu jenis sasaran: `let n: u32 = t.parse()?` atau `t.parse::<u32>()?`.
 
-// CARA PALING COMMON: implement Display, dapat to_string() percuma!
-// (Blanket impl: impl<T: Display> ToString for T)
+## `FromStr` Anda Sendiri
 
-#[derive(Debug)]
-struct Titik { x: f64, y: f64 }
+Laksanakan `FromStr`, dan `.parse()` berfungsi untuk jenis anda. Ada satu perangkap di sini. Cuba cari bug dalam parser warna `#RRGGBB` ini:
 
-impl fmt::Display for Titik {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "({}, {})", self.x, self.y)
+```rust,should_panic
+fn merah(t: &str) -> Option<u8> {
+    if t.starts_with('#') && t.len() == 7 {
+        u8::from_str_radix(&t[1..3], 16).ok()
+    } else {
+        None
     }
 }
 
 fn main() {
-    let t = Titik { x: 3.0, y: 4.0 };
-
-    // Semua ini berfungsi kerana ada Display:
-    let s1 = t.to_string();          // "guna ToString blanket impl"
-    let s2 = format!("{}", t);       // "guna Display"
-    let s3 = format!("{:?}", t);     // "guna Debug"
-
-    println!("{}", s1); // (3, 4)
-    println!("{}", s2); // (3, 4)
-    println!("{}", s3); // Titik { x: 3.0, y: 4.0 }
-
-    // Primitives pun ada to_string():
-    let n: i32 = 42;
-    let f: f64 = 3.14;
-    let b: bool = true;
-
-    println!("{}", n.to_string()); // "42"
-    println!("{}", f.to_string()); // "3.14"
-    println!("{}", b.to_string()); // "true"
-
-    // Number dalam base lain
-    println!("{:b}", 42u8); // "101010" (binary)
-    println!("{:o}", 42u8); // "52"     (octal)
-    println!("{:x}", 42u8); // "2a"     (hex lowercase)
-    println!("{:X}", 42u8); // "2A"     (hex uppercase)
-
-    // Boleh format! pun
-    let hex = format!("{:#010x}", 255u32); // "0x000000ff"
+    println!("{:?} {:?}", merah("#FF8000"), merah("FF8000"));
+    println!("{:?}", merah("#aéaaa"));
 }
 ```
 
----
+```text
+Some(255) None
 
-## String → T: parse() dan FromStr
+thread 'main' (…) panicked at src\main.rs:3:30:
+end byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4 of string)
+```
+
+`len()` mengira **bait**. `é` ialah dua bait, jadi `"#aéaaa"` ada tujuh. `[1..3]` memotong di tengah-tengah `é`, dan parser yang sepatutnya memulangkan `None` telah menjatuhkan program. Teks itu datang daripada pengguna.
+
+Semak kandungan dahulu, dan potongan tidak lagi diperlukan:
 
 ```rust
 use std::fmt;
 use std::str::FromStr;
 
-fn main() {
-    // ─── parse() — String/&str → T ────────────────────────────
+#[derive(Debug, PartialEq)]
+struct Warna {
+    r: u8,
+    g: u8,
+    b: u8,
+}
 
-    // Parse nombor
-    let n: i32    = "42".parse().unwrap();
-    let f: f64    = "3.14".parse().unwrap();
-    let b: bool   = "true".parse().unwrap();
-    let c: char   = "A".parse().unwrap();
+impl FromStr for Warna {
+    type Err = String;
 
-    // Parse dengan turbofish
-    let n2 = "100".parse::<u64>().unwrap();
-
-    // Parse dengan proper error handling
-    match "abc".parse::<i32>() {
-        Ok(n)  => println!("Parse OK: {}", n),
-        Err(e) => println!("Parse gagal: {}", e),
-    }
-
-    // ─── Custom FromStr ────────────────────────────────────────
-
-    #[derive(Debug)]
-    struct Warna { r: u8, g: u8, b: u8 }
-
-    #[derive(Debug)]
-    struct WarnaParseError(String);
-
-    impl fmt::Display for WarnaParseError {
-        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-            write!(f, "Warna tidak sah: {}", self.0)
+    fn from_str(t: &str) -> Result<Self, String> {
+        let ralat = || format!("{t:?} bukan #RRGGBB");
+        let hex = t.strip_prefix('#').ok_or_else(ralat)?;
+        if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ralat());
         }
-    }
-
-    impl FromStr for Warna {
-        type Err = WarnaParseError;
-
-        // Parse "R,G,B" atau "#RRGGBB"
-        fn from_str(s: &str) -> Result<Self, Self::Err> {
-            let s = s.trim();
-
-            // Format "#RRGGBB"
-            if s.starts_with('#') && s.len() == 7 {
-                let r = u8::from_str_radix(&s[1..3], 16).map_err(|_| WarnaParseError(s.to_string()))?;
-                let g = u8::from_str_radix(&s[3..5], 16).map_err(|_| WarnaParseError(s.to_string()))?;
-                let b = u8::from_str_radix(&s[5..7], 16).map_err(|_| WarnaParseError(s.to_string()))?;
-                return Ok(Warna { r, g, b });
-            }
-
-            // Format "R,G,B"
-            let parts: Vec<&str> = s.split(',').collect();
-            if parts.len() != 3 {
-                return Err(WarnaParseError(s.to_string()));
-            }
-
-            let r = parts[0].trim().parse::<u8>().map_err(|_| WarnaParseError(s.to_string()))?;
-            let g = parts[1].trim().parse::<u8>().map_err(|_| WarnaParseError(s.to_string()))?;
-            let b = parts[2].trim().parse::<u8>().map_err(|_| WarnaParseError(s.to_string()))?;
-
-            Ok(Warna { r, g, b })
-        }
-    }
-
-    // Guna parse() dengan custom type!
-    let w1: Warna = "#FF8000".parse().unwrap();
-    let w2: Warna = "255, 128, 0".parse().unwrap();
-    let w3: Result<Warna, _> = "bukan warna".parse();
-
-    println!("{:?}", w1); // Warna { r: 255, g: 128, b: 0 }
-    println!("{:?}", w2); // Warna { r: 255, g: 128, b: 0 }
-    println!("{:?}", w3); // Err(WarnaParseError("bukan warna"))
-}
-```
-
----
-
-# BAB 5: Deref Coercions 🪄
-
-## Automatic Dereferencing
-
-```rust
-// Deref coercion = Rust auto-dereference dalam context tertentu
-// String → &str
-// Vec<T> → &[T]
-// Box<T> → &T
-// Arc<T> → &T
-
-fn cetak(s: &str) { println!("{}", s); }
-fn jumlah(v: &[i32]) -> i32 { v.iter().sum() }
-
-fn main() {
-    // String boleh digunakan di mana &str dijangka
-    let s = String::from("hello");
-    cetak(&s);          // &String → &str (Deref coercion!)
-    cetak(&s[..]);      // explicit slice
-    cetak(s.as_str());  // explicit conversion
-
-    // Vec boleh digunakan di mana &[T] dijangka
-    let v = vec![1, 2, 3, 4, 5];
-    println!("{}", jumlah(&v));      // &Vec<i32> → &[i32] (Deref!)
-    println!("{}", jumlah(&v[1..])); // slice
-
-    // Box<T> → &T
-    let boxed = Box::new(42i32);
-    let r: &i32 = &boxed;           // &Box<i32> → &i32
-    println!("{}", r);               // 42
-
-    // Chaining coercions
-    let boxed_string = Box::new(String::from("hello"));
-    cetak(&boxed_string); // &Box<String> → &String → &str (dua coercions!)
-}
-```
-
----
-
-## Implement Deref untuk Custom Types
-
-```rust
-use std::ops::{Deref, DerefMut};
-
-struct StackVec<T> {
-    data: Vec<T>,
-    had:  usize,
-}
-
-impl<T> StackVec<T> {
-    fn baru(had: usize) -> Self {
-        StackVec { data: Vec::with_capacity(had), had }
-    }
-
-    fn push(&mut self, item: T) -> bool {
-        if self.data.len() < self.had {
-            self.data.push(item);
-            true
-        } else {
-            false
-        }
+        let n = u32::from_str_radix(hex, 16).map_err(|_| ralat())?;
+        let [_, r, g, b] = n.to_be_bytes();
+        Ok(Warna { r, g, b })
     }
 }
 
-// Deref → StackVec boleh digunakan seperti slice!
-impl<T> Deref for StackVec<T> {
-    type Target = [T];
-    fn deref(&self) -> &[T] { &self.data }
-}
-
-impl<T> DerefMut for StackVec<T> {
-    fn deref_mut(&mut self) -> &mut [T] { &mut self.data }
+impl fmt::Display for Warna {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+    }
 }
 
 fn main() {
-    let mut sv: StackVec<i32> = StackVec::baru(5);
-    sv.push(1); sv.push(2); sv.push(3);
-
-    // Guna semua slice methods via Deref!
-    println!("Len: {}", sv.len());      // 3
-    println!("First: {:?}", sv.first()); // Some(1)
-    println!("Sum: {}", sv.iter().sum::<i32>()); // 6
-    sv.sort();                           // mutable!
-    println!("{:?}", &*sv);              // [1, 2, 3]
+    for t in ["#FF8000", "#ff8000", "#aéaaa", "#+F+F+F", "FF8000"] {
+        match t.parse::<Warna>() {
+            Ok(w) => println!("{t} → {w}"),
+            Err(sebab) => println!("{sebab}"),
+        }
+    }
+    let w = Warna { r: 0, g: 5, b: 255 };
+    assert_eq!(w.to_string().parse(), Ok(w));
 }
 ```
 
+```text
+#FF8000 → #FF8000
+#ff8000 → #FF8000
+"#aéaaa" bukan #RRGGBB
+"#+F+F+F" bukan #RRGGBB
+"FF8000" bukan #RRGGBB
+```
+
+`strip_prefix` membuang **satu** `#`. `trim_start_matches('#')` membuang semuanya, jadi `"###FF8000"` pun diterima. `to_be_bytes` diterangkan dalam [Bab 7](#bab-7-bait--nombor-).
+
+## Pergi dan Balik
+
+Nilai → teks datang daripada `Display`: tulis `fmt`, dan `to_string()` percuma. Jika jenis itu ada **kedua-duanya**, orang akan menganggap keduanya berpasangan:
+
+```text
+nilai ── to_string() ──► teks ── parse() ──► nilai yang SAMA
+```
+
+Baris `assert_eq!` tadi menguji janji itu. Pilih nilai yang ada **sifar di depan** (`g: 5`): tanpa `:02X`, ia ditulis `#05FF`, dan tidak boleh dibaca semula. Satu ujian pergi-balik menemui bug yang kedua-dua fungsi itu sembunyikan antara satu sama lain. Makmal nanti ada satu.
+
+> `FromStr` atau `TryFrom<&str>`? `FromStr` memberi `.parse()`, dan itulah yang dicari oleh `clap` dan kebanyakan library. `TryFrom<&str>` sesuai apabila hasilnya perlu **meminjam** daripada teks itu, kerana `FromStr` tidak boleh. `Debug` (`{:?}`) bukan format untuk disimpan: ia untuk pembangun, dan boleh berubah.
+
 ---
 
-# BAB 6: Custom Type Conversions 🏗️
-
-## Conversion Pattern yang Lengkap
+# BAB 6: Coercion dan `AsRef` 🪟
 
 ```rust
+fn panjang(teks: &str) -> usize {
+    teks.len()
+}
+
+fn main() {
+    let nama = String::from("Aina");
+    let berkotak = Box::new(nama);
+
+    println!("{}", panjang(&berkotak)); // &Box<String> → &String → &str
+
+    let teks: &str = &berkotak;
+    println!("{}", std::ptr::eq(teks.as_ptr(), berkotak.as_ptr()));
+}
+```
+
+```text
+4
+true
+```
+
+`true`: alamat yang sama. Tiada teks baharu dibuat. Inilah **deref coercion**: apabila anda ada `&A` dan tempat itu memerlukan `&B`, compiler mengikut `Deref` sehingga jenisnya sepadan.
+
+| Bermula dengan | Boleh menjadi |
+|---|---|
+| `&String` | `&str` |
+| `&Vec<T>` | `&[T]` |
+| `&Box<T>`, `&Rc<T>`, `&Arc<T>` | `&T` |
+| `&mut T` | `&T` |
+
+Ia berlaku pada **rujukan**, di tempat jenis sasaran sudah diketahui: argumen fungsi, `let` dengan jenis, medan struct, nilai pulangan. Ia tidak berlaku:
+
+- pada nilai: `String` tidak menjadi `&str`. Tulis `&nama`.
+- di dalam jenis lain: `&Vec<String>` menjadi `&[String]`, tetapi tidak pernah `&[&str]`.
+- pada nombor.
+
+Melaksanakan `Deref` sendiri → [Smart Pointers](smart_pointers.md#implement-deref). Ia untuk smart pointer, bukan jalan pintas bagi newtype: [Orphan Rule](orphan_rule.md#kelemahan-newtype).
+
+## `AsRef`: Pinjam Sebagai
+
+Coercion memerlukan satu sasaran. `AsRef<T>` membolehkan fungsi menerima **banyak** jenis yang boleh dipinjam sebagai `T`. Itulah sebabnya `File::open` menerima semua ini:
+
+```rust
+use std::path::{Path, PathBuf};
+
+fn sambungan(fail: impl AsRef<Path>) -> Option<String> {
+    let akhir = fail.as_ref().extension()?;
+    Some(akhir.to_string_lossy().to_lowercase())
+}
+
+fn main() {
+    println!("{:?}", sambungan("foto.JPG"));
+    println!("{:?}", sambungan(String::from("laporan.pdf")));
+    println!("{:?}", sambungan(PathBuf::from("README")));
+}
+```
+
+```text
+Some("jpg")
+Some("pdf")
+None
+```
+
+| Tanda tangan | Pemanggil | Bila |
+|---|---|---|
+| `teks: &str` | `&nama` | pilihan pertama untuk membaca teks |
+| `fail: impl AsRef<Path>` | apa-apa yang seperti path | API fail |
+| `nama: impl Into<String>` | `&str` atau `String` | constructor yang **menyimpan** nilainya |
+
+---
+
+# BAB 7: Bait ↔ Nombor 📡
+
+Fail binari dan protokol rangkaian memberi bait. Nombor yang sama boleh disusun dengan dua cara:
+
+```rust
+fn main() {
+    let n: u32 = 0x1234_5678;
+    println!("{:x?} {:x?}", n.to_be_bytes(), n.to_le_bytes());
+
+    // Dua bait daripada sensor: -5, big-endian
+    let bait = [0xFF, 0xFB];
+    println!("{}", i16::from_be_bytes(bait));
+    println!("{}", u16::from_be_bytes(bait)); // tanda hilang
+    println!("{}", i16::from_le_bytes(bait)); // susunan salah
+}
+```
+
+```text
+[12, 34, 56, 78] [78, 56, 34, 12]
+-5
+65531
+-1025
+```
+
+Tiga-tiga bacaan itu "berjaya". Bait tidak tahu maksudnya sendiri. **Dokumen protokol** yang memberitahu saiz, tanda dan susunannya:
+
+| Kaedah | Susunan | Biasa dalam |
+|---|---|---|
+| `_be_bytes` | bait terbesar dahulu | protokol rangkaian |
+| `_le_bytes` | bait terkecil dahulu | banyak format fail, x86 |
+| `_ne_bytes` | ikut komputer ini | **bukan** untuk data yang keluar dari komputer ini |
+
+Data sebenar datang sebagai slice, jadi panjangnya perlu disemak:
+
+```rust
+#[derive(Debug, PartialEq)]
+struct Kepala {
+    versi: u16,
+    panjang: u32,
+}
+
+impl TryFrom<&[u8]> for Kepala {
+    type Error = String;
+
+    fn try_from(data: &[u8]) -> Result<Self, String> {
+        let Some((kepala, _isi)) = data.split_first_chunk::<6>() else {
+            return Err(format!("{} bait, perlu sekurang-kurangnya 6", data.len()));
+        };
+        let [v0, v1, panjang @ ..] = *kepala;
+        Ok(Kepala { versi: u16::from_be_bytes([v0, v1]), panjang: u32::from_be_bytes(panjang) })
+    }
+}
+
+fn main() {
+    println!("{:?}", Kepala::try_from(&[0, 2, 0, 0, 1, 0, 99][..]));
+    println!("{:?}", Kepala::try_from(&[0, 2, 0][..]));
+}
+```
+
+```text
+Ok(Kepala { versi: 2, panjang: 256 })
+Err("3 bait, perlu sekurang-kurangnya 6")
+```
+
+`[v0, v1, panjang @ ..]` pada array 6 bait memberi `panjang: [u8; 4]`. Compiler mengira saiznya, dan tiada indeks yang boleh terkeluar. Bagi float, `f64::to_bits` dan `f64::from_bits` memberi bit mentahnya tanpa `unsafe`.
+
+---
+
+# BAB 8: Jenis Anda Sendiri 🏗️
+
+## Enum ↔ Nombor
+
+`Status::Dihantar as u8` berfungsi. Arah sebaliknya, `5 as Status`, tidak: bukan setiap `u8` ada statusnya. Satu arah tidak boleh gagal, dan satu lagi boleh.
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Status {
+    Baharu = 1,
+    Dibayar = 2,
+    Dihantar = 5,
+}
+
+impl From<Status> for u8 {
+    fn from(s: Status) -> u8 {
+        s as u8
+    }
+}
+
+impl TryFrom<u8> for Status {
+    type Error = String;
+
+    fn try_from(n: u8) -> Result<Self, String> {
+        match n {
+            1 => Ok(Status::Baharu),
+            2 => Ok(Status::Dibayar),
+            5 => Ok(Status::Dihantar),
+            _ => Err(format!("status {n} tidak dikenali")),
+        }
+    }
+}
+
+fn main() {
+    for s in [Status::Baharu, Status::Dibayar, Status::Dihantar] {
+        assert_eq!(Status::try_from(u8::from(s)), Ok(s));
+    }
+    println!("{} {:?}", u8::from(Status::Dihantar), Status::try_from(3));
+}
+```
+
+```text
+5 Err("status 3 tidak dikenali")
+```
+
+Dua tabiat yang menyelamatkan data lama:
+
+- Tulis nombornya (`= 1`, `= 5`). Tanpanya, varian yang diselitkan di tengah mengubah nombor yang ditulis oleh `s as u8` bagi semua varian selepasnya. Rekod baharu dan rekod lama tidak lagi bersetuju.
+- `_ => Err(…)`, bukan `_ => Ok(Status::Baharu)`. Status yang tidak dikenali ialah berita, bukan nilai lalai.
+
+## Borang → Domain → Respons
+
+```rust
+/// Tepat seperti yang ditaip pengguna.
+struct Borang {
+    nama: String,
+    kerusi: String,
+}
+
+#[derive(Debug, PartialEq)]
+struct Tempahan {
+    nama: String,
+    kerusi: u8,
+}
+
+struct Respons {
+    mesej: String,
+}
+
+impl TryFrom<Borang> for Tempahan {
+    type Error = String;
+
+    fn try_from(b: Borang) -> Result<Self, String> {
+        let nama = b.nama.trim();
+        if nama.is_empty() {
+            return Err("nama: kosong".into());
+        }
+        let kerusi = b.kerusi.trim().parse().map_err(|e| format!("kerusi {:?}: {e}", b.kerusi))?;
+        if !(1..=8).contains(&kerusi) {
+            return Err(format!("kerusi: {kerusi}, sepatutnya 1 hingga 8"));
+        }
+        Ok(Tempahan { nama: nama.to_string(), kerusi })
+    }
+}
+
+impl From<&Tempahan> for Respons {
+    fn from(t: &Tempahan) -> Self {
+        Respons { mesej: format!("{} kerusi untuk {}", t.kerusi, t.nama) }
+    }
+}
+
+fn hantar(nama: &str, kerusi: &str) -> Result<Respons, String> {
+    let borang = Borang { nama: nama.into(), kerusi: kerusi.into() };
+    let tempahan: Tempahan = borang.try_into()?;
+    Ok(Respons::from(&tempahan))
+}
+
+fn main() {
+    for (nama, kerusi) in [("Aina ", " 3"), ("Badrul", "300"), ("Chong", "0"), ("", "2")] {
+        match hantar(nama, kerusi) {
+            Ok(r) => println!("200 {}", r.mesej),
+            Err(sebab) => println!("422 {sebab}"),
+        }
+    }
+}
+```
+
+```text
+200 3 kerusi untuk Aina
+422 kerusi "300": number too large to fit in target type
+422 kerusi: 0, sepatutnya 1 hingga 8
+422 nama: kosong
+```
+
+```text
+luar ── TryFrom ──► domain ── From ──► luar
+        "boleh gagal"         "sudah pasti sah"
+```
+
+Masuk melalui `TryFrom`, dan keluar melalui `From`. Di tengah-tengah, tiada `parse`, tiada `as`, dan tiada semakan berulang. (`Respons` memang membuang maklumat: ia **paparan** bagi satu tempahan. Syarat "tidak hilang" dalam [Bab 3](#bila-from-pilihan-yang-salah) adalah untuk jenis yang mengaku membawa nilai yang sama.) Dalam handler axum, `serde` mengisi `Borang` daripada JSON; `TryFrom` masih kerja anda. `#[serde(try_from = "Borang")]` menyambungkan kedua-duanya: [Serde](serde.md).
+
+## Penukaran yang Banyak
+
+Tujuh unit panjang? Jangan tulis 42 `impl`. Pilih satu unit **asas** (meter), dan tulis penukaran ke dan daripada meter sahaja. Kaki → batu ialah `Batu::from(Meter::from(kaki))`. Std sudah memberi `Meter` → `Meter` (`impl<T> From<T> for T`); jika anda menulisnya sendiri, `E0119`.
+
+---
+
+# 🔬 Di Bawah Tabir
+
+Tiada sihir. Inilah rantaian dalam `core`, dipendekkan:
+
+```text
+impl<T, U: From<T>> Into<U> for T        { fn into(self) -> U { U::from(self) } }
+impl<T, U: Into<T>> TryFrom<U> for T     { type Error = !;  … Ok(U::into(value)) }
+impl<T, U: TryFrom<T>> TryInto<U> for T  { … U::try_from(self) }
+impl<T> From<T> for T                    { fn from(t: T) -> T { t } }
+```
+
+Baris kedua menerangkan [Ralat 5](#ralat-5-from-dan-tryfrom-untuk-pasangan-yang-sama), dan membolehkan fungsi ini menerima integer yang kecil atau besar:
+
+```rust
+fn id(n: impl TryInto<u32>) -> Option<u32> {
+    n.try_into().ok()
+}
+
+fn main() {
+    println!("{:?} {:?} {:?}", id(5_u8), id(5_000_000_000_u64), id(-1));
+}
+```
+
+```text
+Some(5) None None
+```
+
+Bagi `u8`, penukaran itu tidak boleh gagal, dan jenis ralatnya ialah `!`, jenis yang tiada nilai. (Dokumentasi dan kod lama menyebutnya `Infallible`; dalam 1.100, itu nama lain bagi `!`.) Compiler tahu cabang `Err` tidak wujud.
+
+| Penukaran | Kos |
+|---|---|
+| `as` antara integer | paling banyak satu arahan CPU; kadang-kadang tiada |
+| `u64::from(u32)` | sama seperti `as` |
+| `u32::try_from(u64)` | satu perbandingan tambahan |
+| `&String` → `&str` | membaca pointer dan panjang |
+| `String` → `Vec<u8>` | tiada salinan; buffer yang sama |
+| `&str` → `String`, `to_string()` | peruntukan heap dan salinan |
+
+Mengelakkan `try_from` demi kelajuan jarang berbaloi: satu perbandingan, berbanding satu bil yang salah.
+
+---
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Nombor Tidak Membesar Sendiri
+
+```rust,compile_fail,E0308
+fn main() {
+    let x: i32 = 5;
+    let y: i64 = x;
+    println!("{y}");
+}
+```
+
+```text
+error[E0308]: mismatched types
+3 |     let y: i64 = x;
+  |            ---   ^ expected `i64`, found `i32`
+help: you can convert an `i32` to an `i64`
+3 |     let y: i64 = x.into();
+  |                   +++++++
+```
+
+**Kenapa:** Rust tidak menukar nombor secara automatik, walaupun yang selamat. **Betulkan:** `i64::from(x)` atau `x.into()`. Perhatikan bahawa compiler mencadangkan `.into()`, bukan `as`.
+
+## Ralat 2: `as` pada Teks
+
+```rust,compile_fail,E0606
+fn main() {
+    let teks = "42";
+    let n = teks as i32;
+    println!("{n}");
+}
+```
+
+```text
+error[E0606]: casting `&str` as `i32` is invalid
+3 |     let n = teks as i32;
+  |             ^^^^^^^^^^^
+  = help: cast through a raw pointer first
+```
+
+**Kenapa:** `as` hanya untuk jenis primitif, dan `&str` ialah pointer kepada bait. ⚠️ **Abaikan cadangan itu:** jika anda mengikutinya sehingga compile, anda mendapat nombor daripada **alamat** teks, bukan 42. **Betulkan:** `teks.parse::<i32>()`. (Dengan `String`, kodnya `E0605`; pembetulannya sama.)
+
+## Ralat 3: `From` yang Tidak Wujud
+
+```rust,compile_fail,E0277
+fn main() {
+    let id: u64 = 7;
+    let n = u32::from(id);
+    println!("{n}");
+}
+```
+
+```text
+error[E0277]: the trait bound `u32: From<u64>` is not satisfied
+3 |     let n = u32::from(id);
+  |             ^^^ the trait `From<u64>` is not implemented for `u32`
+```
+
+**Kenapa:** `From` tidak boleh gagal, dan `u64` → `u32` boleh. Ketiadaan `impl` itulah mesejnya. **Betulkan:** `u32::try_from(id)`, dan putuskan apa yang berlaku jika `Err`. Ralat yang sama muncul apabila anda menulis `From<u32> for UserId` dan memanggil `id.into()` ke arah `u32`: satu `impl`, satu arah.
+
+## Ralat 4: `.into()` Tanpa Destinasi
+
+```rust,compile_fail,E0283
+fn main() {
+    let n = 5_u8.into();
+    println!("{n}");
+}
+```
+
+```text
+error[E0283]: type annotations needed
+2 |     let n = 5_u8.into();
+  |         ^        ---- type must be known at this point
+help: consider giving `n` an explicit type
+```
+
+**Kenapa:** `u8` boleh menjadi `u16`, `i64`, `f64`, `char`, … **Betulkan:** `let n: u32 = …`, atau `u32::from(5_u8)`. Bentuk kedua lebih mudah dibaca di tengah ungkapan, contohnya `10 + u64::from(n)`.
+
+## Ralat 5: `From` dan `TryFrom` untuk Pasangan yang Sama
+
+```rust,compile_fail,E0119
+struct Kelvin(f64);
+struct Celsius(f64);
+
+impl From<Kelvin> for Celsius {
+    fn from(k: Kelvin) -> Self {
+        Celsius(k.0 - 273.15)
+    }
+}
+
+impl TryFrom<Kelvin> for Celsius {
+    type Error = String;
+    fn try_from(k: Kelvin) -> Result<Self, String> {
+        if k.0 >= 0.0 { Ok(Celsius(k.0 - 273.15)) } else { Err("bawah sifar mutlak".into()) }
+    }
+}
+
+fn main() {
+    println!("{}", Celsius::from(Kelvin(300.0)).0);
+}
+```
+
+```text
+error[E0119]: conflicting implementations of trait `TryFrom<Kelvin>` for type `Celsius`
+10 | impl TryFrom<Kelvin> for Celsius {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: conflicting implementation in crate `core`:
+           - impl<T, U> TryFrom<U> for T
+             where U: Into<T>;
+```
+
+**Kenapa:** `From` sudah memberi `TryFrom` percuma. **Betulkan:** pilih satu. Boleh gagal? `TryFrom` sahaja. Lebih baik lagi: semak semasa **membina** `Kelvin`, dengan medan yang peribadi. Kemudian setiap `Kelvin` sah, dan `From` memang betul.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …`300 as u8`, dengan literal? | Tidak compile: `literal out of range for u8`. Dengan **pemboleh ubah**, 44, senyap. |
+| …`a as i8 < b`? | Ralat sintaks: `<` dibaca sebagai permulaan generik. Tulis `(a as i8) < b`. |
+| …`kod as char`, dengan `kod: u32`? | `E0604`. Hanya `u8` boleh. Guna `char::from_u32(kod)`, yang memberi `Option`. |
+| …`n as bool`? | `E0054`. Tulis `n != 0`. |
+| …`type Meter = f64;`, bukan `struct Meter(f64)`? | Hanya nama lain bagi `f64`. Meter dan kilometer masih boleh dicampur, tanpa ralat. |
+| …`String::from("a").into()` kepada `String`? | Compile, kerana `From<T> for T`. Clippy: `useless_conversion`. |
+| …`0.1_f32` ditukar kepada `f64`? | `0.10000000149011612`. Tiada yang hilang: itulah nilai `f32` yang sebenar sejak awal. |
+| …saya menulis `impl From<Vec<u8>> for String`? | Ditolak oleh [Orphan Rule](orphan_rule.md): kedua-dua jenis itu bukan milik anda. |
+
+---
+
+# 🏗️ Makmal: Meter Tenaga
+
+Beribu-ribu meter elektrik menghantar bacaan melalui satu gerbang. Program ini menukar bingkai mentah kepada `Bacaan`, dan menjumlahkan bil. Tiada satu ralat pun dalam log sejak ia dipasang.
+
+Itulah masalahnya. Lima penukaran, dan kelima-limanya salah secara senyap. Tugasan dan komen dalam kod ialah spesifikasinya.
+
+## Kod Permulaan
+
+`cargo new meter`, kemudian ganti `src/main.rs`:
+
+```rust
+use std::collections::BTreeMap;
 use std::fmt;
-use std::convert::TryFrom;
+use std::str::FromStr;
 
-// ─── Type dengan penuh conversions ────────────────────────────
-
-#[derive(Debug, Clone, PartialEq)]
-struct Ringgit {
-    sen: u64, // simpan dalam sen untuk ketepatan
+#[derive(Debug, PartialEq)]
+enum Ralat {
+    Meter(u64),
+    Status(u8),
+    Tenaga(String),
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum RinggitError {
-    #[error("Nilai negatif tidak dibenarkan")]
-    Negatif,
-    #[error("Nilai terlalu besar: {0}")]
-    TerlaluBesar(f64),
-    #[error("Format tidak sah: '{0}'")]
-    FormatTidakSah(String),
+impl fmt::Display for Ralat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ralat::Meter(n) => write!(f, "nombor meter {n} tidak sah"),
+            Ralat::Status(n) => write!(f, "status {n} tidak dikenali"),
+            Ralat::Tenaga(teks) => write!(f, "tenaga {teks:?} bukan kWj yang sah"),
+        }
+    }
 }
 
-impl Ringgit {
-    pub fn baru(rm: f64) -> Result<Self, RinggitError> {
-        if rm < 0.0 {
-            Err(RinggitError::Negatif)
-        } else if rm > 1_000_000_000.0 {
-            Err(RinggitError::TerlaluBesar(rm))
-        } else {
-            Ok(Ringgit { sen: (rm * 100.0).round() as u64 })
+/// Bingkai mentah: tepat seperti yang dihantar oleh gerbang.
+struct Bingkai {
+    meter: u64,
+    status: u8,
+    suhu: [u8; 2], // persepuluh darjah, bertanda, big-endian
+    tenaga: &'static str, // kWj, paling banyak 3 tempat perpuluhan
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct IdMeter(u32);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Status {
+    Aktif = 1,
+    Senggara = 2,
+    Rosak = 3,
+}
+
+/// Persepuluh darjah Celsius: -5 ialah -0.5 °C.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Suhu(i32);
+
+/// Watt-jam: 1 kWj = 1000 Wj.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tenaga(u64);
+
+#[derive(Debug)]
+struct Bacaan {
+    meter: IdMeter,
+    status: Status,
+    suhu: Suhu,
+    tenaga: Tenaga,
+}
+
+impl TryFrom<u64> for IdMeter {
+    type Error = Ralat;
+    fn try_from(n: u64) -> Result<Self, Ralat> {
+        if n == 0 {
+            return Err(Ralat::Meter(n)); // 0: meter belum didaftarkan
+        }
+        Ok(IdMeter(n as u32))
+    }
+}
+
+impl TryFrom<u8> for Status {
+    type Error = Ralat;
+    fn try_from(n: u8) -> Result<Self, Ralat> {
+        match n {
+            0 => Err(Ralat::Status(n)), // 0: gerbang tiada maklumat
+            2 => Ok(Status::Senggara),
+            3 => Ok(Status::Rosak),
+            _ => Ok(Status::Aktif),
+        }
+    }
+}
+
+impl From<[u8; 2]> for Suhu {
+    fn from(bait: [u8; 2]) -> Self {
+        Suhu(u16::from_be_bytes(bait) as i32)
+    }
+}
+
+impl fmt::Display for Suhu {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.1}°C", f64::from(self.0) / 10.0)
+    }
+}
+
+/// "12.5" → 12500 Wj. Digit sahaja, dengan 1 hingga 3 digit selepas titik (jika ada titik).
+impl FromStr for Tenaga {
+    type Err = Ralat;
+    fn from_str(teks: &str) -> Result<Self, Ralat> {
+        let kwj: f64 = teks.parse().map_err(|_| Ralat::Tenaga(teks.to_string()))?;
+        Ok(Tenaga((kwj * 1000.0) as u64))
+    }
+}
+
+/// Mesti boleh dibaca semula oleh `from_str`, dengan nilai yang sama.
+impl fmt::Display for Tenaga {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.0 / 1000, self.0 % 1000)
+    }
+}
+
+impl TryFrom<&Bingkai> for Bacaan {
+    type Error = Ralat;
+    fn try_from(b: &Bingkai) -> Result<Self, Ralat> {
+        Ok(Bacaan {
+            meter: b.meter.try_into()?,
+            status: b.status.try_into()?,
+            suhu: b.suhu.into(),
+            tenaga: b.tenaga.parse()?,
+        })
+    }
+}
+
+fn main() {
+    let bingkai = [
+        Bingkai { meter: 7, status: 1, suhu: [1, 24], tenaga: "12.5" },
+        Bingkai { meter: 8, status: 1, suhu: [255, 251], tenaga: "3.05" },
+        Bingkai { meter: 4_294_967_303, status: 1, suhu: [1, 30], tenaga: "900" },
+        Bingkai { meter: 9, status: 7, suhu: [0, 0], tenaga: "0" },
+        Bingkai { meter: 9, status: 2, suhu: [1, 10], tenaga: "NaN" },
+    ];
+    let mut jumlah: BTreeMap<IdMeter, u64> = BTreeMap::new();
+    for (i, b) in bingkai.iter().enumerate() {
+        match Bacaan::try_from(b) {
+            Ok(b) => {
+                println!("{}: meter {} {:?} {} {} kWj", i + 1, b.meter.0, b.status, b.suhu, b.tenaga);
+                *jumlah.entry(b.meter).or_default() += b.tenaga.0;
+            }
+            Err(sebab) => println!("{}: DITOLAK, {sebab}", i + 1),
+        }
+    }
+    for (meter, wj) in jumlah {
+        println!("bil meter {}: {} kWj", meter.0, Tenaga(wj));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bingkai_biasa() {
+        let b = Bingkai { meter: 7, status: 3, suhu: [1, 24], tenaga: "12.5" };
+        let b = Bacaan::try_from(&b).unwrap();
+        assert_eq!((b.meter, b.status), (IdMeter(7), Status::Rosak));
+        assert_eq!((b.suhu, b.tenaga), (Suhu(280), Tenaga(12_500)));
+        assert_eq!(b.suhu.to_string(), "28.0°C");
+    }
+
+    #[test]
+    fn hujung_julat() {
+        assert_eq!(IdMeter::try_from(u64::from(u32::MAX)), Ok(IdMeter(u32::MAX)));
+        assert_eq!(Status::try_from(Status::Senggara as u8), Ok(Status::Senggara));
+        assert_eq!("0".parse(), Ok(Tenaga(0)));
+        assert_eq!(IdMeter::try_from(0), Err(Ralat::Meter(0)));
+    }
+
+    #[test]
+    fn bukan_nombor_ditolak() {
+        for teks in ["", "abc", "1,5", "12 kWj"] {
+            assert_eq!(teks.parse::<Tenaga>(), Err(Ralat::Tenaga(teks.to_string())));
         }
     }
 
-    pub fn sebagai_rm(&self) -> f64 {
-        self.sen as f64 / 100.0
+    #[test]
+    fn meter_besar_bukan_meter_orang_lain() {
+        for n in [u64::from(u32::MAX) + 1, 4_294_967_303, u64::MAX] {
+            assert_eq!(IdMeter::try_from(n), Err(Ralat::Meter(n)));
+        }
     }
-}
 
-// From<u64> — dari sen (sentiasa berjaya)
-impl From<u64> for Ringgit {
-    fn from(sen: u64) -> Self { Ringgit { sen } }
-}
-
-// TryFrom<f64> — dari RM (mungkin gagal)
-impl TryFrom<f64> for Ringgit {
-    type Error = RinggitError;
-    fn try_from(rm: f64) -> Result<Self, Self::Error> {
-        Ringgit::baru(rm)
+    #[test]
+    fn status_asing_bukan_aktif() {
+        for n in [0, 4, 255] {
+            assert_eq!(Status::try_from(n), Err(Ralat::Status(n)));
+        }
     }
-}
 
-// TryFrom<&str> — parse dari string "RM50.00" atau "50.00"
-impl TryFrom<&str> for Ringgit {
-    type Error = RinggitError;
-    fn try_from(s: &str) -> Result<Self, Self::Error> {
-        let s = s.trim().trim_start_matches("RM");
-        s.parse::<f64>()
-            .map_err(|_| RinggitError::FormatTidakSah(s.to_string()))
-            .and_then(Ringgit::baru)
+    #[test]
+    fn suhu_bawah_sifar() {
+        assert_eq!(Suhu::from([255, 251]), Suhu(-5));
+        assert_eq!(Suhu::from([255, 251]).to_string(), "-0.5°C");
     }
-}
 
-// Display
-impl fmt::Display for Ringgit {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "RM{:.2}", self.sebagai_rm())
+    #[test]
+    fn teks_tenaga_dibaca_tepat() {
+        assert_eq!("1.001".parse(), Ok(Tenaga(1001)));
+        assert_eq!("4.35".parse(), Ok(Tenaga(4350)));
+        for teks in ["NaN", "inf", "-3", "+5", "1e3", "5.", ".5", "1.2345", "99999999999999999999"] {
+            assert_eq!(teks.parse::<Tenaga>(), Err(Ralat::Tenaga(teks.to_string())), "{teks}");
+        }
     }
-}
 
-// Into<f64>
-impl From<Ringgit> for f64 {
-    fn from(r: Ringgit) -> f64 { r.sebagai_rm() }
-}
-
-fn main() {
-    // Pelbagai cara buat Ringgit
-    let r1 = Ringgit::baru(50.00).unwrap();
-    let r2: Ringgit = 5000u64.into();           // dari sen
-    let r3: Result<Ringgit, _> = 29.99f64.try_into();
-    let r4: Result<Ringgit, _> = "RM15.50".try_into();
-    let r5: Result<Ringgit, _> = (-5.0f64).try_into();
-
-    println!("{}", r1);           // RM50.00
-    println!("{}", r2);           // RM50.00
-    println!("{:?}", r3);         // Ok(Ringgit { sen: 2999 })
-    println!("{:?}", r4);         // Ok(...)
-    println!("{:?}", r5);         // Err(Negatif)
-
-    // Tukar ke f64
-    let nilai: f64 = r1.into();
-    println!("{}", nilai);        // 50.0
+    #[test]
+    fn tulis_kemudian_baca_semula() {
+        for wj in [0, 5, 50, 500, 3050, 12_500, u64::MAX] {
+            assert_eq!(Tenaga(wj).to_string().parse(), Ok(Tenaga(wj)), "{}", Tenaga(wj));
+        }
+    }
 }
 ```
 
----
+`cargo test` sekarang: 3 lulus, 5 gagal. `cargo run`:
 
-# BAB 7: Pointer & Reference Conversions 🔗
-
-## Reference ↔ Raw Pointer
-
-```rust
-fn main() {
-    let x = 42i32;
-    let mut y = 99i32;
-
-    // Reference → Raw Pointer (SAFE)
-    let ptr_const: *const i32 = &x as *const i32;
-    let ptr_const2 = std::ptr::addr_of!(x);  // safer way
-    let ptr_mut: *mut i32 = &mut y as *mut i32;
-    let ptr_mut2 = std::ptr::addr_of_mut!(y);
-
-    // Raw Pointer → Reference (UNSAFE — verify validity dulu!)
-    unsafe {
-        let r: &i32 = &*ptr_const;     // deref + reborrow
-        let r2 = ptr_const.as_ref();   // Option<&i32>
-        let r3 = ptr_mut.as_mut();     // Option<&mut i32>
-        println!("{:?}", r2);           // Some(42)
-        println!("{:?}", r3);           // Some(99)
-    }
-
-    // Pointer ↔ Integer (untuk debug/FFI)
-    let addr = ptr_const as usize;
-    println!("Alamat: {:#x}", addr);
-
-    // usize → pointer (SANGAT BERBAHAYA!)
-    // let ptr_dari_addr = addr as *const i32;
-}
+```text
+1: meter 7 Aktif 28.0°C 12.500 kWj
+2: meter 8 Aktif 6553.1°C 3.50 kWj
+3: meter 7 Aktif 28.6°C 900.0 kWj
+4: meter 9 Aktif 0.0°C 0.0 kWj
+5: meter 9 Senggara 26.6°C 0.0 kWj
+bil meter 7: 912.500 kWj
+bil meter 8: 3.50 kWj
+bil meter 9: 0.0 kWj
 ```
 
----
+Lima bingkai, lima "berjaya". Baca sekali lagi dengan curiga: 6553.1 darjah. Dan bil meter 7 ialah 912.5 kWj, walaupun ia hanya menggunakan 12.5.
 
-## Slice ↔ Pointer
+## Tugasan
 
-```rust
-fn main() {
-    let data = [1i32, 2, 3, 4, 5];
-    let v = vec![10i32, 20, 30, 40, 50];
+Ubah **badan** fungsi sahaja. Tanda tangannya tidak berubah.
 
-    // Slice → raw pointer
-    let ptr: *const i32 = data.as_ptr();
-    let ptr_v: *const i32 = v.as_ptr();
+1. **`TryFrom<u64> for IdMeter`**: nombor yang tidak muat ditolak.
+2. **`TryFrom<u8> for Status`**: hanya 1, 2 dan 3 dikenali. Kemudian `cargo run` semula:
 
-    // Raw pointer → slice (UNSAFE)
-    unsafe {
-        let slice = std::slice::from_raw_parts(ptr, data.len());
-        println!("{:?}", slice); // [1, 2, 3, 4, 5]
-    }
+   ```text
+   1: meter 7 Aktif 28.0°C 12.500 kWj
+   2: meter 8 Aktif 6553.1°C 3.50 kWj
+   3: DITOLAK, nombor meter 4294967303 tidak sah
+   4: DITOLAK, status 7 tidak dikenali
+   5: meter 9 Senggara 26.6°C 0.0 kWj
+   bil meter 7: 12.500 kWj
+   bil meter 8: 3.50 kWj
+   bil meter 9: 0.0 kWj
+   ```
 
-    // &[T] ↔ &[u8] (transmute bytes)
-    let floats = [1.0f32, 2.0, 3.0];
-    let bytes: &[u8] = unsafe {
-        std::slice::from_raw_parts(
-            floats.as_ptr() as *const u8,
-            floats.len() * std::mem::size_of::<f32>()
-        )
-    };
-    println!("Bytes: {:?}", bytes);
-}
+   Bil meter 7 sudah betul. Baris 2, 3.05 kWj, pula menjadi `3.50`.
+
+3. **`From<[u8; 2]> for Suhu`**: bait itu bertanda. Kenapa trait ini `From`, dan bukan `TryFrom`?
+4. **`Display for Tenaga`**: apa yang ditulis mesti boleh dibaca semula.
+5. **`FromStr for Tenaga`**: ikut komennya. Jangan melalui `f64`: `1.001 kWj` menjadi 1000 Wj, dan `NaN` menjadi 0.
+
+**Output yang dijangka:**
+
+```text
+1: meter 7 Aktif 28.0°C 12.500 kWj
+2: meter 8 Aktif -0.5°C 3.050 kWj
+3: DITOLAK, nombor meter 4294967303 tidak sah
+4: DITOLAK, status 7 tidak dikenali
+5: DITOLAK, tenaga "NaN" bukan kWj yang sah
+bil meter 7: 12.500 kWj
+bil meter 8: 3.050 kWj
 ```
 
----
-
-# BAB 8: Collection Conversions 📚
-
-## Vec ↔ Pelbagai Collection
-
-```rust
-use std::collections::{HashMap, HashSet, BTreeMap, BTreeSet, VecDeque};
-
-fn main() {
-    // ─── Vec ↔ HashSet ────────────────────────────────────────
-    let v = vec![1, 2, 3, 2, 1, 4, 3];
-
-    // Vec → HashSet (buang duplikat)
-    let set: HashSet<i32> = v.iter().copied().collect();
-    println!("Set: {:?}", set); // {1, 2, 3, 4}
-
-    // Vec → HashSet via From
-    let set2: HashSet<i32> = HashSet::from_iter(v.iter().copied());
-
-    // HashSet → Vec (tiada urutan dijamin!)
-    let v2: Vec<i32> = set.into_iter().collect();
-
-    // Vec → BTreeSet (tersusun)
-    let bset: BTreeSet<i32> = v.iter().copied().collect();
-    let sorted_v: Vec<i32> = bset.into_iter().collect();
-    println!("Sorted: {:?}", sorted_v); // [1, 2, 3, 4]
-
-    // ─── Vec ↔ HashMap ────────────────────────────────────────
-    let pasangan = vec![("Ali", 85), ("Siti", 92), ("Amin", 78)];
-
-    // Vec<(K, V)> → HashMap
-    let map: HashMap<&str, i32> = pasangan.iter().copied().collect();
-    println!("{:?}", map.get("Ali")); // Some(85)
-
-    // HashMap → Vec<(K, V)>
-    let balik: Vec<(&&str, &i32)> = map.iter().collect();
-
-    // ─── Vec ↔ VecDeque ───────────────────────────────────────
-    let v = vec![1, 2, 3, 4, 5];
-
-    let deque: VecDeque<i32> = v.into_iter().collect();
-    // atau: VecDeque::from(vec![...])
-
-    let v2: Vec<i32> = deque.into_iter().collect();
-
-    // ─── Iterator Methods untuk Collect ───────────────────────
-    let words = vec!["hello", "world", "hello", "rust"];
-
-    // Kira kemunculan
-    let count: HashMap<&&str, usize> = words.iter()
-        .fold(HashMap::new(), |mut m, w| {
-            *m.entry(w).or_insert(0) += 1;
-            m
-        });
-
-    // Group by panjang
-    let by_len: HashMap<usize, Vec<&&str>> = words.iter()
-        .fold(HashMap::new(), |mut m, w| {
-            m.entry(w.len()).or_default().push(w);
-            m
-        });
-
-    println!("{:?}", count);
-    println!("{:?}", by_len);
-}
-```
-
----
-
-## 🧠 Brain Teaser #3
-
-Bagaimana convert `Vec<Result<T, E>>` → `Result<Vec<T>, E>` dan
-`Vec<Option<T>>` → `Option<Vec<T>>`?
+Tiga daripada lima bingkai kini ditolak. Program itu tidak menjadi lebih teruk. Ia baru sahaja mula bercakap benar.
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1 — IdMeter</summary>
+
+`u32::try_from(n)` memberi `Result<u32, TryFromIntError>`. `.map(IdMeter)` membungkus nilainya, dan `.map_err(…)` menukar ralatnya.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — Status</summary>
+
+`_` ialah cabang untuk perkara yang anda **tidak** tahu. Apa yang patut dikatakannya?
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — Suhu</summary>
+
+Tanda mengikut jenis **asal**: [Bab 2](#bab-2-as-pantas-dan-senyap-). Baca bait itu sebagai jenis 16-bit yang bertanda, kemudian besarkan.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — menulis Tenaga</summary>
+
+50 Wj ialah `0.050`. `{:03}` memenuhkan dengan sifar di hadapan.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — membaca Tenaga</summary>
+
+`split_once('.')` memberi dua bahagian; jika tiada titik, pecahannya `"0"`. Semak bahawa kedua-duanya digit sahaja (`+5` lulus `parse::<u64>()`!). `"5"` selepas titik ialah 500 Wj: `format!("{pecahan:0<3}")` memenuhkan di **belakang**. Akhir sekali, `checked_mul`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Lima `impl` yang berubah:
+
+```rust,ignore
+impl TryFrom<u64> for IdMeter {
+    type Error = Ralat;
+    fn try_from(n: u64) -> Result<Self, Ralat> {
+        if n == 0 {
+            return Err(Ralat::Meter(n)); // 0: meter belum didaftarkan
+        }
+        u32::try_from(n).map(IdMeter).map_err(|_| Ralat::Meter(n))
+    }
+}
+
+impl TryFrom<u8> for Status {
+    type Error = Ralat;
+    fn try_from(n: u8) -> Result<Self, Ralat> {
+        match n {
+            0 => Err(Ralat::Status(n)), // 0: gerbang tiada maklumat
+            1 => Ok(Status::Aktif),
+            2 => Ok(Status::Senggara),
+            3 => Ok(Status::Rosak),
+            _ => Err(Ralat::Status(n)),
+        }
+    }
+}
+
+impl From<[u8; 2]> for Suhu {
+    fn from(bait: [u8; 2]) -> Self {
+        Suhu(i32::from(i16::from_be_bytes(bait)))
+    }
+}
+
+/// "12.5" → 12500 Wj. Digit sahaja, dengan 1 hingga 3 digit selepas titik (jika ada titik).
+impl FromStr for Tenaga {
+    type Err = Ralat;
+    fn from_str(teks: &str) -> Result<Self, Ralat> {
+        let ralat = || Ralat::Tenaga(teks.to_string());
+        let (kwj, pecahan) = teks.split_once('.').unwrap_or((teks, "0"));
+        let digit = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if !digit(kwj) || !digit(pecahan) || pecahan.len() > 3 {
+            return Err(ralat());
+        }
+        let kwj: u64 = kwj.parse().map_err(|_| ralat())?;
+        // "5" → "500": 0.5 kWj ialah 500 Wj, bukan 5
+        let wj: u64 = format!("{pecahan:0<3}").parse().map_err(|_| ralat())?;
+        kwj.checked_mul(1000).and_then(|n| n.checked_add(wj)).map(Tenaga).ok_or_else(ralat)
+    }
+}
+
+/// Mesti boleh dibaca semula oleh `from_str`, dengan nilai yang sama.
+impl fmt::Display for Tenaga {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:03}", self.0 / 1000, self.0 % 1000)
+    }
+}
+```
+
+`cargo test` → `8 passed`.
+
+**Kenapa begini:**
+
+- **`Suhu` kekal `From`.** Setiap pasangan dua bait ialah `i16` yang sah. Sama ada −3000 °C masuk akal ialah soalan lain, dan jika anda mahu menolaknya, jenisnya mesti menjadi `TryFrom`.
+- **`Bacaan::try_from` tidak berubah langsung.** Ia sudah memanggil `try_into()?` dan `parse()?`. Struktur kod itu betul sejak awal; penukaran di dalamnya yang berbohong.
+- **Clippy hanya membantu separuh jalan.** Dengan lint dari [Bab 2](#suruh-clippy-mencari), ia menunjuk ke baris `IdMeter`, `Suhu` dan `from_str`. Tetapi bagi `Suhu`, cadangannya ialah `i32::from(u16::from_be_bytes(bait))`: lebih kemas, dan masih 6553.1 darjah. `Status` dan `Display` tidak disentuhnya langsung.
+- **Ujian pergi-balik** (`tulis_kemudian_baca_semula`) menemui bug `Display` tanpa anda perlu menulis output yang dijangka.
+</details>
+
+## 🏆 Cabaran
+
+1. Tolak suhu di luar −40 hingga 85 °C. Trait yang mana berubah, dan apa yang compiler minta anda ubah dalam `Bacaan::try_from`?
+2. Terima bingkai sebagai `&[u8]`: 8 bait meter, 1 bait status, 2 bait suhu, 4 bait Wj, semuanya big-endian. Bagaimana anda melaporkan bingkai yang terlalu pendek?
+3. Satu bacaan 18,000 trilion kWj lulus semua semakan. Tambah had yang munasabah, dan tentukan di mana ia patut disemak. Kemudian gantikan `+=` dalam `main` dengan `checked_add`.
+4. Tambah lima lint `cast_*` ke dalam satu projek Rust anda. Bagi setiap amaran, tulis satu daripada tiga: "sentiasa muat, dan ini buktinya", "patut `try_from`", atau "memang mahu bit bawah".
+5. Tulis `SaizFail` dengan `FromStr` (`"10MB"`, `"512KB"`) dan `Display`. Adakah 1 MB 1000 atau 1024 KB? Di mana anda menulis keputusan itu?
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** `struct Peratus(u8)`, sah untuk 0 hingga 100. Trait yang mana untuk `u8` → `Peratus`?
+
+- A) `From<u8>`, dengan `panic!` jika lebih 100  B) `From<u8>`, dengan `min(100)`  C) `TryFrom<u8>`  D) tiada; guna `as`
+
+<details><summary>Jawapan</summary>
+
+**C.** `From` berjanji tidak gagal, jadi A melanggar janji itu. B menukar 250 kepada 100 secara senyap: itu keputusan yang memerlukan nama, contohnya `Peratus::dihadkan(n)`. D tidak compile, kerana `Peratus` bukan primitif.
+</details>
+
+**2. Ramal output.**
 
 ```rust
 fn main() {
-    // Vec<Result<T, E>> → Result<Vec<T>, E>
-    // collect() boleh buat ini!
-    let results = vec![Ok(1), Ok(2), Ok(3)];
-    let v: Result<Vec<i32>, String> = results.into_iter().collect();
-    println!("{:?}", v); // Ok([1, 2, 3])
-
-    // Kalau ada Err, return Err pertama:
-    let results2 = vec![Ok(1), Err("gagal".to_string()), Ok(3)];
-    let v2: Result<Vec<i32>, String> = results2.into_iter().collect();
-    println!("{:?}", v2); // Err("gagal")
-
-    // Vec<Option<T>> → Option<Vec<T>>
-    let opts = vec![Some(1), Some(2), Some(3)];
-    let v3: Option<Vec<i32>> = opts.into_iter().collect();
-    println!("{:?}", v3); // Some([1, 2, 3])
-
-    // Kalau ada None, return None:
-    let opts2 = vec![Some(1), None, Some(3)];
-    let v4: Option<Vec<i32>> = opts2.into_iter().collect();
-    println!("{:?}", v4); // None
-
-    // Praktik: parse senarai string ke Vec<i32>
-    let strings = vec!["1", "2", "3", "abc", "5"];
-
-    // Cara 1: Fail bila ada yang gagal
-    let all: Result<Vec<i32>, _> = strings.iter()
-        .map(|s| s.parse::<i32>())
-        .collect();
-    println!("{:?}", all); // Err(...)
-
-    // Cara 2: Skip yang gagal
-    let valid: Vec<i32> = strings.iter()
-        .filter_map(|s| s.parse().ok())
-        .collect();
-    println!("{:?}", valid); // [1, 2, 3, 5]
+    let a: u16 = 65_535;
+    println!("{} {}", a as i16, a as i16 as i32);
+    println!("{} {}", i32::from(a), a as u8);
 }
 ```
+
+<details><summary>Jawapan</summary>
+
+`-1 -1`, kemudian `65535 255`. Selepas menjadi `i16`, nilainya memang −1, dan ia kekal −1 apabila dibesarkan. `i32::from(a)` membesarkan daripada `u16`, jadi tiada tanda.
+</details>
+
+**3. Cari bug.** `let berat: f64 = borang.berat.trim().parse()?; if berat <= 0.0 || berat > 500.0 { return Err(…); }`
+
+<details><summary>Jawapan</summary>
+
+`"NaN"` lulus: kedua-dua perbandingan itu `false`. Tulis syarat yang diterima, dan tolak selebihnya: `if !(berat > 0.0 && berat <= 500.0) { return Err(…); }`.
+</details>
+
+**4. Betulkan.** `let indeks = (kedudukan - 1) as usize; senarai[indeks]`, dengan `kedudukan: i32` daripada URL.
+
+<details><summary>Jawapan</summary>
+
+`kedudukan = 0` memberi `-1 as usize`, nombor yang sangat besar, dan panic. Kedudukan yang melebihi senarai juga panic. Guna `usize::try_from(kedudukan).ok().and_then(|k| k.checked_sub(1)).and_then(|i| senarai.get(i))`, dan pulangkan 404 bagi `None`.
+</details>
+
+**5. Terangkan.** Kenapa `&Vec<String>` boleh menjadi `&[String]`, tetapi tidak `&[&str]`?
+
+<details><summary>Jawapan</summary>
+
+Coercion tidak mengubah data; ia hanya melihatnya dengan cara lain. `Vec<String>` memang menyimpan `String` bersebelahan. `&[&str]` memerlukan senarai pointer yang belum wujud, jadi seseorang mesti membinanya: `v.iter().map(String::as_str).collect::<Vec<_>>()`.
+</details>
+
+**6. Senario.** Selepas satu kemas kini, beberapa ratus pesanan lama yang "Dihantar" muncul sebagai "Dibatalkan". Tiada siapa menyentuh pangkalan data. Pesanan disimpan dengan `status as u8`, dan laman web membaca nombor itu melalui senarai nama yang dijana mengikut susunan varian. Perubahan terakhir: `Dibatalkan` ditambah di tengah `enum Status`. Apa yang berlaku?
+
+<details><summary>Jawapan</summary>
+
+Enum itu tiada nombor yang ditulis, jadi nombornya datang daripada susunan. Varian baharu mengambil nombor lama `Dihantar`, dan rekod lama dibaca dengan senarai yang baharu. Tulis discriminant (`Dihantar = 2`), tambah varian baharu dengan nombor yang belum pernah digunakan, dan baca melalui `TryFrom<u8>` yang menyebut nombor itu.
 </details>
 
 ---
 
-# BAB 9: Advanced Patterns 🎯
+# 📌 Intipati
 
-## Type Aliases vs Newtypes
+- Dua soalan: **boleh gagal? boleh hilang maklumat?** Jawapannya memilih pintu.
+- `as` tidak pernah gagal. Ia hanya salah. Simpan untuk tempat anda sudah membuktikan nilainya muat, atau memang mahu dipotong.
+- Tulis `From`, dan dapat `Into`. Tetapi hanya jika maknanya jelas; jika tidak, beri fungsi itu nama.
+- `TryFrom` + medan peribadi = semak sekali, percaya selamanya.
+- `parse::<f64>()` menerima `NaN` dan `inf`. Semak syarat yang **diterima**.
+- `Display` dan `FromStr` berpasangan. Uji pergi dan balik.
+- Nilai yang tidak dikenali ialah `Err`, bukan nilai lalai.
 
-```rust,ignore
-// Type alias — SAMA type, cuma nama berbeza
-type Meter = f64;         // Meter IS f64
-type Kilometer = f64;     // Kilometer IS f64
-type KoordinatGPS = (f64, f64);
+# 🔗 Sambung Pengetahuan
 
-fn tambah_meter(a: Meter, b: Meter) -> Meter { a + b }
-
-// Problem dengan type alias:
-fn main() {
-    let a: Meter = 1000.0;
-    let b: Kilometer = 1.0;
-    // tambah_meter(a, b) — TIDAK ADA ERROR! kedua-dua f64!
-}
-
-// ─────────────────────────────────────────────────────────────
-
-// Newtype — TYPE BARU yang wrap type lain
-struct Meter(f64);
-struct Kilometer(f64);
-
-impl From<Kilometer> for Meter {
-    fn from(k: Kilometer) -> Self { Meter(k.0 * 1000.0) }
-}
-
-fn tambah_meter(a: Meter, b: Meter) -> Meter {
-    Meter(a.0 + b.0)
-}
-
-// Sekarang:
-// let b: Kilometer = Kilometer(1.0);
-// tambah_meter(a, b);  // ERROR! type mismatch!
-
-// Mesti convert explicitly:
-// tambah_meter(a, b.into());  // ✔
-```
+| Bab | Bila |
+|---|---|
+| [Closures & Iterators](closures_iterators.md) | **Seterusnya:** `map(u64::from)`, dan `collect` |
+| [Nombor Besar](large_numbers.md) | Overflow semasa **mengira**, bukan semasa menukar |
+| [Error Handling](error_handling.md) | `impl From<io::Error>`, dan kenapa `?` memanggilnya |
+| [Orphan Rule](orphan_rule.md) | Bila `impl From` anda ditolak |
+| [Pengendalian Wang](currency_handling_rust.md) | `"12.50"` → sen, tanpa `f64` |
+| [Unsafe Rust](unsafe_rust.md) | Pointer mentah, dan `transmute` |
 
 ---
 
-## Transmute — Last Resort
+# 📋 Rujukan Pantas: Pintu yang Mana?
 
-```rust
-use std::mem;
-
-fn main() {
-    // transmute — tukar type interpretation bitwise
-    // SANGAT BERBAHAYA, guna HANYA bila tiada alternatif
-
-    // f32 bits → u32 (ada safe alternative: .to_bits())
-    let f: f32 = 1.0;
-    let bits_unsafe: u32 = unsafe { mem::transmute(f) };
-    let bits_safe: u32 = f.to_bits(); // LEBIH BAIK!
-    println!("{} == {}: {}", bits_unsafe, bits_safe, bits_unsafe == bits_safe);
-
-    // Tukar lifetime (SANGAT BERBAHAYA — verify correctness manual)
-    // Contoh: extend lifetime reference (hanya bila betul-betul selamat)
-    fn extend_lifetime<'b, T>(r: &'b T) -> &'static T {
-        unsafe { mem::transmute(r) }
-        // WARNING: Caller MESTI pastikan T hidup selama 'static!
-    }
-
-    // Alternatives kepada transmute:
-    // cast pointer types
-    // bytemuck::cast() — safe checked transmute
-    // .to_bits() / .from_bits() untuk float
-    // u8::from_ne_bytes() / .to_ne_bytes() untuk bytes ↔ integer
-}
-```
+| Keadaan | Tulis |
+|---|---|
+| lebih besar, sentiasa muat | `u64::from(n)` |
+| mungkin tidak muat | `u32::try_from(n)?` |
+| hadkan pada julat | `n.clamp(0, 255) as u8` |
+| memang mahu bit bawah | `n as u8 // checksum` |
+| float → integer | semak julat, `x.round() as i64` |
+| teks → nombor | `t.trim().parse::<u32>()?` |
+| hex → nombor | `u32::from_str_radix(t, 16)?` |
+| teks → jenis saya | `impl FromStr`, kemudian `.parse()` |
+| jenis saya → teks | `impl Display`, kemudian `.to_string()` |
+| nombor → enum | `impl TryFrom<u8>`, dengan `_ => Err(…)` |
+| enum → nombor | `s as u8`, dengan discriminant yang ditulis |
+| input luar → domain | `impl TryFrom<Borang>`, medan peribadi |
+| `&[u8]` → nombor | `u32::from_be_bytes(s.try_into()?)` |
+| maknanya kabur | `Ringgit::dari_sen(n)` |
 
 ---
 
-## bytes ↔ Integer (Safe Alternatives)
-
-```rust
-fn main() {
-    // ─── Integer ↔ Bytes ──────────────────────────────────────
-
-    let n: u32 = 0x12345678;
-
-    // to_be_bytes() — big-endian bytes
-    let be = n.to_be_bytes();
-    println!("BE: {:?}", be); // [18, 52, 86, 120]
-
-    // to_le_bytes() — little-endian bytes
-    let le = n.to_le_bytes();
-    println!("LE: {:?}", le); // [120, 86, 52, 18]
-
-    // to_ne_bytes() — native-endian bytes (platform-dependent)
-    let ne = n.to_ne_bytes();
-
-    // Bytes → Integer
-    let n2 = u32::from_be_bytes(be);
-    let n3 = u32::from_le_bytes(le);
-    println!("{} == {} == {}", n, n2, n3); // sama
-
-    // Float ↔ bits
-    let f: f64 = std::f64::consts::PI;
-    let bits: u64 = f.to_bits();
-    let f2 = f64::from_bits(bits);
-    println!("{} == {}: {}", f, f2, f == f2);
-
-    // ─── bytemuck untuk safe casting ──────────────────────────
-    // [dependencies]
-    // bytemuck = "1"
-
-    // Dengan bytemuck:
-    // bytemuck::cast::<f32, u32>(3.14) — safe, compile-time checked
-    // bytemuck::cast_slice::<u8, u32>(&bytes) — slice casting
-}
-```
-
----
-
-# BAB 10: Mini Project — Type-Safe Unit System 🏗️
-
-```rust
-use std::fmt;
-use std::ops::{Add, Sub, Mul, Div};
-use std::convert::TryFrom;
-
-// ─── Unit Traits ──────────────────────────────────────────────
-
-/// Trait untuk semua unit ukuran
-pub trait Unit: Copy + fmt::Display {
-    fn nilai(&self) -> f64;
-    fn unit_symbol() -> &'static str;
-}
-
-// ─── Length Units ─────────────────────────────────────────────
-
-macro_rules! buat_unit_panjang {
-    ($nama:ident, $simbol:literal, $ke_meter:expr) => {
-        #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-        pub struct $nama(pub f64);
-
-        impl $nama {
-            pub fn baru(nilai: f64) -> Option<Self> {
-                if nilai.is_finite() && nilai >= 0.0 {
-                    Some($nama(nilai))
-                } else {
-                    None
-                }
-            }
-        }
-
-        impl Unit for $nama {
-            fn nilai(&self) -> f64 { self.0 }
-            fn unit_symbol() -> &'static str { $simbol }
-        }
-
-        impl fmt::Display for $nama {
-            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                write!(f, "{:.4} {}", self.0, $simbol)
-            }
-        }
-
-        impl Add for $nama {
-            type Output = Self;
-            fn add(self, rhs: Self) -> Self { $nama(self.0 + rhs.0) }
-        }
-
-        impl Sub for $nama {
-            type Output = Self;
-            fn sub(self, rhs: Self) -> Self { $nama((self.0 - rhs.0).abs()) }
-        }
-
-        impl Mul<f64> for $nama {
-            type Output = Self;
-            fn mul(self, rhs: f64) -> Self { $nama(self.0 * rhs) }
-        }
-
-        impl Div<f64> for $nama {
-            type Output = Self;
-            fn div(self, rhs: f64) -> Self { $nama(self.0 / rhs) }
-        }
-    };
-}
-
-// Tukaran ke/dari Meter (unit asas) — dalam macro BERASINGAN, sebab Meter sendiri
-// TIDAK boleh dapat `impl From<Meter> for Meter`: std sudah ada `impl<T> From<T> for T`
-// (error E0119: conflicting implementations).
-macro_rules! tukar_melalui_meter {
-    ($($nama:ident => $ke_meter:expr),+ $(,)?) => {
-        $(
-            impl From<$nama> for Meter {
-                fn from(val: $nama) -> Meter {
-                    Meter(val.0 * $ke_meter)
-                }
-            }
-
-            impl From<Meter> for $nama {
-                fn from(m: Meter) -> Self {
-                    $nama(m.0 / $ke_meter)
-                }
-            }
-        )+
-    };
-}
-
-// Define unit panjang
-buat_unit_panjang!(Milimeter,  "mm",  0.001);
-buat_unit_panjang!(Sentimeter, "cm",  0.01);
-buat_unit_panjang!(Meter,      "m",   1.0);
-buat_unit_panjang!(Kilometer,  "km",  1000.0);
-buat_unit_panjang!(Kaki,       "ft",  0.3048);
-buat_unit_panjang!(Inci,       "in",  0.0254);
-buat_unit_panjang!(Batu,       "mi",  1609.344);
-
-tukar_melalui_meter!(
-    Milimeter  => 0.001,
-    Sentimeter => 0.01,
-    Kilometer  => 1000.0,
-    Kaki       => 0.3048,
-    Inci       => 0.0254,
-    Batu       => 1609.344,
-);
-
-// ─── Suhu ─────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct Celsius(pub f64);
-
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct Fahrenheit(pub f64);
-
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct Kelvin(pub f64);
-
-#[derive(Debug)]
-pub struct SuhuError(pub String);
-
-impl fmt::Display for SuhuError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "Suhu tidak sah: {}", self.0)
-    }
-}
-
-impl fmt::Display for Celsius {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:.2}°C", self.0)
-    }
-}
-impl fmt::Display for Fahrenheit {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:.2}°F", self.0)
-    }
-}
-impl fmt::Display for Kelvin {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:.2}K", self.0)
-    }
-}
-
-impl From<Celsius> for Fahrenheit {
-    fn from(c: Celsius) -> Self { Fahrenheit(c.0 * 9.0/5.0 + 32.0) }
-}
-
-impl From<Fahrenheit> for Celsius {
-    fn from(f: Fahrenheit) -> Self { Celsius((f.0 - 32.0) * 5.0/9.0) }
-}
-
-impl From<Celsius> for Kelvin {
-    fn from(c: Celsius) -> Self { Kelvin(c.0 + 273.15) }
-}
-
-// Nota: TIADA `impl From<Kelvin> for Celsius` — kalau ada From, std beri TryFrom
-// secara automatik dan TryFrom di bawah akan bercanggah (E0119).
-// Kelvin → Celsius perlu semakan (tak boleh < 0K), jadi guna TryFrom sahaja.
-impl TryFrom<Kelvin> for Celsius {
-    type Error = SuhuError;
-    fn try_from(k: Kelvin) -> Result<Self, Self::Error> {
-        if k.0 < 0.0 {
-            Err(SuhuError(format!("{} lebih rendah dari sifar mutlak (0K)", k)))
-        } else {
-            Ok(Celsius(k.0 - 273.15))
-        }
-    }
-}
-
-// ─── Demo ──────────────────────────────────────────────────────
-
-fn main() {
-    println!("=== Unit Panjang ===\n");
-
-    let jarak = Kilometer(1.5);
-    let jarak_m: Meter  = jarak.into();
-    let jarak_cm: Sentimeter = jarak_m.into();
-    let jarak_kaki: Kaki = Meter::from(jarak).into();
-
-    println!("{}  =  {}  =  {}  =  {}", jarak, jarak_m, jarak_cm, jarak_kaki);
-
-    // Operasi
-    let a = Meter(100.0);
-    let b = Meter(50.0);
-    println!("\n{} + {} = {}", a, b, a + b);
-    println!("{} - {} = {}", a, b, a - b);
-    println!("{} × 2 = {}", a, a * 2.0);
-
-    // Buta unit (berbeza unit, boleh convert dulu)
-    let inci = Inci(72.0);
-    let m: Meter = inci.into();
-    println!("\n{} = {}", inci, m);
-
-    // Jarak KL ke Kemubu dalam pelbagai unit
-    let kl_kemubu = Kilometer(170.0);
-    println!("\nKL → Kemubu:");
-    println!("  {} = {} = {} = {}",
-        kl_kemubu,
-        Meter::from(kl_kemubu),
-        Batu::from(Meter::from(kl_kemubu)),
-        Kaki::from(Meter::from(kl_kemubu))
-    );
-
-    println!("\n=== Suhu ===\n");
-
-    let air_mendidih = Celsius(100.0);
-    let air_beku    = Celsius(0.0);
-    let badan       = Fahrenheit(98.6);
-
-    println!("Air mendidih:");
-    println!("  {} = {} = {}",
-        air_mendidih,
-        Fahrenheit::from(air_mendidih),
-        Kelvin::from(air_mendidih)
-    );
-
-    println!("Air beku:");
-    println!("  {} = {} = {}",
-        air_beku,
-        Fahrenheit::from(air_beku),
-        Kelvin::from(air_beku)
-    );
-
-    println!("Suhu badan:");
-    let c_badan = Celsius::from(badan);
-    println!("  {} = {} = {}",
-        badan, c_badan, Kelvin::from(c_badan)
-    );
-
-    // TryFrom untuk validasi
-    let sifar_mutlak = Kelvin(0.0);
-    match Celsius::try_from(sifar_mutlak) {
-        Ok(c)  => println!("\n0K = {}", c),
-        Err(e) => println!("\n0K: {}", e),
-    }
-
-    let suhu_tak_sah = Kelvin(-10.0);
-    match Celsius::try_from(suhu_tak_sah) {
-        Ok(c)  => println!("-10K = {}", c),
-        Err(e) => println!("-10K tidak sah: {}", e),
-    }
-}
-```
-
----
-
-# 📋 Rujukan Pantas — Type Conversions Cheat Sheet
-
-## Numeric Conversions
-
-```rust
-// as casting — explicit, boleh lossy
-let x = val as TargetType;
-300u32 as u8  → 44 (wrapping overflow)
--1i32 as u32  → 4294967295 (bit pattern)
-3.9f64 as i32 → 3 (truncate, bukan round)
-
-// Checked / Saturating / Wrapping
-i32::try_from(val)          // Result — gagal kalau overflow
-i32::saturating_from(...)   // clamp ke min/max
-val.saturating_add(other)
-val.checked_add(other)      // Option
-val.wrapping_add(other)     // wraps around
-```
-
-## From / Into
-
-```rust
-// Implement From → dapat Into percuma!
-impl From<A> for B { fn from(a: A) -> B { ... } }
-
-B::from(a)      // menggunakan From
-a.into()        // menggunakan Into (auto dari From)
-
-// Standard:
-String::from("hello")   // &str → String
-"hello".to_string()     // &str → String
-vec.into_iter()         // Vec → IntoIter
-```
-
-## TryFrom / TryInto
-
-```rust
-impl TryFrom<A> for B {
-    type Error = MyError;
-    fn try_from(a: A) -> Result<B, MyError> { ... }
-}
-
-B::try_from(a)?    // menggunakan TryFrom
-a.try_into()?      // menggunakan TryInto (auto)
-```
-
-## String Conversions
-
-```rust
-// T → String
-val.to_string()           // via Display
-format!("{}", val)        // via Display
-format!("{:?}", val)      // via Debug
-
-// String → T
-"42".parse::<i32>()       // via FromStr → Result
-i32::from_str("42")       // sama
-
-// &str ↔ String
-"literal".to_string()     // → String
-owned.as_str()            // → &str
-&owned                    // → &str (deref coercion)
-
-// String ↔ Bytes
-s.into_bytes()            // String → Vec<u8>
-s.as_bytes()              // String → &[u8]
-String::from_utf8(bytes)  // Vec<u8> → Result<String>
-```
-
-## Collection Conversions
-
-```rust
-iter.collect::<Vec<T>>()
-iter.collect::<HashSet<T>>()
-iter.collect::<HashMap<K,V>>()    // dari Iterator<Item=(K,V)>
-iter.collect::<Result<Vec<T>,E>>()  // Vec<Result> → Result<Vec>
-iter.collect::<Option<Vec<T>>>()    // Vec<Option> → Option<Vec>
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **Currency System** — `Ringgit`, `Dollar`, `Euro` dengan From/Into antara semua, TryFrom untuk validate
-2. **Color Conversion** — RGB ↔ HSL ↔ Hex string dengan From dan Display
-3. **Time Units** — `Microsecond`, `Millisecond`, `Second`, `Minute`, `Hour` dengan operasi
-4. **ByteSize** — `Byte`, `Kilobyte`, `Megabyte`, `Gigabyte` dengan FromStr untuk "10MB"
-5. **Koordinat** — WGS84 ↔ MGRS ↔ Decimal Degrees dengan proper error handling
-
----
-
-*Type conversions dalam Rust — explicit, safe, dan expressive.*
-*Bila Rust paksa anda explicit, ia sebenarnya mengajar anda berfikir tentang data anda.* 🦀
+*Pelanggan 2 mendapat bilnya semula: RM12. Pelanggan 4294967298 akhirnya mendapat satu juga, sebaik sahaja seseorang bertanya "bagaimana kalau tidak muat?".* 🦀

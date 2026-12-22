@@ -31,7 +31,7 @@ menerangkan semula dari awal.
 | Borrowing: `&` dan `&mut` | [Ownership › BAB 7: Borrow  Pinjam dengan &](ownership.md#bab-7-borrow--pinjam-dengan--) | [References & Lifetimes › BAB 2: Dari Borrow ke Lifetime](references_lifetimes.md#bab-2-dari-borrow-ke-lifetime-) |
 | Dangling reference | [Ownership › BAB 9: Dangling Reference](ownership.md#bab-9-dangling-reference-) | — |
 | Slice (`&str`, `&[T]`) | [References & Lifetimes › BAB 3: Slice References](references_lifetimes.md#bab-3-slice-references-) | [Array › BAB 4: Slice  Jambatan Array & Vec](array.md#bab-4-slice--jambatan-array--vec-), [Vector › BAB 5: Slice  Pandang Dalam Vec](vector.md#bab-5-slice--pandang-dalam-vec-) |
-| String vs `&str`, UTF-8 | [String vs &str](strings.md) | [Type Conversions › BAB 4: String Conversions](type_conversions.md#bab-4-string-conversions-) |
+| String vs `&str`, UTF-8 | [String vs &str](strings.md) | [Type Conversions › BAB 5: Teks  Nilai](type_conversions.md#bab-5-teks--nilai-) |
 | Struct, `impl`, method | [Struct & Enum › BAB 2: Struct Methods dengan impl](struct_enum.md#bab-2-struct-methods-dengan-impl-) | — |
 | Enum dengan data | [Struct & Enum › BAB 5: Enum dengan Data](struct_enum.md#bab-5-enum-dengan-data-) | — |
 | `match` & exhaustiveness | [Match & Pattern Matching › BAB 1: match Asas & Exhaustive](match_advanced.md#bab-1-match-asas--exhaustive-) | — |
@@ -109,8 +109,12 @@ menerangkan semula dari awal.
 | Object safety | [Trait System › BAB 6: Object Safety](trait_system.md#bab-6-object-safety-) | — |
 | `#[derive]` | [Derive](derive_guide.md) | — |
 | `as`, `From`/`Into`, `TryFrom` | [Type Conversions](type_conversions.md) | — |
-| `FromStr` & `parse()` | [Type Conversions › BAB 4: String Conversions](type_conversions.md#bab-4-string-conversions-) | — |
-| Deref coercion | [Type Conversions › BAB 5: Deref Coercions](type_conversions.md#bab-5-deref-coercions-) | — |
+| `as` dan nilai yang terpotong | [Type Conversions › BAB 2: as: Pantas dan Senyap](type_conversions.md#bab-2-as-pantas-dan-senyap-) | [Asas Bahasa › Integer](asas_bahasa.md#integer) |
+| Newtype yang disahkan (`TryFrom`, medan peribadi) | [Type Conversions › Semak Sekali, Percaya Selamanya](type_conversions.md#semak-sekali-percaya-selamanya) | — |
+| `FromStr` & `parse()` | [Type Conversions › BAB 5: Teks  Nilai](type_conversions.md#bab-5-teks--nilai-) | — |
+| Deref coercion, `AsRef` | [Type Conversions › BAB 6: Coercion dan AsRef](type_conversions.md#bab-6-coercion-dan-asref-) | [Smart Pointers › Implement Deref](smart_pointers.md#implement-deref) |
+| Bait ↔ nombor (endian) | [Type Conversions › BAB 7: Bait  Nombor](type_conversions.md#bab-7-bait--nombor-) | — |
+| Enum ↔ nombor | [Type Conversions › Enum  Nombor](type_conversions.md#enum--nombor) | — |
 | Closure & `move` | [Closures & Iterators › BAB 2: Closure Menangkap Variable](closures_iterators.md#bab-2-closure-menangkap-variable-) | [Syntax Tradeoffs › BAB 9: Closures  Tiga Jenis yang Mengelirukan](syntax_tradeoffs.md#bab-9-closures--tiga-jenis-yang-mengelirukan-) |
 | Iterator & sifat malas (lazy) | [Closures & Iterators › BAB 6: Iterator Itu Malas (Lazy)](closures_iterators.md#bab-6-iterator-itu-malas-lazy-) | [Chaining & Idiomatic](chaining_idiomatic.md) |
 | `Box`, `Rc`, `Arc`, `Weak` | [Smart Pointers](smart_pointers.md) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |

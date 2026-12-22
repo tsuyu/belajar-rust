@@ -66,7 +66,7 @@ aplikasi web production:
 | Katalog Produk | [Derive › Makmal: Katalog Produk](derive_guide.md#-makmal-katalog-produk) | derive standard, `Ord` manual, `HashSet`, `Debug` selamat |
 | Import Bayaran | [unwrap vs ? › Makmal: Import Bayaran](unwrap_vs_question_mark.md#-makmal-import-bayaran) | `?`, `map_err`, semak sebelum ubah, `ExitCode` |
 | Plugin System & Type-Safe Builder | [Trait System › Makmal: Plugin System & Type-Safe Builder](trait_system.md#-makmal-plugin-system--type-safe-builder) | trait, `dyn`, `PhantomData` |
-| Type-Safe Unit System | [Type Conversions › BAB 10: Mini Project  Type-Safe Unit System](type_conversions.md#bab-10-mini-project--type-safe-unit-system-) | `From`, newtype |
+| Meter Tenaga | [Type Conversions › Makmal: Meter Tenaga](type_conversions.md#-makmal-meter-tenaga) | `TryFrom`, `From`, `FromStr`, `Display`, bait bertanda |
 | Graf Berarah | [Smart Pointers › Makmal: Graf Berarah dengan Rc dan Weak](smart_pointers.md#-makmal-graf-berarah-dengan-rc-dan-weak) | `Rc`, `RefCell`, `Weak` |
 | Cache System | [Interior Mutability › BAB 10: Mini Project  Cache System](interior_mutability.md#bab-10-mini-project--cache-system-) | interior mutability |
 | Resource Manager | [Drop & Lifecycle › BAB 10: Mini Project  Resource Manager](drop_lifecycle.md#bab-10-mini-project--resource-manager-) | RAII, `Drop`, guard |
