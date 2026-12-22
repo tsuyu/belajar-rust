@@ -120,8 +120,15 @@ menerangkan semula dari awal.
 | `Box`, `Rc`, `Arc`, `Weak` | [Smart Pointers](smart_pointers.md) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
 | `Cow` (clone on write) | [Smart Pointers › BAB 8: Cow<T>  Clone on Write](smart_pointers.md#bab-8-cowt--clone-on-write-) | [Clone vs Alternatif › BAB 6: Alternatif 4  Cow<T>  Clone On Write](clone_vs_alternatives.md#bab-6-alternatif-4--cowt--clone-on-write-) |
 | `Cell` & `RefCell` | [Interior Mutability](interior_mutability.md) | — |
+| Pinjaman `RefCell`/`Mutex` yang hidup terlalu lama | [Interior Mutability › BAB 3: Pinjaman yang Hidup Terlalu Lama](interior_mutability.md#bab-3-pinjaman-yang-hidup-terlalu-lama-) | [Drop & Lifecycle › BAB 6: Mutex Lock  Deadlock dari Scope Salah](drop_lifecycle.md#bab-6-mutex-lock--deadlock-dari-scope-salah-) |
+| Memulangkan `Ref` (`Ref::map`) | [Interior Mutability › Pinjaman yang Dipulangkan](interior_mutability.md#pinjaman-yang-dipulangkan) | — |
+| Kemas kini yang hilang antara dua `lock()` | [Interior Mutability › Dua Kunci yang Betul, Satu Kiraan yang Salah](interior_mutability.md#dua-kunci-yang-betul-satu-kiraan-yang-salah) | — |
 | `OnceLock` & `LazyLock` | [Interior Mutability › BAB 7: OnceCell & OnceLock](interior_mutability.md#bab-7-oncecell--oncelock-) | [Interior Mutability › BAB 8: LazyCell & LazyLock](interior_mutability.md#bab-8-lazycell--lazylock-) |
 | RAII & trait `Drop` | [Drop & Lifecycle](drop_lifecycle.md) | — |
+| Susunan drop | [Drop & Lifecycle › BAB 3: Drop Order  Siapa Di-drop Dulu?](drop_lifecycle.md#bab-3-drop-order--siapa-di-drop-dulu-) | — |
+| `BufWriter` dan ralat yang hilang semasa drop | [Drop & Lifecycle › BAB 5: File Handle  Bila Ia Ditutup?](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-) | [File Operations › BufReader & BufWriter](file_operations.md#bufreader--bufwriter) |
+| Guard batal/sah (rollback secara lalai) | [Drop & Lifecycle › BAB 8: Guard Pattern](drop_lifecycle.md#bab-8-guard-pattern-) | — |
+| Bila `Drop` tidak berjalan (`process::exit`, abort) | [Drop & Lifecycle › BAB 10: Bila Drop Tidak Berjalan](drop_lifecycle.md#bab-10-bila-drop-tidak-berjalan-) | — |
 | Kos `clone()` & alternatifnya | [Clone vs Alternatif](clone_vs_alternatives.md) | [Clone dalam Hot Path (Ukur & Refactor)](clone_bottleneck_refactor.md) |
 | Unit test | [Unit Testing](unit_testing.md) | — |
 | Integration test | [Unit Testing › BAHAGIAN 7: Integration Tests](unit_testing.md#bahagian-7-integration-tests-) | — |

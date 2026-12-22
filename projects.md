@@ -68,8 +68,8 @@ aplikasi web production:
 | Plugin System & Type-Safe Builder | [Trait System › Makmal: Plugin System & Type-Safe Builder](trait_system.md#-makmal-plugin-system--type-safe-builder) | trait, `dyn`, `PhantomData` |
 | Meter Tenaga | [Type Conversions › Makmal: Meter Tenaga](type_conversions.md#-makmal-meter-tenaga) | `TryFrom`, `From`, `FromStr`, `Display`, bait bertanda |
 | Graf Berarah | [Smart Pointers › Makmal: Graf Berarah dengan Rc dan Weak](smart_pointers.md#-makmal-graf-berarah-dengan-rc-dan-weak) | `Rc`, `RefCell`, `Weak` |
-| Cache System | [Interior Mutability › BAB 10: Mini Project  Cache System](interior_mutability.md#bab-10-mini-project--cache-system-) | interior mutability |
-| Resource Manager | [Drop & Lifecycle › BAB 10: Mini Project  Resource Manager](drop_lifecycle.md#bab-10-mini-project--resource-manager-) | RAII, `Drop`, guard |
+| Kaunter Kedai | [Interior Mutability › Makmal: Kaunter Kedai](interior_mutability.md#-makmal-kaunter-kedai) | `Cell`, `RefCell`, `OnceCell`, `Rc`, callback |
+| Eksport Gaji | [Drop & Lifecycle › Makmal: Eksport Gaji](drop_lifecycle.md#-makmal-eksport-gaji) | `Drop`, guard, transaksi, `BufWriter` |
 | Refactor Sistem Pekerja | [Clone vs Alternatif › Makmal: Refactor Sistem Pekerja](clone_vs_alternatives.md#-makmal-refactor-sistem-pekerja) | pinjaman sebagai jenis pulangan |
 | Ukur Sebelum Refactor | [Clone dalam Hot Path (Ukur & Refactor) › Makmal: Ukur Sebelum Refactor](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor) | pengira alokasi, Entry API |
 | Laporan Jualan (closure & iterator) | [Closures & Iterators › Makmal: Laporan Jualan](closures_iterators.md#-makmal-laporan-jualan) | `filter_map`, `fold`, `impl Fn`, `Box<dyn Fn>` |

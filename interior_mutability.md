@@ -1,4 +1,4 @@
-# 🔄 Interior Mutability dalam Rust — Panduan Lengkap
+# 🔄 Interior Mutability: Peraturan Sama, Masa Lain
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
@@ -6,1257 +6,1515 @@
 > 📋 **Prasyarat:** [Smart Pointers](smart_pointers.md)
 >
 > 🎯 **Anda akan boleh:**
-> - guna `Cell`, `RefCell`, `Mutex`, `RwLock`, `OnceLock` dan `LazyLock`
-> - faham bila semakan pinjaman berlaku semasa runtime dan mesej panic-nya
-> - pilih alat interior mutability yang betul (thread dahulu, kemudian jenis)
+> - terangkan apa yang berpindah daripada compile ke runtime, dan harganya
+> - guna `Cell` untuk salin dan ganti, dan `RefCell` untuk meminjam ke dalam
+> - kenal pasti pinjaman yang hidup terlalu lama dalam `match`, gelung dan callback
+> - elak panic apabila dua `Rc` menunjuk ke data yang sama
+> - elak `Mutex` yang tergantung, dan kemas kini yang hilang antara dua kunci
+> - isi nilai sekali dengan `OnceCell`/`OnceLock`/`LazyLock`, tanpa mengingati kegagalan
+> - pilih alat yang betul, dan tahu bila `&mut` sudah cukup
+> - baca dan betulkan 5 ralat interior mutability
 >
 > ➡️ **Seterusnya:** [Drop & Lifecycle](drop_lifecycle.md) · 🔗 **Berkaitan:** [Smart Pointers](smart_pointers.md), [Multithreading](multithreading.md)
 <!-- meta:end -->
 
-> "Kadang-kala kita perlu ubah data di dalam sesuatu
->  yang secara luarannya adalah immutable."
-> Faham Cell, RefCell, Mutex, RwLock, dan bila guna apa.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi mengubah data melalui `&`: `Cell`, `RefCell`, `OnceCell`/`OnceLock`, `LazyCell`/`LazyLock`, dan bagaimana `Mutex`/`RwLock` meneruskan idea yang sama ke banyak thread.
+> `Rc`, `Weak` dan kitaran → [Smart Pointers](smart_pointers.md#bab-6-weakt--elak-reference-cycle-). Poisoning, deadlock dua kunci dan `try_lock` → [Multithreading](multithreading.md#bab-5-mutex--thread-safe-mutability-). Bila guard di-drop → [Drop & Lifecycle](drop_lifecycle.md). Atomic → [Atomic & Cache](atomic_cache.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows 64-bit. ID thread ditulis `(…)`, dan baris nota `RUST_BACKTRACE` dibuang. Beberapa mesej compiler hanya menunjukkan baris yang penting.
 
 ---
 
-## Masalah Yang Diselesaikan
+## 🎬 Senario: Cache yang Rosak Hanya Apabila Kosong
 
+Mencari harga daripada pembekal mengambil masa dua saat, jadi anda menambah cache. `harga` menerima `&self`, kerana pemanggil hanya mahu **membaca** harga. Cache di dalamnya pula perlu berubah. `RefCell` membenarkannya:
+
+```rust,should_panic
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+struct Kedai {
+    cache: RefCell<HashMap<String, u32>>,
+}
+
+impl Kedai {
+    fn harga(&self, kod: &str) -> u32 {
+        match self.cache.borrow().get(kod).copied() {
+            Some(sen) => sen,
+            None => {
+                let sen = 1250; // pura-pura: tanya pembekal
+                self.cache.borrow_mut().insert(kod.to_string(), sen);
+                sen
+            }
+        }
+    }
+}
+
+fn main() {
+    let kedai = Kedai { cache: RefCell::new(HashMap::from([("TEH".to_string(), 800)])) };
+    println!("TEH: {}", kedai.harga("TEH"));
+    println!("KOPI: {}", kedai.harga("KOPI"));
+}
 ```
-Rust rules:
-  1. Boleh ada BANYAK &T (immutable references) ATAU
-  2. SATU &mut T (mutable reference) sahaja
 
-Masalah:
-  Kadang kita ada &T (immutable) tapi nak ubah data di dalam.
+```text
+TEH: 800
 
-Contoh:
-  struct Graf { nod: Vec<Nod>, cache: HashMap<u32, u32> }
-  //                           ^^^^^ cache perlu diubah semasa traverse!
-
-  fn traverse(&self) {          // ← &self = immutable!
-      // Tapi nak update self.cache???
-  }
-
-Penyelesaian = INTERIOR MUTABILITY:
-  "Ubah data DI DALAM walaupun ia kelihatan immutable dari luar"
-  RefCell dan lock (Mutex/RwLock) memeriksa peraturan pinjaman pada
-  RUNTIME. Cell dan Atomic* tiada semakan langsung: mereka tidak pernah
-  memberi reference ke dalam, hanya salin/ganti nilai.
+thread 'main' (…) panicked at src\main.rs:14:28:
+RefCell already borrowed
 ```
 
----
+Ia compile. Ujian anda lulus, kerana ujian itu mengisi cache dahulu. Demo pun lancar. Kemudian program dimulakan semula pada pagi Isnin dengan cache kosong, dan pelanggan pertama menjatuhkannya.
 
-## Keluarga Interior Mutability
+`.copied()` sudah menyalin nilai itu keluar. Jadi siapa yang masih meminjam?
 
+`match` yang meminjam. Hasil `self.cache.borrow()` ialah nilai sementara, dan nilai sementara dalam `match` hidup sehingga **seluruh** `match` tamat. Dalam cabang `None`, pintu itu masih terbuka.
+
+Pembaikannya satu baris:
+
+```rust
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+struct Kedai {
+    cache: RefCell<HashMap<String, u32>>,
+}
+
+impl Kedai {
+    fn harga(&self, kod: &str) -> u32 {
+        let ada = self.cache.borrow().get(kod).copied(); // pinjaman tamat di `;`
+        match ada {
+            Some(sen) => sen,
+            None => {
+                let sen = 1250;
+                self.cache.borrow_mut().insert(kod.to_string(), sen);
+                sen
+            }
+        }
+    }
+}
+
+fn main() {
+    let kedai = Kedai { cache: RefCell::default() };
+    println!("KOPI: {} {}", kedai.harga("KOPI"), kedai.harga("KOPI"));
+}
 ```
-                    SINGLE THREAD          MULTI THREAD
-                 ┌─────────────────┐    ┌─────────────────┐
-  Salin/ganti:   │  Cell<T>        │    │  Atomic*         │
-                 │  (no overhead)  │    │  (lock-free!)    │
-                 ├─────────────────┤    ├─────────────────┤
-  Any type:      │  RefCell<T>     │    │  Mutex<T>        │
-  (runtime check)│  (panic if err) │    │  (block if lock) │
-                 │                 │    │  RwLock<T>       │
-                 │                 │    │  (multiple reads)│
-                 ├─────────────────┤    ├─────────────────┤
-  One-time init: │  OnceCell<T>    │    │  OnceLock<T>     │
-                 │  LazyCell<T>    │    │  LazyLock<T>     │
-                 └─────────────────┘    └─────────────────┘
+
+```text
+KOPI: 1250 1250
 ```
+
+Peraturan pinjaman tidak pernah hilang. `RefCell` hanya mengubah **bila** ia disemak, dan siapa yang mengetahuinya dahulu: anda, atau pelanggan.
+
+## 🤔 Fikir Dulu
+
+1. `for x in senarai.borrow().iter() { … }`. Bila pinjaman itu tamat?
+2. Anda menggantikan `RefCell` dalam senario tadi dengan `Mutex`, dan `borrow` dengan `lock`. Apa yang pelanggan pertama nampak sekarang?
+3. Dua thread menggunakan `Mutex` dengan betul: kunci, baca, lepas, kunci, tulis `n + 1`, lepas. Kiraan akhirnya?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Selepas pusingan **terakhir**, bukan selepas setiap pusingan. [Bab 3](#bab-3-pinjaman-yang-hidup-terlalu-lama-).
+2. Tiada apa-apa. Tiada panic, tiada jawapan: program menunggu dirinya sendiri. [Bab 5](#bab-5-mutext--thread-safe-mutability-).
+3. Mungkin 1. Kedua-duanya mungkin membaca 0. [Bab 5](#bab-5-mutext--thread-safe-mutability-).
+</details>
+
+## 🗺️ Visual: Peraturan Sama, Penguat Kuasa Lain
+
+```text
+          "banyak pembaca, ATAU satu penulis"
+
+  &mut T      ──►  compiler       ──►  tidak compile
+  RefCell<T>  ──►  kiraan, runtime ─►  PANIC
+  Mutex<T>    ──►  kunci, runtime  ─►  TUNGGU (mungkin selamanya)
+  RwLock<T>   ──►  kunci, runtime  ─►  TUNGGU (pembaca boleh serentak)
+
+  Cell<T>     ──►  tidak perlu disemak: tiada siapa diberi & ke dalam
+  OnceCell<T> ──►  boleh ditulis sekali; selepas itu & sahaja
+```
+
+Semakin ke bawah, semakin lewat anda tahu. Sebab itu `&mut` ialah pilihan pertama.
+
+## 🧾 Analogi: Papan Putih di Pejabat
+
+| Alat | Papan putih |
+|---|---|
+| `&mut T` | Tempahan bilik dibuat sebelum hari mesyuarat. Pertindihan ditolak semasa menempah. |
+| `Cell<T>` | Kad kecil di pintu. Tiada siapa berdiri membacanya; anda ambil satu salinan, atau tukar kad itu. |
+| `RefCell<T>` | Buku log di pintu. Tandatangan masuk, tandatangan keluar. Masuk semasa orang lain menulis? Penggera berbunyi. |
+| `Mutex<T>` | Satu kunci. Beratur. Jika **anda** yang memegang kunci dan beratur sekali lagi, anda menunggu diri sendiri. |
+| `OnceCell<T>` | Plak batu. Diukir sekali. |
+| `LazyLock<T>` | Kopi yang dibancuh apabila orang pertama memintanya, dan dikongsi selepas itu. |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Cell<T> — salin/ganti nilai, tiada semakan runtime
-Bab 2  → RefCell<T> — Runtime borrow checking
-Bab 3  → RefCell dalam Struct
-Bab 4  → Rc<RefCell<T>> — Shared Mutable Data
-Bab 5  → Mutex<T> — Thread-safe Mutability
-Bab 6  → RwLock<T> — Multiple Readers
-Bab 7  → OnceCell & OnceLock
-Bab 8  → LazyCell & LazyLock
-Bab 9  → Pilih Yang Betul
-Bab 10 → Mini Project: Cache System
-```
+| Bab | Soalan |
+|---|---|
+| 1 | `Cell`: ubah tanpa meminjam |
+| 2 | `RefCell`: pinjam, dengan semakan runtime |
+| 3 | Di mana pinjaman hidup lebih lama daripada yang anda sangka? |
+| 4 | `Rc<RefCell<T>>`: banyak pemilik, satu data |
+| 5–6 | `Mutex` dan `RwLock`: idea yang sama, banyak thread |
+| 7–8 | Isi sekali: `OnceCell`, `OnceLock`, `LazyCell`, `LazyLock` |
+| 9 | Pilih, dan bila **jangan** |
 
 ---
 
 # BAB 1: Cell\<T\> — Paling Ringan ⚡
 
-## Cell untuk Copy Types
+`Cell` membenarkan dua perkara melalui `&`: **salin keluar**, dan **ganti**.
 
 ```rust
 use std::cell::Cell;
 
-fn main() {
-    // Cell<T> — untuk SEMUA T. Hanya get() perlukan T: Copy;
-    // set/replace/take (take perlukan Default) berfungsi untuk mana-mana T.
-    // Tiada semakan runtime: Cell TIDAK pernah beri reference ke dalam.
-
-    let nilai = Cell::new(42i32);
-
-    // Ubah walaupun tidak mut!
-    let r = &nilai;         // &Cell<i32> — immutable reference
-    r.set(100);             // TAPI boleh ubah!
-    println!("{}", r.get()); // 100
-
-    // Kenapa selamat?
-    // Cell hanya benarkan GET (salin keluar) atau SET (salin masuk)
-    // Tidak pernah ada dua references ke dalam pada masa yang sama!
-
-    // ── Guna kes biasa ───────────────────────────────────────
-    struct Perangkap {
-        nama:         String,
-        kiraan_akses: Cell<u32>,    // kira berapa kali diakses
-    }
-
-    impl Perangkap {
-        fn nama(&self) -> &str {
-            self.kiraan_akses.set(self.kiraan_akses.get() + 1);
-            &self.nama
-        }
-
-        fn kiraan(&self) -> u32 {
-            self.kiraan_akses.get()
-        }
-    }
-
-    let p = Perangkap {
-        nama:         "Ali".into(),
-        kiraan_akses: Cell::new(0),
-    };
-
-    println!("{}", p.nama()); // Ali
-    println!("{}", p.nama()); // Ali
-    println!("Diakses: {} kali", p.kiraan()); // 2
-    // p tidak perlu `mut`!
-
-    // ── Cell methods ─────────────────────────────────────────
-    let c = Cell::new(10i32);
-    c.set(20);                   // set nilai baru
-    let v = c.get();             // ambil salinan nilai
-    let lama = c.replace(30);    // set dan return nilai lama
-    let dalam = c.take();        // ambil nilai, ganti dengan Default
-    println!("{} {} {} {}", v, lama, dalam, c.get());
-    // 20 20 30 0
-}
-```
-
----
-
-## Cell vs Direct Mutation
-
-```rust
-use std::cell::Cell;
-
-// Bila guna Cell vs variable biasa:
-
-// Variable biasa — perlu &mut self
-struct CounterBiasa { nilai: u32 }
-impl CounterBiasa {
-    fn tambah(&mut self) { self.nilai += 1; }  // perlu mut!
-    fn baca(&self) -> u32 { self.nilai }
+struct Artikel {
+    tajuk: String,
+    dibaca: Cell<u32>,
 }
 
-// Dengan Cell — boleh ubah dalam &self
-struct CounterCell { nilai: Cell<u32> }
-impl CounterCell {
-    fn tambah(&self) { self.nilai.set(self.nilai.get() + 1); }  // tiada mut!
-    fn baca(&self) -> u32 { self.nilai.get() }
+impl Artikel {
+    fn tajuk(&self) -> &str {
+        self.dibaca.set(self.dibaca.get() + 1);
+        &self.tajuk
+    }
 }
 
 fn main() {
-    // Kelebihan Cell: boleh ada &self dan ubah dalam masa yang sama
-    let c = CounterCell { nilai: Cell::new(0) };
-    let r1 = &c;
-    let r2 = &c;
-    r1.tambah();   // OK — kedua-dua &c dan ubah
-    r2.tambah();   // OK
-    println!("{}", c.baca()); // 2
+    let artikel = Artikel { tajuk: "Padi".into(), dibaca: Cell::new(0) }; // tiada `mut`
+    println!("{} {}", artikel.tajuk(), artikel.tajuk());
+    println!("dibaca {} kali", artikel.dibaca.get());
 
-    // Dengan CounterBiasa, tidak boleh ada r1 dan r2 dan mut serentak!
+    // Bukan Copy? Tukar, jangan salin.
+    let nota = Cell::new(String::from("draf"));
+    let lama = nota.replace("siap".into());
+    println!("{lama} → {}", nota.into_inner());
 }
 ```
 
----
+```text
+Padi Padi
+dibaca 2 kali
+draf → siap
+```
+
+| Method | Perlu | Buat apa |
+|---|---|---|
+| `get()` | `T: Copy` | salinan nilai |
+| `set(v)` | – | ganti; yang lama dibuang |
+| `replace(v)` | – | ganti, dan pulangkan yang lama |
+| `take()` | `T: Default` | ambil, dan tinggalkan nilai lalai |
+| `update(f)` | `T: Copy` | `set(f(get()))` |
+
+`Cell` tidak pernah memberi `&T` ke dalam. Jadi tiada rujukan yang boleh menjadi basi, tiada yang perlu disemak, dan tiada yang boleh panic.
 
 ## 🧠 Brain Teaser #1
 
-`Cell<String>` dibenarkan. Tetapi kenapa `cell.get()` hanya wujud bila `T: Copy`?
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn main() {
+    let a = Cell::new(1);
+    let b = a.clone();
+    b.set(5);
+
+    let c = Rc::new(Cell::new(1));
+    let d = Rc::clone(&c);
+    d.set(5);
+
+    println!("{} {}", a.get(), c.get());
+}
+```
 
 <details>
 <summary>👀 Jawapan</summary>
 
-`get(&self) -> T` mesti memulangkan nilai **tanpa** mengeluarkannya dari Cell (Cell masih
-memegangnya). Melalui `&self`, satu-satunya cara selamat ialah **menyalin** — dan hanya
-jenis `Copy` boleh disalin secara bit tanpa kos tersembunyi.
-
-Untuk jenis bukan-Copy, guna method yang **menukar** nilai:
-
-```rust
-use std::cell::Cell;
-
-fn main() {
-    let nama = Cell::new(String::from("Ali"));
-    let lama = nama.replace(String::from("Aminah")); // pulangkan nilai lama
-    println!("{lama}");            // Ali
-    let semasa = nama.take();      // ambil, tinggalkan String::default()
-    println!("{semasa}");          // Aminah
-    nama.set(String::from("Bala"));
-    println!("{}", nama.into_inner()); // Bala
-}
+```text
+1 5
 ```
 
-Cell selamat kerana ia **tidak pernah** memberi `&T` atau `&mut T` ke dalam — jadi tiada
-reference yang boleh menjadi tidak sah bila nilai diganti. Perlu pinjam ke dalam (contoh
-memanggil `push` pada `Vec`)? Itu kerja `RefCell<T>`.
+`Cell::clone` membuat `Cell` **baharu** dengan salinan nilainya. `Rc::clone` pula memberi satu lagi pemilik kepada `Cell` yang sama. Kedua-duanya ditulis `clone`, dan hanya satu yang berkongsi.
 </details>
 
 ---
 
 # BAB 2: RefCell\<T\> — Runtime Borrow Check 🔍
 
-## RefCell — Pindahkan Check ke Runtime
+Mahu `push` ke dalam `Vec`? Anda memerlukan `&mut`, bukan salinan. `RefCell` meminjamkannya, dan mengira:
 
 ```rust
 use std::cell::RefCell;
 
 fn main() {
-    // RefCell<T> — untuk mana-mana T, bila anda perlu PINJAM ke dalam (&/&mut)
-    // Periksa borrow rules pada RUNTIME (bukan compile time)
-    // PANIC kalau rules dilanggar
+    let senarai = RefCell::new(vec![1, 2, 3]);
 
-    let data = RefCell::new(vec![1, 2, 3]);
-
-    // ── borrow() — immutable reference ───────────────────────
     {
-        let r1 = data.borrow();      // Ref<Vec<i32>>
-        let r2 = data.borrow();      // OK! Boleh ada banyak &
-        println!("{:?} {:?}", *r1, *r2);
-    } // r1 dan r2 di-drop di sini
+        let a = senarai.borrow();
+        let b = senarai.borrow(); // banyak pembaca: boleh
+        println!("{} {}", a.len(), b.len());
+        println!("{:?}", senarai.try_borrow_mut().map(|_| ()));
+    } // a dan b dipulangkan
 
-    // ── borrow_mut() — mutable reference ─────────────────────
-    {
-        let mut rm = data.borrow_mut(); // RefMut<Vec<i32>>
-        rm.push(4);
-        println!("{:?}", *rm); // [1, 2, 3, 4]
-    } // rm di-drop di sini
+    senarai.borrow_mut().push(4); // dipinjam dan dipulangkan dalam satu baris
+    println!("{senarai:?}");
 
-    // ── Ini akan PANIC! ───────────────────────────────────────
-    // let _r1 = data.borrow();
-    // let _rm = data.borrow_mut(); // PANIC: already borrowed!
-
-    // ── try_borrow() — selamat tanpa panic ───────────────────
-    match data.try_borrow() {
-        Ok(r)  => println!("Dapat borrow: {:?}", *r),
-        Err(e) => println!("Gagal borrow: {}", e),
-    }
-
-    match data.try_borrow_mut() {
-        Ok(mut m) => { m.push(5); println!("Dapat borrow_mut"); }
-        Err(e)    => println!("Gagal borrow_mut: {}", e),
-    }
-
-    // ── Semak state semasa ────────────────────────────────────
-    // (tidak ada API rasmi, tapi boleh try_borrow untuk cek)
+    let tulis = senarai.borrow_mut();
+    println!("{senarai:?} {tulis:?}");
 }
 ```
 
+```text
+3 3
+Err(BorrowMutError)
+RefCell { value: [1, 2, 3, 4] }
+RefCell { value: <borrowed> } [1, 2, 3, 4]
+```
+
+`borrow()` memulangkan `Ref<T>`, dan `borrow_mut()` memulangkan `RefMut<T>`. Kedua-duanya bertindak seperti rujukan biasa, dengan satu tambahan: apabila di-drop, kiraan dibetulkan. **Pinjaman tamat apabila guard itu di-drop**, bukan apabila kali terakhir digunakan seperti `&` biasa.
+
+| Sedang dipinjam | `borrow()` | `borrow_mut()` |
+|---|---|---|
+| tiada | ✔ | ✔ |
+| `Ref` | ✔ | panic: `RefCell already borrowed` |
+| `RefMut` | panic: `RefCell already mutably borrowed` | panic: `RefCell already borrowed` |
+
+`try_borrow` dan `try_borrow_mut` memulangkan `Result`. Gunakannya apabila "sedang sibuk" ialah keadaan yang sah. Jika ia **sepatutnya** tidak sibuk, panic lebih baik: `if let Ok(…) = x.try_borrow_mut()` yang gagal secara senyap bermaksud satu perubahan hilang tanpa sesiapa tahu.
+
+Jika anda memiliki `RefCell` itu sebagai `mut`, `get_mut()` memberi `&mut T` terus, dan compiler yang menyemaknya.
+
+> "Satu thread" bermaksud **tidak boleh dikongsi**. `RefCell` boleh **dipindahkan** ke thread lain, selagi isinya boleh.
+
 ---
 
-## Bila RefCell PANIC
+# BAB 3: Pinjaman yang Hidup Terlalu Lama ⏳
+
+Panic `RefCell` jarang datang daripada dua `borrow` yang bersebelahan. Ia datang daripada pinjaman yang tidak kelihatan.
+
+## Nilai Sementara dalam Kepala Pernyataan
+
+| Kod | Pinjaman tamat |
+|---|---|
+| `let n = c.borrow().len();` | di `;` |
+| `if c.borrow().is_empty() { … }` | sebelum `{` |
+| `if let Some(x) = c.borrow().first() { … }` | selepas `}` |
+| `if let … { } else { … }` | edition 2024: sebelum `else`. Edition 2021: selepas `else` |
+| `while let Some(x) = c.borrow_mut().pop() { … }` | selepas `}` setiap pusingan |
+| `match c.borrow().get(k) { … }` | selepas `}` |
+| `for x in c.borrow().iter() { … }` | selepas **semua** pusingan |
+
+```rust,should_panic
+use std::cell::RefCell;
+
+fn main() {
+    let kerja = RefCell::new(vec!["hantar", "bungkus"]);
+    while let Some(k) = kerja.borrow_mut().pop() {
+        println!("{k}");
+        if k == "bungkus" {
+            kerja.borrow_mut().push("lekat label");
+        }
+    }
+}
+```
+
+```text
+bungkus
+
+thread 'main' (…) panicked at src\main.rs:8:19:
+RefCell already borrowed
+```
+
+`k` hanyalah `&str` yang sudah keluar daripada `Vec`. Pinjamannya masih hidup juga. Asingkan pinjaman daripada badan gelung:
 
 ```rust
 use std::cell::RefCell;
 
 fn main() {
-    let data = RefCell::new(42i32);
-
-    // ❌ PANIC — borrow_mut semasa ada borrow aktif
-    {
-        let _r = data.borrow();         // borrow aktif dalam skop ini
-        // let _rm = data.borrow_mut(); // PANIC: "RefCell already borrowed"
-    }
-
-    // ❌ PANIC — borrow (atau borrow_mut kedua) semasa borrow_mut aktif
-    {
-        let _rm = data.borrow_mut();
-        // let _r2 = data.borrow();      // PANIC: "RefCell already mutably borrowed"
-        // let _rm2 = data.borrow_mut(); // PANIC: "RefCell already borrowed"
-    }
-    // (Mesej di atas ialah teks sebenar rustc 1.100.1. Versi lama Rust
-    //  mencetak "already borrowed: BorrowMutError".)
-
-    // ✔ Selamat — pastikan borrow tidak overlap
-    {
-        let r = data.borrow();
-        println!("{}", *r);
-    } // r di-drop di sini
-    {
-        let mut rm = data.borrow_mut();
-        *rm = 100;
-    } // rm di-drop di sini
-
-    // ✔ Lebih selamat — guna try_borrow
-    if let Ok(r) = data.try_borrow() {
-        println!("Nilai: {}", *r);
+    let kerja = RefCell::new(vec!["hantar", "bungkus"]);
+    loop {
+        let seterusnya = kerja.borrow_mut().pop();
+        let Some(k) = seterusnya else { break };
+        println!("{k}");
+        if k == "bungkus" {
+            kerja.borrow_mut().push("lekat label");
+        }
     }
 }
 ```
 
----
+```text
+bungkus
+lekat label
+hantar
+```
 
-# BAB 3: RefCell dalam Struct 🏗️
+> ⚠️ Lihat baris `if let … else` dalam jadual tadi. Kod yang sama berjalan dalam edition 2024, dan panic dalam edition 2021. Jika anda menyalin kod baharu ke projek lama, uji cabang `else` itu.
 
-## Pattern yang Berguna
+## Memanggil Kod Orang Lain Sambil Meminjam
 
-```rust,ignore
+```rust,should_panic
 use std::cell::RefCell;
-use std::collections::HashMap;
 
-// ── Pattern 1: Lazy cache dalam struct immutable ──────────────
-struct PekerjaService {
-    db:    Database,                           // "real" data
-    cache: RefCell<HashMap<u32, Pekerja>>,    // mutable cache
+type Pendengar = Box<dyn Fn(&Loceng)>;
+
+struct Loceng {
+    pendengar: RefCell<Vec<Pendengar>>,
 }
 
-impl PekerjaService {
-    fn dapatkan(&self, id: u32) -> Option<Pekerja> {
-        // Semak cache dulu
-        if let Some(p) = self.cache.borrow().get(&id) {
-            return Some(p.clone()); // cache hit!
-        }
-
-        // Cache miss — query DB
-        let pekerja = self.db.query(id)?;
-
-        // Simpan dalam cache
-        self.cache.borrow_mut().insert(id, pekerja.clone());
-
-        Some(pekerja)
-    }
-}
-
-// ── Pattern 2: Memoization ────────────────────────────────────
-struct Fibonacci {
-    memo: RefCell<HashMap<u64, u64>>,
-}
-
-impl Fibonacci {
-    fn baru() -> Self {
-        Fibonacci { memo: RefCell::new(HashMap::new()) }
+impl Loceng {
+    fn langgan(&self, f: Pendengar) {
+        self.pendengar.borrow_mut().push(f);
     }
 
-    fn kira(&self, n: u64) -> u64 {
-        if n <= 1 { return n; }
-
-        // Semak memo
-        if let Some(&hasil) = self.memo.borrow().get(&n) {
-            return hasil;
+    fn bunyi(&self) {
+        for f in self.pendengar.borrow().iter() {
+            f(self); // apa yang f buat? Loceng tidak tahu
         }
-
-        // Kira
-        let hasil = self.kira(n - 1) + self.kira(n - 2);
-
-        // Simpan dalam memo
-        self.memo.borrow_mut().insert(n, hasil);
-
-        hasil
     }
 }
 
 fn main() {
-    let fib = Fibonacci::baru();
-    for i in 0..10 {
-        print!("{} ", fib.kira(i));
-    }
-    println!();
-    // 0 1 1 2 3 5 8 13 21 34
+    let loceng = Loceng { pendengar: RefCell::default() };
+    loceng.langgan(Box::new(|_| println!("ting")));
+    loceng.bunyi();
+
+    loceng.langgan(Box::new(|l| l.langgan(Box::new(|_| println!("tong")))));
+    loceng.bunyi();
 }
 ```
 
----
+```text
+ting
+ting
 
-## Struct dengan Multiple RefCell
+thread 'main' (…) panicked at src\main.rs:11:24:
+RefCell already borrowed
+```
+
+`bunyi` nampak betul, dan `langgan` nampak betul. Bug itu hanya wujud apabila satu memanggil yang lain melalui callback. Tiada fungsi yang boleh dilihat sendirian untuk menemuinya.
+
+Tabiat yang menghapuskan ketiga-tiga bentuk ini:
+
+```text
+1. SALIN keluar apa yang perlu      let ada = c.borrow().get(k).copied();
+2. TAMATKAN pinjaman                di `;`
+3. BARU panggil kod lain            tanya(), f(self), borrow_mut()
+```
+
+## Pinjaman yang Dipulangkan
+
+Kadangkala anda memang mahu memberi pemanggil pandangan ke dalam `RefCell`. `&str` tidak boleh ([Ralat 3](#ralat-3-memulangkan--daripada-borrow)), tetapi `Ref` boleh:
 
 ```rust
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 
-struct Dokumen {
-    tajuk:      String,             // tidak perlu ubah
-    kandungan:  RefCell<String>,    // boleh edit
-    metadata:   RefCell<Metadata>, // boleh kemaskini
-    cache_hash: RefCell<Option<String>>,
+struct Profil {
+    nama: RefCell<String>,
 }
 
-#[derive(Debug, Clone)]
-struct Metadata {
-    penulis:   String,
-    kali_edit: u32,
-    terakhir:  String,
+impl Profil {
+    fn nama(&self) -> Ref<'_, str> {
+        Ref::map(self.nama.borrow(), String::as_str)
+    }
+
+    fn tukar(&self, baharu: &str) {
+        *self.nama.borrow_mut() = baharu.to_string();
+    }
 }
 
-impl Dokumen {
-    fn tambah_teks(&self, teks: &str) {
-        let mut k = self.kandungan.borrow_mut();
-        k.push_str(teks);
-
-        let mut m = self.metadata.borrow_mut();
-        m.kali_edit += 1;
-        m.terakhir = "sekarang".into();
-
-        // Invalidate cache
-        *self.cache_hash.borrow_mut() = None;
-    }
-
-    fn hash(&self) -> String {
-        // Semak cache dulu
-        if let Some(ref h) = *self.cache_hash.borrow() {
-            return h.clone();
-        }
-
-        // Kira hash baru
-        let kandungan = self.kandungan.borrow();
-        let hash = format!("hash:{}", kandungan.len());
-
-        // Simpan dalam cache
-        *self.cache_hash.borrow_mut() = Some(hash.clone());
-        hash
-    }
+fn main() {
+    let p = Profil { nama: RefCell::new("Aina".into()) };
+    println!("{} ({})", &*p.nama(), p.nama().len());
+    p.tukar("Badrul");
+    println!("{}", &*p.nama());
 }
 ```
+
+```text
+Aina (4)
+Badrul
+```
+
+Harganya: selagi pemanggil menyimpan `Ref` itu, `tukar` akan panic. Anda telah menyerahkan peraturan dalaman anda kepada orang lain. Untuk API awam, pulangkan `String` melainkan salinan itu terbukti mahal.
 
 ---
 
 # BAB 4: Rc\<RefCell\<T\>\> — Shared Mutable Data 🔀
 
-## Kombinasi Berkuasa
+`Rc` memberi banyak pemilik, tetapi hanya `&T`. `RefCell` menukar `&` itu kepada `&mut`, sebentar. Bersama-sama: **banyak pemilik yang boleh mengubah**.
 
 ```rust
-use std::rc::Rc;
 use std::cell::RefCell;
+use std::rc::Rc;
 
-// Rc<T>       → shared ownership (boleh ada banyak pemilik)
-// RefCell<T>  → interior mutability
-// Rc<RefCell<T>> → shared MUTABLE ownership (dalam single thread!)
-
-#[derive(Debug)]
-struct Nod {
-    nilai:  i32,
-    kiri:   Option<Rc<RefCell<Nod>>>,
-    kanan:  Option<Rc<RefCell<Nod>>>,
-    ibu:    Option<Rc<RefCell<Nod>>>,  // parent pointer!
+struct Kasir {
+    nama: &'static str,
+    laci: Rc<RefCell<Vec<String>>>,
 }
 
-type NodRef = Rc<RefCell<Nod>>;
-
-fn buat_nod(nilai: i32) -> NodRef {
-    Rc::new(RefCell::new(Nod {
-        nilai,
-        kiri:  None,
-        kanan: None,
-        ibu:   None,
-    }))
-}
-
-fn sambung(ibu: &NodRef, anak: &NodRef) {
-    // Ubah anak.ibu → ibu
-    anak.borrow_mut().ibu = Some(Rc::clone(ibu));
-
-    // Ubah ibu.kiri → anak
-    ibu.borrow_mut().kiri = Some(Rc::clone(anak));
-}
-
-fn main() {
-    let akar = buat_nod(1);
-    let kiri = buat_nod(2);
-    let kanan = buat_nod(3);
-
-    sambung(&akar, &kiri);
-
-    // Akar punya rujukan ke kiri, kiri punya rujukan ke akar
-    // Ini REFERENCE CYCLE → memory leak!
-    // Gunakan Weak<T> untuk mengelak!
-
-    println!("Akar: {}", akar.borrow().nilai);
-    println!("Kiri: {}", kiri.borrow().nilai);
-
-    // Cara baca tanpa konflik
-    {
-        let borrow_akar = akar.borrow();
-        if let Some(ref k) = borrow_akar.kiri {
-            println!("Kiri nilai: {}", k.borrow().nilai);
-        }
+impl Kasir {
+    fn jual(&self, barang: &str) {
+        self.laci.borrow_mut().push(format!("{}: {barang}", self.nama));
     }
 }
-```
-
----
-
-## Elak Reference Cycle dengan Weak
-
-`Rc<RefCell<T>>` yang saling menunjuk membentuk kitaran: kiraan tidak pernah jatuh ke 0,
-memori bocor, dan `Drop` tidak berjalan. Penyelesaiannya — pautan "ke belakang/ke induk"
-sebagai `Weak<T>` — diterangkan dengan contoh yang diuji dalam
-[Smart Pointers › Weak](smart_pointers.md#bab-6-weakt--elak-reference-cycle-) dan
-[soalan 5 di sana](smart_pointers.md#-semak-kefahaman).
-
-## 🧠 Brain Teaser #2
-
-Apakah output dan apakah masalahnya?
-
-```rust
-use std::cell::RefCell;
 
 fn main() {
-    let data = RefCell::new(vec![1, 2, 3]);
+    let laci = Rc::new(RefCell::new(Vec::new()));
+    let aina = Kasir { nama: "Aina", laci: Rc::clone(&laci) };
+    let badrul = Kasir { nama: "Badrul", laci: Rc::clone(&laci) };
 
-    // Scenario A
-    let r = data.borrow();
-    let panjang = r.len();
-    drop(r);  // ← drop manual
-    data.borrow_mut().push(panjang as i32);
-    println!("{:?}", data.borrow());
-
-    // Scenario B
-    let r2 = data.borrow();
-    // data.borrow_mut().push(99); // ← apa jadi?
-    println!("Panjang: {}", r2.len());
+    aina.jual("kopi");
+    badrul.jual("teh");
+    println!("{:?}, {} pemilik", laci.borrow(), Rc::strong_count(&laci));
 }
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
-
+```text
+["Aina: kopi", "Badrul: teh"], 3 pemilik
 ```
-Scenario A output: [1, 2, 3, 3]
-  Berjaya! Kerana:
-  1. borrow() → r aktif
-  2. r.len() → 3
-  3. drop(r) → r di-release SEBELUM borrow_mut
-  4. borrow_mut() berjaya → push(3)
-  5. Tiada overlap!
 
-Scenario B:
-  Jika baris data.borrow_mut().push(99) tidak di-comment:
-  PANIC pada runtime!
-  "RefCell already borrowed"   (teks rustc 1.100.1)
-  Kerana r2 masih aktif semasa cuba borrow_mut()
+## Dua Nama, Satu Data
 
-Pelajaran penting:
-  RefCell CHECK pada RUNTIME.
-  Compiler tidak akan tangkap ini — ia akan PANIC semasa dijalankan!
-  
-  Ini berbeza dari compile-time checks:
-  let mut v = vec![1, 2, 3];
-  let r = &v;
-  v.push(4);          // ← COMPILE ERROR E0502 — compiler tangkap ini!
-  println!("{r:?}");  //   (kerana r masih digunakan di sini)
+Bahayanya ialah **alias**: dua pemboleh ubah yang nampak berbeza, tetapi menunjuk ke `RefCell` yang sama.
 
-  Dengan RefCell, kita "swap" keselamatan compile-time
-  untuk fleksibiliti runtime.
-  GUNA DENGAN BERHATI-HATI!
+```rust,should_panic
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn pindah(dari: &Rc<RefCell<i64>>, ke: &Rc<RefCell<i64>>, sen: i64) {
+    let mut dari = dari.borrow_mut();
+    let mut ke = ke.borrow_mut();
+    *dari -= sen;
+    *ke += sen;
+}
+
+fn main() {
+    let simpanan = Rc::new(RefCell::new(1000));
+    let semasa = Rc::new(RefCell::new(0));
+    pindah(&simpanan, &semasa, 300);
+    println!("{} {}", simpanan.borrow(), semasa.borrow());
+
+    pindah(&simpanan, &simpanan, 50); // pengguna memilih akaun yang sama
+}
 ```
-</details>
+
+```text
+700 300
+
+thread 'main' (…) panicked at src\main.rs:6:21:
+RefCell already borrowed
+```
+
+Dengan `&mut i64` biasa, compiler akan menolak panggilan kedua itu. Dengan `RefCell`, ia menunggu pengguna memilih akaun yang sama. Pembaikan: pinjam satu demi satu, atau tolak akaun yang sama dengan `Rc::ptr_eq`.
+
+`==` pun meminjam: `a == b` antara dua `RefCell` panic jika salah satunya sedang dipinjam untuk ditulis.
+
+> `Rc` yang saling menunjuk tidak pernah dibebaskan. Pautan ke arah "induk" patut `Weak`: [Smart Pointers](smart_pointers.md#bab-6-weakt--elak-reference-cycle-).
+
+## Sebelum Menulis `Rc<RefCell<…>>`
+
+| Anda mahu | Cuba dahulu |
+|---|---|
+| dua fungsi mengubah struct yang sama | `&mut` sebagai parameter, satu demi satu |
+| nod yang menunjuk satu sama lain | `Vec<Nod>`, dengan indeks sebagai pautan: [Linked List](linkedlists.md) |
+| bahagian program berkongsi keadaan | satu pemilik; yang lain menghantar mesej atau memulangkan nilai |
 
 ---
 
 # BAB 5: Mutex\<T\> — Thread-safe Mutability 🔒
 
-## Mutex untuk Multi-Threading
+`RefCell` mengira dengan nombor biasa, jadi dua thread boleh merosakkan kiraan itu. Compiler menolaknya ([Ralat 4](#ralat-4-cell-dalam-static)). `Mutex` ialah jawapannya:
 
 ```rust
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
 
 fn main() {
-    // Mutex<T> — satu thread pada satu masa
-    // Arc<Mutex<T>> — shared ownership + thread-safe mutability
-    let kiraan = Arc::new(Mutex::new(0i32));
-
-    let mut handles = Vec::new();
-
-    for _ in 0..10 {
-        let k = Arc::clone(&kiraan);
-        handles.push(thread::spawn(move || {
-            for _ in 0..100 {
-                let mut guard = k.lock().unwrap(); // acquire lock
-                *guard += 1;
-            } // lock dilepaskan di sini (guard di-drop)
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-
-    println!("Kiraan: {}", *kiraan.lock().unwrap()); // 1000
-
-    // ── Mutex methods ─────────────────────────────────────────
-    let m = Mutex::new(vec![1, 2, 3]);
-
-    // lock() — block sampai dapat lock; pulangkan Err(PoisonError) kalau
-    //          poisoned (yang panic ialah .unwrap() di bawah, bukan lock())
-    {
-        let mut guard = m.lock().unwrap();
-        guard.push(4);
-    } // lock dilepas
-
-    // try_lock() — jangan block, return Err kalau tidak dapat
-    match m.try_lock() {
-        Ok(guard)  => println!("{:?}", *guard),
-        Err(e)     => println!("Tidak dapat lock: {}", e),
-    }
-}
-```
-
----
-
-## Deadlock — Perangkap Mutex
-
-```rust
-use std::sync::{Arc, Mutex};
-use std::thread;
-
-// ❌ DEADLOCK — Thread 1 pegang A, tunggu B
-//               Thread 2 pegang B, tunggu A
-fn deadlock_contoh() {
-    let mutex_a = Arc::new(Mutex::new(()));
-    let mutex_b = Arc::new(Mutex::new(()));
-
-    let (a1, b1) = (Arc::clone(&mutex_a), Arc::clone(&mutex_b));
-    let t1 = thread::spawn(move || {
-        let _ga = a1.lock().unwrap(); // pegang A
-        thread::sleep(std::time::Duration::from_millis(10));
-        let _gb = b1.lock().unwrap(); // tunggu B ← DEADLOCK!
-    });
-
-    let (a2, b2) = (Arc::clone(&mutex_a), Arc::clone(&mutex_b));
-    let t2 = thread::spawn(move || {
-        let _gb = b2.lock().unwrap(); // pegang B
-        thread::sleep(std::time::Duration::from_millis(10));
-        let _ga = a2.lock().unwrap(); // tunggu A ← DEADLOCK!
-    });
-
-    t1.join().unwrap(); // Ini tidak akan selesai!
-    t2.join().unwrap();
-}
-
-// ✔ Elak deadlock — sentiasa lock dalam ORDER yang sama
-fn selamat_dari_deadlock() {
-    let mutex_a = Arc::new(Mutex::new(()));
-    let mutex_b = Arc::new(Mutex::new(()));
-
-    // KEDUA-DUA thread lock A dulu, kemudian B
-    // Tiada deadlock!
-}
-
-// ✔ Elak deadlock — minimumkan scope lock
-fn kurangkan_scope() {
-    let m = Mutex::new(vec![1, 2, 3]);
-
-    // Buruk — pegang lock terlalu lama
-    {
-        let _guard = m.lock().unwrap();
-        // ... banyak kerja ...
-        // operasi IO yang lambat semasa lock dipegang!
-    } // ← guard mesti dilepaskan di sini. Tanpa skop ini, lock() di bawah
-      //   akan cuba lock semula dalam thread yang SAMA: dokumentasi std kata
-      //   ini "might panic or deadlock".
-
-    // Baik — ambil data, lepaskan lock, proses
-    let data = m.lock().unwrap().clone(); // clone dan terus lepas
-    // ... proses data tanpa lock ...
-}
-```
-
----
-
-## Poison Mutex
-
-```rust
-use std::sync::{Arc, Mutex};
-use std::thread;
-
-fn main() {
-    let m = Arc::new(Mutex::new(42i32));
-    let m2 = Arc::clone(&m);
-
-    // Thread yang panic semasa pegang lock → mutex POISONED
-    let _ = thread::spawn(move || {
-        let _guard = m2.lock().unwrap();
-        panic!("Thread panic!"); // mutex jadi poisoned!
-    }).join();
-
-    // lock() return Err pada poisoned mutex
-    match m.lock() {
-        Ok(v)  => println!("OK: {}", *v),
-        Err(e) => {
-            println!("Mutex poisoned! Tapi data masih boleh diakses.");
-            let v = e.into_inner(); // ambil data dari poisoned mutex
-            println!("Data: {}", *v);
+    let jumlah = Mutex::new(0);
+    thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                for _ in 0..1000 {
+                    *jumlah.lock().unwrap() += 1;
+                }
+            });
         }
-    }
-
-    // Atau guna into_inner() secara langsung
-    // Untuk recover dari poisoning:
-    let m3 = Arc::new(Mutex::new(0i32));
-    // ... selepas panic ...
-    let guard = m3.lock().unwrap_or_else(|e| e.into_inner());
-    println!("Nilai m3: {}", *guard);
-    // Nota: `let _ = m3.lock()...` ditolak compiler (let_underscore_lock) — guard mesti diikat ke nama
+    });
+    println!("{}", jumlah.into_inner().unwrap());
 }
 ```
+
+```text
+4000
+```
+
+| `RefCell` | `Mutex` |
+|---|---|
+| `borrow_mut()` | `lock()` |
+| `RefMut`, di-drop = dipulangkan | `MutexGuard`, di-drop = kunci dilepaskan |
+| pertindihan → panic | pertindihan → **tunggu** |
+| panic semasa memegang → tiada tanda | panic semasa memegang → *poisoned*, `lock()` memberi `Err` |
+
+Jika thread itu hidup lebih lama daripada fungsi yang menciptanya, kongsi dengan `Arc<Mutex<T>>`.
+
+## Bug yang Sama, Tanpa Panic
+
+Tukar `borrow` dalam [Senario](#-senario-cache-yang-rosak-hanya-apabila-kosong) kepada `lock`:
+
+```rust,ignore
+match self.cache.lock().unwrap().get(kod).copied() {
+    Some(sen) => sen,
+    None => {
+        self.cache.lock().unwrap().insert(…); // kunci itu masih di tangan kita
+        …
+    }
+}
+```
+
+Pada komputer saya, ia berhenti di situ selama-lamanya. Std tidak menjanjikan yang mana: mengunci dua kali dalam thread yang sama mungkin tergantung, dan mungkin panic. Begitu juga `RwLock`, jika anda memegang `read()` dan memanggil `write()`. Kita boleh melihatnya dengan selamat melalui `try_lock`:
+
+```rust
+use std::sync::Mutex;
+
+fn main() {
+    let stok = Mutex::new(vec![5]);
+    match stok.lock().unwrap().first() {
+        Some(_) => println!("{:?}", stok.try_lock().map(|_| ()).map_err(|e| e.to_string())),
+        None => println!("kosong"),
+    }
+    println!("{:?}", stok.try_lock().map(|g| g.len()).map_err(|e| e.to_string()));
+}
+```
+
+```text
+Err("try_lock failed because the operation would block")
+Ok(1)
+```
+
+Tabiat Bab 3 sama pentingnya di sini: salin keluar, lepaskan, baru teruskan.
+
+## Dua Kunci yang Betul, Satu Kiraan yang Salah
+
+`Mutex` melindungi **setiap** akses. Ia tidak melindungi jarak **antara** dua akses:
+
+```rust
+use std::sync::{Barrier, Mutex};
+use std::thread;
+
+fn main() {
+    let kiraan = Mutex::new(0);
+    let serentak = Barrier::new(2); // memaksa masa yang malang itu berlaku setiap kali
+    thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                let n = *kiraan.lock().unwrap(); // kunci dilepaskan di `;`
+                serentak.wait();
+                *kiraan.lock().unwrap() = n + 1; // n sudah basi
+            });
+        }
+    });
+    println!("{}", kiraan.into_inner().unwrap());
+}
+```
+
+```text
+1
+```
+
+Dua tambahan, dan jawapannya 1. Ini bukan data race, dan compiler tidak boleh mengesannya. **Semak dan ubah mesti berlaku di bawah guard yang sama**: `*kiraan.lock().unwrap() += 1`.
+
+Jadi ada dua kesilapan yang bertentangan: memegang terlalu lama, dan melepaskan terlalu awal. Soalannya sentiasa: *apa yang mesti kekal benar dari saat saya membaca sehingga saya menulis?*
 
 ---
 
 # BAB 6: RwLock\<T\> — Readers/Writer Lock 📖
 
-## Multiple Readers, One Writer
+`RwLock` ialah `RefCell` yang menunggu: banyak `read()`, atau satu `write()`.
 
 ```rust
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 use std::thread;
 
 fn main() {
-    // RwLock = boleh ada BANYAK pembaca ATAU SATU penulis
-    // Lebih laju dari Mutex kalau read-heavy workload
+    let kadar = RwLock::new(vec![6, 8]);
+    let jumlah: Vec<u32> = thread::scope(|s| {
+        let pembaca: Vec<_> =
+            (0..3).map(|_| s.spawn(|| kadar.read().unwrap().iter().sum())).collect();
+        pembaca.into_iter().map(|p| p.join().unwrap()).collect()
+    });
+    println!("{jumlah:?}");
 
-    let data = Arc::new(RwLock::new(vec![1, 2, 3, 4, 5]));
-
-    // ── Multiple readers serentak ─────────────────────────────
-    let mut handles = Vec::new();
-    for i in 0..5 {
-        let d = Arc::clone(&data);
-        handles.push(thread::spawn(move || {
-            let r = d.read().unwrap(); // shared read lock
-            println!("Thread {} baca: {:?}", i, *r);
-            // Semua thread baca serentak!
-        }));
-    }
-    for h in handles { h.join().unwrap(); }
-
-    // ── Single writer ─────────────────────────────────────────
-    {
-        let mut w = data.write().unwrap(); // exclusive write lock
-        w.push(6);
-        println!("Selepas tulis: {:?}", *w);
-    }
-
-    // ── try_read / try_write ──────────────────────────────────
-    match data.try_read() {
-        Ok(r)  => println!("Dapat baca: {:?}", *r),
-        Err(_) => println!("Tidak dapat baca sekarang"),
-    }
-
-    match data.try_write() {
-        Ok(mut w) => { w.push(7); println!("Dapat tulis!"); }
-        Err(_)    => println!("Tidak dapat tulis sekarang"),
-    }
+    kadar.write().unwrap().push(10);
+    println!("{:?}", kadar.read().unwrap());
 }
 ```
 
----
-
-## RwLock vs Mutex — Bila Guna Mana?
-
+```text
+[14, 14, 14]
+[6, 8, 10]
 ```
-Mutex:
-  ✔ Operasi ringkas (increment counter)
-  ✔ Write-heavy (banyak write, sikit read)
-  ✔ Operasi pendek (kurang contention)
-  ✔ Simple dan mudah reasoning
 
-RwLock:
-  ✔ Read-heavy workload (banyak baca, sikit tulis)
-  ✔ Konfigurasi / cache yang jarang berubah
-  ✔ Baca lebih lama (complex calculations)
-  ✗ Boleh ada "writer starvation" bila pembaca terlalu banyak — dasar
-    keutamaan bergantung pada sistem operasi dan TIDAK dijamin oleh std
-    (contoh: pelaksanaan futex di Linux mengutamakan penulis)
+| | `Mutex` | `RwLock` |
+|---|---|---|
+| Pembaca serentak | tidak | ya |
+| `T` perlu | `Send` | `Send + Sync` |
+| Pilih apabila | lalai | bacaan jauh lebih kerap, **dan** setiap bacaan memegang kunci agak lama |
 
-Peraturan praktikal (heuristik, bukan peraturan rasmi): Mutex selalunya
-cukup dan lebih mudah, MELAINKAN bacaan jauh lebih kerap daripada tulisan
-DAN setiap bacaan mengambil masa yang ketara. Ukur sebelum menukar.
-```
+"Banyak baca" sahaja tidak mencukupi. Pembaca pun mengemas kini kiraan yang dikongsi, jadi untuk bacaan yang singkat, `RwLock` mungkin tidak lebih laju. (Pada PC saya, dengan `--release`, satu thread tanpa persaingan: `Mutex` kira-kira 27 ns, `read()` 30 ns, dan `RefCell` 2 ns.) Mulakan dengan `Mutex`, dan ukur sebelum menukar. Siapa didahulukan, pembaca atau penulis, bergantung pada sistem operasi dan tidak dijanjikan oleh std.
+
+Corak cache dengan `RwLock`: [Multithreading](multithreading.md#rwlock-pattern--cache). Dalam kod async: [Async](async.md#bab-6-mutex--shared-state-).
 
 ---
 
 # BAB 7: OnceCell & OnceLock ☝️
 
-## Inisialisasi Sekali Sahaja
+Nilai yang **belum** ada semasa struct dibuat, dan tidak berubah selepas itu.
 
 ```rust
 use std::cell::OnceCell;
-use std::sync::OnceLock;
 
-// ── OnceCell — single thread ──────────────────────────────────
-fn demo_once_cell() {
-    let cell: OnceCell<String> = OnceCell::new();
-
-    // Set sekali sahaja
-    cell.set("Hello".to_string()).unwrap();
-
-    // Percubaan set kedua → Err
-    assert!(cell.set("Dunia".to_string()).is_err());
-
-    // Get
-    println!("{}", cell.get().unwrap()); // Hello
-
-    // get_or_init — set kalau belum ada
-    let cell2: OnceCell<i32> = OnceCell::new();
-    let nilai = cell2.get_or_init(|| {
-        println!("(menginisialisasi...)");
-        42
-    });
-    println!("{}", nilai); // (menginisialisasi...) → 42
-
-    let nilai2 = cell2.get_or_init(|| {
-        println!("(ini tidak akan print)");
-        99
-    });
-    println!("{}", nilai2); // 42 (masih yang lama)
+struct Laporan {
+    baris: Vec<u32>,
+    jumlah: OnceCell<u32>,
 }
 
-// ── OnceLock — multi thread ───────────────────────────────────
-static KONFIGURASI: OnceLock<String> = OnceLock::new();
-static REGEX_EMEL: OnceLock<regex::Regex> = OnceLock::new();
-
-fn dapatkan_konfigurasi() -> &'static str {
-    KONFIGURASI.get_or_init(|| {
-        // Baca dari env, DB, atau fail — hanya sekali! Sesuai untuk nilai PILIHAN
-        // (ada lalai). Config WAJIB patut dibaca semasa startup supaya deploy yang
-        // tidak lengkap gagal serta-merta: Configuration Management › Ralat 5.
-        std::env::var("APP_CONFIG").unwrap_or_else(|_| "default".into())
-    })
-}
-
-fn regex_emel() -> &'static regex::Regex {
-    REGEX_EMEL.get_or_init(|| {
-        regex::Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
-            .expect("Regex tidak sah")
-    })
+impl Laporan {
+    fn jumlah(&self) -> &u32 {
+        self.jumlah.get_or_init(|| {
+            println!("(mengira)");
+            self.baris.iter().sum()
+        })
+    }
 }
 
 fn main() {
-    demo_once_cell();
-
-    println!("{}", dapatkan_konfigurasi());
-
-    // Regex dikompil sekali, guna banyak kali
-    let emel = "ali@email.com";
-    println!("Valid: {}", regex_emel().is_match(emel));
+    let l = Laporan { baris: vec![5, 7], jumlah: OnceCell::new() };
+    println!("{:?}", l.jumlah.get());
+    println!("{} {}", l.jumlah(), l.jumlah());
+    println!("{:?}", l.jumlah.set(99));
 }
+```
+
+```text
+None
+(mengira)
+12 12
+Err(99)
+```
+
+Perhatikan: `jumlah()` memulangkan `&u32` biasa. `RefCell` tidak boleh berbuat demikian. `OnceCell` boleh, kerana selepas diisi, tiada siapa boleh menggantikannya melalui `&`.
+
+`OnceLock` ialah versi untuk banyak thread, dan boleh menjadi `static`:
+
+```rust
+use std::sync::OnceLock;
+
+static NAMA_KEDAI: OnceLock<String> = OnceLock::new();
+
+fn main() {
+    println!("{:?}", NAMA_KEDAI.set("Kedai Aina".into()));
+    println!("{:?}", NAMA_KEDAI.set("Kedai Lain".into()));
+    println!("{:?}", NAMA_KEDAI.get());
+}
+```
+
+```text
+Ok(())
+Err("Kedai Lain")
+Some("Kedai Aina")
+```
+
+`set` memulangkan nilai yang ditolak dalam `Err`. Jangan buang dengan `let _ =`: percubaan kedua biasanya bermaksud ada dua tempat yang menyangka ia pemiliknya.
+
+## Kegagalan yang Diingati Selamanya
+
+```rust,ignore
+let kadar = self.kadar.get_or_init(|| tanya_pembekal().unwrap_or(0));
+```
+
+Pembekal gagal **sekali**, pada pukul 9 pagi. `0` disimpan, dan kadar itu kekal 0 sehingga program dimulakan semula. `get_or_init` tiada cara untuk berkata "belum berjaya". Versi yang boleh gagal, `get_or_try_init`, belum stabil dalam 1.100. Tulis tiga baris ini:
+
+```rust,ignore
+if let Some(kadar) = self.kadar.get() {
+    return Some(*kadar);
+}
+let kadar = tanya_pembekal()?;              // gagal: sel kekal kosong
+Some(*self.kadar.get_or_init(|| kadar))
 ```
 
 ---
 
 # BAB 8: LazyCell & LazyLock 🦥
 
-## Inisialisasi Malas
+`OnceLock` diisi oleh sesiapa yang sampai dahulu. `LazyLock` pula membawa resipinya sendiri:
 
 ```rust
-use std::cell::LazyCell;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
-// ── LazyCell — single thread, stable Rust 1.80+ ───────────────
-fn demo_lazy_cell() {
-    // Diinisialisasi pada akses pertama
-    let malas: LazyCell<Vec<i32>> = LazyCell::new(|| {
-        println!("(mengira senarai...)");
-        (1..=10).collect()
-    });
-
-    println!("Belum akses lagi");
-    println!("{:?}", *malas); // (mengira senarai...) → [1,2,...,10]
-    println!("{:?}", *malas); // [1,2,...,10] (tidak dikira semula)
-}
-
-// ── LazyLock — multi thread, static ──────────────────────────
-static JADUAL_LOOKUP: LazyLock<std::collections::HashMap<&str, u32>> =
-    LazyLock::new(|| {
-        let mut m = std::collections::HashMap::new();
-        m.insert("ICT",      1);
-        m.insert("HR",       2);
-        m.insert("Kewangan", 3);
-        m.insert("Pertanian", 4);
-        println!("(jadual lookup dibina)");
-        m
-    });
-
-static NOMBOR_FIBONACCI: LazyLock<Vec<u64>> = LazyLock::new(|| {
-    let mut fib = vec![0u64, 1];
-    for i in 2..=100 {
-        let n = fib[i-1].saturating_add(fib[i-2]);
-        fib.push(n);
-    }
-    fib
+static NEGERI: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+    println!("(membina jadual)");
+    HashMap::from([("KEL", "Kelantan"), ("PRK", "Perak")])
 });
 
 fn main() {
-    demo_lazy_cell();
-
-    // Lookup jadual — dibina sekali, guna banyak kali
-    println!("{:?}", JADUAL_LOOKUP.get("ICT"));       // Some(1)
-    println!("{:?}", JADUAL_LOOKUP.get("HR"));        // Some(2)
-
-    // Fibonacci — dikira sekali
-    println!("Fib(10) = {}", NOMBOR_FIBONACCI[10]);  // 55
-    println!("Fib(20) = {}", NOMBOR_FIBONACCI[20]);  // 6765
+    println!("mula");
+    println!("{:?} {:?}", NEGERI.get("KEL"), NEGERI.get("SBH"));
 }
 ```
+
+```text
+mula
+(membina jadual)
+Some("Kelantan") None
+```
+
+Jadual itu dibina pada **akses pertama**, bukan semasa startup. Jika sepuluh thread sampai serentak, satu membina dan yang lain menunggu.
+
+Dalam bahasa lain, ini kerja corak *Singleton*. Di Rust, satu `static` dengan `LazyLock` atau `OnceLock` sudah cukup.
+
+| | Satu thread | Banyak thread, `static` |
+|---|---|---|
+| Diisi dari luar, atau nilai bergantung pada `self` | `OnceCell` | `OnceLock` |
+| Resipi diketahui semasa menulis kod | `LazyCell` | `LazyLock` |
+
+## Bila Malas Itu Salah
+
+- **Konfigurasi wajib.** `LazyLock` yang membaca `API_KEY` tidak gagal semasa deploy. Ia gagal apabila permintaan pertama menyentuhnya, mungkin tiga jam kemudian. Baca semasa startup, dan hantar sebagai parameter: [Configuration Management](config_management.md#ralat-5-config-wajib-dimuat-secara-malas--panic-berjam-jam-selepas-deploy).
+- **Resipi yang boleh gagal.** Jika closure `LazyLock` atau `LazyCell` panic, ia *poisoned*: setiap akses selepas itu panic juga. `OnceLock` pula membenarkan cubaan kedua.
+- **Apa-apa yang perlu diuji dengan dua nilai.** `static` hanya ada satu bagi seluruh proses, dan semua ujian berkongsi.
 
 ---
 
 # BAB 9: Pilih Yang Betul 🎯
 
-## Carta Keputusan
-
+```text
+Bolehkah saya guna &mut?  ── ya ──►  &mut. Berhenti di sini.
+        │ tidak
+        ▼
+Dikongsi antara thread?
+        │
+   tidak│                                   ya│
+        ▼                                     ▼
+ isi sekali?  ──► OnceCell / LazyCell   isi sekali?  ──► OnceLock / LazyLock
+ salin/ganti? ──► Cell                  satu nombor? ──► Atomic*
+ perlu &mut?  ──► RefCell               selebihnya   ──► Mutex  (RwLock jika diukur)
+        │                                     │
+        ▼                                     ▼
+ banyak pemilik? tambah Rc              banyak pemilik? tambah Arc
 ```
-Soal: Apa yang anda nak ubah?
 
-┌─ Single thread atau Multi thread? ── (tanya ini DAHULU) ─┐
-│                                                           │
-│  SINGLE THREAD:                                           │
-│   Nilai kecil, salin/ganti sahaja → Cell<T>               │
-│   Inisialisasi sekali → OnceCell<T>                       │
-│   Malas, sekali      → LazyCell<T>                        │
-│   Ubah semasa pinjam → RefCell<T>                         │
-│   Shared + mutable   → Rc<RefCell<T>>                     │
-│                                                           │
-│  MULTI THREAD:                                            │
-│   Inisialisasi sekali → OnceLock<T>                       │
-│   Malas global, sekali → LazyLock<T>                      │
-│   Ubah dari thread   → Arc<Mutex<T>>                      │
-│   Read-heavy         → Arc<RwLock<T>>                     │
-│   Nombor sahaja      → Atomic*(Relaxed/SeqCst)            │
-└──────────────────────────────────────────────────────────┘
+| Jenis | Kongsi antara thread | Bila salah guna |
+|---|---|---|
+| `Cell<T>` | tidak | tiada panic; hanya nilai yang salah |
+| `RefCell<T>` | tidak | panic |
+| `OnceCell` / `LazyCell` | tidak | panic jika resipi memanggil dirinya sendiri |
+| `Mutex` / `RwLock` | ya | tergantung |
+| `OnceLock` / `LazyLock` | ya | tergantung atau panic jika resipi memanggil dirinya sendiri |
 
-Soal tambahan:
-  "Adakah data berkongsi antara banyak pemilik?"
-   Ya → tambah Rc<...> atau Arc<...>
-   Tidak → RefCell<T> atau Mutex<T> sahaja
-```
+## Bila Jangan
+
+Interior mutability sesuai apabila perubahan itu **tidak mengubah makna** di mata pemanggil: cache, kiraan akses, nilai yang dikira sekali. Dari luar, `harga(&self)` tetap "membaca harga".
+
+Ia berbau apabila `fn padam_semua(&self)` wujud. `&mut self` memberitahu pemanggil bahawa sesuatu akan berubah, dan compiler menguatkuasakannya. Pengecualiannya ialah data yang memang dikongsi (`Rc`, `Arc`, `static`), seperti `Kasir` dalam Bab 4: `&mut` tidak mungkin di situ, jadi namakan method itu dengan jelas.
+
+Menukar `&mut self` kepada `RefCell` semata-mata supaya ralat `E0502` hilang tidak menyelesaikan pertindihan itu. Ia menangguhkannya sehingga runtime.
+
+## 🧠 Brain Teaser #2
+
+Pilih satu bagi setiap keadaan:
+
+1. Bilangan kali `&self` dipanggil, dalam program satu thread.
+2. Regex yang digunakan oleh semua handler web.
+3. Senarai sambungan aktif, diubah oleh banyak thread.
+4. Fungsi yang menyusun `Vec` milik pemanggil.
+5. Fon yang dimuatkan apabila tetingkap pertama dibuka, dalam struct aplikasi desktop satu thread.
+
+<details>
+<summary>👀 Jawapan</summary>
+
+1. `Cell<u32>`.
+2. `static` dengan `LazyLock<Regex>`. Resipinya tetap.
+3. `Mutex<HashMap<…>>` dalam `Arc`.
+4. Tiada. `&mut Vec<T>`, atau `&mut [T]`.
+5. `OnceCell<Fon>`.
+</details>
 
 ---
 
-## Perbandingan Penuh
+# 🔬 Di Bawah Tabir
 
-```
-Type              | Thread | Overhead | Panic? | Use Case
-──────────────────────────────────────────────────────────────────
-Cell<T>           | Single | Zero     | No     | Salin/ganti nilai, kaunter
-RefCell<T>        | Single | Small    | Yes*   | Structs, trees, cache
-OnceCell<T>       | Single | Tiny     | Jarang†| Lazy init, config
-LazyCell<T>       | Single | Tiny     | Jarang†| Lazy computed values
-Mutex<T>          | Multi  | Medium   | No**   | Write-heavy data
-RwLock<T>         | Multi  | Medium+  | No**   | Read-heavy data
-OnceLock<T>       | Multi  | Tiny     | Jarang†| Static config, regex
-LazyLock<T>       | Multi  | Tiny     | Jarang†| Static lazy values
-AtomicU32, dll    | Multi  | Rendah   | No     | Nombor sahaja (RMW atomik ada kos)
-Rc<RefCell<T>>    | Single | Small    | Yes*   | Shared mutable (graph)
-Arc<Mutex<T>>     | Multi  | Medium   | No**   | Shared mutable threads
+Semua jenis ini dibina di atas satu jenis: `UnsafeCell<T>`. Ia satu-satunya cara sah dalam Rust untuk mengubah data di belakang `&`. Tanpanya, compiler berhak menganggap data di belakang `&T` tidak berubah, dan menyimpan salinan lama dalam daftar CPU. Yang lain ialah peraturan yang berbeza di atas `UnsafeCell`:
 
-* Panic bila borrow rules dilanggar (runtime check)
-** lock() pulangkan Err jika poisoned (panic hanya jika anda unwrap);
-   deadlock pula menyebabkan program TERGANTUNG, bukan panic
-†  Contoh: init yang memanggil dirinya sendiri (OnceCell panic, OnceLock
-   deadlock), atau init LazyLock yang panic menyebabkan akses seterusnya panic
+```text
+Cell<T>     =  UnsafeCell<T>                      + "jangan sekali-kali beri &"
+RefCell<T>  =  UnsafeCell<T> + kiraan pinjaman    + panic jika bertindih
+Mutex<T>    =  UnsafeCell<T> + kunci + bendera poison
+OnceCell<T> =  UnsafeCell<Option<T>>              + "sekali sahaja"
 ```
+
+Peraturan itu mengambil ruang:
+
+```rust
+use std::cell::{Cell, OnceCell, RefCell};
+use std::mem::size_of;
+use std::sync::{Mutex, RwLock};
+
+fn main() {
+    println!("u64 {}, Cell {}", size_of::<u64>(), size_of::<Cell<u64>>());
+    println!("RefCell {}, OnceCell {}", size_of::<RefCell<u64>>(), size_of::<OnceCell<u64>>());
+    println!("Mutex {}, RwLock {}", size_of::<Mutex<u64>>(), size_of::<RwLock<u64>>());
+}
+```
+
+```text
+u64 8, Cell 8
+RefCell 16, OnceCell 16
+Mutex 16, RwLock 24
+```
+
+Saiz `Mutex` dan `RwLock` bergantung pada sistem operasi. `Cell` tidak menambah apa-apa, dan `RefCell` menambah satu kiraan yang dinaikkan dan diturunkan pada setiap pinjaman.
+
+**Selepas panic.** `Mutex` menandakan dirinya *poisoned* jika thread panic semasa memegangnya. `RefCell` tidak. Jika satu panic ditangkap di tengah-tengah `borrow_mut()`, pinjaman itu dipulangkan, dan data yang separuh berubah kelihatan seperti biasa.
+
+---
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Mengubah Melalui `&self`
+
+```rust,compile_fail,E0594
+struct Kaunter {
+    n: u32,
+}
+
+impl Kaunter {
+    fn tambah(&self) {
+        self.n += 1;
+    }
+}
+
+fn main() {
+    let k = Kaunter { n: 0 };
+    k.tambah();
+    println!("{}", k.n);
+}
+```
+
+```text
+error[E0594]: cannot assign to `self.n`, which is behind a `&` reference
+7 |         self.n += 1;
+  |         ^^^^^^^^^^^ `self` is a `&` reference, so it cannot be written to
+help: consider changing this to be a mutable reference
+6 |     fn tambah(&mut self) {
+  |                +++
+```
+
+**Kenapa:** `&self` berjanji tidak mengubah medan biasa. **Betulkan:** ikut cadangan itu, `&mut self`. Hanya jika tidak boleh (trait menetapkan `&self`, atau nilai itu dikongsi), jadikan `n: Cell<u32>`.
+
+## Ralat 2: `get` pada `Cell<String>`
+
+```rust,compile_fail,E0599
+use std::cell::Cell;
+
+fn main() {
+    let nama = Cell::new(String::from("Ali"));
+    println!("{}", nama.get());
+}
+```
+
+```text
+error[E0599]: the method `get` exists for struct `Cell<String>`, but its trait bounds were not satisfied
+5 |     println!("{}", nama.get());
+  |                         ^^^
+  = note: the following trait bounds were not satisfied:
+          `String: Copy`
+```
+
+**Kenapa:** `get` menyalin, dan `String` bukan `Copy`. **Betulkan:** `RefCell<String>` jika anda mahu membacanya; `take()` atau `replace()` jika anda mahu mengeluarkannya.
+
+## Ralat 3: Memulangkan `&` daripada `borrow()`
+
+```rust,compile_fail,E0515
+use std::cell::RefCell;
+
+struct Kedai {
+    nama: RefCell<String>,
+}
+
+impl Kedai {
+    fn nama(&self) -> &str {
+        &self.nama.borrow()
+    }
+}
+
+fn main() {
+    let k = Kedai { nama: RefCell::new("Ali".into()) };
+    println!("{}", k.nama());
+}
+```
+
+```text
+error[E0515]: cannot return reference to temporary value
+9 |         &self.nama.borrow()
+  |         ^------------------
+  |         ||
+  |         |temporary value created here
+  |         returns a reference to data owned by the current function
+```
+
+**Kenapa:** `&str` itu hanya sah selagi guard `Ref` hidup, dan guard itu di-drop di hujung fungsi. **Betulkan:** `fn nama(&self) -> String` dengan `.borrow().clone()`, atau pulangkan guard itu sendiri: [Bab 3](#pinjaman-yang-dipulangkan).
+
+## Ralat 4: `Cell` dalam `static`
+
+```rust,compile_fail,E0277
+use std::cell::Cell;
+
+static KIRA: Cell<u32> = Cell::new(0);
+
+fn main() {
+    KIRA.set(KIRA.get() + 1);
+    println!("{}", KIRA.get());
+}
+```
+
+```text
+error[E0277]: `Cell<u32>` cannot be shared between threads safely
+3 | static KIRA: Cell<u32> = Cell::new(0);
+  |              ^^^^^^^^^ `Cell<u32>` cannot be shared between threads safely
+  = help: the trait `Sync` is not implemented for `Cell<u32>`
+  = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` or `std::sync::atomic::AtomicU32` instead
+```
+
+**Kenapa:** `static` boleh dicapai oleh semua thread, walaupun program anda hanya ada satu. **Betulkan:** `AtomicU32` untuk nombor, `Mutex` untuk yang lain, atau `thread_local!` jika setiap thread patut ada nilainya sendiri. Ralat yang sama muncul apabila `RefCell` **dikongsi** antara thread (contohnya `Arc<RefCell<T>>`), atau apabila `Rc` dihantar kepada `thread::spawn`.
+
+## Ralat 5: `static` yang Memerlukan Heap
+
+```rust,compile_fail,E0015
+static NAMA: String = String::from("Kedai");
+
+fn main() {
+    println!("{NAMA}");
+}
+```
+
+```text
+error[E0015]: cannot call non-const associated function `<String as From<&str>>::from` in statics
+1 | static NAMA: String = String::from("Kedai");
+  |                       ^^^^^^^^^^^^^^^^^^^^^
+  = note: calls in statics are limited to constant functions, tuple structs and tuple variants
+  = note: consider wrapping this expression in `std::sync::LazyLock::new(|| ...)`
+```
+
+**Kenapa:** nilai `static` dikira semasa compile, dan `String::from` memerlukan heap semasa runtime. **Betulkan:** ikut nota itu: `static NAMA: LazyLock<String> = LazyLock::new(|| String::from("Kedai"));`. Bagi teks yang tetap, `&str` lebih mudah.
 
 ---
 
-# BAB 10: Mini Project — Cache System 🏗️
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …`let _ = c.borrow_mut();`? | Dipulangkan serta-merta. `let _g = …` menyimpannya sehingga hujung skop: [Drop & Lifecycle](drop_lifecycle.md#_-vs-_nama--perbezaan-kritikal). |
+| …`const K: Cell<u32>` diubah dengan `K.set(5)`? | Compile, dan `K.get()` masih 0. Setiap sebutan `K` ialah `Cell` yang baharu. Guna `static` dengan atomic. |
+| …`std::mem::forget` pada guard `RefMut`? | `RefCell` itu dianggap dipinjam selama-lamanya. Setiap `borrow` selepas itu panic. |
+| …resipi `OnceCell` memanggil `get_or_init` yang sama? | Panic: `reentrant init`. Bagi `OnceLock`, program tergantung (hang) semasa saya mengujinya. |
+| …`v[0]` dalam `RefCell` ditukar dengan `v[1]`? | `c.borrow_mut().swap(0, 1)`. Satu pinjaman, satu method. |
+| …saya guna `RefCell` dalam `State` axum? | Tidak compile: handler memerlukan keadaan yang `Sync`. Guna `Mutex`, `RwLock` atau pool: [Axum](axum_guide.md). |
+
+---
+
+# 🏗️ Makmal: Kaunter Kedai
+
+Satu kaunter jualan: harga dan cukai datang daripada pembekal yang perlahan, skrin dan log mendengar acara, dan stok dipindahkan antara rak. Semuanya melalui `&self`, dalam satu thread.
+
+Ada lima bug. Tiga menjatuhkan program. Dua lagi hanya memberi nombor yang salah: `cargo run` tidak menunjukkannya sehingga tiga yang pertama dibaiki, tetapi `cargo test` menunjukkannya sekarang.
+
+## Kod Permulaan
+
+`cargo new kaunter`, kemudian ganti `src/main.rs`:
+
+```rust
+use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+type Rak = Rc<RefCell<BTreeMap<String, u32>>>;
+type Pembekal = Box<dyn Fn(&str) -> Option<u32>>;
+type Pendengar = Rc<dyn Fn(&Kaunter, &str)>;
+
+struct Kaunter {
+    pembekal: Pembekal,   // perlahan, dan kadang-kadang gagal
+    panggilan: Cell<u32>, // berapa kali pembekal ditanya
+    harga: RefCell<HashMap<String, u32>>,
+    cukai: OnceCell<u32>,
+    pendengar: RefCell<Vec<Pendengar>>,
+}
+
+impl Kaunter {
+    fn baharu(pembekal: impl Fn(&str) -> Option<u32> + 'static) -> Self {
+        Kaunter {
+            pembekal: Box::new(pembekal),
+            panggilan: Cell::new(0),
+            harga: RefCell::default(),
+            cukai: OnceCell::new(),
+            pendengar: RefCell::default(),
+        }
+    }
+
+    /// Tanya pembekal, dan kira panggilan itu.
+    fn tanya(&self, kod: &str) -> Option<u32> {
+        let kira = self.panggilan.clone();
+        kira.set(kira.get() + 1);
+        (self.pembekal)(kod)
+    }
+
+    /// Harga daripada cache. Jika tiada, tanya pembekal dan simpan jawapannya.
+    fn harga(&self, kod: &str) -> Option<u32> {
+        match self.harga.borrow().get(kod).copied() {
+            Some(sen) => Some(sen),
+            None => {
+                let sen = self.tanya(kod)?;
+                self.harga.borrow_mut().insert(kod.to_string(), sen);
+                Some(sen)
+            }
+        }
+    }
+
+    /// Peratus cukai, ditanya sekali sahaja. Pembekal gagal → None, dan cuba lagi lain kali.
+    fn cukai(&self) -> Option<u32> {
+        let peratus = self.cukai.get_or_init(|| self.tanya("CUKAI").unwrap_or(0));
+        Some(*peratus)
+    }
+
+    fn langgan(&self, pendengar: Pendengar) {
+        self.pendengar.borrow_mut().push(pendengar);
+    }
+
+    /// Beritahu semua pendengar. Pendengar boleh melanggan yang lain; yang baharu itu
+    /// mula menerima daripada acara seterusnya.
+    fn terbit(&self, acara: &str) {
+        for pendengar in self.pendengar.borrow().iter() {
+            pendengar(self, acara);
+        }
+    }
+}
+
+/// Pindahkan stok. Jika Err, tiada rak yang berubah. Rak yang sama: jumlahnya kekal.
+fn pindah(dari: &Rak, ke: &Rak, kod: &str, n: u32) -> Result<(), String> {
+    let mut dari = dari.borrow_mut();
+    let mut ke = ke.borrow_mut();
+    let ada = dari.get_mut(kod).ok_or_else(|| format!("{kod} tiada"))?;
+    *ada = ada.checked_sub(n).ok_or_else(|| format!("{kod} tinggal {ada}"))?;
+    *ke.entry(kod.to_string()).or_default() += n;
+    Ok(())
+}
+
+fn main() {
+    let cubaan = Cell::new(0);
+    let kaunter = Kaunter::baharu(move |kod| match kod {
+        "KOPI" => Some(1250),
+        "CUKAI" => {
+            cubaan.set(cubaan.get() + 1);
+            if cubaan.get() == 1 { None } else { Some(6) } // cubaan pertama gagal
+        }
+        _ => None,
+    });
+
+    println!("harga: {:?} {:?}", kaunter.harga("KOPI"), kaunter.harga("KOPI"));
+
+    kaunter.langgan(Rc::new(|kaunter, acara| {
+        println!("log: {acara}");
+        if acara == "buka" {
+            kaunter.langgan(Rc::new(|_, acara| println!("skrin: {acara}")));
+        }
+    }));
+    kaunter.terbit("buka");
+    kaunter.terbit("jual");
+
+    let depan: Rak = Rc::new(RefCell::new(BTreeMap::from([("KOPI".to_string(), 10)])));
+    let stor: Rak = Rak::default();
+    println!("pindah: {:?}", pindah(&depan, &stor, "KOPI", 4));
+    println!("rak sama: {:?}", pindah(&depan, &Rc::clone(&depan), "KOPI", 2));
+    println!("depan {:?}, stor {:?}", depan.borrow(), stor.borrow());
+
+    println!("cukai: {:?} {:?}", kaunter.cukai(), kaunter.cukai());
+    println!("panggilan: {}", kaunter.panggilan.get());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rak(n: u32) -> Rak {
+        Rc::new(RefCell::new(BTreeMap::from([("KOPI".to_string(), n)])))
+    }
+
+    #[test]
+    fn harga_dalam_cache() {
+        let k = Kaunter::baharu(|_| panic!("pembekal tidak perlu ditanya"));
+        k.harga.borrow_mut().insert("KOPI".into(), 1250);
+        assert_eq!((k.harga("KOPI"), k.harga("KOPI")), (Some(1250), Some(1250)));
+    }
+
+    #[test]
+    fn pindah_antara_dua_rak() {
+        let (a, b) = (rak(10), Rak::default());
+        assert_eq!(pindah(&a, &b, "KOPI", 4), Ok(()));
+        assert!(pindah(&a, &b, "KOPI", 7).is_err());
+        assert!(pindah(&a, &b, "TEH", 1).is_err());
+        assert_eq!((&*a.borrow(), &*b.borrow()), (&*rak(6).borrow(), &*rak(4).borrow()));
+    }
+
+    #[test]
+    fn semua_pendengar_diberitahu() {
+        let k = Kaunter::baharu(|_| None);
+        let dengar = Rc::new(Cell::new(0));
+        for _ in 0..3 {
+            let d = Rc::clone(&dengar);
+            k.langgan(Rc::new(move |_, _| d.set(d.get() + 1)));
+        }
+        k.terbit("jual");
+        k.terbit("jual");
+        assert_eq!(dengar.get(), 6);
+    }
+
+    #[test]
+    fn harga_yang_belum_ada_dalam_cache() {
+        let kali = Rc::new(Cell::new(0));
+        let kira = Rc::clone(&kali);
+        let k = Kaunter::baharu(move |kod| {
+            kira.set(kira.get() + 1);
+            (kod == "KOPI").then_some(1250)
+        });
+        assert_eq!((k.harga("KOPI"), k.harga("KOPI")), (Some(1250), Some(1250)));
+        assert_eq!(kali.get(), 1, "harga kedua sepatutnya daripada cache");
+        assert_eq!(k.harga("TEH"), None);
+    }
+
+    #[test]
+    fn panggilan_dikira() {
+        let k = Kaunter::baharu(|_| None);
+        k.tanya("KOPI");
+        k.tanya("TEH");
+        assert_eq!(k.panggilan.get(), 2);
+    }
+
+    #[test]
+    fn cukai_gagal_tidak_diingati() {
+        let kali = Rc::new(Cell::new(0));
+        let kira = Rc::clone(&kali);
+        let k = Kaunter::baharu(move |_| {
+            kira.set(kira.get() + 1);
+            if kira.get() == 1 { None } else { Some(6) }
+        });
+        assert_eq!((k.cukai(), k.cukai(), k.cukai()), (None, Some(6), Some(6)));
+        assert_eq!(kali.get(), 2, "cukai yang berjaya ditanya sekali sahaja");
+    }
+
+    #[test]
+    fn melanggan_semasa_acara() {
+        let k = Kaunter::baharu(|_| None);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let l = Rc::clone(&log);
+        k.langgan(Rc::new(move |k, acara| {
+            l.borrow_mut().push(format!("lama {acara}"));
+            if acara == "buka" {
+                let l = Rc::clone(&l);
+                k.langgan(Rc::new(move |_, acara| l.borrow_mut().push(format!("baharu {acara}"))));
+            }
+        }));
+        k.terbit("buka");
+        k.terbit("jual");
+        assert_eq!(*log.borrow(), ["lama buka", "lama jual", "baharu jual"]);
+    }
+
+    #[test]
+    fn pindah_ke_rak_yang_sama() {
+        let a = rak(10);
+        assert_eq!(pindah(&a, &Rc::clone(&a), "KOPI", 4), Ok(()));
+        assert!(pindah(&a, &a, "KOPI", 11).is_err());
+        assert_eq!(*a.borrow(), *rak(10).borrow());
+    }
+}
+```
+
+`cargo test` sekarang: 3 lulus, 5 gagal. `cargo run`:
+
+```text
+thread 'main' (…) panicked at src\main.rs:41:28:
+RefCell already borrowed
+```
+
+## Tugasan
+
+Jenis medan dan tanda tangan fungsi tidak berubah. `try_borrow` tidak diperlukan.
+
+1. **`harga`**: bug daripada senario. Kemudian `cargo run` semula:
+
+   ```text
+   harga: Some(1250) Some(1250)
+   log: buka
+
+   thread 'main' (…) panicked at src\main.rs:53:24:
+   RefCell already borrowed
+   ```
+
+2. **`terbit`**: log mahu menambah skrin semasa acara sedang diterbitkan. Jalankan lagi:
+
+   ```text
+   harga: Some(1250) Some(1250)
+   log: buka
+   log: jual
+   skrin: jual
+   pindah: Ok(())
+
+   thread 'main' (…) panicked at src\main.rs:69:21:
+   RefCell already borrowed
+   ```
+
+3. **`pindah`**: `dari` dan `ke` mungkin rak yang sama. Jalankan lagi:
+
+   ```text
+   harga: Some(1250) Some(1250)
+   log: buka
+   log: jual
+   skrin: jual
+   pindah: Ok(())
+   rak sama: Ok(())
+   depan {"KOPI": 6}, stor {"KOPI": 4}
+   cukai: Some(0) Some(0)
+   panggilan: 0
+   ```
+
+   Tiada panic. Tetapi baca dua baris terakhir: cukai 0%, dan "0 panggilan", walaupun harga KOPI jelas datang daripada pembekal.
+
+4. **`cukai`**: kegagalan pertama tidak boleh menjadi jawapan selamanya.
+5. **`tanya`**: siapa yang sebenarnya ditambah satu?
+
+**Output yang dijangka:**
+
+```text
+harga: Some(1250) Some(1250)
+log: buka
+log: jual
+skrin: jual
+pindah: Ok(())
+rak sama: Ok(())
+depan {"KOPI": 6}, stor {"KOPI": 4}
+cukai: None Some(6)
+panggilan: 3
+```
+
+Tiga panggilan: KOPI sekali, dan CUKAI dua kali (gagal, kemudian berjaya).
+
+<details>
+<summary>💡 Petunjuk 1 — harga</summary>
+
+Pinjaman dalam kepala `match` hidup sehingga `}`. Ikat hasil `.copied()` kepada satu `let` dahulu.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — terbit</summary>
+
+Pendengar ialah `Rc<dyn Fn…>`. Menyalin `Vec<Rc<…>>` hanya menaikkan kiraan rujukan. Salin, tamatkan pinjaman, kemudian panggil.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — pindah</summary>
+
+Kenapa meminjam kedua-duanya serentak? Selesaikan `dari` dalam satu blok `{ }`, dan pinjam `ke` selepas `}`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — cukai</summary>
+
+[Bab 7](#kegagalan-yang-diingati-selamanya): `get`, kemudian `?`, kemudian `get_or_init`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — tanya</summary>
+
+[Brain Teaser #1](#-brain-teaser-1).
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Lima fungsi yang berubah. `pindah` berada di luar `impl`:
+
+```rust,ignore
+impl Kaunter {
+    /// Tanya pembekal, dan kira panggilan itu.
+    fn tanya(&self, kod: &str) -> Option<u32> {
+        self.panggilan.set(self.panggilan.get() + 1);
+        (self.pembekal)(kod)
+    }
+
+    /// Harga daripada cache. Jika tiada, tanya pembekal dan simpan jawapannya.
+    fn harga(&self, kod: &str) -> Option<u32> {
+        let ada = self.harga.borrow().get(kod).copied(); // pinjaman tamat di `;`
+        if ada.is_some() {
+            return ada;
+        }
+        let sen = self.tanya(kod)?;
+        self.harga.borrow_mut().insert(kod.to_string(), sen);
+        Some(sen)
+    }
+
+    /// Peratus cukai, ditanya sekali sahaja. Pembekal gagal → None, dan cuba lagi lain kali.
+    fn cukai(&self) -> Option<u32> {
+        if let Some(peratus) = self.cukai.get() {
+            return Some(*peratus);
+        }
+        let peratus = self.tanya("CUKAI")?; // gagal: OnceCell kekal kosong
+        Some(*self.cukai.get_or_init(|| peratus))
+    }
+
+    /// Beritahu semua pendengar. Pendengar boleh melanggan yang lain; yang baharu itu
+    /// mula menerima daripada acara seterusnya.
+    fn terbit(&self, acara: &str) {
+        let senarai = self.pendengar.borrow().clone(); // salin Rc, bukan closure
+        for pendengar in &senarai {
+            pendengar(self, acara);
+        }
+    }
+}
+
+/// Pindahkan stok. Jika Err, tiada rak yang berubah. Rak yang sama: jumlahnya kekal.
+fn pindah(dari: &Rak, ke: &Rak, kod: &str, n: u32) -> Result<(), String> {
+    {
+        let mut dari = dari.borrow_mut();
+        let ada = dari.get_mut(kod).ok_or_else(|| format!("{kod} tiada"))?;
+        *ada = ada.checked_sub(n).ok_or_else(|| format!("{kod} tinggal {ada}"))?;
+    } // `dari` dipulangkan sebelum `ke` dipinjam
+    *ke.borrow_mut().entry(kod.to_string()).or_default() += n;
+    Ok(())
+}
+```
+
+`cargo test` → `8 passed`.
+
+**Kenapa begini:**
+
+- **`harga` memanggil `tanya` tanpa memegang apa-apa pinjaman.** `tanya` menjalankan closure pembekal, iaitu kod orang lain. Hari ini ia tidak menyentuh cache. Esok mungkin ya.
+- **`terbit` tidak menggunakan `take()`.** Mengeluarkan senarai, memanggil semua, dan meletakkannya semula juga tidak panic. Tetapi pendengar yang melanggan semasa itu ditulis ganti, dan hilang. Ujian `melanggan_semasa_acara` menangkapnya.
+- **`pindah` tidak memerlukan `Rc::ptr_eq`.** Tolak dahulu, kemudian tambah: jumlah pada rak yang sama kekal, dan stok yang tidak cukup masih ditolak. Pulang awal dengan `Ok` apabila raknya sama akan melangkau semakan itu.
+- **Pendengar menerima `&Kaunter` sebagai parameter.** Jika closure itu menyimpan `Rc<Kaunter>`, kaunter memiliki pendengar, dan pendengar memiliki kaunter. Kitaran itu tidak pernah dibebaskan.
+- **`OnceCell` untuk cukai, `RefCell` untuk harga.** Cukai ialah satu nilai yang tidak berubah. Harga ialah peta yang terus bertambah.
+</details>
+
+## 🏆 Cabaran
+
+1. Tambah had 100 item kepada cache harga. Apabila penuh, buang satu. Pastikan **mengemas kini** harga yang sudah ada tidak membuang item lain.
+2. Benarkan pendengar berhenti melanggan, juga semasa acara. Adakah pendengar yang baru dibuang masih menerima acara yang sedang berjalan? Tulis keputusan anda dalam komen, dan satu ujian.
+3. Pembekal kini memanggil `kaunter.harga("KOPI")` untuk mengira harga set. Apa yang berlaku jika set itu merujuk dirinya sendiri?
+4. Jadikan `Kaunter` boleh dikongsi antara thread. Jenis mana yang bertukar, dan apa pula yang compiler minta daripada `Pembekal` dan `Pendengar`?
+5. Selepas cabaran 4, dua thread meminta harga KOPI serentak. Berapa kali pembekal ditanya? Bagaimana menjadikannya sekali, tanpa memegang kunci semasa menunggu pembekal?
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** `fn simpan(&self, rekod: Rekod)` dalam trait daripada library lain. Untuk ujian, anda mahu versi palsu yang mengingati semua rekod, dalam satu thread. Medan yang mana?
+
+- A) `Vec<Rekod>`  B) `Cell<Vec<Rekod>>`  C) `RefCell<Vec<Rekod>>`  D) `OnceCell<Vec<Rekod>>`
+
+<details><summary>Jawapan</summary>
+
+**C.** Trait menetapkan `&self`, jadi A tidak boleh diubah. B boleh dipaksa dengan `take` dan `set`, tetapi janggal. D hanya boleh diisi sekali. Jika trait itu memerlukan `Sync`, guna `Mutex<Vec<Rekod>>`.
+</details>
+
+**2. Ramal output.**
 
 ```rust
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant};
-use serde::{Serialize, Deserialize};
-
-// ─── Single-thread Cache (dengan RefCell) ────────────────────
-
-struct CacheSingleThread<K, V> {
-    stor:    RefCell<HashMap<K, (V, Instant)>>,
-    ttl:     Duration,
-    maks:    usize,
-}
-
-impl<K: std::hash::Hash + Eq + Clone, V: Clone> CacheSingleThread<K, V> {
-    fn baru(ttl_saat: u64, maks: usize) -> Self {
-        CacheSingleThread {
-            stor: RefCell::new(HashMap::new()),
-            ttl:  Duration::from_secs(ttl_saat),
-            maks,
-        }
-    }
-
-    fn dapatkan(&self, kunci: &K) -> Option<V> {
-        let stor = self.stor.borrow();
-        stor.get(kunci).and_then(|(nilai, masa)| {
-            if masa.elapsed() < self.ttl {
-                Some(nilai.clone())
-            } else {
-                None // tamat tempoh
-            }
-        })
-    }
-
-    fn simpan(&self, kunci: K, nilai: V) {
-        let mut stor = self.stor.borrow_mut();
-
-        // Elak melampaui had
-        if stor.len() >= self.maks {
-            // Buang entry yang paling lama
-            if let Some(kunci_lama) = stor
-                .iter()
-                .min_by_key(|(_, (_, masa))| *masa)
-                .map(|(k, _)| k.clone())
-            {
-                stor.remove(&kunci_lama);
-            }
-        }
-
-        stor.insert(kunci, (nilai, Instant::now()));
-    }
-
-    fn padam(&self, kunci: &K) {
-        self.stor.borrow_mut().remove(kunci);
-    }
-
-    fn bersih_tamat(&self) -> usize {
-        let mut stor = self.stor.borrow_mut();
-        let ttl = self.ttl;
-        let sebelum = stor.len();
-        stor.retain(|_, (_, masa)| masa.elapsed() < ttl);
-        sebelum - stor.len()
-    }
-}
-
-// ─── Multi-thread Cache (dengan RwLock) ──────────────────────
-
-#[derive(Clone)]
-struct CacheMultiThread<K, V> {
-    stor: Arc<RwLock<HashMap<K, (V, Instant)>>>,
-    ttl:  Duration,
-    maks: usize,
-}
-
-impl<K, V> CacheMultiThread<K, V>
-where
-    K: std::hash::Hash + Eq + Clone + Send + Sync + 'static,
-    V: Clone + Send + Sync + 'static,
-{
-    fn baru(ttl_saat: u64, maks: usize) -> Self {
-        CacheMultiThread {
-            stor: Arc::new(RwLock::new(HashMap::new())),
-            ttl:  Duration::from_secs(ttl_saat),
-            maks,
-        }
-    }
-
-    fn dapatkan(&self, kunci: &K) -> Option<V> {
-        let stor = self.stor.read().unwrap();
-        stor.get(kunci).and_then(|(nilai, masa)| {
-            if masa.elapsed() < self.ttl {
-                Some(nilai.clone())
-            } else {
-                None
-            }
-        })
-    }
-
-    fn dapatkan_atau_muat<F>(&self, kunci: K, muat: F) -> V
-    where
-        F: FnOnce() -> V,
-    {
-        // Cuba baca dulu (tanpa write lock)
-        if let Some(v) = self.dapatkan(&kunci) {
-            return v;
-        }
-
-        // Perlu muat. NOTA: muat() berjalan TANPA lock, jadi dua thread
-        // dengan kunci sama boleh mengira serentak dan simpanan terakhir
-        // menang. Untuk elak, semak semula selepas ambil write lock.
-        let nilai = muat();
-        self.simpan(kunci, nilai.clone());
-        nilai
-    }
-
-    fn simpan(&self, kunci: K, nilai: V) {
-        let mut stor = self.stor.write().unwrap();
-
-        if stor.len() >= self.maks && !stor.contains_key(&kunci) {
-            if let Some(kunci_lama) = stor
-                .iter()
-                .min_by_key(|(_, (_, masa))| *masa)
-                .map(|(k, _)| k.clone())
-            {
-                stor.remove(&kunci_lama);
-            }
-        }
-
-        stor.insert(kunci, (nilai, Instant::now()));
-    }
-
-    fn saiz(&self) -> usize {
-        self.stor.read().unwrap().len()
-    }
-
-    fn bersih_tamat(&self) -> usize {
-        let mut stor = self.stor.write().unwrap();
-        let ttl = self.ttl;
-        let sebelum = stor.len();
-        stor.retain(|_, (_, masa)| masa.elapsed() < ttl);
-        sebelum - stor.len()
-    }
-}
-
-// ─── Demo ─────────────────────────────────────────────────────
 
 fn main() {
-    println!("=== Single Thread Cache (RefCell) ===\n");
-
-    let cache: CacheSingleThread<String, String> =
-        CacheSingleThread::baru(5, 3); // TTL 5 saat, maks 3
-
-    // Simpan
-    cache.simpan("pekerja:1".into(), "Ali Ahmad".into());
-    cache.simpan("pekerja:2".into(), "Siti Hawa".into());
-
-    // Baca
-    println!("{:?}", cache.dapatkan(&"pekerja:1".into())); // Some("Ali Ahmad")
-    println!("{:?}", cache.dapatkan(&"tiada".into()));     // None
-
-    // Cache dalam struct immutable!
-    struct Servis {
-        cache: CacheSingleThread<u32, String>,
-    }
-
-    impl Servis {
-        fn dapatkan_nama(&self, id: u32) -> String {
-            // Semak cache (ubah self.cache walaupun &self!)
-            if let Some(nama) = self.cache.dapatkan(&id) {
-                println!("Cache HIT: {}", id);
-                return nama;
-            }
-
-            // Simulate DB query
-            let nama = format!("Pekerja {}", id);
-            println!("Cache MISS: {} → '{}'", id, nama);
-            self.cache.simpan(id, nama.clone());
-            nama
-        }
-    }
-
-    let servis = Servis {
-        cache: CacheSingleThread::baru(60, 100),
-    };
-
-    println!("\n{}", servis.dapatkan_nama(1)); // MISS
-    println!("{}", servis.dapatkan_nama(1));   // HIT
-    println!("{}", servis.dapatkan_nama(2));   // MISS
-
-    println!("\n=== Multi Thread Cache (RwLock) ===\n");
-
-    let cache_mt: CacheMultiThread<String, i32> =
-        CacheMultiThread::baru(10, 100);
-
-    let cache_klon = cache_mt.clone();
-
-    // Spawn threads
-    let mut handles = Vec::new();
-    for i in 0..5 {
-        let c = cache_mt.clone();
-        handles.push(std::thread::spawn(move || {
-            let kunci = format!("kunci:{}", i % 3); // 0, 1, 2 untuk overlap
-            let nilai = c.dapatkan_atau_muat(kunci.clone(), || {
-                std::thread::sleep(Duration::from_millis(10));
-                i * 10
-            });
-            println!("Thread {}: {} = {}", i, kunci, nilai);
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-    println!("\nSaiz cache: {}", cache_klon.saiz());
+    let v = RefCell::new(vec![1, 2]);
+    let n = v.borrow().len();
+    v.borrow_mut().push(n);
+    let baca = v.borrow();
+    println!("{:?} {}", baca, v.try_borrow_mut().is_err());
+    drop(baca);
+    println!("{}", v.try_borrow_mut().is_err());
 }
 ```
 
----
+<details><summary>Jawapan</summary>
 
-# 📋 Rujukan Pantas — Interior Mutability Cheat Sheet
+`[1, 2, 2] true`, kemudian `false`. Pinjaman dalam `let n = …;` tamat di `;`. `baca` pula hidup sehingga `drop`.
+</details>
 
-## Quick Selection Guide
+**3. Cari bug.** `if stok.lock().unwrap().contains(&id) { stok.lock().unwrap().remove(&id); hantar(id); }`, dipanggil daripada banyak thread. `stok` ialah `Mutex<HashSet<u32>>`.
 
-```rust,ignore
-// Copy types, single thread, zero overhead
-let c = Cell::new(42u32);
-c.set(100);
-let v = c.get();
+<details><summary>Jawapan</summary>
 
-// Any type, single thread, runtime check
-let r = RefCell::new(vec![1,2,3]);
-r.borrow().len();          // immutable
-r.borrow_mut().push(4);    // mutable
+Ia tidak tergantung, kerana guard dalam syarat `if` biasa dilepaskan sebelum `{`. Tetapi dua thread boleh lulus `contains` sebelum mana-mana satu memanggil `remove`, dan barang dihantar dua kali. `remove` sudah memulangkan `bool`: `let ada = stok.lock().unwrap().remove(&id); if ada { hantar(id); }`.
+</details>
 
-// Shared ownership + mutability, single thread
-let shared = Rc::new(RefCell::new(data));
-let klon = Rc::clone(&shared);
-klon.borrow_mut().ubah();
+**4. Betulkan.** `static KUNCI: LazyLock<String> = LazyLock::new(|| std::env::var("API_KEY").unwrap());`
 
-// Thread-safe, any type, exclusive access
-let m = Arc::new(Mutex::new(data));
-*m.lock().unwrap() = nilai_baru;
+<details><summary>Jawapan</summary>
 
-// Thread-safe, read-heavy
-let rw = Arc::new(RwLock::new(data));
-rw.read().unwrap();        // multiple readers ok
-rw.write().unwrap();       // one writer only
+`API_KEY` yang tiada hanya diketahui pada akses pertama, dan selepas itu setiap akses panic. Baca dalam `main`, pulangkan ralat yang jelas jika tiada, dan hantar nilainya kepada yang memerlukan.
+</details>
 
-// Initialize once, single thread
-let o = OnceCell::new();
-o.get_or_init(|| compute());
+**5. Terangkan.** Kenapa `OnceCell::get_or_init` boleh memulangkan `&T`, sedangkan `Cell` tidak pernah memberi `&T`?
 
-// Initialize once, multi thread (static)
-static O: OnceLock<Type> = OnceLock::new();
-O.get_or_init(|| compute());
+<details><summary>Jawapan</summary>
 
-// Lazy, single thread
-let l = LazyCell::new(|| compute());
+`&T` hanya selamat jika nilainya tidak berubah selagi rujukan itu hidup. `Cell::set` boleh mengganti nilai pada bila-bila masa. `OnceCell` yang sudah diisi tidak boleh diganti melalui `&`; `take` memerlukan `&mut self`, dan compiler memastikan tiada `&T` yang masih hidup ketika itu.
+</details>
 
-// Lazy, multi thread (static)
-static L: LazyLock<Type> = LazyLock::new(|| compute());
-```
+**6. Senario.** Rakan anda menghadapi `E0502` dalam fungsi panjang, membalut medan itu dengan `RefCell`, dan compiler diam. Seminggu kemudian, `RefCell already borrowed` muncul dalam log. Apa yang anda katakan?
 
-## Prinsip Penting
+<details><summary>Jawapan</summary>
 
-```
-1. Cell<T>  → salin/ganti nilai (get perlukan Copy), tiada semakan
-2. RefCell  → PANIC kalau rules dilanggar (runtime!)
-3. Mutex    → DEADLOCK kalau tidak berhati-hati
-4. RwLock   → Lebih baik dari Mutex HANYA untuk read-heavy
-5. Arc/Rc   → Untuk shared ownership
-6. OnceCell/Lock → Init sekali, baca selalu
-7. LazyCell/LazyLock → Deferred init pada akses pertama
-```
+`E0502` itu betul: ada bacaan dan perubahan yang bertindih. `RefCell` tidak membuang pertindihan itu. Cari pinjaman yang pertama, salin keluar apa yang diperlukan, dan tamatkan. Selepas itu, `RefCell` mungkin tidak diperlukan langsung.
+</details>
 
 ---
 
-## 🏆 Cabaran Akhir
+# 📌 Intipati
 
-Cuba implement salah satu:
+- Peraturan pinjaman tidak hilang. Ia berpindah: compile → panic → menunggu.
+- `Cell` untuk salin dan ganti. `RefCell` untuk meminjam ke dalam. `Mutex` apabila ada thread lain.
+- Guard hidup sehingga di-drop. Dalam `match`, `while let` dan `for`, itu bermaksud sehingga `}`.
+- **Salin keluar, tamatkan pinjaman, baru panggil kod lain.**
+- Dengan `Mutex`, semak dan ubah di bawah guard yang **sama**.
+- `get_or_init` mengingati apa sahaja yang diberi, termasuk nilai lalai daripada kegagalan.
+- Pilihan pertama masih `&mut`.
 
-1. **Observer Pattern** — guna `Rc<RefCell<Vec<Box<dyn Observer>>>>` untuk event system
-2. **Thread-safe Counter** — bandingkan kelajuan `Mutex<u64>` vs `AtomicU64` vs `RwLock<u64>`
-3. **Lazy Config** — `LazyLock<Config>` yang baca fail JSON sekali semasa startup
-4. **Memo dengan TTL** — `RefCell<HashMap<K, (V, Instant)>>` dengan auto-expire
-5. **Double-linked List** — `Rc<RefCell<Nod>>` + `Weak<RefCell<Nod>>` untuk prev pointer
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Drop & Lifecycle](drop_lifecycle.md) | **Seterusnya:** bila guard, fail dan sambungan dipulangkan |
+| [Smart Pointers](smart_pointers.md) | `Rc`, `Arc`, dan `Weak` untuk memutuskan kitaran |
+| [Multithreading](multithreading.md) | Poisoning, deadlock, `Condvar`, channel |
+| [Atomic & Cache](atomic_cache.md) | Satu nombor, banyak thread, tanpa kunci |
+| [Configuration Management](config_management.md) | Kenapa config wajib tidak patut malas |
+| [Unsafe Rust](unsafe_rust.md) | Apa yang `UnsafeCell` minta daripada anda |
 
 ---
 
-*Interior mutability adalah "escape hatch" yang selamat dari Rust borrow checker.*
-*Guna hanya bila perlu — compile-time checks selalu lebih baik.*
-*Pilih type yang paling ringan yang sesuai dengan keperluan anda.* 🦀
+# 📋 Rujukan Pantas: Ubah Melalui `&`
+
+| Keadaan | Tulis |
+|---|---|
+| kaunter, bendera, satu thread | `c.set(c.get() + 1)` |
+| keluarkan nilai bukan `Copy` | `c.take()`, `c.replace(v)` |
+| baca nilai dalam `RefCell` | `let n = r.borrow().len();` |
+| ubah dalam satu baris | `r.borrow_mut().push(x);` |
+| cache: ada atau tiada | `let ada = r.borrow().get(k).cloned();`, kemudian `match ada` |
+| panggil callback | `let s = r.borrow().clone(); for f in &s { f(self) }` |
+| pandangan ke dalam | `Ref::map(r.borrow(), \|x\| &x.medan)` |
+| semak dan ubah, banyak thread | `let mut g = m.lock().unwrap(); if g.x { g.y = 1 }` |
+| isi sekali, dari luar | `OnceLock::set(v)`, dan semak `Err` |
+| kira sekali, pada akses pertama | `static X: LazyLock<T> = LazyLock::new(\|\| …);` |
+| kira sekali, mungkin gagal | `get()` → `?` → `get_or_init` |
+
+---
+
+*Pagi Isnin berikutnya, cache itu kosong lagi. Pelanggan pertama menunggu dua saat, dan mendapat kopinya.* 🦀
