@@ -14,7 +14,7 @@ aplikasi web production:
 | # | Projek | Konsep baru | Bina atas |
 |---|---|---|---|
 | 1 | [CLI Todo App › Makmal: Todo CLI](head-first.md#-makmal-todo-cli) | struct, enum, `Vec`, `match` | — |
-| 2 | [Sistem Markah Pelajar › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API | 1 |
+| 2 | [Kredit Kantin › Makmal: Kredit Kantin](hashmap.md#-makmal-kredit-kantin) | `HashMap`, Entry API | 1 |
 | 3 | [File Config Reader › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `?`, fail | 1–2 |
 | 4 | [Config & API › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde, konfigurasi | 3 |
 | 5 | [Parallel File Processor › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel | 3 |
@@ -52,7 +52,7 @@ aplikasi web production:
 | Senarai Main | [Vector › Makmal: Senarai Main](vector.md#-makmal-senarai-main) | `Vec`, `retain`, `chunks`, simpan `id` bukan kedudukan |
 | Tempahan Dewan | [Array › Makmal: Tempahan Dewan](array.md#-makmal-tempahan-dewan) | grid `[[bool; L]; B]`, const generic, salinan lawan `&mut` |
 | Menu Laman (port daripada PHP) | [Teknik Array PHP → Rust › Makmal: Menu Laman](array_techniques.md#-makmal-menu-laman) | pendua, pemecah seri, gabung tetapan, pokok `id`/`induk` |
-| Sistem Markah Pelajar | [HashMap › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API |
+| Kredit Kantin | [HashMap › Makmal: Kredit Kantin](hashmap.md#-makmal-kredit-kantin) | `HashMap`, Entry API, kunci yang dibakukan, semak sebelum ubah |
 | Sistem Kehadiran | [HashSet › BAB 10: Mini Project  Sistem Kehadiran](hashsets.md#bab-10-mini-project--sistem-kehadiran-) | `HashSet`, operasi set |
 | Task Scheduler | [BinaryHeap › BAB 10: Mini Project  Task Scheduler](binaryheap.md#bab-10-mini-project--task-scheduler-) | `BinaryHeap`, `Ord` |
 | Browser History | [Linked List › BAB 8: Mini Project  Browser History](linkedlists.md#bab-8-mini-project--browser-history-) | `VecDeque`/linked list |

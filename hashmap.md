@@ -1,1240 +1,1115 @@
-# 🗺️ HashMap dalam Rust — Beginner to Advanced
+# 🗺️ HashMap: Kunci Ialah Identiti
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
-> 📋 **Prasyarat:** [Vector](vector.md)
+> 📋 **Prasyarat:** [Collections: Peta Besar](collection.md), [Vector](vector.md)
 >
 > 🎯 **Anda akan boleh:**
-> - cipta, cari dan kemaskini `HashMap`
-> - guna Entry API
-> - pilih hasher yang sesuai
+> - reka kunci yang betul, supaya benda yang sama tidak disimpan dua kali
+> - bezakan "tiada" daripada "sifar" semasa mencari
+> - kira, kumpul dan tolak pendua dengan satu carian menggunakan Entry API
+> - pilih antara peta bersarang dan kunci tuple, dan bina cache yang selamat
+> - percepatkan peta mengikut ukuran, dan tahu bila hasher lain berbahaya
+> - baca dan betulkan 5 ralat `HashMap` yang paling biasa
 >
 > ➡️ **Seterusnya:** [HashSet](hashsets.md) · 🔗 **Berkaitan:** [HashSet](hashsets.md), [Derive](derive_guide.md)
 <!-- meta:end -->
 
-> Panduan lengkap HashMap: dari konsep asas hingga pattern lanjutan.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi `HashMap<K, V>`: kunci, carian, Entry API, dan prestasinya.
+> Memilih antara `HashMap` dan `BTreeMap`, dan kenapa susunannya rawak → [Collections](collection.md). Gabungkan dua map, atau susun mengikut nilai →
+> [Teknik Array PHP → Rust](array_techniques.md). Menulis `Hash` sendiri → [Derive](derive_guide.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows. Laluan fail dalam mesej ralat dipendekkan, dan beberapa mesej hanya menunjukkan baris yang penting.
 
 ---
 
-## Apa Itu HashMap?
+## 🎬 Senario: Pemenang yang Salah
 
+Lima undi untuk menu Jumaat. Kira, dan umumkan:
+
+```rust
+use std::collections::HashMap;
+
+fn main() {
+    let undi = ["Nasi Lemak", "Mee Goreng", "nasi lemak", "Mee Goreng", "Nasi Lemak "];
+
+    let mut kiraan: HashMap<&str, u32> = HashMap::new();
+    for u in undi {
+        *kiraan.entry(u).or_insert(0) += 1; // belum ada? mula dengan 0
+    }
+
+    let juara = kiraan.iter().max_by_key(|(_, n)| **n);
+    println!("{juara:?}");
+}
 ```
-┌─────────────────────────────────────────────────────┐
-│                    HashMap                          │
-│                                                     │
-│   Key          Value                                │
-│  ───────      ────────                              │
-│  "Ali"    →   85                                    │
-│  "Siti"   →   92                                    │
-│  "Amin"   →   78                                    │
-│                                                     │
-│  Cari "Ali" → terus dapat 85, O(1)!                │
-└─────────────────────────────────────────────────────┘
+
+```text
+Some(("Mee Goreng", 2))
 ```
 
-HashMap adalah koleksi **key-value pairs** — macam kamus, dictionary Python, atau associative array PHP. Carian sangat laju kerana guna hashing algorithm.
+Kira semula dengan jari. Nasi Lemak mendapat **tiga**. Tetapi tiga orang mengejanya dengan tiga cara, jadi peta itu mengandungi:
 
-| Bahasa | Equivalent |
-|--------|-----------|
-| PHP | `$arr = ["Ali" => 85]` |
-| Python | `d = {"Ali": 85}` |
-| JavaScript | `obj = {Ali: 85}` |
-| Java | `HashMap<String, Integer>` |
-| **Rust** | `HashMap<String, i32>` |
+```text
+"Mee Goreng"  → 2     ← juara
+"Nasi Lemak"  → 1
+"nasi lemak"  → 1     huruf kecil
+"Nasi Lemak " → 1     ruang di hujung
+```
+
+`HashMap` tidak silap. Ia menjawab soalan yang anda beri: adakah dua kunci ini **sama**? Tidak, tiga kali.
+
+Betulkan di pintu masuk. Setiap kunci melalui satu fungsi:
+
+```rust
+use std::collections::HashMap;
+
+fn kunci(teks: &str) -> String {
+    teks.trim().to_lowercase()
+}
+
+fn main() {
+    let undi = ["Nasi Lemak", "Mee Goreng", "nasi lemak", "Mee Goreng", "Nasi Lemak "];
+
+    let mut kiraan: HashMap<String, u32> = HashMap::new();
+    for u in undi {
+        *kiraan.entry(kunci(u)).or_insert(0) += 1;
+    }
+
+    let juara = kiraan.iter().max_by_key(|(_, n)| **n);
+    println!("{juara:?}");
+}
+```
+
+```text
+Some(("nasi lemak", 3))
+```
+
+(`|(_, n)| **n` ialah *closure*, fungsi kecil tanpa nama: "bandingkan mengikut bilangannya".)
+
+Dalam [Vector](vector.md), index ialah kedudukan, bukan identiti. Di sini: **kunci ialah identiti.** Anda yang menentukan apa maksud "benda yang sama".
+
+## 🤔 Fikir Dulu
+
+1. `baki.get("Ali").copied().unwrap_or(0)` memberi 0. Adakah Ali tiada wang, atau tiada Ali?
+2. `peta.insert(nama, 30);`, kemudian `println!("{nama}")`. Apa kata compiler?
+3. Dua kunci yang berbeza mendapat nilai hash yang sama. Adakah satu menimpa yang lain?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Anda tidak tahu lagi. [Bab 2](#bab-2-cari-).
+2. [Ralat 1](#ralat-1-kunci-yang-sudah-dipindahkan).
+3. Tidak. [Di Bawah Tabir](#-di-bawah-tabir).
+</details>
+
+## 🗺️ Visual: Dari Kunci ke Tempat
+
+```text
+get("teh")
+   │
+   ▼
+ hash("teh") = 0x9f3c…     nombor daripada isi kunci
+   │
+   ▼
+┌──────┬──────┬──────┬──────┬──────┬──────┐
+│      │ kopi │      │ teh  │      │ roti │    pergi TERUS ke sini
+│      │ 320  │      │ 250  │      │ 180  │
+└──────┴──────┴──────┴──────┴──────┴──────┘
+                        │
+                        ▼
+                "teh" == "teh"?  →  Some(&250)
+```
+
+Dua langkah: **hash** memilih tempat, `==` mengesahkan. "Teh" dan "teh" selalunya jatuh di tempat yang berbeza, dan `==` pun menolaknya.
+
+## 🧾 Analogi: Kaunter Simpanan Beg
+
+Anda memberi nombor tag, dan petugas pergi terus ke rak itu. Tiada siapa memeriksa setiap beg. Tetapi jika tag anda tertulis "A-12" dan rekodnya "A12", jawapannya "tiada", walaupun beg itu ada di depan mata.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Buat & Isi HashMap
-Bab 2  → Baca & Cari Data
-Bab 3  → Kemaskini & Padam
-Bab 4  → Iterate (Loop)
-Bab 5  → Entry API — pattern paling power
-Bab 6  → HashMap dengan Struct
-Bab 7  → Nested HashMap
-Bab 8  → Custom Hash & Performance
-Bab 9  → Pattern Lanjutan
-Bab 10 → Mini Project: Markah Pelajar
+```text
+Bab 1  → Buat, dan siapa memiliki kunci
+Bab 2  → Cari: tiada bukan sifar
+Bab 3  → Kunci: apa maksud "sama"
+Bab 4  → Lalu, ubah dan buang
+Bab 5  → Entry API
+Bab 6  → Dua kunci: bersarang atau tuple?
+Bab 7  → Cache
+Bab 8  → Prestasi
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Kredit Kantin
 ```
 
 ---
 
-# BAB 1: Buat & Isi HashMap 🏗️
-
-## Import Dulu
+# BAB 1: Buat, dan Siapa Memiliki Kunci 🏗️
 
 ```rust
-use std::collections::HashMap;  // wajib import — tidak dalam prelude
-```
-
-> 💡 Berbeza dengan `Vec` yang automatic ada, `HashMap` perlu `use` dulu.
-
----
-
-## Cara-Cara Buat HashMap
-
-```rust
-use std::collections::HashMap;
+use std::collections::HashMap; // tidak automatik seperti Vec
 
 fn main() {
-    // Cara 1: kosong, letak type annotation
-    let mut markah: HashMap<String, u32> = HashMap::new();
+    let harga = HashMap::from([("teh", 250), ("kopi", 320)]); // terus dengan isi
+    println!("{} {}", harga.len(), harga["teh"]);
 
-    // Cara 2: kosong, biar Rust infer type dari insert pertama
-    let mut markah = HashMap::new();
-    markah.insert(String::from("Ali"), 85_u32);  // Rust tahu type dari sini
+    let mut umur: HashMap<String, u32> = HashMap::new(); // kosong
+    let nama = String::from("Siti");
+    umur.insert(nama, 30); // nama DIPINDAHKAN ke dalam peta
 
-    // Cara 3: dengan kapasiti awal (elak re-allocate kalau tahu saiz)
-    let mut markah: HashMap<String, u32> = HashMap::with_capacity(10);
-
-    // Cara 4: dari dua Vec menggunakan zip + collect
-    let nama  = vec!["Ali", "Siti", "Amin"];
-    let skor  = vec![85u32, 92, 78];
-    let markah: HashMap<&str, u32> = nama.into_iter()
-        .zip(skor.into_iter())
-        .collect();
-
-    println!("{:?}", markah);
+    let lama = umur.insert("Siti".to_string(), 31); // kunci sama: nilai diganti
+    println!("{lama:?} {} {}", umur["Siti"], umur.len());
 }
 ```
 
+```text
+2 250
+Some(30) 31 1
+```
+
+- Peta **memiliki** kunci dan nilainya. `HashMap<&str, _>` sesuai untuk teks yang ditulis dalam kod, atau yang hidup lebih lama daripada peta itu. Untuk data daripada pengguna atau fail: `HashMap<String, _>`.
+- `insert` memulangkan nilai yang **lama**. Jika `Some`, anda baru sahaja menimpa sesuatu.
+
 ---
 
-## Insert Data
+# BAB 2: Cari 🔍
 
 ```rust
 use std::collections::HashMap;
 
 fn main() {
-    let mut db: HashMap<String, String> = HashMap::new();
+    let mut baki: HashMap<String, i64> = HashMap::new();
+    baki.insert("Ali".to_string(), 0);
+    baki.insert("Siti".to_string(), 500);
 
-    // insert(key, value) — kalau key dah ada, VALUE LAMA DIGANTI
-    db.insert("nama".to_string(),     "Ali Ahmad".to_string());
-    db.insert("jawatan".to_string(),  "Jurutera".to_string());
-    db.insert("bahagian".to_string(), "ICT".to_string());
+    // Kunci String, dicari dengan &str. Tiada to_string() diperlukan.
+    println!("{:?} {:?}", baki.get("Siti"), baki.get("Zara"));
 
-    // Insert semula — ganti nilai lama
-    let nilai_lama = db.insert("nama".to_string(), "Ali bin Ahmad".to_string());
-    // insert() return Option<V> — nilai lama kalau ada
-    println!("Nilai lama: {:?}", nilai_lama); // Some("Ali Ahmad")
-
-    println!("{:?}", db);
-}
-```
-
----
-
-## 🧠 Brain Teaser #1
-
-Berapa kali "ICT" akan muncul dalam HashMap ni?
-
-```rust
-let mut m: HashMap<&str, &str> = HashMap::new();
-m.insert("bahagian", "HR");
-m.insert("bahagian", "ICT");
-m.insert("bahagian", "IT");
-println!("{}", m["bahagian"]);
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-Output: `IT`
-
-HashMap hanya simpan **satu nilai per key**. Setiap `insert` dengan key yang sama **gantikan** nilai sebelumnya. Akhirnya "bahagian" = "IT".
-</details>
-
----
-
-# BAB 2: Baca & Cari Data 🔍
-
-## Akses Nilai
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut markah: HashMap<&str, u32> = HashMap::new();
-    markah.insert("Ali",  85);
-    markah.insert("Siti", 92);
-    markah.insert("Amin", 78);
-
-    // Cara 1: get() — return Option<&V>, SELAMAT
-    match markah.get("Ali") {
-        Some(m) => println!("Ali: {}", m),
-        None    => println!("Ali tiada dalam senarai"),
+    for nama in ["Ali", "Zara"] {
+        match baki.get(nama) {
+            Some(sen) => println!("{nama}: {sen} sen"),
+            None => println!("{nama}: tiada akaun"),
+        }
     }
 
-    // Cara 2: get() + unwrap_or — bagi default kalau tiada
-    let skor = markah.get("Zara").copied().unwrap_or(0);
-    println!("Zara: {}", skor); // 0
-
-    // Cara 3: [] operator — PANIC kalau key tiada!
-    // Guna HANYA kalau 100% pasti key ada
-    println!("Siti: {}", markah["Siti"]); // 92
-    // println!("{}", markah["Zara"]);     // ← PANIC! thread 'main' panicked
-
-    // Cara 4: if let — ringkas untuk satu kes
-    if let Some(m) = markah.get("Amin") {
-        println!("Amin lulus dengan markah {}", m);
+    if let Some(sen) = baki.get_mut("Siti") {
+        *sen -= 200;
     }
+    println!("{}", baki["Siti"]);
 }
 ```
 
+```text
+Some(500) None
+Ali: 0 sen
+Zara: tiada akaun
+300
+```
+
+**Tiada bukan sifar.** `unwrap_or(0)` menjadikan Ali dan Zara nampak sama. Untuk mengira undi, itu betul: tiada undi memang sifar. Untuk baki akaun, ia menyembunyikan nama yang tersalah eja.
+
+| Tulis | Jika tiada | Bila |
+|---|---|---|
+| `m.get(k)` | `None` | kunci dari luar |
+| `m[k]` | **panic** | anda yang memasukkannya, dan ketiadaannya ialah bug |
+| `m.get(k).copied().unwrap_or(0)` | `0` | tiada **memang** bermaksud sifar |
+| `m.contains_key(k)` | `false` | hanya ya atau tidak |
+
+`if m.contains_key(k) { … m[k] … }` mencari dua kali. `if let Some(v) = m.get(k)` mencari sekali, dan tidak boleh panic.
+
 ---
 
-## Semak Kewujudan Key
+# BAB 3: Kunci — Apa Maksud "Sama" 🔑
+
+Kunci memerlukan `Eq` dan `Hash`. Teks, integer, `bool`, `char`, dan tuple daripadanya semua ada. `f64` tiada ([Collections](collection.md#ralat-3-f64-sebagai-kunci)). Untuk jenis anda sendiri, `derive`:
+
+```rust
+use std::collections::HashMap;
+
+#[derive(PartialEq, Eq, Hash)]
+enum Bahagian {
+    It,
+    Akaun,
+    Stor,
+}
+
+struct Staf {
+    nama: &'static str,
+    bahagian: Bahagian,
+}
+
+fn main() {
+    let staf = [
+        Staf { nama: "Siti", bahagian: Bahagian::It },
+        Staf { nama: "Ali", bahagian: Bahagian::Akaun },
+        Staf { nama: "Mei", bahagian: Bahagian::It },
+    ];
+
+    let mut kumpulan: HashMap<&Bahagian, Vec<&str>> = HashMap::new();
+    for s in &staf {
+        kumpulan.entry(&s.bahagian).or_default().push(s.nama);
+    }
+    println!("{:?}", kumpulan.get(&Bahagian::It));
+    println!("{:?}", kumpulan.get(&Bahagian::Akaun));
+    println!("{:?}", kumpulan.get(&Bahagian::Stor));
+}
+```
+
+```text
+Some(["Siti", "Mei"])
+Some(["Ali"])
+None
+```
+
+`enum` ialah kunci yang paling selamat: tiada dua cara untuk mengejanya.
+
+## Satu Pintu untuk Kunci Teks
+
+Jika kunci itu teks daripada manusia, tulis **satu** fungsi `kunci()`, dan gunakannya di **setiap** `insert`, `get`, `entry` dan `remove`. Satu tempat yang terlupa sudah cukup untuk membuat rekod kedua.
+
+Lebih kuat: jadikan ia satu jenis, supaya compiler yang mengingatkan:
+
+```rust
+use std::collections::HashMap;
+
+#[derive(PartialEq, Eq, Hash)]
+struct NoKad(String); // sentiasa buat melalui baru()
+
+impl NoKad {
+    fn baru(teks: &str) -> NoKad {
+        NoKad(teks.trim().to_uppercase())
+    }
+}
+
+fn main() {
+    let mut pemilik: HashMap<NoKad, &str> = HashMap::new();
+    pemilik.insert(NoKad::baru("a102 "), "Siti");
+    println!("{:?}", pemilik.get(&NoKad::baru("A102")));
+}
+```
+
+```text
+Some("Siti")
+```
+
+`pemilik.get("a102")` kini tidak compile. Tetapi `NoKad("a102".into())` masih boleh ditulis dalam module yang sama. Letak `NoKad` dalam module sendiri, dan `baru()` menjadi satu-satunya jalan: [Modules](modules_project_structure.md).
+
+⚠️ **Menulis `PartialEq` atau `Hash` sendiri?** Jika `a == b`, hash kedua-duanya **mesti** sama. Jika tidak, kunci yang ada di dalam peta tidak akan ditemui. Compiler tidak menyemaknya: [Derive](derive_guide.md#custom-hash--bila-nak-hash-sebahagian-field).
+
+---
+
+# BAB 4: Lalu, Ubah dan Buang 🔄
 
 ```rust
 use std::collections::HashMap;
 
 fn main() {
-    let mut kamus: HashMap<&str, &str> = HashMap::new();
-    kamus.insert("rumah",  "house");
-    kamus.insert("kereta", "car");
+    let mut stok = HashMap::from([("teh", 5), ("kopi", 0), ("roti", 12)]);
 
-    // contains_key() — return bool
-    if kamus.contains_key("rumah") {
-        println!("'rumah' ada dalam kamus");
+    for bilangan in stok.values_mut() {
+        *bilangan += 1; // ubah nilai semasa melaluinya
     }
+    stok.retain(|_, bilangan| *bilangan > 1); // kekalkan yang memenuhi syarat
+    println!("{:?} {:?}", stok.remove("roti"), stok.remove("susu"));
 
-    // Gabung contains_key + get
-    let perkataan = "basikal";
-    if kamus.contains_key(perkataan) {
-        println!("{} = {}", perkataan, kamus[perkataan]);
-    } else {
-        println!("'{}' belum ada dalam kamus", perkataan);
-    }
+    // Untuk dibaca manusia: keluarkan, dan susun
+    stok.insert("biskut", 3);
+    let mut senarai: Vec<_> = stok.iter().collect();
+    senarai.sort();
+    println!("{senarai:?}");
 }
 ```
 
----
-
-## Saiz HashMap
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut m: HashMap<i32, &str> = HashMap::new();
-    m.insert(1, "satu");
-    m.insert(2, "dua");
-    m.insert(3, "tiga");
-
-    println!("Bilangan entry: {}", m.len());    // 3
-    println!("Kosong?        {}", m.is_empty()); // false
-    println!("Kapasiti:      {}", m.capacity()); // ≥ 3
-}
+```text
+Some(13) None
+[("biskut", 3), ("teh", 6)]
 ```
 
----
-
-# BAB 3: Kemaskini & Padam ✏️
-
-## Kemaskini Nilai
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut stok: HashMap<&str, u32> = HashMap::new();
-    stok.insert("beras", 100);
-    stok.insert("gula",  50);
-
-    // Tukar terus — sama seperti insert(), ganti nilai lama
-    stok.insert("beras", 80);
-    println!("Beras: {}", stok["beras"]); // 80
-
-    // Kemaskini berdasarkan nilai lama (tambah 20 unit)
-    if let Some(kuantiti) = stok.get_mut("gula") {
-        *kuantiti += 20;  // dereference untuk ubah nilai
-    }
-    println!("Gula: {}", stok["gula"]); // 70
-}
-```
+- Kunci tidak boleh diubah di tempatnya: ia akan berada di tempat yang salah. `remove` yang lama, `insert` yang baru.
+- **Jangan bergantung pada susunan**, walaupun ia nampak tetap hari ini: [Collections](collection.md#-senario-laporan-yang-bertukar-sendiri).
 
 ---
 
-## Padam Entry
+# BAB 5: Entry API — Pattern Paling Power ⚡
 
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut senarai: HashMap<&str, i32> = HashMap::new();
-    senarai.insert("A", 1);
-    senarai.insert("B", 2);
-    senarai.insert("C", 3);
-
-    // remove() — return Option<V>
-    let nilai_dipadam = senarai.remove("B");
-    println!("Dipadam: {:?}", nilai_dipadam); // Some(2)
-
-    let tiada = senarai.remove("Z");
-    println!("Tiada:   {:?}", tiada); // None
-
-    // Padam semua
-    senarai.clear();
-    println!("Selepas clear: {}", senarai.len()); // 0
-
-    // retain() — padam berdasarkan syarat
-    let mut nombor: HashMap<&str, i32> = [
-        ("a", 10), ("b", 3), ("c", 7), ("d", 1)
-    ].into_iter().collect();
-
-    // Kekalkan hanya nilai >= 5
-    nombor.retain(|_k, v| *v >= 5);
-    println!("Selepas retain: {:?}", nombor); // {"a": 10, "c": 7}
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Apa output kod ni?
+"Jika ada, ubah. Jika tiada, masukkan." Dengan `get` dan `insert`, itu dua carian dan satu `if`. `entry` mencari **sekali**, dan memberi anda tempat itu, berisi atau kosong:
 
 ```rust
 use std::collections::HashMap;
 
 fn main() {
     let mut m: HashMap<&str, i32> = HashMap::new();
-    m.insert("x", 10);
 
-    if let Some(v) = m.get_mut("x") {
-        *v *= 3;
-    }
-
-    m.insert("x", m["x"] + 5);
-    println!("{}", m["x"]);
+    *m.entry("ali").or_insert(0) += 10; //           tiada → 0, kemudian += 10
+    *m.entry("ali").or_default() += 5; //            ada; or_default bermaksud i32::default(), 0
+    m.entry("siti").and_modify(|v| *v += 1).or_insert(100); // tiada → 100
+    m.entry("siti").and_modify(|v| *v += 1).or_insert(100); // ada   → += 1
+    println!("{} {}", m["ali"], m["siti"]);
 }
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
+```text
+15 101
+```
 
-Output: `35`
+`or_insert` memulangkan `&mut V`, iaitu tempat itu sendiri. Sebab itulah `*… += 10` berfungsi.
 
-1. `insert("x", 10)` → x = 10
-2. `get_mut` + `*v *= 3` → x = 30
-3. `m["x"] + 5` = 35, then `insert("x", 35)` → x = 35
-</details>
+| Mahu | Tulis |
+|---|---|
+| kira | `*m.entry(k).or_insert(0) += 1` |
+| kumpul | `m.entry(k).or_default().push(v)` |
+| masukkan hanya jika tiada | `m.entry(k).or_insert(v)` |
+| ... dan `v` mahal untuk dibina | `m.entry(k).or_insert_with(\|\| bina())` |
+| buat perkara lain bergantung pada ada atau tiada | `match m.entry(k)` |
 
----
+## Malas atau Tidak
 
-# BAB 4: Iterate (Loop) 🔄
-
-## Semua Cara Iterate
+Argumen `or_insert(…)` dikira **sentiasa**, walaupun kunci sudah ada. `or_insert_with` menerima closure, dan hanya memanggilnya apabila perlu:
 
 ```rust
 use std::collections::HashMap;
+
+fn muat() -> i32 {
+    println!("  memuat dari cakera ...");
+    7
+}
 
 fn main() {
-    let mut pekerja: HashMap<&str, &str> = HashMap::new();
-    pekerja.insert("Ali",  "ICT");
-    pekerja.insert("Siti", "Kewangan");
-    pekerja.insert("Amin", "Pengurusan");
-
-    // Cara 1: iterate key-value (borrow)
-    println!("--- Cara 1: &key, &value ---");
-    for (nama, bahagian) in &pekerja {
-        println!("  {} → {}", nama, bahagian);
-    }
-
-    // Cara 2: keys sahaja
-    println!("--- Cara 2: Keys ---");
-    for nama in pekerja.keys() {
-        println!("  {}", nama);
-    }
-
-    // Cara 3: values sahaja
-    println!("--- Cara 3: Values ---");
-    for bahagian in pekerja.values() {
-        println!("  {}", bahagian);
-    }
-
-    // Cara 4: mutable values (untuk ubah semasa iterate)
-    let mut markah: HashMap<&str, u32> = [
-        ("Ali", 70), ("Siti", 85), ("Amin", 60)
-    ].into_iter().collect();
-
-    // Tambah 5 markah bonus untuk semua
-    for (_nama, skor) in markah.iter_mut() {
-        *skor += 5;
-    }
-    println!("--- Cara 4: Selepas bonus ---");
-    for (nama, skor) in &markah {
-        println!("  {}: {}", nama, skor);
-    }
-
-    // Cara 5: consume (into_iter) — HashMap tidak boleh guna selepas ni
-    let data: HashMap<&str, i32> = [("a", 1), ("b", 2)].into_iter().collect();
-    for (k, v) in data {  // data dipindah (moved) ke sini
-        println!("  {} = {}", k, v);
-    }
-    // println!("{:?}", data); // ← ERROR! data sudah moved
+    let mut m = HashMap::from([("a", 1)]);
+    println!("or_insert:");
+    m.entry("a").or_insert(muat());
+    println!("or_insert_with:");
+    m.entry("a").or_insert_with(muat);
+    println!("{}", m["a"]);
 }
 ```
 
----
+```text
+or_insert:
+  memuat dari cakera ...
+or_insert_with:
+1
+```
 
-## Sort Sebelum Print
+Untuk `0` atau `Vec::new()`, tiada bezanya: `Vec::new()` tidak meminta ingatan.
 
-> HashMap **tidak ada order** — urutan iterate tidak dijamin. Nak sorted? Convert ke Vec dulu.
+## Menolak Pendua dengan match
+
+`insert` menimpa. Apabila pendua ialah **kesilapan**, tanya dahulu, tanpa mencari dua kali:
 
 ```rust
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
-fn main() {
-    let markah: HashMap<&str, u32> = [
-        ("Ali", 85), ("Zara", 91), ("Amin", 78), ("Siti", 92)
-    ].into_iter().collect();
-
-    // Sort by key (nama)
-    let mut sorted: Vec<(&&str, &u32)> = markah.iter().collect();
-    sorted.sort_by_key(|&(k, _)| *k);
-
-    println!("--- Sorted by nama ---");
-    for (nama, skor) in &sorted {
-        println!("  {}: {}", nama, skor);
-    }
-
-    // Sort by value (markah) — descending
-    sorted.sort_by(|a, b| b.1.cmp(a.1));
-    println!("--- Sorted by markah (tinggi → rendah) ---");
-    for (nama, skor) in &sorted {
-        println!("  {}: {}", nama, skor);
-    }
-}
-```
-
----
-
-# BAB 5: Entry API — Pattern Paling Power ⚡
-
-> Entry API adalah ciri **unik dan idiomatik** Rust untuk HashMap.
-> Ia selesaikan masalah "insert kalau tiada, update kalau ada" dengan elegan.
-
-## or_insert — Insert Kalau Key Belum Ada
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut kiraan: HashMap<&str, u32> = HashMap::new();
-
-    let teks = "ali siti ali amin siti ali";
-
-    // Kira kekerapan perkataan
-    for perkataan in teks.split_whitespace() {
-        // entry(key) → Entry enum
-        // or_insert(0) → kalau tiada, masukkan 0, return &mut u32
-        let count = kiraan.entry(perkataan).or_insert(0);
-        *count += 1;  // tambah kiraan
-    }
-
-    println!("{:?}", kiraan);
-    // {"ali": 3, "siti": 2, "amin": 1}
-}
-```
-
-> 💡 Pattern `entry().or_insert()` adalah **idiom standard** untuk word count, frequency map, dll.
-
----
-
-## or_insert_with — Lazy Initialization
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut kumpulan: HashMap<&str, Vec<&str>> = HashMap::new();
-
-    let data = vec![
-        ("ICT",       "Ali"),
-        ("Kewangan",  "Siti"),
-        ("ICT",       "Amin"),
-        ("Kewangan",  "Zara"),
-        ("ICT",       "Razi"),
-    ];
-
-    for (bahagian, nama) in data {
-        // or_insert_with(Vec::new) — hanya buat Vec baru kalau belum ada
-        // lebih efficient dari or_insert(Vec::new()) yang SELALU buat Vec
-        kumpulan
-            .entry(bahagian)
-            .or_insert_with(Vec::new)
-            .push(nama);
-    }
-
-    for (bahagian, ahli) in &kumpulan {
-        println!("{}: {:?}", bahagian, ahli);
-    }
-    // ICT:      ["Ali", "Amin", "Razi"]
-    // Kewangan: ["Siti", "Zara"]
-}
-```
-
----
-
-## or_default — Guna Default Value
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut skor: HashMap<&str, i32> = HashMap::new();
-
-    // or_default() guna Default trait — i32::default() = 0
-    *skor.entry("Ali").or_default()  += 10;
-    *skor.entry("Ali").or_default()  += 5;
-    *skor.entry("Siti").or_default() += 20;
-
-    println!("{:?}", skor); // {"Ali": 15, "Siti": 20}
-
-    // Contoh dengan Vec — Vec::default() = Vec::new()
-    let mut log: HashMap<&str, Vec<String>> = HashMap::new();
-    log.entry("error").or_default().push("Fail connect".to_string());
-    log.entry("error").or_default().push("Timeout".to_string());
-    log.entry("info").or_default().push("Server start".to_string());
-
-    println!("{:?}", log);
-}
-```
-
----
-
-## and_modify — Ubah Kalau Dah Ada
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut inventori: HashMap<&str, u32> = HashMap::new();
-    inventori.insert("beras", 100);
-
-    // and_modify — jalankan closure HANYA kalau key dah ada
-    // or_insert — masukkan nilai default kalau tiada
-    inventori
-        .entry("beras")
-        .and_modify(|v| *v += 50)  // beras dah ada → tambah 50
-        .or_insert(0);
-
-    inventori
-        .entry("gula")
-        .and_modify(|v| *v += 50)  // gula tiada → skip and_modify
-        .or_insert(30);             // masukkan 30
-
-    println!("Beras: {}", inventori["beras"]); // 150
-    println!("Gula:  {}", inventori["gula"]);  // 30
-}
-```
-
----
-
-## 🧠 Brain Teaser #3
-
-Apakah output program ini?
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let ayat = "the quick brown fox jumps over the lazy dog the fox";
-    let mut kira: HashMap<&str, u32> = HashMap::new();
-
-    for w in ayat.split_whitespace() {
-        *kira.entry(w).or_insert(0) += 1;
-    }
-
-    println!("the: {}", kira["the"]);
-    println!("fox: {}", kira["fox"]);
-    println!("cat: {}", kira.get("cat").copied().unwrap_or(0));
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```
-the: 3
-fox: 2
-cat: 0
-```
-
-"the" muncul 3 kali, "fox" 2 kali, "cat" langsung tiada (return default 0).
-</details>
-
----
-
-# BAB 6: HashMap dengan Struct 🏗️
-
-## Value Adalah Struct
-
-```rust
-use std::collections::HashMap;
-
-#[derive(Debug, Clone)]
-struct Pekerja {
-    nama:     String,
-    bahagian: String,
-    gaji:     f64,
-}
-
-impl Pekerja {
-    fn baru(nama: &str, bahagian: &str, gaji: f64) -> Self {
-        Pekerja {
-            nama:     nama.to_string(),
-            bahagian: bahagian.to_string(),
-            gaji,
+fn daftar(peta: &mut HashMap<String, u32>, emel: &str, id: u32) -> Result<(), String> {
+    match peta.entry(emel.to_lowercase()) {
+        Entry::Occupied(e) => Err(format!("{} milik pengguna {}", e.key(), e.get())),
+        Entry::Vacant(e) => {
+            e.insert(id);
+            Ok(())
         }
     }
 }
 
 fn main() {
-    let mut direktori: HashMap<u32, Pekerja> = HashMap::new();
-
-    direktori.insert(1001, Pekerja::baru("Ali Ahmad",  "ICT",       4500.0));
-    direktori.insert(1002, Pekerja::baru("Siti Hawa",  "Kewangan",  3800.0));
-    direktori.insert(1003, Pekerja::baru("Amin Razak", "Pengurusan",5200.0));
-
-    // Cari pekerja
-    if let Some(p) = direktori.get(&1002) {
-        println!("Jumpa: {} dari {}", p.nama, p.bahagian);
-    }
-
-    // Kemaskini gaji
-    if let Some(p) = direktori.get_mut(&1001) {
-        p.gaji *= 1.10;  // naik 10%
-        println!("{} gaji baru: RM{:.2}", p.nama, p.gaji);
-    }
-
-    // Filter — cari semua pekerja gaji > 4000
-    println!("\nPekerja gaji > RM4000:");
-    let mut hasil: Vec<&Pekerja> = direktori.values()
-        .filter(|p| p.gaji > 4000.0)
-        .collect();
-    hasil.sort_by(|a, b| a.nama.cmp(&b.nama));
-    for p in hasil {
-        println!("  {} — RM{:.2}", p.nama, p.gaji);
-    }
+    let mut peta = HashMap::new();
+    println!("{:?}", daftar(&mut peta, "siti@example.com", 1));
+    println!("{:?}", daftar(&mut peta, "Siti@example.com", 2));
 }
 ```
 
----
-
-## Key Adalah Struct (Custom Key)
-
-```rust
-use std::collections::HashMap;
-
-// Key mesti implement Hash + Eq
-#[derive(Debug, Hash, PartialEq, Eq, Clone)]
-struct KodJawatan {
-    bahagian: String,
-    gred:     u8,
-}
-
-fn main() {
-    let mut bilangan: HashMap<KodJawatan, u32> = HashMap::new();
-
-    let ict_41 = KodJawatan { bahagian: "ICT".into(), gred: 41 };
-    let ict_44 = KodJawatan { bahagian: "ICT".into(), gred: 44 };
-    let kew_41 = KodJawatan { bahagian: "Kewangan".into(), gred: 41 };
-
-    bilangan.insert(ict_41.clone(), 5);
-    bilangan.insert(ict_44.clone(), 2);
-    bilangan.insert(kew_41.clone(), 3);
-
-    println!("ICT Gred 41: {} orang", bilangan[&ict_41]);
-    println!("ICT Gred 44: {} orang", bilangan[&ict_44]);
-}
+```text
+Ok(())
+Err("siti@example.com milik pengguna 1")
 ```
 
-> ⚠️ **Peraturan Custom Key:** struct mestilah implement `Hash`, `PartialEq`, dan `Eq`.
-> Boleh guna `#[derive(Hash, PartialEq, Eq)]` kalau semua field pun implement ketiga-tiga trait ni.
+**Satu kos:** `entry` mengambil pemilikan kunci, jadi `entry(nama.to_string())` membuat `String` setiap kali, walaupun kunci sudah ada. Dalam gelung yang panas, cuba `get_mut(nama)` dahulu, dan `insert` hanya jika `None`.
 
 ---
 
-# BAB 7: Nested HashMap 🪆
+# BAB 6: Dua Kunci — Bersarang atau Tuple? 🪆
 
-## HashMap dalam HashMap
+Stok bagi setiap (cawangan, barang). Dua cara:
 
 ```rust
 use std::collections::HashMap;
 
 fn main() {
-    // Struktur: Negeri → Bandar → Penduduk
-    let mut populasi: HashMap<&str, HashMap<&str, u32>> = HashMap::new();
+    let data = [("Utara", "teh", 5), ("Utara", "kopi", 2), ("Selatan", "teh", 9)];
 
-    // Tambah data Selangor
-    let mut selangor = HashMap::new();
-    selangor.insert("Shah Alam",    700_000);
-    selangor.insert("Petaling Jaya",650_000);
-    selangor.insert("Klang",        940_000);
-    populasi.insert("Selangor", selangor);
+    let mut tuple: HashMap<(&str, &str), u32> = HashMap::new();
+    let mut sarang: HashMap<&str, HashMap<&str, u32>> = HashMap::new();
+    for (cawangan, barang, n) in data {
+        tuple.insert((cawangan, barang), n);
+        sarang.entry(cawangan).or_default().insert(barang, n);
+    }
 
-    // Tambah data Johor
-    let mut johor = HashMap::new();
-    johor.insert("Johor Bahru", 800_000);
-    johor.insert("Batu Pahat",  250_000);
-    populasi.insert("Johor", johor);
+    println!("{:?}", tuple.get(&("Utara", "teh")));
+    println!("{:?}", sarang.get("Utara").and_then(|dalam| dalam.get("teh")));
 
-    // Baca nested value
-    if let Some(negeri) = populasi.get("Selangor") {
-        if let Some(penduduk) = negeri.get("Shah Alam") {
-            println!("Shah Alam: {} penduduk", penduduk);
+    let utara: u32 = sarang["Utara"].values().sum();
+    println!("semua di Utara: {utara}");
+}
+```
+
+```text
+Some(5)
+Some(5)
+semua di Utara: 7
+```
+
+| Soalan yang kerap | Pilih |
+|---|---|
+| "berapa teh di Utara?" sahaja | **tuple**: satu peta, satu carian |
+| "semua yang ada di Utara" | **bersarang**: peta dalaman ialah jawapannya |
+| kedua-duanya, dan output perlu tersusun | `BTreeMap<(cawangan, barang), _>` |
+
+Kunci tuple dengan `String` di dalamnya menyusahkan carian: [Ralat 3](#ralat-3-tuple-string-dicari-dengan-str).
+
+---
+
+# BAB 7: Cache 🧠
+
+Jangan kira perkara yang sama dua kali. Simpan jawapannya, dengan soalannya sebagai kunci:
+
+```rust
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct Cache {
+    jawapan: HashMap<u32, u64>,
+    dikira: u32, // berapa kali kerja sebenar dibuat
+}
+
+impl Cache {
+    fn jumlah_hingga(&mut self, n: u32) -> u64 {
+        if let Some(j) = self.jawapan.get(&n) {
+            return *j;
         }
+        self.dikira += 1;
+        let j = (1..=u64::from(n)).sum();
+        self.jawapan.insert(n, j);
+        j
     }
-
-    // Cara lebih ringkas dengan and_then
-    let p = populasi
-        .get("Johor")
-        .and_then(|n| n.get("Johor Bahru"));
-    println!("Johor Bahru: {:?}", p);
-
-    // Entry API untuk nested insert
-    populasi
-        .entry("Kedah")
-        .or_insert_with(HashMap::new)
-        .insert("Alor Setar", 320_000);
-
-    // Iterate nested
-    for (negeri, bandar_map) in &populasi {
-        let jumlah: u32 = bandar_map.values().sum();
-        println!("{}: jumlah {} penduduk", negeri, jumlah);
-    }
-}
-```
-
----
-
-## 🧠 Brain Teaser #4
-
-Bagaimana nak tambah nilai "Sungai Petani" ke dalam nested HashMap `populasi` di atas secara selamat, tanpa panic?
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```rust
-populasi
-    .entry("Kedah")
-    .or_insert_with(HashMap::new)
-    .insert("Sungai Petani", 280_000);
-```
-
-`entry().or_insert_with(HashMap::new)` pastikan inner HashMap wujud dulu sebelum `.insert()`. Kalau guna `populasi["Kedah"]["Sungai Petani"] = ...` terus, ia akan panic kalau "Kedah" belum ada.
-</details>
-
----
-
-# BAB 8: Custom Hash & Performance ⚙️
-
-## Default Hasher vs Custom Hasher
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    // Default: SipHash — selamat (tahan DoS attack), tapi bukan paling laju
-
-    // Untuk performance kritikal (e.g. game loop, bukan web server),
-    // boleh guna hasher lain seperti FxHashMap dari crate rustc-hash
-    // atau AHashMap dari crate ahash
-
-    let mut m: HashMap<u64, &str> = HashMap::new();
-
-    // Benchmark tip: guna with_capacity kalau tahu bilangan entry
-    let mut laju: HashMap<u64, &str> = HashMap::with_capacity(1000);
-
-    for i in 0..1000_u64 {
-        laju.insert(i, "data");
-    }
-
-    println!("Saiz: {}", laju.len());
-    println!("Kapasiti: {}", laju.capacity());
-}
-```
-
----
-
-## Cargo.toml untuk HashMap Laju
-
-```toml
-[dependencies]
-# AHashMap — ~2x laju dari default, selamat untuk production
-ahash = "0.8"
-
-# FxHashMap — paling laju untuk integer keys, digunakan dalam rustc sendiri
-rustc-hash = "2"
-```
-
-```rust
-// Guna AHashMap
-use ahash::AHashMap;
-
-fn main() {
-    let mut m: AHashMap<&str, i32> = AHashMap::new();
-    m.insert("cepat", 100);
-    println!("{:?}", m.get("cepat"));
-}
-```
-
----
-
-## Elak Clone Yang Tidak Perlu
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    // ❌ Kurang efisien — clone String untuk setiap lookup
-    let mut m: HashMap<String, i32> = HashMap::new();
-    m.insert("hello".to_string(), 1);
-    let k = String::from("hello");
-    m.get(&k);         // OK tapi k dah owned
-
-    // ✅ Lebih efisien — guna &str untuk lookup pada HashMap<String, _>
-    // HashMap<String, V> boleh dicari dengan &str terus!
-    let cari: &str = "hello";
-    m.get(cari);       // works! &str → &String lookup via Borrow trait
-
-    // ✅ Kalau key tak perlu owned, guna &str terus
-    let mut m2: HashMap<&str, i32> = HashMap::new();
-    m2.insert("hello", 1);
-    m2.insert("world", 2);
-}
-```
-
----
-
-# BAB 9: Pattern Lanjutan 🎯
-
-## Invert HashMap (Key ↔ Value)
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let kod_ke_nama: HashMap<u32, &str> = [
-        (1001, "Ali"),
-        (1002, "Siti"),
-        (1003, "Amin"),
-    ].into_iter().collect();
-
-    // Invert: nama → kod
-    let nama_ke_kod: HashMap<&str, u32> = kod_ke_nama
-        .iter()
-        .map(|(&k, &v)| (v, k))
-        .collect();
-
-    println!("Ali punya kod: {}", nama_ke_kod["Ali"]);  // 1001
-    println!("Nama bagi 1002: {}", kod_ke_nama[&1002]); // Siti
-}
-```
-
----
-
-## Merge Dua HashMap
-
-```rust
-use std::collections::HashMap;
-
-fn main() {
-    let mut map_a: HashMap<&str, i32> = [("a", 1), ("b", 2)].into_iter().collect();
-    let     map_b: HashMap<&str, i32> = [("b", 99), ("c", 3)].into_iter().collect();
-
-    // Merge — nilai map_b override map_a kalau key sama
-    for (k, v) in &map_b {
-        map_a.insert(k, *v);
-    }
-    println!("Selepas merge: {:?}", map_a);
-    // {"a": 1, "b": 99, "c": 3}  — "b" dari map_b menang
-
-    // Merge — JANGAN override kalau key dah ada
-    let mut base: HashMap<&str, i32> = [("a", 1), ("b", 2)].into_iter().collect();
-    let extra: HashMap<&str, i32>    = [("b", 99), ("c", 3)].into_iter().collect();
-
-    for (k, v) in extra {
-        base.entry(k).or_insert(v);  // hanya masuk kalau belum ada
-    }
-    println!("Selepas merge (no override): {:?}", base);
-    // {"a": 1, "b": 2, "c": 3}  — "b" kekal dari base
-}
-```
-
----
-
-## Grouping / Bucketing
-
-```rust
-use std::collections::HashMap;
-
-#[derive(Debug)]
-struct Pelajar {
-    nama:   &'static str,
-    kelas:  &'static str,
-    markah: u32,
 }
 
 fn main() {
-    let pelajar = vec![
-        Pelajar { nama: "Ali",   kelas: "4A", markah: 85 },
-        Pelajar { nama: "Siti",  kelas: "4B", markah: 92 },
-        Pelajar { nama: "Amin",  kelas: "4A", markah: 78 },
-        Pelajar { nama: "Zara",  kelas: "4B", markah: 88 },
-        Pelajar { nama: "Razi",  kelas: "4A", markah: 95 },
-    ];
-
-    // Group by kelas
-    let mut mengikut_kelas: HashMap<&str, Vec<&Pelajar>> = HashMap::new();
-    for p in &pelajar {
-        mengikut_kelas
-            .entry(p.kelas)
-            .or_insert_with(Vec::new)
-            .push(p);
+    let mut c = Cache::default();
+    for n in [1000, 5, 1000, 1000, 5] {
+        print!("{} ", c.jumlah_hingga(n));
     }
-
-    // Purata markah per kelas
-    for (kelas, ahli) in &mengikut_kelas {
-        let jumlah: u32 = ahli.iter().map(|p| p.markah).sum();
-        let purata = jumlah as f64 / ahli.len() as f64;
-        println!("Kelas {}: purata {:.1}", kelas, purata);
-    }
+    println!("\n{} soalan, {} kiraan", 5, c.dikira);
 }
 ```
 
+```text
+500500 15 500500 500500 15 
+5 soalan, 2 kiraan
+```
+
+Tiga soalan sebelum menggunakannya:
+
+1. **Adakah kunci itu lengkap?** Jika jawapan bergantung pada pengguna **dan** tarikh, kedua-duanya mesti ada dalam kunci. Yang tertinggal bermaksud seseorang melihat jawapan orang lain.
+2. **Bila ia basi?** `HashMap` tidak tahu data asal sudah berubah.
+3. **Bila ia berhenti membesar?** Tidak pernah, melainkan anda membuangnya.
+
+Untuk cache dengan masa luput, atau yang dikongsi antara server: [Redis](redis_integration.md).
+
 ---
 
-## Frequency Counter (Histogram)
+# BAB 8: HashMap Performance ⚙️
+
+Ukur dahulu, dalam `--release`. Kemudian, mengikut susunan ini:
+
+1. **`with_capacity(n)`**, jika anda tahu saiznya. Peta tidak perlu membesar dan memindahkan semuanya berulang kali.
+2. **Kurangkan carian dan `to_string()`.** Satu `entry`, bukan `contains_key` + `insert`.
+3. **Tukar hasher**, jika profil menunjukkan hash itulah yang lambat.
+
+Diukur pada satu PC Windows, `--release`, 200,000 kunci (`u64` rawak, atau teks seperti `pelanggan-123`), dicari dalam susunan yang dikocok, masa terbaik daripada 15. Nombor anda akan berlainan:
+
+| | bina, `u64` | cari, `u64` | bina, `String` | cari, `String` |
+|---|---|---|---|---|
+| `HashMap::new()` | 14.7 ms | 5.8 ms | 42 ms | 21 ms |
+| `with_capacity` | 8.4 ms | 5.7 ms | 33 ms | 20 ms |
+| `FxHashMap` (`rustc-hash`) | 8.9 ms | 1.2 ms | 33 ms | 11 ms |
+| `FxHashMap` + kapasiti | 3.9 ms | 1.2 ms | 31 ms | 11 ms |
+
+`with_capacity` membantu semasa **membina** sahaja. Selepas itu kedua-dua peta sama besar, jadi beza kecil pada lajur "cari" hanyalah turun naik ukuran. Fx membantu kedua-duanya, dan paling ketara semasa mencari: kira-kira lima kali untuk `u64`, dua kali untuk `String`.
 
 ```rust
-use std::collections::HashMap;
-
-fn histogram(data: &[i32]) -> HashMap<i32, usize> {
-    let mut freq = HashMap::new();
-    for &x in data {
-        *freq.entry(x).or_insert(0) += 1;
-    }
-    freq
-}
+use rustc_hash::FxHashMap; // rustc-hash = "2"
 
 fn main() {
-    let dadu = vec![1,2,3,2,1,4,5,2,3,1,1,6,2,4];
-    let freq  = histogram(&dadu);
-
-    // Print sorted
-    let mut sorted: Vec<_> = freq.iter().collect();
-    sorted.sort_by_key(|&(&k, _)| k); // edition 2024: tulis & luar secara eksplisit
-
-    println!("Keputusan balingan dadu:");
-    for (nilai, kali) in sorted {
-        let bar: String = "█".repeat(*kali);
-        println!("  {} | {} ({}x)", nilai, bar, kali);
-    }
+    let mut m: FxHashMap<u64, &str> = FxHashMap::default(); // bukan new()
+    m.insert(7, "tujuh");
+    println!("{:?}", m.get(&7));
 }
 ```
 
+```text
+Some("tujuh")
+```
+
+⚠️ **Jangan guna Fx untuk kunci daripada orang luar** (parameter URL, nama pengguna). Hasher lalai Rust, SipHash, bermula dengan benih rawak supaya tiada siapa boleh meneka kunci yang semuanya jatuh di tempat yang sama. Fx tiada
+perlindungan itu.
+
+---
+# 🔬 Di Bawah Tabir
+
+1. **Perlanggaran (*collision*) itu biasa.** Dua kunci berbeza boleh mendapat tempat yang sama. Peta itu kemudian mencuba tempat seterusnya, dan `==` memastikan anda mendapat kunci yang betul. Data tidak pernah bercampur; carian hanya lebih lambat.
+2. **O(1) ialah purata.** Kos hash bergantung pada panjang kunci: `String` 1 KB dibaca sepenuhnya pada setiap carian.
+3. **Ia membesar berganda-ganda.** Dalam versi ini, ruangnya 3, 7, 14, 28, 56, 112. Setiap kali, semua item dipindahkan. `with_capacity(100)` memberi sekurang-kurangnya 100.
+4. **`get("teh")` pada kunci `String` berfungsi melalui `Borrow`:** `String` boleh dipinjam sebagai `str`, dan kedua-duanya memberi hash yang sama. `(String, String)` tidak boleh dipinjam sebagai `(&str, &str)`.
+
 ---
 
-## Cache / Memoization
+# 🧪 Dari Salah ke Betul: 5 Ralat
 
-```rust
+`m["x"] = 5` (E0594), kunci tanpa `Hash`, dan membuang semasa membaca sudah ada dalam [Collections](collection.md#-dari-salah-ke-betul-5-ralat).
+
+## Ralat 1: kunci yang sudah dipindahkan
+
+```rust,compile_fail,E0382
 use std::collections::HashMap;
 
-// Fibonacci dengan memoization guna HashMap sebagai cache
-fn fib(n: u64, cache: &mut HashMap<u64, u64>) -> u64 {
-    if n <= 1 {
+fn main() {
+    let nama = String::from("Siti");
+    let mut umur = HashMap::new();
+    umur.insert(nama, 30);
+    println!("{nama} didaftarkan, {} orang", umur.len());
+}
+```
+
+```text
+error[E0382]: borrow of moved value: `nama`
+6 |     umur.insert(nama, 30);
+  |                 ---- value moved here
+7 |     println!("{nama} didaftarkan, {} orang", umur.len());
+  |                ^^^^ value borrowed here after move
+```
+
+**Kenapa:** peta memiliki kuncinya. **Betulkan:** cetak dahulu, kemudian `insert`. Jika itu tidak boleh, `nama.clone()`.
+
+## Ralat 2: `*get_mut()`
+
+```rust,compile_fail,E0614
+use std::collections::HashMap;
+
+fn main() {
+    let mut stok = HashMap::from([("Teh", 5)]);
+    *stok.get_mut("Teh") += 1;
+    println!("{stok:?}");
+}
+```
+
+```text
+error[E0614]: type `Option<&mut {integer}>` cannot be dereferenced
+5 |     *stok.get_mut("Teh") += 1;
+  |     ^^^^^^^^^^^^^^^^^^^^ can't be dereferenced
+```
+
+**Kenapa:** kunci itu mungkin tiada, jadi `get_mut` memberi `Option`. **Betulkan:** putuskan apa yang patut berlaku. Tiada ialah kesilapan: `if let Some(n) = stok.get_mut("Teh") { *n += 1; } else { … }`. Tiada bermaksud sifar:
+`*stok.entry("Teh").or_insert(0) += 1`.
+
+## Ralat 3: tuple `String` dicari dengan `&str`
+
+```rust,compile_fail,E0308
+use std::collections::HashMap;
+
+fn main() {
+    let mut stok: HashMap<(String, String), u32> = HashMap::new();
+    stok.insert(("Utara".to_string(), "Teh".to_string()), 5);
+    println!("{:?}", stok.get(&("Utara", "Teh")));
+}
+```
+
+```text
+error[E0308]: mismatched types
+6 |     println!("{:?}", stok.get(&("Utara", "Teh")));
+  |                                 ^^^^^^^ expected `String`, found `&str`
+```
+
+**Kenapa:** keajaiban `String` → `&str` tidak masuk ke dalam tuple. **Betulkan:** bina kunci penuh, `&("Utara".to_string(), "Teh".to_string())`. Jika carian itu kerap, guna peta bersarang, atau `id` integer sebagai kunci.
+
+## Ralat 4: `get`, kemudian `insert`, dalam satu fungsi
+
+```rust,compile_fail,E0502
+use std::collections::HashMap;
+
+fn panjang<'a>(cache: &'a mut HashMap<String, usize>, teks: &str) -> &'a usize {
+    if let Some(n) = cache.get(teks) {
         return n;
     }
-
-    // Semak cache dulu
-    if let Some(&hasil) = cache.get(&n) {
-        return hasil;  // dah kira sebelum ni, return terus
-    }
-
-    // Belum ada — kira dan simpan dalam cache
-    let hasil = fib(n - 1, cache) + fib(n - 2, cache);
-    cache.insert(n, hasil);
-    hasil
+    cache.insert(teks.to_string(), teks.chars().count());
+    &cache[teks]
 }
 
 fn main() {
-    let mut cache: HashMap<u64, u64> = HashMap::new();
-
-    for i in [10, 20, 30, 40, 50] {
-        let hasil = fib(i, &mut cache);
-        println!("fib({}) = {}", i, hasil);
-    }
-
-    println!("Cache size: {} entries", cache.len());
+    let mut cache = HashMap::new();
+    println!("{}", panjang(&mut cache, "roti"));
 }
 ```
 
+```text
+error[E0502]: cannot borrow `*cache` as mutable because it is also borrowed as immutable
+4 |     if let Some(n) = cache.get(teks) {
+  |                      ----- immutable borrow occurs here
+5 |         return n;
+  |                - returning this value requires that `*cache` is borrowed for `'a`
+6 |     }
+7 |     cache.insert(teks.to_string(), teks.chars().count());
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+```
+
+**Kenapa:** anda memulangkan rujukan ke dalam peta, dan compiler menganggap pinjaman itu hidup sehingga hujung fungsi, termasuk di laluan yang tidak memulangkannya. Logik anda betul; pemeriksanya terlalu berhati-hati. **Betulkan:** badan fungsi menjadi satu baris:
+`cache.entry(teks.to_string()).or_insert_with(|| teks.chars().count())`. Atau pulangkan **nilai** (`usize`, dengan `return *n`), seperti dalam Bab 7.
+
+## Ralat 5: dua `get_mut` serentak
+
+```rust,compile_fail,E0499
+use std::collections::HashMap;
+
+fn main() {
+    let mut baki = HashMap::from([("Ali", 100), ("Siti", 50)]);
+    let dari = baki.get_mut("Ali").unwrap();
+    let ke = baki.get_mut("Siti").unwrap();
+    *dari -= 30;
+    *ke += 30;
+    println!("{baki:?}");
+}
+```
+
+```text
+error[E0499]: cannot borrow `baki` as mutable more than once at a time
+5 |     let dari = baki.get_mut("Ali").unwrap();
+  |                ---- first mutable borrow occurs here
+6 |     let ke = baki.get_mut("Siti").unwrap();
+  |              ^^^^ second mutable borrow occurs here
+7 |     *dari -= 30;
+  |     ----------- first borrow later used here
+```
+
+**Kenapa:** "Ali" dan "Siti" mungkin kunci yang sama. Compiler tidak tahu, dan soalannya bagus: apa yang patut berlaku jika Ali memindahkan wang kepada Ali? **Betulkan:** semak kedua-duanya dahulu, kemudian ubah **satu demi satu**. Anda akan melakukannya dalam makmal.
+(`get_disjoint_mut`, Rust 1.86+, memberi kedua-duanya serentak, tetapi **panic** dengan `duplicate keys found` jika kuncinya sama.)
+
 ---
 
-## 🧠 Brain Teaser #5 (Advanced)
+# ❓ Apa Jadi Kalau…?
 
-Tulis fungsi yang terima `Vec<&str>` dan return HashMap di mana:
-- Key = panjang perkataan
-- Value = Vec perkataan dengan panjang tersebut
+| Kalau… | Jawapan |
+|---|---|
+| …`let e = emel[&1];` dan nilainya `String`? | `E0507`. Pinjam `&emel[&1]`, atau `emel.remove(&1)` untuk mengambilnya. |
+| …saya bandingkan dua `HashMap` dengan `==`? | Berfungsi, dan mengabaikan susunan. |
+| …saya perlukan carian dua hala (kod → nama, nama → kod)? | Dua peta, dan **satu** fungsi yang mengubah kedua-duanya: [Collections](collection.md#bab-8-dua-collection-satu-kebenaran-). |
+| …saya hanya mahu tahu "sudah pernah nampak?" | [HashSet](hashsets.md). |
+| …beberapa thread menggunakannya serentak? | `Mutex<HashMap<…>>` atau `RwLock`: [Multithreading](multithreading.md). |
+| …kuncinya 0, 1, 2, 3 …? | Itu `Vec`. |
 
-Contoh input: `["cat", "dog", "rust", "go", "fn", "map"]`
-Expected output: `{2: ["go", "fn"], 3: ["cat", "dog", "map"], 4: ["rust"]}`
+---
+
+# 🏗️ Makmal: Kredit Kantin
+
+Setiap murid ada kad dengan kredit. Kad didaftarkan, ditambah nilai, dan kredit boleh dipindahkan kepada kawan. Kodnya compile tanpa amaran, dan kredit lenyap.
+
+## Kod Permulaan
+
+`cargo new kantin`, kemudian ganti `src/main.rs`:
+
+```rust
+use std::collections::{BTreeMap, HashMap};
+
+struct Kad {
+    kelas: String,
+    sen: u64,
+}
+
+#[derive(Default)]
+struct Kantin {
+    kad: HashMap<String, Kad>,
+}
+
+/// Satu-satunya bentuk nombor kad di dalam peta: "a-102 " menjadi "A102".
+fn kunci(teks: &str) -> String {
+    teks.trim().to_string()
+}
+
+impl Kantin {
+    fn daftar(&mut self, kad: &str, kelas: &str) -> Result<(), String> {
+        self.kad.insert(kunci(kad), Kad { kelas: kelas.to_string(), sen: 0 });
+        Ok(())
+    }
+
+    /// Tambah nilai, dan pulangkan baki baru.
+    fn tambah(&mut self, kad: &str, sen: u64) -> Result<u64, String> {
+        let k = kunci(kad);
+        match self.kad.get_mut(&k) {
+            Some(kad) => {
+                kad.sen += sen;
+                Ok(kad.sen)
+            }
+            None => Err(format!("tiada kad {k}")),
+        }
+    }
+
+    /// None: kad itu tidak wujud.
+    fn baki(&self, kad: &str) -> Option<u64> {
+        Some(self.kad.get(&kunci(kad)).map_or(0, |k| k.sen))
+    }
+
+    fn pindah(&mut self, dari: &str, ke: &str, sen: u64) -> Result<(), String> {
+        let baki_dari = self.baki(dari).unwrap_or(0);
+        let baki_ke = self.baki(ke).unwrap_or(0);
+        if baki_dari < sen {
+            return Err(format!("baki {} tidak cukup", kunci(dari)));
+        }
+        self.tetapkan(dari, baki_dari - sen)?;
+        self.tetapkan(ke, baki_ke + sen)
+    }
+
+    fn tetapkan(&mut self, kad: &str, sen: u64) -> Result<(), String> {
+        let k = kunci(kad);
+        let Some(kad) = self.kad.get_mut(&k) else {
+            return Err(format!("tiada kad {k}"));
+        };
+        kad.sen = sen;
+        Ok(())
+    }
+
+    /// Jumlah baki bagi setiap kelas.
+    fn ikut_kelas(&self) -> BTreeMap<String, u64> {
+        let mut jumlah = BTreeMap::new();
+        for kad in self.kad.values() {
+            jumlah.insert(kad.kelas.clone(), kad.sen);
+        }
+        jumlah
+    }
+}
+
+fn main() -> Result<(), String> {
+    let mut k = Kantin::default();
+    k.daftar("A-102", "5 Bestari")?;
+    k.daftar("A-103", "5 Bestari")?;
+    k.daftar("B-201", "4 Cekal")?;
+
+    println!("tambah: {:?}", k.tambah("A-102", 1000));
+    println!("tambah: {:?}", k.tambah(" a102", 500));
+    println!("daftar semula: {:?}", k.daftar("a-102", "5 Bestari"));
+    println!("pindah: {:?}", k.pindah("A-102", "A-103", 400));
+    println!("pindah: {:?}", k.pindah("A-102", "A-999", 100));
+    println!("pindah: {:?}", k.pindah("A-102", "a102", 100));
+    println!("baki A-102: {:?}", k.baki("A-102"));
+    println!("baki C-001: {:?}", k.baki("C-001"));
+    println!("{:?}", k.ikut_kelas());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A1 dan A2 dalam kelas "X", B1 dalam kelas "Y". Baki: 500, 200, 50.
+    fn kantin() -> Kantin {
+        let mut k = Kantin::default();
+        for (kad, kelas, sen) in [("A1", "X", 500), ("A2", "X", 200), ("B1", "Y", 50)] {
+            k.daftar(kad, kelas).unwrap();
+            k.tambah(kad, sen).unwrap();
+        }
+        k
+    }
+
+    #[test]
+    fn tambah_terkumpul() {
+        assert_eq!(kantin().tambah("A1", 25), Ok(525));
+        assert_eq!(kantin().tambah("Z9", 25), Err("tiada kad Z9".to_string()));
+    }
+
+    #[test]
+    fn pindah_biasa() {
+        let mut k = kantin();
+        assert_eq!(k.pindah("A1", "A2", 100), Ok(()));
+        assert_eq!((k.kad["A1"].sen, k.kad["A2"].sen), (400, 300));
+    }
+
+    #[test]
+    fn pindah_melebihi_baki() {
+        let mut k = kantin();
+        assert_eq!(k.pindah("B1", "A1", 51), Err("baki B1 tidak cukup".to_string()));
+        assert_eq!((k.kad["B1"].sen, k.kad["A1"].sen), (50, 500));
+    }
+
+    #[test]
+    fn satu_kad_banyak_ejaan() {
+        for ejaan in ["A102", "a102", " A-102 ", "a 102"] {
+            assert_eq!(kunci(ejaan), "A102");
+        }
+    }
+
+    #[test]
+    fn daftar_dua_kali_ditolak() {
+        let mut k = kantin();
+        assert_eq!(k.daftar("A1", "Y"), Err("kad A1 sudah didaftarkan".to_string()));
+        assert_eq!(k.kad["A1"].sen, 500);
+    }
+
+    #[test]
+    fn kad_tiada_bukan_baki_sifar() {
+        assert_eq!(kantin().baki("Z9"), None);
+        assert_eq!(kantin().baki("B1"), Some(50));
+    }
+
+    #[test]
+    fn pindah_gagal_tidak_mengubah_apa_apa() {
+        let mut k = kantin();
+        assert_eq!(k.pindah("A1", "Z9", 100), Err("tiada kad Z9".to_string()));
+        assert_eq!(k.kad["A1"].sen, 500);
+        assert_eq!(k.pindah("A1", "A1", 100), Err("kad yang sama".to_string()));
+        assert_eq!(k.kad["A1"].sen, 500);
+    }
+
+    #[test]
+    fn jumlah_setiap_kelas() {
+        let jumlah = kantin().ikut_kelas();
+        assert_eq!((jumlah["X"], jumlah["Y"]), (700, 50));
+    }
+}
+```
+
+`cargo test` sekarang: 3 lulus, 5 gagal.
+
+Jalankan `cargo run` juga. A-102 mula dengan 1000, dan memindahkan 400 dengan betul. Kemudian dua pemindahan **gagal**, dan bakinya 400. Ke mana perginya 200?
+
+## Tugasan
+
+1. **`kunci`**: `"a102"`, `" A-102 "` dan `"a 102"` ialah kad yang sama. Simpan huruf dan angka sahaja, dalam huruf besar.
+2. **`daftar`**: mendaftar kad yang sudah ada mengosongkan bakinya. Tolak dengan `kad … sudah didaftarkan`.
+3. **`baki`**: kad yang tiada bukan kad yang kosong.
+4. **`pindah`**: pemindahan yang gagal tidak boleh mengubah apa-apa. Dan bagaimana dengan kad yang sama?
+5. **`ikut_kelas`**: jumlah, bukan yang terakhir.
+
+**Output yang dijangka:**
+
+```text
+tambah: Ok(1000)
+tambah: Ok(1500)
+daftar semula: Err("kad A102 sudah didaftarkan")
+pindah: Ok(())
+pindah: Err("tiada kad A999")
+pindah: Err("kad yang sama")
+baki A-102: Some(1100)
+baki C-001: None
+{"4 Cekal": 0, "5 Bestari": 1500}
+```
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1 — kunci</summary>
+
+`c.is_ascii_alphanumeric()` dan `c.to_ascii_uppercase()`, satu `char` demi satu.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — daftar</summary>
+
+`match self.kad.entry(…)` dengan `Entry::Occupied` dan `Entry::Vacant`. `e.key()` memberi kuncinya.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — baki</summary>
+
+`get` sudah memberi `Option`. `.map(|k| k.sen)` menukar isinya dan membiarkan `None`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — pindah</summary>
+
+Bandingkan **`kunci`** kedua-duanya, bukan teks asal. Kemudian baca kedua-dua baki dengan `ok_or_else(…)?`. Hanya selepas semuanya lulus, panggil `tetapkan`. `checked_sub` memberi `None` jika baki tidak cukup.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — ikut_kelas</summary>
+
+`BTreeMap` juga ada `entry`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Tambah `use std::collections::hash_map::Entry;` di atas. `tambah`, `tetapkan` dan `main` tidak berubah.
+
+```rust,ignore
+/// Satu-satunya bentuk nombor kad di dalam peta: "a-102 " menjadi "A102".
+fn kunci(teks: &str) -> String {
+    let mut hasil = String::new();
+    for c in teks.chars() {
+        if c.is_ascii_alphanumeric() {
+            hasil.push(c.to_ascii_uppercase());
+        }
+    }
+    hasil
+}
+
+// dalam impl Kantin:
+    fn daftar(&mut self, kad: &str, kelas: &str) -> Result<(), String> {
+        match self.kad.entry(kunci(kad)) {
+            Entry::Occupied(e) => Err(format!("kad {} sudah didaftarkan", e.key())),
+            Entry::Vacant(e) => {
+                e.insert(Kad { kelas: kelas.to_string(), sen: 0 });
+                Ok(())
+            }
+        }
+    }
+
+    /// None: kad itu tidak wujud.
+    fn baki(&self, kad: &str) -> Option<u64> {
+        self.kad.get(&kunci(kad)).map(|k| k.sen)
+    }
+
+    fn pindah(&mut self, dari: &str, ke: &str, sen: u64) -> Result<(), String> {
+        let (d, k) = (kunci(dari), kunci(ke));
+        if d == k {
+            return Err("kad yang sama".to_string());
+        }
+        // Semak semuanya dahulu ...
+        let baki_dari = self.baki(&d).ok_or_else(|| format!("tiada kad {d}"))?;
+        let baki_ke = self.baki(&k).ok_or_else(|| format!("tiada kad {k}"))?;
+        let Some(tinggal) = baki_dari.checked_sub(sen) else {
+            return Err(format!("baki {d} tidak cukup"));
+        };
+        // ... kemudian ubah kedua-duanya
+        self.tetapkan(&d, tinggal)?;
+        self.tetapkan(&k, baki_ke + sen)
+    }
+
+    /// Jumlah baki bagi setiap kelas.
+    fn ikut_kelas(&self) -> BTreeMap<String, u64> {
+        let mut jumlah = BTreeMap::new();
+        for kad in self.kad.values() {
+            *jumlah.entry(kad.kelas.clone()).or_insert(0) += kad.sen;
+        }
+        jumlah
+    }
+```
+
+`cargo test` → `8 passed`.
+
+**Kenapa begini:**
+
+- **Semak semuanya, kemudian ubah.** Kod asal menolak daripada penghantar sebelum mengetahui penerima wujud. Dalam database, *transaction* melakukannya untuk anda; dalam `HashMap`, susunan baris anda sahaja.
+- `d == k` mesti disemak pada kunci yang sudah dibakukan. Dengan teks asal, `"A-102"` dan `"a102"` nampak seperti dua orang. Tanpa semakan itu, kedua-dua baki dibaca dahulu, dan yang kedua menimpa yang pertama: kredit tercipta daripada udara.
+- `sen` ialah `u64`. Dengan `i64`, `pindah("A1", "B1", -100)` **mencuri** 100 daripada B1, dan semua semakan lulus.
+- Membuang terlalu banyak juga berbahaya. `kunci` ini menganggap `"A1-02"` dan `"A10-2"` kad yang sama. Itu betul hanya jika sekolah anda tidak pernah mengeluarkan kedua-duanya.
+- `kunci("--")` memberi teks kosong, dan kad kosong boleh didaftarkan. Lihat Cabaran 1.
+</details>
+
+## 🏆 Cabaran
+
+1. Jadikan nombor kad satu jenis, `struct NoKad(String)`, dengan `NoKad::baru(teks) -> Result<NoKad, String>` yang menolak teks kosong. Berapa panggilan `kunci` yang hilang?
+2. Tambah `buang(&mut self, kad)`. Apa yang patut berlaku jika kad itu masih ada kredit?
+3. Simpan sejarah setiap kad: `HashMap<String, Vec<Transaksi>>`. Bolehkah baki dikira daripadanya? Yang mana satu kebenarannya?
+4. Cari tiga kad dengan kredit tertinggi. Ujian anda mesti lulus setiap kali, walaupun ada seri.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Anda mengira berapa kali setiap perkataan muncul. Yang mana?
+
+- A) `if m.contains_key(w) { m.insert(w, 1); }`  B) `*m.entry(w).or_insert(0) += 1`  C) `m.insert(w, m[w] + 1)`  D) `m.get(w).unwrap() + 1`
+
+<details><summary>Jawapan</summary>
+
+**B.** C panic pada perkataan yang pertama kali muncul. D juga panic, dan tidak menyimpan apa-apa. A hanya menulis 1, dan hanya untuk yang sudah ada.
+</details>
+
+**2. Ramal output.**
 
 ```rust
 use std::collections::HashMap;
 
-fn kumpul_ikut_panjang<'a>(perkataan: &[&'a str]) -> HashMap<usize, Vec<&'a str>> {
-    let mut hasil: HashMap<usize, Vec<&str>> = HashMap::new();
-    for &p in perkataan {
-        hasil.entry(p.len()).or_insert_with(Vec::new).push(p);
-    }
-    hasil
-}
-
 fn main() {
-    let input = vec!["cat", "dog", "rust", "go", "fn", "map"];
-    let kumpul = kumpul_ikut_panjang(&input);
-    let mut sorted: Vec<_> = kumpul.iter().collect();
-    sorted.sort_by_key(|&(&k, _)| k); // edition 2024: tulis & luar secara eksplisit
-    for (panjang, senarai) in sorted {
-        println!("{}: {:?}", panjang, senarai);
-    }
+    let mut m = HashMap::from([("a", 1)]);
+    let x = m.insert("a", 2);
+    let y = m.insert("A", 3);
+    m.entry("a").and_modify(|v| *v *= 10).or_insert(99);
+    println!("{x:?} {y:?} {} {}", m["a"], m.len());
 }
 ```
+
+<details><summary>Jawapan</summary>
+
+`Some(1) None 20 2`. `"a"` dan `"A"` ialah dua kunci. `and_modify` berjalan kerana `"a"` ada, jadi 99 tidak digunakan.
+</details>
+
+**3. Cari bug.** Siti mendaftar dengan `Siti@example.com`. Dia tidak pernah berjaya log masuk, walaupun menaip emel yang sama. Kodnya: `insert(emel, …)` semasa mendaftar, `get(&emel.to_lowercase())` semasa log masuk.
+
+<details><summary>Jawapan</summary>
+
+Kunci dibakukan semasa mencari, tetapi tidak semasa memasukkan. Akaun itu disimpan di bawah `"Siti@example.com"`, tetapi carian sentiasa meminta `"siti@example.com"`. Satu fungsi `kunci()`, digunakan di semua tempat, dan bakukan data yang sudah tersimpan.
+</details>
+
+**4. Betulkan.** `let harga = m.get(&kod).copied().unwrap_or(0);` dalam pengiraan bil. Kod yang tersalah eja memberi barang percuma.
+
+<details><summary>Jawapan</summary>
+
+`let harga = m.get(&kod).copied().ok_or_else(|| format!("kod tidak dikenali: {kod}"))?;`. Di sini tiada **bukan** sifar.
+</details>
+
+**5. Terangkan.** Kenapa kunci tidak boleh diubah melalui `iter_mut()`?
+
+<details><summary>Jawapan</summary>
+
+Tempat item ditentukan oleh hash kuncinya. Jika kunci berubah di tempatnya, item itu berada di tempat kunci yang lama, dan carian dengan kunci baru tidak akan menemuinya. `iter_mut` memberi `(&K, &mut V)`: hanya nilai yang boleh diubah.
+</details>
+
+**6. Senario.** Laman web anda menyimpan cache halaman dalam `HashMap<String, String>` dengan URL sebagai kunci. Selepas seminggu, server kehabisan ingatan. Kenapa, dan apa lagi yang mungkin salah?
+
+<details><summary>Jawapan</summary>
+
+Setiap URL yang berbeza, termasuk `?x=1`, `?x=2`, …, ialah kunci baru, dan tiada apa yang pernah dibuang. Sesiapa sahaja boleh mengisinya. Hadkan saiz, beri masa luput, dan bakukan URL. Dan jika halaman berbeza bagi setiap pengguna, URL sahaja bukan kunci yang
+lengkap: seorang pengguna akan melihat halaman pengguna lain.
 </details>
 
 ---
 
-# BAB 10: Mini Project — Sistem Markah Pelajar 📊
+# 📌 Intipati
 
-## Bina sistem lengkap guna HashMap!
+- **Kunci ialah identiti.** Bakukan teks dengan satu fungsi, di setiap pintu.
+- Tiada bukan sifar. `get` memberitahu bezanya; `unwrap_or(0)` memadamkannya.
+- `insert` menimpa, dan memulangkan yang lama.
+- `entry` mencari sekali: kira, kumpul, atau tolak pendua.
+- Semak semuanya, kemudian ubah.
+- Lambat? Ukur, `with_capacity`, dan akhir sekali hasher.
 
-```rust
-use std::collections::HashMap;
+# 🔗 Sambung Pengetahuan
 
-#[derive(Debug, Clone)]
-struct Rekod {
-    markah:   Vec<u32>,
-    kehadiran: u32,  // hari hadir
-}
-
-impl Rekod {
-    fn baru() -> Self {
-        Rekod { markah: Vec::new(), kehadiran: 0 }
-    }
-
-    fn purata(&self) -> f64 {
-        if self.markah.is_empty() {
-            return 0.0;
-        }
-        self.markah.iter().sum::<u32>() as f64 / self.markah.len() as f64
-    }
-
-    fn gred(&self) -> &str {
-        match self.purata() as u32 {
-            90..=100 => "A+",
-            80..=89  => "A",
-            70..=79  => "B",
-            60..=69  => "C",
-            50..=59  => "D",
-            _        => "Gagal",
-        }
-    }
-}
-
-struct SistemMarkah {
-    data: HashMap<String, Rekod>,
-}
-
-impl SistemMarkah {
-    fn baru() -> Self {
-        SistemMarkah { data: HashMap::new() }
-    }
-
-    fn daftar(&mut self, nama: &str) {
-        self.data.entry(nama.to_string()).or_insert_with(Rekod::baru);
-        println!("✔ {} didaftarkan", nama);
-    }
-
-    fn tambah_markah(&mut self, nama: &str, markah: u32) {
-        match self.data.get_mut(nama) {
-            Some(rekod) => {
-                rekod.markah.push(markah);
-                println!("✔ Markah {} ditambah untuk {}", markah, nama);
-            }
-            None => println!("✘ '{}' tidak dijumpai. Daftar dulu!", nama),
-        }
-    }
-
-    fn rekod_hadir(&mut self, nama: &str) {
-        if let Some(rekod) = self.data.get_mut(nama) {
-            rekod.kehadiran += 1;
-        }
-    }
-
-    fn laporan(&self) {
-        println!("\n{}", "═".repeat(55));
-        println!("{:^55}", "LAPORAN AKHIR PELAJAR");
-        println!("{}", "═".repeat(55));
-        println!("{:<15} {:>8} {:>6} {:>10} {:>8}",
-            "Nama", "Purata", "Gred", "Kehadiran", "Markah");
-        println!("{}", "─".repeat(55));
-
-        let mut senarai: Vec<(&String, &Rekod)> = self.data.iter().collect();
-        senarai.sort_by(|a, b| {
-            b.1.purata().partial_cmp(&a.1.purata()).unwrap()
-        });
-
-        for (nama, rekod) in &senarai {
-            println!("{:<15} {:>8.1} {:>6} {:>10} {:>8?}",
-                nama, rekod.purata(), rekod.gred(),
-                rekod.kehadiran, rekod.markah);
-        }
-
-        println!("{}", "═".repeat(55));
-
-        // Statistik kelas
-        let semua_purata: Vec<f64> = self.data.values()
-            .map(|r| r.purata())
-            .collect();
-
-        let jumlah: f64 = semua_purata.iter().sum();
-        let purata_kelas = jumlah / semua_purata.len() as f64;
-        let tertinggi = semua_purata.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        let terendah  = semua_purata.iter().cloned().fold(f64::INFINITY, f64::min);
-
-        println!("Purata Kelas : {:.1}", purata_kelas);
-        println!("Markah Tinggi: {:.1}", tertinggi);
-        println!("Markah Rendah: {:.1}", terendah);
-
-        // Taburan gred
-        let mut taburan: HashMap<&str, usize> = HashMap::new();
-        for rekod in self.data.values() {
-            *taburan.entry(rekod.gred()).or_insert(0) += 1;
-        }
-        println!("\nTaburan Gred: {:?}", taburan);
-    }
-}
-
-fn main() {
-    let mut sistem = SistemMarkah::baru();
-
-    // Daftar pelajar
-    for nama in &["Ali Ahmad", "Siti Hawa", "Amin Razak", "Zara Lina", "Razi Malik"] {
-        sistem.daftar(nama);
-    }
-
-    // Tambah markah
-    sistem.tambah_markah("Ali Ahmad",   85);
-    sistem.tambah_markah("Ali Ahmad",   90);
-    sistem.tambah_markah("Ali Ahmad",   88);
-    sistem.tambah_markah("Siti Hawa",   95);
-    sistem.tambah_markah("Siti Hawa",   92);
-    sistem.tambah_markah("Amin Razak",  70);
-    sistem.tambah_markah("Amin Razak",  65);
-    sistem.tambah_markah("Zara Lina",   78);
-    sistem.tambah_markah("Zara Lina",   82);
-    sistem.tambah_markah("Razi Malik",  55);
-    sistem.tambah_markah("Razi Malik",  60);
-    sistem.tambah_markah("TIADA",       50); // test nama tak wujud
-
-    // Rekod kehadiran
-    for nama in &["Ali Ahmad", "Siti Hawa", "Amin Razak"] {
-        for _ in 0..20 { sistem.rekod_hadir(nama); }
-    }
-    for _ in 0..18 { sistem.rekod_hadir("Zara Lina"); }
-    for _ in 0..15 { sistem.rekod_hadir("Razi Malik"); }
-
-    // Cetak laporan
-    sistem.laporan();
-}
-```
-
-**Output contoh:**
-```
-═══════════════════════════════════════════════════════
-              LAPORAN AKHIR PELAJAR
-═══════════════════════════════════════════════════════
-Nama             Purata   Gred  Kehadiran   Markah
-───────────────────────────────────────────────────────
-Siti Hawa          93.5     A+         20  [95, 92]
-Ali Ahmad          87.7      A         20  [85, 90, 88]
-Zara Lina          80.0      A         18  [78, 82]
-Amin Razak         67.5      C         20  [70, 65]
-Razi Malik         57.5      D         15  [55, 60]
-═══════════════════════════════════════════════════════
-Purata Kelas : 77.2
-Markah Tinggi: 93.5
-Markah Rendah: 57.5
-
-Taburan Gred: {"A+": 1, "A": 2, "C": 1, "D": 1}
-```
+| Bab | Bila |
+|---|---|
+| [HashSet](hashsets.md) | **Seterusnya:** kunci sahaja, tanpa nilai |
+| [Collections](collection.md) | `BTreeMap`, dan dua collection yang selaras |
+| [Teknik Array PHP → Rust](array_techniques.md) | Gabung, kumpul, susun ikut nilai |
+| [Derive](derive_guide.md) | `Hash` dan `Eq` untuk jenis sendiri |
+| [Redis](redis_integration.md) | Cache yang luput dan dikongsi |
 
 ---
 
-# 📋 Rujukan Pantas — HashMap Cheat Sheet
+# 📋 Rujukan Pantas: HashMap
 
-## Methods Paling Penting
-
-| Method | Kegunaan | Return |
-|--------|----------|--------|
-| `insert(k, v)` | Masukkan / ganti | `Option<V>` (nilai lama) |
-| `get(&k)` | Baca nilai | `Option<&V>` |
-| `get_mut(&k)` | Baca nilai (mutable) | `Option<&mut V>` |
-| `contains_key(&k)` | Semak kewujudan | `bool` |
-| `remove(&k)` | Padam | `Option<V>` |
-| `entry(k)` | Entry API | `Entry<K, V>` |
-| `len()` | Bilangan entry | `usize` |
-| `is_empty()` | Semak kosong | `bool` |
-| `clear()` | Padam semua | `()` |
-| `keys()` | Iterator keys | `Keys<K, V>` |
-| `values()` | Iterator values | `Values<K, V>` |
-| `iter()` | Iterator `(&K, &V)` | `Iter<K, V>` |
-| `iter_mut()` | Iterator `(&K, &mut V)` | `IterMut<K, V>` |
-| `retain(\|k,v\| ...)` | Padam mengikut syarat | `()` |
-
-## Entry API
-
-| Method | Kegunaan |
-|--------|----------|
-| `.or_insert(v)` | Insert `v` kalau key tiada |
-| `.or_insert_with(\|\| v)` | Insert dari closure kalau key tiada (lazy) |
-| `.or_default()` | Insert `Default::default()` kalau key tiada |
-| `.and_modify(\|v\| ...)` | Modify kalau key dah ada |
-
-## Buat HashMap Dari Data
-
-```rust
-// Dari array of tuples
-let m: HashMap<&str, i32> = [("a", 1), ("b", 2)].into_iter().collect();
-
-// Dari dua Vec
-let m: HashMap<_, _> = keys.into_iter().zip(vals.into_iter()).collect();
-
-// Kosong dengan kapasiti
-let m: HashMap<K, V> = HashMap::with_capacity(n);
-```
+| Mahu | Tulis | Hasil |
+|---|---|---|
+| baca | `m.get(k)` | `Option<&V>` |
+| ubah | `m.get_mut(k)` | `Option<&mut V>` |
+| masukkan atau ganti | `m.insert(k, v)` | `Option<V>`, yang lama |
+| buang | `m.remove(k)` | `Option<V>` |
+| ada atau tidak | `m.contains_key(k)` | `bool` |
+| kira | `*m.entry(k).or_insert(0) += 1` | |
+| kumpul | `m.entry(k).or_default().push(v)` | |
+| tolak pendua | `match m.entry(k) { Occupied … Vacant … }` | |
+| ubah semua nilai | `for v in m.values_mut()` | |
+| tapis | `m.retain(\|k, v\| …)` | |
+| daripada dua `Vec` | `a.into_iter().zip(b).collect()` | semak panjangnya dahulu |
+| tersusun untuk dicetak | `let mut v: Vec<_> = m.iter().collect(); v.sort();` | |
 
 ---
 
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu:
-
-1. **Kamus Dwibahasa** — input perkataan Melayu, dapat English (guna HashMap)
-2. **Skor Game** — leaderboard dengan top 5 pemain (HashMap + sort)
-3. **Inventory System** — tambah/tolak stok, alert kalau bawah minimum
-4. **Analisis Teks** — baca string, kira kekerapan setiap huruf
-
----
-
-*HashMap in Rust — dari `HashMap::new()` hingga pattern lanjutan. Selamat belajar!* 🦀
+*Tiga orang mengundi Nasi Lemak. Peta itu hanya mendengar ejaan mereka.* 🦀

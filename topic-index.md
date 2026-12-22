@@ -53,9 +53,12 @@ menerangkan semula dari awal.
 | Grid 2D (baris, lajur, jiran) | [Array › BAB 5: Grid  Baris dan Lajur](array.md#bab-5-grid--baris-dan-lajur-) | — |
 | Const generic | [Array › BAB 6: Const Generic  Fungsi untuk Semua Panjang](array.md#bab-6-const-generic--fungsi-untuk-semua-panjang-) | [Generics](generics.md) |
 | Teknik array PHP → Rust | [Teknik Array PHP → Rust](array_techniques.md) | [Cheat Sheet (PHP → Rust) › 9. Arrays](cheat-sheet.md#9-arrays) |
-| Gabung tetapan (`array_merge`, `+`, `extend`) | [Teknik Array PHP → Rust › BAB 5: Gabung  Empat Cara, Empat Jawapan](array_techniques.md#bab-5-gabung--empat-cara-empat-jawapan-) | [HashMap › Merge Dua HashMap](hashmap.md#merge-dua-hashmap) |
+| Gabung tetapan (`array_merge`, `+`, `extend`) | [Teknik Array PHP → Rust › BAB 5: Gabung  Empat Cara, Empat Jawapan](array_techniques.md#bab-5-gabung--empat-cara-empat-jawapan-) | — |
 | Baris `id`/`induk` menjadi pokok | [Teknik Array PHP → Rust › BAB 7: Baris Rata Menjadi Pokok](array_techniques.md#bab-7-baris-rata-menjadi-pokok-) | — |
 | `HashMap` & Entry API | [HashMap › BAB 5: Entry API  Pattern Paling Power](hashmap.md#bab-5-entry-api--pattern-paling-power-) | — |
+| Reka kunci: teks, `enum`, struct, tuple | [HashMap › BAB 3: Kunci  Apa Maksud Sama](hashmap.md#bab-3-kunci--apa-maksud-sama-) | [Derive › Custom Hash  Bila Nak Hash Sebahagian Field](derive_guide.md#custom-hash--bila-nak-hash-sebahagian-field) |
+| Cache dalam ingatan | [HashMap › BAB 7: Cache](hashmap.md#bab-7-cache-) | [Redis Integration](redis_integration.md) |
+| Hasher & `with_capacity` | [HashMap › BAB 8: HashMap Performance](hashmap.md#bab-8-hashmap-performance-) | [Benchmarking & Profiling](benchmarking.md) |
 | `HashSet` & operasi set | [HashSet › BAB 5: Set Operations  Union, Intersection, Difference](hashsets.md#bab-5-set-operations--union-intersection-difference-) | — |
 | `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | [HashSet › BAB 7: HashSet vs BTreeSet](hashsets.md#bab-7-hashset-vs-btreeset-) |
 | `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: Senarai: Vec dan VecDeque](collection.md#bab-2-senarai-vec-dan-vecdeque-) |
