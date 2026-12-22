@@ -159,7 +159,13 @@ menerangkan semula dari awal.
 | `#[macro_export]` & `$crate` | [Macros Deklaratif › BAB 8: Berkongsi Macro](macros_declarative.md#bab-8-berkongsi-macro-) | — |
 | Procedural macro & custom derive | [Derive › BAHAGIAN 10: Custom Derive](derive_guide.md#bahagian-10-custom-derive-) | [Macros Deklaratif › BAB 10: Procedural Macro](macros_declarative.md#bab-10-procedural-macro-) |
 | `unsafe` & raw pointer | [Unsafe Rust](unsafe_rust.md) | — |
-| FFI (panggil C) | [Unsafe Rust › BAB 6: FFI  Foreign Function Interface](unsafe_rust.md#bab-6-ffi--foreign-function-interface-) | — |
+| FFI (panggil C) | [Unsafe Rust › BAB 6: FFI: Bercakap dengan C dan PHP](unsafe_rust.md#bab-6-ffi-bercakap-dengan-c-dan-php-) | — |
+| Panggil Rust daripada PHP | [Unsafe Rust › Dipanggil oleh PHP](unsafe_rust.md#dipanggil-oleh-php) | — |
+| Undefined behavior & Miri | [Unsafe Rust › BAB 3: Undefined Behavior dan Miri](unsafe_rust.md#bab-3-undefined-behavior-dan-miri-) | [Data Race Detection › BAB 8: Miri  Undefined Behavior Detector](data_race_detection.md#bab-8-miri--undefined-behavior-detector-) |
+| `// SAFETY:` & API *sound* | [Unsafe Rust › BAB 5: API Selamat di Atas Kod Unsafe](unsafe_rust.md#bab-5-api-selamat-di-atas-kod-unsafe-) | [Unsafe Rust › BAB 4: Kontrak: unsafe fn dan // SAFETY:](unsafe_rust.md#bab-4-kontrak-unsafe-fn-dan--safety-) |
+| `static mut` & penggantinya | [Unsafe Rust › BAB 7: static mut, dan Penggantinya](unsafe_rust.md#bab-7-static-mut-dan-penggantinya-) | — |
+| `transmute` & `union` | [Unsafe Rust › BAB 9: transmute dan union](unsafe_rust.md#bab-9-transmute-dan-union-) | — |
+| `GlobalAlloc` | [Unsafe Rust › GlobalAlloc: Mengira Peruntukan Memori](unsafe_rust.md#globalalloc-mengira-peruntukan-memori) | — |
 | Thread, `spawn`, `join` | [Multithreading](multithreading.md) | — |
 | `Arc<Mutex<T>>` & `RwLock` | [Multithreading › BAB 5: Mutex  Thread-Safe Mutability](multithreading.md#bab-5-mutex--thread-safe-mutability-) | [Interior Mutability › BAB 5: Mutex<T>  Thread-safe Mutability](interior_mutability.md#bab-5-mutext--thread-safe-mutability-) |
 | Channel (`std::sync::mpsc`) | [Multithreading › BAB 7: Channels  Komunikasi Antara Thread](multithreading.md#bab-7-channels--komunikasi-antara-thread-) | [Queue › BAB 6: Antara Thread](queue_operations.md#bab-6-antara-thread-) |

@@ -85,7 +85,7 @@ aplikasi web production:
 | Pustaka Pembalut (Wrapper Library) | [Orphan Rule › Makmal: Pustaka Pembalut](orphan_rule.md#-makmal-pustaka-pembalut) | newtype, RFC 2451, extension trait, blanket impl |
 | Undo/Redo (Command Pattern) | [Design Patterns › Makmal: Undo/Redo dengan Command Pattern](design_patterns.md#-makmal-undoredo-dengan-command-pattern) | trait object, `Box<dyn>`, undo/redo |
 | Kaunter Tanpa Ulangan | [Macros Deklaratif › Makmal: Kaunter Tanpa Ulangan](macros_declarative.md#-makmal-kaunter-tanpa-ulangan) | `macro_rules!`, enum daripada satu senarai |
-| Safe Wrapper untuk C Library | [Unsafe Rust › BAB 10: Mini Project  Safe Wrapper untuk C Library](unsafe_rust.md#bab-10-mini-project--safe-wrapper-untuk-c-library-) | FFI, `unsafe`, RAII |
+| Pembungkus Stok yang Tidak Boleh Disalahguna | [Unsafe Rust › Makmal: Pembungkus Stok yang Tidak Boleh Disalahguna](unsafe_rust.md#-makmal-pembungkus-stok-yang-tidak-boleh-disalahguna) | FFI, `unsafe`, `NonNull`, `Drop` |
 | Parallel File Processor | [Multithreading › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel, Rayon |
 | Audit Data Race | [Data Race Detection › BAB 10: Mini Project  Audit Data Race](data_race_detection.md#bab-10-mini-project--audit-data-race-) | Send/Sync, atomic, TSan |
 | High-Performance Counter | [Atomic & Cache › B5: Mini Project  High-Performance Counter](atomic_cache.md#b5-mini-project--high-performance-counter-) | atomic, false sharing |
