@@ -287,22 +287,36 @@ fn main() {
 
 ## Kes 3: Test & Debugging
 
-```rust,ignore
+```rust
+#[derive(Debug, Clone, PartialEq)]
+struct Dokumen {
+    tajuk: String,
+    diproses: bool,
+}
+
+fn transform(mut d: Dokumen) -> Dokumen {
+    d.diproses = true;
+    d
+}
+
+fn main() {
+    let d = Dokumen { tajuk: "contoh".to_string(), diproses: false };
+    println!("{:?}", transform(d));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn test_transform() {
-        let asal = BuatData::baru("contoh");
+    fn transform_hanya_mengubah_status() {
+        let asal = Dokumen { tajuk: "contoh".to_string(), diproses: false };
 
-        // ✔ Clone dalam test adalah FINE — performance tidak kritikal
-        let klon = asal.clone();
-        let hasil = transform(asal);
+        // ✔ Clone dalam test adalah FINE: `transform` mengambil nilainya,
+        //   dan kita masih perlukan `asal` untuk membandingkan
+        let hasil = transform(asal.clone());
 
-        // Bandingkan hasil dengan klon asal
-        assert_ne!(hasil, klon);
-        assert_eq!(hasil.diproses, true);
+        assert_eq!(hasil, Dokumen { diproses: true, ..asal });
     }
 }
 ```

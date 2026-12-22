@@ -1699,6 +1699,9 @@ impl PengawalLogMasuk {
         e.1 = sekarang;
     }
 
+    // `rekod_berjaya` tidak berubah
+}
+
 fn nama_fail_selamat(input: &str) -> Option<String> {
     let ok = !input.is_empty()
         && input.chars().count() <= 100
