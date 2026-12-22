@@ -41,7 +41,7 @@ aplikasi web production:
 | Interpreter Ekspresi (kalkulator) | [Match & Pattern Matching › Makmal: Interpreter Ekspresi](match_advanced.md#-makmal-interpreter-ekspresi) | enum rekursif, `match`, `Box` |
 | Pengurai Log | [if let, while let, let else › Makmal: Pengurai Log](if_let.md#-makmal-pengurai-log) | if-let chain, `let else`, `while let`, `next_if` |
 | Pembaca Fail Tetapan | [Destructuring › Makmal: Pembaca Fail Tetapan](destructuring.md#-makmal-pembaca-fail-tetapan) | slice pattern, struct tanpa `..`, `match` pada tuple |
-| Susun Projek API | [Modules & Struktur Projek › BAB 10: Mini Project  Susun Projek KADA API](modules_project_structure.md#bab-10-mini-project--susun-projek-kada-api-) | module, `pub`, crate lib + bin |
+| Pecahkan Satu Fail | [Modules & Struktur Projek › Makmal: Pecahkan Satu Fail](modules_project_structure.md#-makmal-pecahkan-satu-fail) | `mod`, privasi, `pub use`, crate lib + bin |
 
 
 ## Tahap 2 · Pertengahan

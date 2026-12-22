@@ -253,7 +253,7 @@ P = {
   ("Interpreter Ekspresi (kalkulator)", ref("match_advanced", "Makmal: Interpreter"), "enum rekursif, `match`, `Box`"),
   ("Pengurai Log", ref("if_let", "Makmal: Pengurai Log"), "if-let chain, `let else`, `while let`, `next_if`"),
   ("Pembaca Fail Tetapan", ref("destructuring", "Makmal: Pembaca Fail Tetapan"), "slice pattern, struct tanpa `..`, `match` pada tuple"),
-  ("Susun Projek API", ref("modules_project_structure", "Mini Project"), "module, `pub`, crate lib + bin"),
+  ("Pecahkan Satu Fail", ref("modules_project_structure", "Makmal: Pecahkan Satu Fail"), "`mod`, privasi, `pub use`, crate lib + bin"),
  ],
  "Tahap 2 · Pertengahan": [
   ("Senarai Tugasan CLI", ref("vector", "Mini Project — Senarai Tugasan"), "`Vec`, iterator, sort"),
