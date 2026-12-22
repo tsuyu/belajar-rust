@@ -20,8 +20,8 @@
 > Trait itu sendiri, associated type dan dispatch ada dalam
 > [Trait System](trait_system.md). Atribut serde ada dalam [Serde](serde.md);
 > `thiserror` dan rantaian ralat dalam [Error Handling](error_handling.md);
-> `From`/`Into`/`TryFrom` dalam [Type Conversions](type_conversions.md); proc macro
-> dan custom derive dalam [Macros Deklaratif](macros_declarative.md); `Copy`/`Clone`
+> `From`/`Into`/`TryFrom` dalam [Type Conversions](type_conversions.md); `macro_rules!`
+> dan jenis proc macro yang lain dalam [Macros Deklaratif](macros_declarative.md); `Copy`/`Clone`
 > dari sudut ownership dalam [Move, Copy & Clone](move_vs_copy.md); dan `Hash`/`Eq`
 > sebagai kunci koleksi dalam [HashMap](hashmap.md) serta [HashSet](hashsets.md).
 
@@ -1765,7 +1765,7 @@ pub fn derive_ringkasan(input: TokenStream) -> TokenStream {
 
 Kemudian `syn` perlu membaca atribut tersebut daripada setiap field. Untuk
 corak penuh (termasuk `syn::Fields`, `parse_quote!` dan ralat dengan span yang
-betul), lihat [Macros Deklaratif](macros_declarative.md).
+betul), lihat dokumentasi [`syn`](https://docs.rs/syn).
 
 > ⚠️ Jangan tulis `#[derive(Debug)]` dalam kod yang dijana oleh derive `Debug`
 > anda sendiri. Lakukan sebaliknya: hasilkan `impl` secara manual atau gunakan
@@ -3397,7 +3397,7 @@ anda pilih?
 | [Type Conversions](type_conversions.md) | `From`/`Into`/`TryFrom` manual; tiada derive standard untuk `From` |
 | [Serde (JSON/TOML)](serde.md) | `Serialize`/`Deserialize` dan atribut `#[serde(...)]` |
 | [Error Handling](error_handling.md) | `thiserror::Error`, `#[from]`, `#[source]`, rantaian ralat |
-| [Macros Deklaratif](macros_declarative.md) | `macro_rules!` vs proc macro; custom derive dan `syn`/`quote` |
+| [Macros Deklaratif](macros_declarative.md) | `macro_rules!`, `$crate`, dan perbandingan dengan tiga jenis proc macro |
 | [HashMap](hashmap.md) | `Hash + Eq` sebagai kunci, collision, Entry API |
 | [HashSet](hashsets.md) | Deduplikasi dan operasi set menggunakan `Hash + Eq` |
 | [BinaryHeap](binaryheap.md) | Keperluan `Ord` untuk priority queue |

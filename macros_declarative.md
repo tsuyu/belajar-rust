@@ -1,1733 +1,1384 @@
-# 🪄 Macros Deklaratif (macro_rules!) dalam Rust — Beginner to Advanced
+# 🪄 Macros Deklaratif: Menampal Kod, Bukan Nilai
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Trait System](trait_system.md), [Match & Pattern Matching](match_advanced.md)
 >
 > 🎯 **Anda akan boleh:**
-> - tulis `macro_rules!` dengan fragment specifier dan repetition
-> - faham hygiene dan export macro
-> - bezakan `macro_rules!` dengan proc macro (derive, attribute, function-like)
+> - tentukan bila fungsi lebih baik daripada macro
+> - tulis `macro_rules!` dengan fragment, ulangan dan koma hujung
+> - kesan dan baiki hujah yang dinilai lebih daripada sekali
+> - ramal apa yang dilindungi oleh hygiene, dan apa yang tidak
+> - jana struct, enum dan `impl` daripada satu senarai
+> - kongsi macro dengan `pub(crate) use`, `#[macro_export]` dan `$crate`
+> - lihat hasil sebenar dengan `cargo expand`
+> - baca dan betulkan 5 ralat macro
+> - pilih antara `macro_rules!` dengan tiga jenis proc macro
 >
 > ➡️ **Seterusnya:** [Unsafe Rust](unsafe_rust.md) · 🔗 **Berkaitan:** [Derive](derive_guide.md), [Special Symbols](special_symbols.md)
 <!-- meta:end -->
 
-> Panduan lengkap macro_rules!: dari macro mudah hingga pattern matching kompleks.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi `macro_rules!`: fragment, ulangan, hygiene, skop, `$crate`, dan bila macro ialah jawapan yang salah.
+> Menulis derive sendiri dengan `syn` dan `quote` → [Derive](derive_guide.md#bahagian-10-custom-derive-). Maksud simbol `$`, `!` dan `=>` → [Special Symbols](special_symbols.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024. Ralat compiler ialah petikan.
 
 ---
 
-## Apa Itu Macro?
+## 🎬 Senario: Maksimum yang Lebih Kecil
 
+Bilik server menggunakan sensor suhu. Penggera tidak patut menerima nilai di bawah 30, jadi seorang pengaturcara menulis macro `maks!`, dan menghantar bacaan sensor kepadanya:
+
+```rust
+macro_rules! maks {
+    ($a:expr, $b:expr) => {
+        if $a > $b { $a } else { $b }
+    };
+}
+
+fn main() {
+    let mut sensor = [31, 28].into_iter(); // dua bacaan berturut-turut
+    let mut baca = || sensor.next().unwrap();
+
+    println!("{}", maks!(baca(), 30));
+}
 ```
-Fungsi biasa:               Macro:
-  tambah(3, 4)                println!("hello")
-  ↓                           ↓
-  berjalan masa RUNTIME       dikembangkan masa COMPILE TIME
-  terima nilai                terima KOD (token)
-  return nilai                hasilkan KOD baru
 
-Macro = "kod yang tulis kod lain"
-       = metaprogramming
-
-fn tambah(a: i32, b: i32) → terima dua i32
-println!(...)              → boleh terima berapa-berapa argument!
-vec![1, 2, 3]              → boleh berapa elemen pun!
+```text
+28
 ```
 
----
+Maksimum antara *sesuatu* dengan 30 ialah **28**. Matematik tidak rosak. Tulis `maks` sebagai fungsi biasa, dan jawapannya 31.
 
-## Kenapa Belajar macro_rules!?
+Fungsi menerima **nilai**. Macro menerima **kod**, dan menampalnya di setiap tempat `$a` muncul:
 
+```text
+maks!(baca(), 30)   ──►   if baca() > 30 { baca() } else { 30 }
+                             31 > 30 ✔       28
 ```
-✔ Kurangkan kod berulang (DRY — Don't Repeat Yourself)
-✔ Buat DSL (Domain-Specific Language) dalam Rust
-✔ Terima bilangan argument yang fleksibel (variadic)
-✔ Ungkapkan pattern yang tidak boleh dibuat dengan fungsi biasa
-✔ Digunakan meluas dalam standard library (vec!, println!, assert!)
 
-Rust ada dua jenis macro yang boleh anda tulis:
-  1. Deklaratif → macro_rules! (Bab 1–9)
-  2. Prosedural → proc macro (Bab 10)
+Sensor dibaca dua kali. Compiler tidak memberi sebarang amaran. Seluruh bab ini tentang satu ayat: **macro menampal kod, bukan nilai.**
+
+## 🤔 Fikir Dulu
+
+1. `kuasa_dua!(a + 1)` menjadi `$x * $x`. Dengan `a = 3`, jawapannya 7 atau 16?
+2. Macro mencipta `let x = 5;`. Bolehkah kod selepasnya menggunakan `x`?
+3. Bagaimana `println!` boleh menerima dua hujah hari ini dan lima hujah esok, sedangkan fungsi Rust tidak boleh?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. 16. Ini berbeza daripada C. [Bab 2](#bab-2-fragment-specifiers-).
+2. Tidak, kecuali nama `x` itu datang daripada pemanggil. [Bab 5](#bab-5-hygiene-).
+3. Ia tidak menerima hujah. Ia menerima token, dan menghasilkan kod yang berbeza bagi setiap panggilan. [Bab 3](#bab-3-ulangan-).
+</details>
+
+## 🗺️ Visual: Di Mana Macro Berada
+
+```text
+ fail .rs ──► token ──► ┌──────────────┐ ──► pokok sintaks ──► jenis & borrow ──► program
+                        │ KEMBANG MACRO│        lengkap            checker
+                        └──────────────┘
+                         nampak: token            nampak: jenis, trait, lifetime
+                         tidak tahu: jenis
 ```
+
+Dua akibat daripada kedudukan itu:
+
+- Macro **tidak tahu jenis**. Ia tidak boleh bertanya "adakah `$x` ini `String`?".
+- Kod yang dihasilkan **tetap diperiksa** seperti kod biasa. Macro tidak boleh melangkau borrow checker.
+
+## 🍳 Analogi: Resipi, Bukan Masakan
+
+| Dapur | Rust |
+|---|---|
+| Anda menghantar **masakan siap** kepada pelayan | fungsi: hujah dinilai dahulu, sekali |
+| Anda menghantar **resipi** | macro: `$a:expr` ialah arahan |
+| Resipi ditulis dua kali dalam menu, dimasak dua kali | `$a` muncul dua kali |
+| "Masak sekali, letak dalam mangkuk, guna mangkuk itu" | `match $a { a => … }` |
+| Mangkuk di dapur anda bukan mangkuk di dapur jiran | hygiene |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → macro_rules! Asas
-Bab 2  → Pattern Matching dalam Macro
-Bab 3  → Fragment Specifiers ($x:ty, $x:expr, dll)
-Bab 4  → Variadic Macros — $ (...) *
-Bab 5  → Repetition Patterns
-Bab 6  → Hygiene & Scope
-Bab 7  → Recursive Macros
-Bab 8  → Macro Export & Import
-Bab 9  → Pattern Lanjutan
-Bab 10 → Procedural Macro — Jenis & Bila Guna
-Bab 11 → Mini Project: Bina Testing Framework
-```
+| Bab | Soalan |
+|---|---|
+| 1–3 | Bagaimana macro memadankan dan mengulang token? |
+| 4–5 | Dua perkara yang mengejutkan: nilai dua kali, dan nama yang tidak kelihatan |
+| 6–7 | Menjana struct dan `impl`; rekursi dan hadnya |
+| 8 | Berkongsi macro: module, crate, `$crate` |
+| 9 | Melihat apa yang sebenarnya dihasilkan |
+| 10 | Apabila `macro_rules!` tidak cukup |
 
 ---
 
-# BAB 1: macro_rules! Asas 🌱
-
-## Macro Pertama
+# BAB 1: Macro Pertama 🌱
 
 ```rust
-// Define macro dengan macro_rules!
 macro_rules! sapa {
-    // Pattern → Expansion
     () => {
-        println!("Hello, Rust!")
+        println!("Hai, dunia!")
     };
-}
-
-// Macro dengan argument
-macro_rules! sapa_nama {
     ($nama:expr) => {
-        println!("Hello, {}!", $nama)
+        println!("Hai, {}!", $nama)
+    };
+    ($nama:expr, $kali:expr) => {
+        for _ in 0..$kali {
+            println!("Hai, {}!", $nama);
+        }
     };
 }
 
 fn main() {
-    sapa!();                    // Hello, Rust!
-    sapa_nama!("Ali");          // Hello, Ali!
-    sapa_nama!("Siti");         // Hello, Siti!
-
-    // Nota: Macro boleh guna () [] {} — semua sama!
     sapa!();
-    sapa![];
-    sapa! {};
-    // Konvensyen: () untuk expression-like, [] untuk array-like, {} untuk block-like
+    sapa!("Siti");
+    sapa!["Ali", 2]; // (), [] dan {} semuanya sah
 }
 ```
 
----
+```text
+Hai, dunia!
+Hai, Siti!
+Hai, Ali!
+Hai, Ali!
+```
 
-## Syntax macro_rules!
-
-```rust
-macro_rules! nama_macro {
-    //  ┌── pattern ──┐    ┌──── expansion ────┐
-        (PATTERN)      =>  { KOD YANG DIHASILKAN };
-    //  ^^^^^^^^^^^         ^^^^^^^^^^^^^^^^^^^^
-    //  dipadankan dengan   kod yang dihasilkan
-    //  input macro         bila pattern sepadan
-
-    // Boleh ada BANYAK arm (seperti match)
-        (PATTERN2)     =>  { KOD LAIN };
-        (PATTERN3)     =>  { KOD LAIN LAGI };
+```text
+macro_rules! sapa {
+    ($nama:expr) => { println!("Hai, {}!", $nama) };
+     ─────┬─────       ──────────────┬────────────   ┬
+       corak                     hasilnya            └─ `;` antara arm
 }
 ```
 
----
+Arm dicuba dari atas ke bawah, dan yang pertama sepadan digunakan. Itu sama seperti `match`, dengan satu perbezaan yang menyakitkan:
 
-## Macro dengan Pelbagai Arms
-
-```rust
-macro_rules! nilai_mutlak {
-    // Arm 1: satu nombor
-    ($x:expr) => {
-        if $x >= 0 { $x } else { -$x }
-    };
-}
-
-macro_rules! maks {
-    // Arm 1: dua nilai
-    ($a:expr, $b:expr) => {
-        if $a > $b { $a } else { $b }
-    };
-
-    // Arm 2: tiga nilai (guna macro rekursif)
-    ($a:expr, $b:expr, $c:expr) => {
-        maks!(maks!($a, $b), $c)
-    };
+```rust,compile_fail
+macro_rules! baca {
+    ($e:expr) => { "ungkapan" };
+    (if $a:ident maka $b:ident) => { "peraturan" };
 }
 
 fn main() {
-    println!("{}", nilai_mutlak!(-5));       // 5
-    println!("{}", nilai_mutlak!(3));         // 3
-
-    println!("{}", maks!(3, 7));             // 7
-    println!("{}", maks!(3, 7, 5));          // 7
-    println!("{}", maks!(10, 2, 8));         // 10
+    println!("{}", baca!(if x maka y));
 }
 ```
 
+```text
+error: expected `{`, found `maka`
+ --> src/main.rs:7:31
+  |
+2 |     ($e:expr) => { "ungkapan" };
+  |      ------- while parsing argument for this `expr` macro fragment
+...
+7 |     println!("{}", baca!(if x maka y));
+  |                               ^^^^ expected `{`
+```
+
+Arm kedua sepadan dengan tepat, tetapi tidak pernah dicuba. Apabila Rust mula membaca `$e:expr` dan ungkapan itu sendiri rosak di tengah jalan, **ia berhenti dengan ralat**. Ia tidak berundur. Peraturannya: **letak arm yang paling khusus di atas.** Tukar susunan dua arm itu, dan kod ini berjalan.
+
+## Fungsi atau Macro?
+
+Tulis fungsi dahulu. Fungsi ada jenis, ada autocomplete, dan ralatnya lebih jelas. Guna macro hanya apabila fungsi tidak boleh:
+
+| Anda perlu | Fungsi? | Macro? |
+|---|:---:|:---:|
+| Mengira sesuatu daripada nilai | ✔ | |
+| Berfungsi untuk banyak jenis | ✔ generik | |
+| Bilangan hujah berubah-ubah | slice, jika jenisnya sama | ✔ |
+| Mencipta `struct`, `enum`, `impl`, atau fungsi | ✘ | ✔ |
+| `return` atau `break` dari kod pemanggil | ✘ | ✔ |
+| Mencetak teks ungkapan itu sendiri | ✘ | ✔ `stringify!` |
+| Tidak menilai hujah jika tidak perlu | closure | ✔ |
+
 ---
 
-## 🧠 Brain Teaser #1
+# BAB 2: Fragment Specifiers 🔖
 
-Apakah output kod ini, dan bagaimana macro dikembangkan?
+`$x:expr` bermaksud "padankan satu ungkapan, dan namakannya `x`". Bahagian selepas `:` menentukan apa yang diterima.
+
+| Fragment | Menerima | Contoh |
+|---|---|---|
+| `expr` | ungkapan | `2 + 3`, `f(x)`, `"hai"` |
+| `ident` | nama | `umur`, `Pekerja` |
+| `ty` | jenis | `Vec<u8>` |
+| `literal` | literal, termasuk negatif | `-5`, `"hai"`, `true` |
+| `tt` | satu token, atau satu kumpulan `(…)` `[…]` `{…}` | apa-apa |
+| `pat` | corak | `Some(1..=9) \| None` |
+| `block` | blok | `{ let x = 1; x }` |
+| `stmt` | pernyataan, **tanpa** `;` di hujung | `let x = 5` |
+| `item` | item penuh | `fn f() {}`, `struct A;` |
+| `path` | laluan | `std::fmt::Display` |
+| `meta` | isi atribut | `derive(Debug)` |
+| `vis` | visibility, **boleh kosong** | `pub(crate)`, atau tiada |
+| `lifetime` | lifetime | `'a` |
+
+Pilih yang paling sempit. Ralatnya lebih jelas. Simpan `tt` untuk input yang benar-benar bebas.
+
+## `$x:expr` Ialah Satu Unit
+
+Jika anda pernah menulis macro dalam C, anda dilatih menulis `((x) * (x))`. Rust tidak memerlukannya:
 
 ```rust
 macro_rules! kuasa_dua {
-    ($x:expr) => {
-        $x * $x
-    };
+    ($x:expr) => { $x * $x };
+}
+
+macro_rules! kuasa_dua_token {
+    ($($x:tt)*) => { $($x)* * $($x)* };
 }
 
 fn main() {
     let a = 3;
-    let hasil = kuasa_dua!(a + 1);
-    println!("{}", hasil);
+    println!("{}", kuasa_dua!(a + 1));
+    println!("{}", 100 / kuasa_dua!(5));
+    println!("{}", kuasa_dua_token!(a + 1));
 }
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
-
-Output: **7** (bukan 16!)
-
-Macro dikembangkan secara textual:
-```rust
-let hasil = (a + 1) * (a + 1);
-// tetapi! $x = "a + 1" tanpa kurungan
-// jadi: a + 1 * a + 1 = 3 + 1 * 3 + 1 = 3 + 3 + 1 = 7
+```text
+16
+4
+7
 ```
 
-**Bug klasik macro!** Penyelesaian — wrap `$x` dengan kurungan:
+- `$x:expr` sudah dibaca sebagai satu ungkapan. Ia kekal utuh: `(a + 1) * (a + 1)`.
+- Hasil macro dalam kedudukan ungkapan juga satu unit: `100 / (5 * 5)`.
+- `$($x:tt)*` hanyalah token yang ditampal: `a + 1 * a + 1`. Di sinilah pepijat gaya C kembali.
 
-```rust
-macro_rules! kuasa_dua {
-    ($x:expr) => {
-        ($x) * ($x)  // kurungan penting!
-    };
-}
+## Apa yang Boleh Datang Selepas `$x:expr`
 
-// Sekarang: (a + 1) * (a + 1) = 4 * 4 = 16 ✔
-```
-
-**Pelajaran:** Sentiasa wrap expansion macro dengan kurungan untuk elak operator precedence bug!
-</details>
+Hanya `=>`, `,` atau `;`. Rust mahu kebebasan menambah sintaks ungkapan baharu tanpa merosakkan macro lama. Lihat [Ralat 2](#ralat-2-kata-selepas-expr).
 
 ---
 
-# BAB 2: Pattern Matching dalam Macro 🎯
-
-## Banyak Pattern Arms
-
-```rust
-macro_rules! log {
-    // Arm 1: hanya mesej
-    ($mesej:expr) => {
-        println!("[INFO] {}", $mesej);
-    };
-
-    // Arm 2: level + mesej
-    ($level:expr, $mesej:expr) => {
-        println!("[{}] {}", $level, $mesej);
-    };
-
-    // Arm 3: level + format string + arguments
-    ($level:expr, $fmt:literal, $($arg:expr),*) => {
-        println!(concat!("[", $level, "] ", $fmt), $($arg),*);
-    };
-}
-
-fn main() {
-    log!("Program dimulakan");             // [INFO] Program dimulakan
-    log!("WARN", "Stok hampir habis");    // [WARN] Stok hampir habis
-    log!("ERROR", "Gagal sambung ke {}", "localhost"); // [ERROR] Gagal sambung ke localhost
-}
-```
-
----
-
-## Pattern dengan Keyword Khas
-
-```rust
-macro_rules! buat_getter {
-    // Pattern dengan keyword khas (bukan fragment)
-    (get $field:ident dari $struct_nama:ident) => {
-        // $ident = identifier (nama variable, fungsi, dll)
-        paste::paste! {
-            fn [<get_ $field>](&self) -> &str {
-                &self.$field
-            }
-        }
-    };
-}
-
-// Cara mudah tanpa paste crate:
-macro_rules! getter {
-    ($nama:ident, $field:ident, $jenis:ty) => {
-        pub fn $nama(&self) -> &$jenis {
-            &self.$field
-        }
-    };
-}
-
-struct Pengguna {
-    nama: String,
-    emel: String,
-}
-
-impl Pengguna {
-    getter!(dapatkan_nama, nama, String);
-    getter!(dapatkan_emel, emel, String);
-}
-
-fn main() {
-    let u = Pengguna {
-        nama: "Ali".into(),
-        emel: "ali@email.com".into(),
-    };
-
-    println!("{}", u.dapatkan_nama()); // Ali
-    println!("{}", u.dapatkan_emel()); // ali@email.com
-}
-```
-
----
-
-## Literal Patterns
-
-```rust
-macro_rules! pada_bila {
-    // Match literal boolean
-    (true  => $blok:block) => { $blok };
-    (false => $blok:block) => { /* buat apa-apa */ };
-
-    // Match literal nombor
-    (0 kali => $blok:block) => { /* tak buat apa */ };
-    ($n:literal kali => $blok:block) => {
-        for _ in 0..$n {
-            $blok
-        }
-    };
-}
-
-fn main() {
-    pada_bila!(true => {
-        println!("Ini dijalankan!");
-    });
-
-    pada_bila!(false => {
-        println!("Ini TIDAK dijalankan!");
-    });
-
-    pada_bila!(3 kali => {
-        println!("Hello!");
-    });
-    // Hello!
-    // Hello!
-    // Hello!
-
-    pada_bila!(0 kali => {
-        println!("Ini pun tak dijalankan!");
-    });
-}
-```
-
----
-
-# BAB 3: Fragment Specifiers 🔖
-
-## Semua Fragment Specifiers
-
-```
-$x:expr    → sebarang expression: 2+3, "hello", fungsi()
-$x:ident   → identifier: variable_name, FunctionName
-$x:ty      → type: i32, String, Vec<u8>
-$x:pat     → pattern: Some(x), (a, b), _
-$x:stmt    → statement: let x = 5;
-$x:block   → block: { let x = 1; x + 1 }
-$x:item    → item: fn, struct, enum, impl
-$x:literal → literal: 42, "hello", 3.14, true
-$x:meta    → attribute: derive(Debug), cfg(test)
-$x:tt      → token tree: satu token atau token dalam ()/{}/[]
-$x:lifetime → lifetime: 'a, 'static
-$x:vis     → visibility: pub, pub(crate)
-$x:path    → path: std::collections::HashMap
-```
-
----
-
-## Contoh Setiap Fragment
-
-```rust
-// expr — sebarang expression
-macro_rules! guna_expr {
-    ($e:expr) => { println!("Nilai: {}", $e) };
-}
-
-// ident — nama (identifier)
-macro_rules! buat_fungsi {
-    ($nama:ident) => {
-        fn $nama() { println!("Fungsi {}!", stringify!($nama)) }
-    };
-}
-
-// ty — type
-macro_rules! buat_vec_typed {
-    ($jenis:ty) => {
-        Vec::<$jenis>::new()
-    };
-}
-
-// pat — pattern
-macro_rules! semak_pattern {
-    ($nilai:expr, $pat:pat) => {
-        matches!($nilai, $pat)
-    };
-}
-
-// block
-macro_rules! jalankan {
-    ($blok:block) => {
-        let hasil = $blok;
-        println!("Hasil: {:?}", hasil);
-    };
-}
-
-// literal
-macro_rules! ulang_n {
-    ($n:literal, $e:expr) => {
-        for _ in 0..$n { println!("{}", $e); }
-    };
-}
-
-// tt — paling fleksibel
-macro_rules! cetak_token {
-    ($($tt:tt)*) => {
-        println!("Token: {}", stringify!($($tt)*))
-    };
-}
-
-buat_fungsi!(hello_world);
-
-fn main() {
-    guna_expr!(2 + 3);          // Nilai: 5
-    guna_expr!("hello");         // Nilai: hello
-
-    hello_world();               // Fungsi hello_world!
-
-    let v: Vec<i32> = buat_vec_typed!(i32);
-    println!("Vec empty: {}", v.is_empty());
-
-    println!("{}", semak_pattern!(Some(5), Some(_))); // true
-    println!("{}", semak_pattern!(None::<i32>, Some(_))); // false
-
-    jalankan!({
-        let x = 10;
-        x * x
-    }); // Hasil: 100
-
-    ulang_n!(3, "Helo!"); // Helo! Helo! Helo!
-
-    cetak_token!(hello world 1 + 2); // Token: hello world 1 + 2
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Kenapa kita perlu fragment `$x:tt` berbanding `$x:expr`?
-
-```rust
-// Cuba buat macro yang terima MANA-MANA sintaks:
-macro_rules! debug_apa_saja {
-    ($($tt:tt)*) => {
-        println!("KOD: {}", stringify!($($tt)*));
-    };
-}
-
-fn main() {
-    debug_apa_saja!(let x = 5);         // statement
-    debug_apa_saja!(fn hello() {});     // item
-    debug_apa_saja!(struct A;);         // item
-    debug_apa_saja!(if true { 1 });     // expression
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-`$x:tt` (token tree) adalah yang paling fleksibel — boleh terima **apa-apa** token.
-
-| Fragment | Boleh terima |
-|----------|-------------|
-| `$x:expr` | expression sahaja: `2+3`, `"hello"`, `fungsi()` |
-| `$x:stmt` | statement sahaja: `let x = 5;` |
-| `$x:item` | item sahaja: `fn`, `struct` |
-| `$x:tt`   | **SEMUA** — satu token atau token dalam `()/{}/[]` |
-
-`$($tt:tt)*` = "sifar atau lebih token trees" — paling fleksibel!
-
-Guna `$x:expr` apabila boleh — memberikan **error message yang lebih baik** bila input salah. Guna `$x:tt` bila perlu fleksibiliti maksimum atau manipulate kod secara textual.
-</details>
-
----
-
-# BAB 4: Variadic Macros — $(...) * ✨
-
-## Pola Ulangan Asas
-
-```
-$( ... )*   = sifar atau lebih kali
-$( ... )+   = satu atau lebih kali
-$( ... )?   = sifar atau satu kali (optional)
-
-Separator boleh ditambah:
-$( ... ),*  = dipisahkan dengan koma (sifar atau lebih)
-$( ... ),+  = dipisahkan dengan koma (satu atau lebih)
-```
-
-```rust
-// Terima bilangan argumen yang berbeza!
-macro_rules! jumlah {
-    // Kes asas: tiada argumen
-    () => { 0 };
-
-    // Satu atau lebih argumen dipisah koma
-    ($($nilai:expr),+) => {
-        0 $(+ $nilai)+
-    };
-}
-
-macro_rules! cetak_semua {
-    ($($item:expr),*) => {
-        $(
-            println!("{}", $item);
-        )*
-    };
-}
-
-fn main() {
-    println!("{}", jumlah!());              // 0
-    println!("{}", jumlah!(1));             // 1
-    println!("{}", jumlah!(1, 2));          // 3
-    println!("{}", jumlah!(1, 2, 3, 4, 5)); // 15
-
-    cetak_semua!("epal", "mangga", "pisang");
-    // epal
-    // mangga
-    // pisang
-
-    cetak_semua!(1, 2.0, true, "hello");
-    // 1
-    // 2
-    // true
-    // hello
-}
-```
-
----
-
-## Membina vec! Sendiri
-
-```rust
-// Bayangkan bagaimana vec! dalam standard library dibuat!
-macro_rules! vec_ku {
-    // Kosong
-    () => {
-        Vec::new()
-    };
-
-    // Satu atau lebih nilai
-    ($($x:expr),+ $(,)?) => {
-        // $(,)? = optional trailing comma
-        {
-            let mut v = Vec::new();
-            $(
-                v.push($x);
-            )+
-            v
-        }
-    };
-
-    // Nilai berulang: [nilai; bilangan]
-    ($nilai:expr; $bilangan:expr) => {
-        vec![0; $bilangan].iter().map(|_| $nilai).collect::<Vec<_>>()
-    };
-}
-
-fn main() {
-    let v1: Vec<i32> = vec_ku![];
-    let v2 = vec_ku![1, 2, 3];
-    let v3 = vec_ku![1, 2, 3,]; // trailing comma OK!
-    let v4 = vec_ku!["a", "b", "c", "d"];
-
-    println!("{:?}", v1); // []
-    println!("{:?}", v2); // [1, 2, 3]
-    println!("{:?}", v3); // [1, 2, 3]
-    println!("{:?}", v4); // ["a", "b", "c", "d"]
-}
-```
-
----
-
-## Macro untuk HashMap
+# BAB 3: Ulangan ✨
+
+| Tulis | Maksud |
+|---|---|
+| `$( … )*` | sifar atau lebih |
+| `$( … )+` | satu atau lebih |
+| `$( … )?` | sifar atau satu |
+| `$( … ),*` | sifar atau lebih, dipisahkan oleh `,` |
+| `$(,)?` | koma hujung yang boleh ditinggalkan |
+
+Tulis ulangan dalam corak, dan ulang bentuk yang sama dalam hasilnya:
 
 ```rust
 macro_rules! peta {
-    // Kosong
-    () => {
-        std::collections::HashMap::new()
+    ($($kunci:expr => $nilai:expr),* $(,)?) => {
+        std::collections::BTreeMap::from([$(($kunci, $nilai)),*])
     };
+}
 
-    // key => value pasangan
-    ($($k:expr => $v:expr),+ $(,)?) => {
-        {
-            let mut m = std::collections::HashMap::new();
-            $(
-                m.insert($k, $v);
-            )+
-            m
+macro_rules! jumlah {
+    ($($n:expr),*) => { 0 $(+ $n)* };
+}
+
+fn main() {
+    let harga = peta! {
+        "teh" => 180,
+        "kopi" => 250,
+    };
+    println!("{harga:?}");
+    println!("{} {} {}", jumlah!(), jumlah!(7), jumlah!(1, 2, 3));
+}
+```
+
+```text
+{"kopi": 250, "teh": 180}
+0 7 6
+```
+
+```text
+jumlah!(1, 2, 3)
+
+  $( $n:expr ),*   padan   1 , 2 , 3
+  0 $( + $n )*     hasil   0 + 1 + 2 + 3
+```
+
+`$(,)?` kelihatan remeh sehingga seseorang menulis koma selepas baris terakhir. Tanpanya: [Ralat 1](#ralat-1-koma-hujung).
+
+Ulangan boleh bersarang: `$( $baris:expr => [ $( $sel:expr ),* ] ),*`. Setiap `$sel` mesti berada di dalam dua lapisan `$( … )` dalam hasilnya, seperti dalam coraknya.
+
+---
+
+# BAB 4: Nilai Sekali Sahaja ⚠️
+
+Kembali kepada sensor. Pembaikannya ialah menilai setiap hujah **sekali**, dan memberi nilainya nama:
+
+```rust
+macro_rules! maks {
+    ($a:expr, $b:expr) => {
+        match ($a, $b) {
+            (a, b) => if a > b { a } else { b }
         }
     };
 }
 
 fn main() {
-    let kosong: std::collections::HashMap<&str, i32> = peta!();
+    let mut sensor = [31, 28].into_iter();
+    let mut baca = || sensor.next().unwrap();
 
-    let markah = peta! {
-        "Ali"   => 85,
-        "Siti"  => 92,
-        "Amin"  => 78,
-        "Zara"  => 90,
-    };
-
-    for (nama, skor) in &markah {
-        println!("{}: {}", nama, skor);
-    }
+    println!("{}", maks!(baca(), 30));
 }
 ```
 
----
+```text
+31
+```
 
-## 🧠 Brain Teaser #3
+> ⚠️ Menambah kurungan, `if ($a) > ($b) { ($a) }`, **tidak** membaiki apa-apa. Jawapannya masih 28. Kurungan mengubah susunan operasi. Ia tidak mengurangkan bilangan panggilan.
 
-Tulis macro `min!` yang berfungsi untuk satu, dua, atau lebih nilai.
+## Kenapa `match`, Bukan `let`?
+
+`{ let a = $a; … }` juga berfungsi untuk nombor. Bezanya muncul apabila hujah meminjam daripada nilai sementara:
+
+```rust,compile_fail,E0716
+macro_rules! cetak {
+    ($x:expr) => {{
+        let x = $x;
+        println!("{x}");
+    }};
+}
+
+fn main() {
+    cetak!(String::from("abc").as_str());
+}
+```
+
+```text
+error[E0716]: temporary value dropped while borrowed
+ --> src/main.rs:9:12
+  |
+3 |         let x = $x;
+  |                   - temporary value is freed at the end of this statement
+4 |         println!("{x}");
+  |                    - borrow later used here
+...
+9 |     cetak!(String::from("abc").as_str());
+  |            ^^^^^^^^^^^^^^^^^^^ creates a temporary value which is freed while still in use
+```
+
+Nilai sementara dalam `let` biasanya mati pada `;`. Nilai sementara dalam `match` hidup sehingga `match` itu tamat. Dengan `match $x { x => println!("{x}") }`, kod ini berjalan. `assert_eq!` dalam standard library menggunakan `match` atas sebab yang sama.
+
+## 🧠 Brain Teaser #1
+
+Macro ini mencari nilai terkecil. `mahal` dipanggil berapa kali?
 
 ```rust
-min!(5)           // → 5
-min!(3, 7)        // → 3
-min!(8, 2, 5)     // → 2
-min!(10, 3, 7, 1) // → 1
+use std::cell::Cell;
+
+macro_rules! min {
+    ($a:expr) => { $a };
+    ($a:expr, $b:expr) => { if $a < $b { $a } else { $b } };
+    ($a:expr, $b:expr, $($baki:expr),+) => { min!(min!($a, $b), $($baki),+) };
+}
+
+fn main() {
+    let kali = Cell::new(0);
+    let mahal = |n: i32| {
+        kali.set(kali.get() + 1);
+        n
+    };
+
+    let kecil = min!(mahal(1), mahal(2), mahal(3), mahal(4));
+    println!("{kecil}, {} panggilan", kali.get());
+}
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
-```rust
-macro_rules! min {
-    // Satu nilai — return terus
-    ($a:expr) => { $a };
-
-    // Dua nilai
-    ($a:expr, $b:expr) => {
-        if $a < $b { $a } else { $b }
-    };
-
-    // Tiga atau lebih — rekursif!
-    ($a:expr, $b:expr, $($baki:expr),+) => {
-        min!(min!($a, $b), $($baki),+)
-    };
-}
-
-fn main() {
-    println!("{}", min!(5));              // 5
-    println!("{}", min!(3, 7));           // 3
-    println!("{}", min!(8, 2, 5));        // 2
-    println!("{}", min!(10, 3, 7, 1));    // 1
-}
+```text
+1, 15 panggilan
 ```
 
-Cara kerja rekursif untuk `min!(8, 2, 5)`:
+`min!($a, $b)` ditampal di dua tempat, dan setiap satunya ditampal lagi di dua tempat. Dengan nilai terkecil di hadapan, 10 hujah menghasilkan 1023 panggilan. Susunan lain memberi bilangan yang lain. Versi yang betul menilai setiap hujah sekali:
+
+```rust,ignore
+($a:expr $(,)?) => { $a };
+($a:expr, $($baki:expr),+ $(,)?) => {
+    match ($a, min!($($baki),+)) {
+        (a, b) => if a < b { a } else { b }
+    }
+};
 ```
-min!(8, 2, 5)
-= min!(min!(8, 2), 5)
-= min!(2, 5)
-= 2  ✔
-```
+
+Untuk jenis yang sama, `[1, 2, 3].into_iter().min()` tidak memerlukan macro langsung.
 </details>
 
 ---
 
-# BAB 5: Repetition Patterns 🔄
-
-## Bina Struct dengan Macro
+# BAB 5: Hygiene 🛡️
 
 ```rust
-macro_rules! buat_struct {
-    // struct dengan nama dan fields
+macro_rules! ganda {
+    ($x:expr) => {{
+        let hasil = $x * 2;
+        hasil
+    }};
+}
+
+fn main() {
+    let hasil = 100;
+    println!("{} {hasil}", ganda!(hasil + 1));
+}
+```
+
+```text
+202 100
+```
+
+`hasil` di dalam macro dan `hasil` di luar ialah **dua pemboleh ubah berbeza**, walaupun ejaannya sama. Compiler menanda setiap nama dengan tempat ia ditulis. Itulah *hygiene*. Ia berfungsi dalam kedua-dua arah: macro tidak merosakkan nama anda, dan anda tidak nampak nama macro.
+
+Untuk mencipta pemboleh ubah yang boleh digunakan oleh pemanggil, pemanggil mesti memberi namanya:
+
+```rust
+macro_rules! baca_nombor {
+    ($nama:ident, $teks:expr) => {
+        let $nama: u32 = $teks.parse().unwrap_or(0);
+    };
+}
+
+fn main() {
+    baca_nombor!(umur, "42");
+    println!("{umur}");
+}
+```
+
+```text
+42
+```
+
+Had hygiene: ia melindungi **pemboleh ubah tempatan** (dan label). Ia **tidak** melindungi fungsi, jenis, atau module:
+
+```rust
+macro_rules! kira {
+    () => { harga() };
+}
+
+fn main() {
+    fn harga() -> u32 {
+        2
+    }
+    println!("{}", kira!());
+}
+```
+
+```text
+2
+```
+
+`harga` dicari di tempat macro **dipanggil**. Sebab itu macro yang dikongsi menulis laluan penuh: `std::collections::BTreeMap`, dan `$crate::…` ([Bab 8](#bab-8-berkongsi-macro-)).
+
+---
+
+# BAB 6: Menjana Struct dan `impl` 🏭
+
+Inilah kerja yang langsung tidak boleh dibuat oleh fungsi. Satu `impl` untuk setiap jenis dalam senarai:
+
+```rust
+macro_rules! impl_dari_f64 {
+    ($($jenis:ident),+ $(,)?) => {
+        $(
+            impl From<f64> for $jenis {
+                fn from(nilai: f64) -> Self {
+                    $jenis(nilai)
+                }
+            }
+        )+
+    };
+}
+
+struct Meter(f64);
+struct Kilogram(f64);
+
+impl_dari_f64!(Meter, Kilogram);
+
+fn main() {
+    let tinggi: Meter = 1.7.into();
+    let berat = Kilogram::from(65.5);
+    println!("{} m, {} kg", tinggi.0, berat.0);
+}
+```
+
+```text
+1.7 m, 65.5 kg
+```
+
+Standard library membuat perkara yang sama untuk semua jenis nombor.
+
+## Membaca Medan Struct
+
+Macro boleh membaca nama medan jika **seluruh definisi** ditulis di dalamnya:
+
+```rust
+macro_rules! dengan_medan {
     (
-        struct $nama:ident {
-            $($field:ident: $jenis:ty),* $(,)?
+        $(#[$meta:meta])*
+        $vis:vis struct $nama:ident {
+            $($medan:ident: $jenis:ty),* $(,)?
         }
     ) => {
-        #[derive(Debug, Clone)]
-        struct $nama {
-            $($field: $jenis,)*
+        $(#[$meta])*
+        $vis struct $nama {
+            $($medan: $jenis),*
         }
 
         impl $nama {
-            fn baru($($field: $jenis),*) -> Self {
-                $nama {
-                    $($field,)*
-                }
-            }
+            $vis const MEDAN: &[&str] = &[$(stringify!($medan)),*];
         }
     };
 }
 
-buat_struct! {
-    struct Pengguna {
+dengan_medan! {
+    /// Satu baris dalam jadual `pekerja`.
+    #[derive(Debug)]
+    pub struct Pekerja {
         nama: String,
         umur: u32,
-        emel: String,
-    }
-}
-
-buat_struct! {
-    struct Titik {
-        x: f64,
-        y: f64,
     }
 }
 
 fn main() {
-    let p = Pengguna::baru("Ali".into(), 25, "ali@email.com".into());
-    println!("{:?}", p);
-
-    let t = Titik::baru(3.0, 4.0);
-    println!("{:?}", t);
+    println!("SELECT {} FROM pekerja", Pekerja::MEDAN.join(", "));
+    let p = Pekerja { nama: "Aina".into(), umur: 30 };
+    println!("{}, {}: {p:?}", p.nama, p.umur);
 }
+```
+
+```text
+SELECT nama, umur FROM pekerja
+Aina, 30: Pekerja { nama: "Aina", umur: 30 }
+```
+
+- `$(#[$meta:meta])*` menerima `derive` dan juga ulasan `///`, kerana `///` ialah atribut `#[doc = "…"]`.
+- `$vis:vis` boleh kosong, jadi `struct` tanpa `pub` juga diterima.
+- `stringify!` menukar token kepada teks semasa compile.
+
+Yang **tidak** boleh pada stable:
+
+| Mahu | Keadaan pada 1.100.1 |
+|---|---|
+| nama baharu daripada nama lama (`nama` → `get_nama`) | `${concat(…)}` tidak stabil (E0658). Guna crate `pastey`, pengganti `paste` |
+| mengira ulangan dengan `${count($x)}` | tidak stabil (E0658). Lihat Bab 7 |
+| `#[derive(Nama)]` dengan `macro_rules!` | tidak stabil (E0658). Guna proc macro |
+
+---
+
+# BAB 7: Rekursi dan Hadnya 🔄
+
+Macro boleh memanggil dirinya. Corak lazim: ambil satu, proses, dan hantar bakinya. Arm dalaman biasanya bermula dengan `@nama`, supaya ia tidak bertembung dengan input pengguna:
+
+```rust
+macro_rules! arahan {
+    (@baca) => {};
+    (@baca tambah $n:literal ; $($baki:tt)*) => {
+        println!("+ {}", $n);
+        arahan!(@baca $($baki)*);
+    };
+    (@baca buang $n:literal ; $($baki:tt)*) => {
+        println!("- {}", $n);
+        arahan!(@baca $($baki)*);
+    };
+    (@baca $($lain:tt)*) => {
+        compile_error!("arahan! hanya mengenali: tambah …; dan buang …;")
+    };
+    // Pintu masuk. Mesti di bawah: `$($baki:tt)+` menerima apa-apa, termasuk `@baca`.
+    ($($baki:tt)+) => { arahan!(@baca $($baki)+) };
+}
+
+fn main() {
+    arahan! { tambah "teh"; buang "kopi"; tambah "roti"; }
+}
+```
+
+```text
++ teh
+- kopi
++ roti
+```
+
+Arm `compile_error!` itu penting. Tanpanya, `arahan! { jual "teh"; }` jatuh ke pintu masuk, yang menambah satu lagi `@baca`, berulang-ulang. Pengguna melihat "recursion limit reached", bukan kesilapannya.
+
+Corak ini dipanggil *tt muncher*. Ia cara `macro_rules!` membaca bahasa kecil ciptaan anda. Setiap langkah membaca semula semua baki, jadi input yang panjang memperlahankan compile.
+
+**Hadnya 128 lapisan.** Macro yang mengira `1 + kira!(baki)` gagal pada senarai yang panjang:
+
+```text
+error: recursion limit reached while expanding `kira!`
+  = help: consider increasing the recursion limit by adding a `#![recursion_limit = "256"]` attribute to your crate
+```
+
+Selalunya ulangan biasa sudah cukup, tanpa rekursi:
+
+```rust
+macro_rules! bilang {
+    ($($x:expr),* $(,)?) => {
+        <[&str]>::len(&[$(stringify!($x)),*])
+    };
+}
+
+const N: usize = bilang!(10, 20 + 5, "tiga");
+
+fn main() {
+    println!("{N}");
+}
+```
+
+```text
+3
 ```
 
 ---
 
-## Pattern Matching Dalaman
+# BAB 8: Berkongsi Macro 📤
+
+## Dalam Satu Crate
+
+Macro tanpa apa-apa tambahan hanya kelihatan **di bawah** baris ia ditulis, termasuk dalam `mod` yang datang selepasnya. Jika ia ditulis di dalam `mod`, ia hilang apabila `mod` itu tamat. `pub(crate) use` membawanya keluar (cara lama: `#[macro_use]` di atas `mod`):
 
 ```rust
-macro_rules! tanda {
-    // Lebih dari satu. Nota: fragment `expr` hanya boleh diikuti `=>`, `,` atau `;`
-    // — sebab itu ada `;` sebelum kata `yang`.
-    ($($item:expr),+ ; yang $sifat:ident) => {
-        {
-            let mut v = Vec::new();
-            $(
-                if $item.$sifat() {
-                    v.push($item);
-                }
-            )+
-            v
-        }
-    };
-}
-
-// Macro untuk buat enum dengan Display otomatik
-macro_rules! enum_dengan_display {
-    (
-        enum $nama:ident {
-            $($variant:ident = $teks:literal),+ $(,)?
-        }
-    ) => {
-        #[derive(Debug, Clone, PartialEq)]
-        enum $nama {
-            $($variant,)+
-        }
-
-        impl std::fmt::Display for $nama {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match self {
-                    $($nama::$variant => write!(f, $teks),)+
-                }
-            }
-        }
-    };
-}
-
-enum_dengan_display! {
-    enum Status {
-        Aktif = "Aktif ✔",
-        Tidak = "Tidak Aktif ✘",
-        Pending = "Sedang Diproses...",
+mod wang {
+    macro_rules! rm {
+        ($sen:expr) => { format!("RM{:.2}", f64::from($sen) / 100.0) };
     }
+    pub(crate) use rm; // kini ia item biasa, dengan laluan
 }
 
 fn main() {
-    let s = Status::Aktif;
-    println!("{}", s);       // Aktif ✔
-    println!("{:?}", s);     // Aktif
-
-    let t = Status::Pending;
-    println!("{}", t);       // Sedang Diproses...
-
-    let positif = tanda!(3i32, -1i32, 7i32 ; yang is_positive);
-    println!("{:?}", positif); // [3, 7]
+    println!("{}", wang::rm!(1250));
 }
 ```
 
----
-
-## Nested Repetition
-
-```rust
-// Dua lapisan repetition
-macro_rules! jadual {
-    (
-        $($baris:expr => [$($sel:expr),*]),* $(,)?
-    ) => {
-        {
-            let mut data = Vec::new();
-            $(
-                let mut baris_data = Vec::new();
-                $(
-                    baris_data.push($sel.to_string());
-                )*
-                data.push(($baris.to_string(), baris_data));
-            )*
-            data
-        }
-    };
-}
-
-fn main() {
-    let data = jadual! {
-        "Bab 1" => ["Pengenalan", "Asas", "Contoh"],
-        "Bab 2" => ["Lanjutan", "Pattern"],
-        "Bab 3" => ["Projek"],
-    };
-
-    for (bab, kandungan) in &data {
-        println!("{}: {:?}", bab, kandungan);
-    }
-    // Bab 1: ["Pengenalan", "Asas", "Contoh"]
-    // Bab 2: ["Lanjutan", "Pattern"]
-    // Bab 3: ["Projek"]
-}
+```text
+RM12.50
 ```
 
----
+`pub(crate) use` ialah cara yang paling kemas dalam satu crate. Selepas baris itu, susunan fail tidak penting lagi. (`pub macro_rules!` tidak sah.)
 
-# BAB 6: Hygiene & Scope 🛡️
+## Untuk Crate Lain
 
-## Macro Hygiene — Tidak Boleh "Cemar" Scope
+`#[macro_export]` menjadikan macro itu awam, dan meletakkannya di **punca crate**, walaupun ia ditulis dalam module. Dua fail ini membentuk crate `alat` dan program yang menggunakannya:
 
-```rust
-macro_rules! guna_temp {
-    ($x:expr) => {
-        {
-            // 'temp' dalam macro TIDAK sama dengan 'temp' dalam caller!
-            let temp = $x * 2;
-            println!("Dalaman: {}", temp);
-            temp + 1
-        }
-    };
-}
+**`alat/src/lib.rs`**
 
-fn main() {
-    let temp = 100; // variable ini
-
-    let hasil = guna_temp!(5); // 'temp' dalam macro ≠ 'temp' ini
-
-    // Rust macro adalah "hygienic" — variable dalam macro tidak
-    // boleh cemar atau dicemar oleh variable dalam caller!
-    println!("temp luar: {}", temp);   // masih 100!
-    println!("hasil: {}", hasil);       // 11
-}
-```
-
----
-
-## Internal Variable dengan $crate
-
-```rust
-// $crate — refer ke root crate semasa
-// Berguna untuk macro yang boleh digunakan dari crate lain
-
-#[macro_export]  // export supaya crate lain boleh guna
-macro_rules! buat_error {
-    ($mesej:expr) => {
-        // $crate::Error = rujuk exact type dari crate ini
-        // walaupun macro digunakan dari luar crate
-        format!("[KADA-ERROR] {}", $mesej)
-    };
-}
-
-// Macro yang inject variable ke scope
-// (ini hanya boleh dilakukan dengan cara khas)
-macro_rules! masuk_dengan_timer {
-    ($blok:block) => {
-        {
-            let __mula = std::time::Instant::now();
-            let hasil = $blok;
-            println!("Masa: {}μs", __mula.elapsed().as_micros());
-            hasil
-        }
-    };
-}
-
-fn main() {
-    let e = buat_error!("Sambungan gagal");
-    println!("{}", e);
-
-    let hasil = masuk_dengan_timer!({
-        let mut jumlah = 0i64;
-        for i in 0..1_000_000 {
-            jumlah += i;
-        }
-        jumlah
-    });
-    println!("Hasil: {}", hasil);
-}
-```
-
----
-
-# BAB 7: Recursive Macros 🔄
-
-## Macro yang Panggil Dirinya Sendiri
-
-```rust
-// Kira panjang list semasa compile
-macro_rules! panjang_list {
-    () => { 0usize };
-    ($head:expr $(, $tail:expr)*) => {
-        1 + panjang_list!($($tail),*)
-    };
-}
-
-// Tukar tuple ke Vec
-macro_rules! tuple_ke_vec {
-    ($($x:expr),*) => {
-        vec![$($x),*]
-    };
-}
-
-// Rekursif dengan accumulator
-macro_rules! darab_semua {
-    ($x:expr) => { $x };
-    ($first:expr, $($rest:expr),+) => {
-        $first * darab_semua!($($rest),+)
-    };
-}
-
-fn main() {
-    const PANJANG: usize = panjang_list!(1, 2, 3, 4, 5);
-    println!("Panjang: {}", PANJANG); // 5
-
-    let v = tuple_ke_vec!(10, 20, 30, 40);
-    println!("{:?}", v);
-
-    println!("{}", darab_semua!(2, 3, 4)); // 24 = 2*3*4
-    println!("{}", darab_semua!(1, 2, 3, 4, 5)); // 120
-}
-```
-
----
-
-## Stack-like Macro
-
-```rust
-// Bina senarai secara rekursif — pattern "TT muncher"
-macro_rules! senarai_nombor {
-    // Kes asas — kosong
-    (@acc [$($acc:expr),*]) => {
-        vec![$($acc),*]
-    };
-
-    // Tambah nombor ke accumulator
-    (@acc [$($acc:expr),*] $n:expr $(, $baki:expr)*) => {
-        senarai_nombor!(@acc [$($acc,)* $n] $($baki),*)
-    };
-
-    // Entry point
-    ($($item:expr),* $(,)?) => {
-        senarai_nombor!(@acc [] $($item),*)
-    };
-}
-
-fn main() {
-    let v = senarai_nombor![3, 1, 4, 1, 5, 9];
-    println!("{:?}", v); // [3, 1, 4, 1, 5, 9]
-}
-```
-
----
-
-## 🧠 Brain Teaser #4
-
-Tulis macro `println_semua!` yang terima satu format string dan berapa-berapa argument, kemudian print setiap argument pada baris berasingan.
-
-```rust
-println_semua!("Nilai: {}", 1, 2, 3);
-// Nilai: 1
-// Nilai: 2
-// Nilai: 3
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```rust
-macro_rules! println_semua {
-    ($fmt:literal, $($arg:expr),+ $(,)?) => {
-        $(
-            println!($fmt, $arg);
-        )+
-    };
-}
-
-fn main() {
-    println_semua!("Nilai: {}", 1, 2, 3);
-    // Nilai: 1
-    // Nilai: 2
-    // Nilai: 3
-
-    println_semua!("Nama: {}", "Ali", "Siti", "Amin");
-    // Nama: Ali
-    // Nama: Siti
-    // Nama: Amin
-}
-```
-
-Cara kerja: `$($arg:expr),+` match satu atau lebih expression dipisah koma. Kemudian `$(println!($fmt, $arg);)+` expand satu `println!` untuk setiap `$arg`.
-</details>
-
----
-
-# BAB 8: Macro Export & Import 📤
-
-## #[macro_export] — Share Macro Antara Modules
-
-```rust
-// src/lib.rs atau mana-mana fail
-
-// Macro yang boleh digunakan dari crate lain
-#[macro_export]
-macro_rules! assert_hampir_sama {
-    ($a:expr, $b:expr) => {
-        assert_hampir_sama!($a, $b, 1e-10)
-    };
-
-    ($a:expr, $b:expr, $epsilon:expr) => {
-        {
-            let diff = ($a - $b).abs();
-            if diff > $epsilon {
-                panic!(
-                    "assertion failed: |{} - {}| = {} > epsilon {}",
-                    $a, $b, diff, $epsilon
-                );
-            }
-        }
-    };
+```rust,ignore
+#[doc(hidden)]
+pub fn format_rm(sen: u32) -> String {
+    format!("RM{}.{:02}", sen / 100, sen % 100)
 }
 
 #[macro_export]
-macro_rules! kad_debug {
-    ($e:expr) => {
-        {
-            let val = $e;
-            println!("[DEBUG] {} = {:?}", stringify!($e), val);
-            val
-        }
-    };
+macro_rules! rm {
+    ($sen:expr) => { $crate::format_rm($sen) };
 }
 ```
 
----
-
-## Import Macro dari Crate Lain
-
-```toml
-# Cargo.toml
-[dependencies]
-nama-crate = "1.0"
-```
+**`src/main.rs`**
 
 ```rust,ignore
-// Cara 1: use dengan path
-use nama_crate::assert_hampir_sama;
-
-// Cara 2: #[macro_use] (cara lama)
-#[macro_use]
-extern crate nama_crate;
-
-// Cara 3: Macro dalam modul yang sama, guna use
-mod matematik {
-    macro_rules! kuasa {
-        ($b:expr, $e:expr) => { ($b as f64).powi($e) };
-    }
-
-    pub(crate) use kuasa; // export ke parent module
-}
-
 fn main() {
-    use matematik::kuasa;
-    println!("{}", kuasa!(2, 10)); // 1024
+    println!("{}", alat::rm!(1250));
 }
 ```
 
+```text
+RM12.50
+```
+
+`$crate` bermaksud "crate tempat macro ini ditulis". Buang `$crate::`, dan `alat` masih compile. Pengguna pula menerima:
+
+```text
+error[E0425]: cannot find function `format_rm` in this scope
+2 |     println!("{}", alat::rm!(1250));
+  |                    ^^^^^^^^^^^^^^^ not found in this scope
+```
+
+Dua perkara lagi yang hanya rosak di crate orang lain:
+
+- **Rekursi.** Macro yang memanggil dirinya sebagai `maks!(…)` gagal apabila dipanggil sebagai `alat::maks!(…)`. Tulis `$crate::maks!(…)`.
+- **Pembantu mesti `pub`.** Kod yang dihasilkan berada dalam crate pengguna. Tandakan `#[doc(hidden)]` supaya ia tidak muncul dalam dokumentasi.
+
+Oleh itu, uji macro awam dari `tests/`, bukan hanya dari `mod tests`: [Unit Testing](unit_testing.md#bahagian-7-integration-tests-).
+
 ---
 
-## Macro dalam Module
+# BAB 9: Melihat Apa yang Dihasilkan 🔬
 
-```rust
-mod utils {
-    // Macro dalam module — guna #[macro_export] ATAU pub use
-    macro_rules! _log_impl {  // nama dengan _ = "private"
-        ($level:literal, $msg:expr) => {
-            println!("[{}] {}", $level, $msg);
-        };
-    }
+## `cargo expand`
 
-    // ⚠️ `pub macro_rules!` TIDAK sah — macro_rules tak terima `pub`.
-    macro_rules! log_info {
-        ($msg:expr) => {
-            // Path penuh ini berfungsi kerana _log_impl di-export
-            // dengan `pub(crate) use` di bawah
-            $crate::utils::_log_impl!("INFO", $msg);
-        };
-    }
+`cargo install cargo-expand`, kemudian `cargo expand`. Bagi `println!("{}", kuasa_dua!(a + 1))`, dengan `$x * $x`:
 
-    macro_rules! tambah_prefix {
-        ($s:expr) => { format!("PREFIX_{}", $s) };
-    }
-
-    // Export dengan `use` SELEPAS define → boleh dipanggil ikut path
-    // (utils::log_info!) dari mana-mana dalam crate ini
-    pub(crate) use _log_impl;
-    pub(crate) use log_info;
-    pub(crate) use tambah_prefix;
-}
-
+```text
 fn main() {
-    utils::log_info!("Program dimulakan");
-
-    let s = utils::tambah_prefix!("test");
-    println!("{}", s); // PREFIX_test
+    let a = 3;
+    {
+        ::std::io::_print(format_args!("{0}\n", (a + 1) * (a + 1)));
+    };
 }
 ```
 
----
+Kurungan itu cara alat tersebut menunjukkan kumpulan yang sudah wujud. Perhatikan juga `println!`: ia sendiri hanyalah macro.
 
-# BAB 9: Pattern Lanjutan 🎯
+## Kesilapan yang Menunggu Pemanggil
 
-## stringify! & concat!
-
-```rust
-fn main() {
-    // stringify! — tukar token ke string literal
-    let nama = stringify!(Ali Ahmad);
-    println!("{}", nama); // "Ali Ahmad"
-
-    let kod = stringify!(let x = 5 + 3;);
-    println!("{}", kod);  // "let x = 5 + 3;"
-
-    // concat! — gabung literal semasa compile
-    let s = concat!("Hello", " ", "World", "!");
-    println!("{}", s); // "Hello World!"
-
-    // Guna dalam macro
-    macro_rules! nama_dengan_prefix {
-        ($prefix:literal, $nama:ident) => {
-            concat!($prefix, "::", stringify!($nama))
-        };
-    }
-
-    let path = nama_dengan_prefix!("crate", main);
-    println!("{}", path); // "crate::main"
-}
-```
-
----
-
-## Macro untuk Testing Assertion
-
-```rust
-macro_rules! assert_err {
-    ($expr:expr) => {
-        assert!(
-            $expr.is_err(),
-            "Jangkakan Err, dapat Ok: {:?}",
-            $expr
-        )
-    };
-}
-
-macro_rules! assert_ok {
-    ($expr:expr) => {
-        assert!(
-            $expr.is_ok(),
-            "Jangkakan Ok, dapat Err: {:?}",
-            $expr
-        )
-    };
-    ($expr:expr, $expected:expr) => {
-        {
-            let result = $expr;
-            assert!(result.is_ok(), "Jangkakan Ok: {:?}", result);
-            assert_eq!(result.unwrap(), $expected);
-        }
-    };
-}
-
-fn bahagi(a: i32, b: i32) -> Result<i32, &'static str> {
-    if b == 0 { Err("sifar") } else { Ok(a / b) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_bahagi() {
-        assert_ok!(bahagi(10, 2), 5);
-        assert_ok!(bahagi(15, 3));
-        assert_err!(bahagi(10, 0));
-    }
-}
-
-fn main() {
-    assert_ok!(bahagi(10, 2), 5);
-    assert_err!(bahagi(5, 0));
-    println!("Semua assertion lulus!");
-}
-```
-
----
-
-## Builder Macro
-
-```rust
-macro_rules! bina_builder {
-    (
-        struct $nama:ident {
-            $($field:ident: $jenis:ty = $default:expr),* $(,)?
-        }
-    ) => {
-        #[derive(Debug)]
-        struct $nama {
-            $($field: $jenis,)*
-        }
-
-        paste::paste! {
-            struct [<$nama Builder>] {
-                $($field: $jenis,)*
-            }
-
-            impl [<$nama Builder>] {
-                fn baru() -> Self {
-                    [<$nama Builder>] {
-                        $($field: $default,)*
-                    }
-                }
-
-                $(
-                fn $field(mut self, val: $jenis) -> Self {
-                    self.$field = val;
-                    self
-                }
-                )*
-
-                fn bina(self) -> $nama {
-                    $nama {
-                        $(self.$field,)*
-                    }
-                }
-            }
-        }
-    };
-}
-
-// Tanpa paste crate — versi mudah:
-macro_rules! struct_dengan_default {
-    (
-        struct $nama:ident {
-            $($field:ident: $jenis:ty = $default:expr),* $(,)?
-        }
-    ) => {
-        #[derive(Debug, Default)]
-        struct $nama {
-            $($field: $jenis,)*
-        }
-
-        impl $nama {
-            fn baru() -> Self {
-                $nama {
-                    $($field: $default,)*
-                }
-            }
-        }
-    };
-}
-
-struct_dengan_default! {
-    struct Konfigurasi {
-        host: String = String::from("localhost"),
-        port: u16 = 8080,
-        debug: bool = false,
-        max_sambungan: u32 = 100,
-    }
-}
-
-fn main() {
-    let mut cfg = Konfigurasi::baru();
-    println!("{:?}", cfg);
-    // Konfigurasi { host: "localhost", port: 8080, debug: false, max_sambungan: 100 }
-
-    cfg.port = 3000;
-    cfg.debug = true;
-    println!("{:?}", cfg);
-}
-```
-
----
-
-## 🧠 Brain Teaser #5 (Advanced)
-
-Tulis macro `impl_from!` yang auto-implement `From` trait untuk wrapper types.
+Macro yang tidak pernah dipanggil hampir tidak diperiksa. Ini compile tanpa ralat, dengan amaran `unused macro definition` sahaja:
 
 ```rust,ignore
-// Guna selepas define:
-struct Meter(f64);
-struct Kilogram(f64);
+macro_rules! panjang {
+    ($x:expr) => { $x.panjangnya() }; // method ini tidak wujud
+}
+```
 
-impl_from!(f64 => Meter, Kilogram);
-// Sepatutnya sama dengan:
-// impl From<f64> for Meter { fn from(v: f64) -> Self { Meter(v) } }
-// impl From<f64> for Kilogram { fn from(v: f64) -> Self { Kilogram(v) } }
+Ralatnya (E0599) muncul apabila macro itu dipanggil. **Setiap arm perlu sekurang-kurangnya satu panggilan dalam ujian.**
+
+## Beri Ralat yang Boleh Dibaca
+
+Tanpa arm terakhir di bawah, pengguna melihat ``no rules expected `daripada` ``. Dengan `compile_error!`, anda menulis mesejnya sendiri:
+
+```rust,compile_fail
+macro_rules! peratus {
+    ($n:literal) => { f64::from($n) / 100.0 };
+    ($($lain:tt)*) => { compile_error!("peratus! perlu satu nombor, contohnya peratus!(6)") };
+}
 
 fn main() {
-    let m: Meter = 5.0.into();
-    let k: Kilogram = 75.0.into();
+    println!("{}", peratus!(6 daripada 100));
 }
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
-
-```rust
-macro_rules! impl_from {
-    ($sumber:ty => $($sasaran:ident),+ $(,)?) => {
-        $(
-            impl From<$sumber> for $sasaran {
-                fn from(v: $sumber) -> Self {
-                    $sasaran(v)
-                }
-            }
-        )+
-    };
-}
-
-struct Meter(f64);
-struct Kilogram(f64);
-struct Celsius(f64);
-
-impl_from!(f64 => Meter, Kilogram, Celsius);
-
-fn main() {
-    let m: Meter    = 1500.0.into();
-    let k: Kilogram = 75.5.into();
-    let c: Celsius  = 37.0.into();
-
-    println!("{}m, {}kg, {}°C", m.0, k.0, c.0);
-}
+```text
+error: peratus! perlu satu nombor, contohnya peratus!(6)
+ --> src/main.rs:3:25
+3 |     ($($lain:tt)*) => { compile_error!("peratus! perlu satu nombor, contohnya peratus!(6)") };
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+7 |     println!("{}", peratus!(6 daripada 100));
+  |                    ------------------------ in this macro invocation
 ```
-
-Macro dikembangkan:
-```
-impl_from!(f64 => Meter, Kilogram, Celsius)
-→
-impl From<f64> for Meter    { fn from(v: f64) -> Self { Meter(v) } }
-impl From<f64> for Kilogram { fn from(v: f64) -> Self { Kilogram(v) } }
-impl From<f64> for Celsius  { fn from(v: f64) -> Self { Celsius(v) } }
-```
-</details>
 
 ---
 
 # BAB 10: Procedural Macro 🔧
 
-Macro deklaratif (`macro_rules!`) bekerja dengan memadankan **token** dan mengembangkan kod, tetapi ia tidak faham sintaks Rust: ia tidak tahu nama field dalam struct atau jenis parameter. Bila macro perlu **membaca dan menganalisis kod Rust** — contohnya menjana `impl` daripada nama field — itulah tugas **proc macro**.
+`macro_rules!` memadankan corak. *Proc macro* ialah **fungsi Rust yang berjalan di dalam compiler**: token masuk, token keluar, dan di tengahnya kod apa sahaja.
 
-## Tiga Jenis Proc Macro
-
-| Jenis | Cara panggil | Contoh |
+| Jenis | Panggilan | Contoh |
 |---|---|---|
-| **Derive** | `#[derive(Nama)]` pada struct/enum | `#[derive(Serialize)]`, `#[derive(thiserror::Error)]` |
-| **Attribute** | `#[nama]` atau `#[nama(arg)]` pada item | `#[tokio::main]`, `#[tracing::instrument]` |
-| **Function-like** | `nama!(...)` macam macro biasa | `sqlx::query!` |
+| derive | `#[derive(Nama)]` | `serde::Serialize`, `thiserror::Error` |
+| attribute | `#[nama]` di atas item | `#[tokio::main]` |
+| function-like | `nama!(…)` | `sqlx::query!` (`macro_rules!` nipis yang memanggil proc macro) |
 
-```text
-macro_rules!                          proc macro
-─────────────────────────────         ─────────────────────────────
-dalam crate yang sama                 dalam crate BERASINGAN
-  (macro_rules! dalam lib.rs)           ([lib] proc-macro = true)
-padan token → tukar token             fungsi Rust: TokenStream → TokenStream
-tak faham sintaks Rust                boleh parse sintaks Rust (syn)
-tak perlu dependency khas             guna syn, quote, proc-macro2
-kos compile rendah                    kos compile lebih tinggi
-```
+Ia mesti tinggal dalam crate sendiri, dengan `[lib] proc-macro = true`:
 
-> `#[derive(Debug)]`, `#[derive(Clone)]` dan `#[derive(PartialEq)]` ialah derive **terbina dalam compiler**, bukan proc macro. `#[derive(serde::Serialize)]` dan `#[derive(thiserror::Error)]` pula ialah proc macro daripada crate.
-
-## Bagaimana Proc Macro Berfungsi
-
-Setiap proc macro ialah fungsi Rust yang berjalan **di dalam compiler** semasa compile: ia menerima `TokenStream` (token kod yang ditulis pengguna) dan memulangkan `TokenStream` (kod yang menggantikannya).
+**`alat/src/lib.rs`**
 
 ```rust,ignore
-// Dalam crate berasingan; Cargo.toml mesti ada:
-// [lib]
-// proc-macro = true
-
 use proc_macro::TokenStream;
 
-// 1. Derive macro: nama selepas #[derive(...)]
+/// `#[derive(Ringkasan)]`: hasilnya DITAMBAH selepas struct.
 #[proc_macro_derive(Ringkasan)]
-pub fn derive_ringkasan(input: TokenStream) -> TokenStream {
-    let _ = input;       // parse dengan syn::parse_macro_input!
-    TokenStream::new()   // pulangkan impl yang dijana
+pub fn derive_ringkasan(_struct: TokenStream) -> TokenStream {
+    TokenStream::new() // belum menghasilkan apa-apa
 }
 
-// 2. Attribute macro: terima atribut + item yang dihiasinya
+/// `#[biarkan]`: hasilnya MENGGANTIKAN item di bawahnya.
 #[proc_macro_attribute]
-pub fn log_masa(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let _ = attr;
+pub fn biarkan(_hujah: TokenStream, item: TokenStream) -> TokenStream {
     item
 }
 
-// 3. Function-like macro: nama!(token...)
+/// `dua_kali! { … }`: hasilnya menggantikan panggilan itu.
 #[proc_macro]
-pub fn ulang(input: TokenStream) -> TokenStream {
-    input
+pub fn dua_kali(input: TokenStream) -> TokenStream {
+    let mut hasil = input.clone();
+    hasil.extend(input);
+    hasil
+}
+```
+
+**`src/main.rs`**
+
+```rust,ignore
+use alat::{Ringkasan, biarkan, dua_kali};
+
+#[derive(Ringkasan)]
+struct Laporan;
+
+#[biarkan]
+fn cetak(_: &Laporan) {
+    println!("laporan");
+}
+
+fn main() {
+    let l = Laporan;
+    dua_kali! { cetak(&l); }
 }
 ```
 
 ```text
-#[derive(Ringkasan)]
-struct Laporan { tajuk: String, halaman: u32 }
-        │
-        ▼  compiler panggil derive_ringkasan(TokenStream struct)
-derive_ringkasan menganalisis nama struct/field (dengan syn)
-        │
-        ▼  pulangkan TokenStream: impl ...
-kod yang siap kemudian di-compile macam kod biasa
+laporan
+laporan
 ```
 
-Nota:
-- Crate proc macro hanya boleh export proc macro; ia tidak boleh export fungsi biasa untuk dipanggil terus.
-- Kerana ia crate berasingan, kod yang dijana boleh digunakan dalam crate pengguna; pengguna hanya import nama macro itu.
+Crate itu tidak boleh mengeksport fungsi biasa, `struct`, atau `macro_rules!`. Itulah sebabnya anda melihat pasangan seperti `serde` dan `serde_derive`.
 
-## Bila Guna macro_rules! vs Proc Macro?
+## Yang Mana Satu?
 
-```
-Guna macro_rules! bila:
-  ✔ pola berulang atas token/expression    (vec!, println!, jangka_sama!)
-  ✔ tak perlu faham struktur item Rust
-  ✔ mahu sifar dependency tambahan dan compile laju
+| Keperluan | `macro_rules!` | Proc macro |
+|---|:---:|:---:|
+| Mengulang corak kod | ✔ | berlebihan |
+| Membaca medan, jika definisi ditulis di dalam macro | ✔ | ✔ |
+| Menambah `impl` pada struct yang ditulis **biasa** (`#[derive]`) | ✘ pada stable | ✔ |
+| Mencipta nama baharu (`get_nama`) | perlu `pastey` | ✔ |
+| Memeriksa kandungan teks, contohnya SQL | ✘ | ✔ |
+| Mengetahui **jenis** sebenar sesuatu ungkapan | ✘ | ✘ juga: ia pun hanya melihat token |
+| Crate tambahan, dan masa compile | tiada | crate sendiri, biasanya dengan `syn` dan `quote` |
 
-Guna proc macro bila:
-  ✔ perlu baca nama struct, enum, field atau jenis
-  ✔ perlu bertindak atas atribut (#[Nama(arg)])
-  ✔ perlu jana impl/function berdasarkan analisis kod
-  ✗ kosnya: crate berasingan + syn/quote + compile lebih lambat
-```
+Proc macro ialah kod biasa yang berjalan pada komputer anda semasa build, dengan akses kepada fail dan rangkaian. Pilih crate itu seperti anda memilih mana-mana program.
 
-## Custom Derive dalam Amalan
-
-Cara bina derive macro sendiri langkah demi langkah — `Cargo.toml` dengan `proc-macro = true`, `syn::DeriveInput`, `quote!` dan contoh `#[derive(Ringkasan)]` yang berfungsi — ada dalam [Derive Guide — Bahagian 10: Custom Derive](derive_guide.md#bahagian-10-custom-derive-).
+Membina derive yang lengkap, langkah demi langkah: [Derive Guide](derive_guide.md#bahagian-10-custom-derive-).
 
 ---
 
-# BAB 11: Mini Project — Bina Testing Framework 🧪
+# 🧪 Dari Salah ke Betul: 5 Ralat
 
-```rust
-// Bina framework testing ringkas guna macro_rules!
+Kebanyakan ralat macro tidak mempunyai kod `E0…`, jadi `rustc --explain` tidak membantu. Baca dua tempat: baris panggilan, dan baris di dalam macro.
 
-// ─── Core Macros ──────────────────────────────────────────────
+## Ralat 1: Koma Hujung
 
-// Assertion macros
-macro_rules! jangka_sama {
-    ($kiri:expr, $kanan:expr) => {
-        {
-            let k = $kiri;
-            let r = $kanan;
-            if k != r {
-                println!("  ✘ GAGAL: jangka_sama!({})",
-                    stringify!($kiri == $kanan));
-                println!("    Kiri:  {:?}", k);
-                println!("    Kanan: {:?}", r);
-                false
-            } else {
-                true
-            }
-        }
-    };
+```rust,compile_fail
+macro_rules! senarai {
+    ($($x:expr),*) => { [$($x),*] };
 }
-
-macro_rules! jangka_benar {
-    ($cond:expr) => {
-        {
-            if !$cond {
-                println!("  ✘ GAGAL: jangka_benar!({})",
-                    stringify!($cond));
-                false
-            } else {
-                true
-            }
-        }
-    };
-}
-
-macro_rules! jangka_palsu {
-    ($cond:expr) => {
-        {
-            if $cond {
-                println!("  ✘ GAGAL: jangka_palsu!({})",
-                    stringify!($cond));
-                false
-            } else {
-                true
-            }
-        }
-    };
-}
-
-macro_rules! jangka_err {
-    ($expr:expr) => {
-        {
-            let r = $expr;
-            if r.is_ok() {
-                println!("  ✘ GAGAL: jangka_err!({}) dapat Ok",
-                    stringify!($expr));
-                false
-            } else {
-                true
-            }
-        }
-    };
-}
-
-macro_rules! jangka_ok {
-    ($expr:expr) => {
-        {
-            let r = $expr;
-            if r.is_err() {
-                println!("  ✘ GAGAL: jangka_ok!({}) dapat Err: {:?}",
-                    stringify!($expr), r);
-                false
-            } else {
-                true
-            }
-        }
-    };
-}
-
-// Test runner macro
-macro_rules! kes_ujian {
-    ($nama:ident { $($assertion:expr);+ $(;)? }) => {
-        fn $nama() -> (usize, usize) {
-            println!("  Ujian: {}", stringify!($nama));
-            let mut lulus  = 0usize;
-            let mut gagal  = 0usize;
-            $(
-                if $assertion {
-                    lulus += 1;
-                } else {
-                    gagal += 1;
-                }
-            )+
-            (lulus, gagal)
-        }
-    };
-}
-
-// Suite runner
-macro_rules! jalankan_ujian {
-    ($($ujian:ident),+ $(,)?) => {
-        {
-            println!("\n{}", "═".repeat(50));
-            println!("  SUITE UJIAN");
-            println!("{}", "═".repeat(50));
-
-            let mut jumlah_lulus = 0usize;
-            let mut jumlah_gagal = 0usize;
-
-            $(
-                let (l, g) = $ujian();
-                jumlah_lulus += l;
-                jumlah_gagal += g;
-                if g == 0 {
-                    println!("  ✔ {} ({} assertion lulus)", stringify!($ujian), l);
-                } else {
-                    println!("  ✘ {} ({} lulus, {} gagal)", stringify!($ujian), l, g);
-                }
-            )+
-
-            println!("{}", "─".repeat(50));
-            println!("  Jumlah: {} lulus, {} gagal", jumlah_lulus, jumlah_gagal);
-            if jumlah_gagal == 0 {
-                println!("  🎉 Semua ujian lulus!");
-            } else {
-                println!("  ⚠ Ada {} ujian gagal!", jumlah_gagal);
-            }
-            println!("{}", "═".repeat(50));
-
-            jumlah_gagal == 0
-        }
-    };
-}
-
-// ─── Fungsi yang nak diuji ────────────────────────────────────
-
-fn tambah(a: i32, b: i32) -> i32 { a + b }
-fn bahagi(a: f64, b: f64) -> Result<f64, &'static str> {
-    if b == 0.0 { Err("Bahagi dengan sifar") } else { Ok(a / b) }
-}
-fn adalah_prima(n: u32) -> bool {
-    if n < 2 { return false; }
-    if n == 2 { return true; }
-    if n % 2 == 0 { return false; }
-    !(3..=(n as f64).sqrt() as u32).step_by(2).any(|i| n % i == 0)
-}
-fn terbalik(s: &str) -> String { s.chars().rev().collect() }
-
-// ─── Define Test Cases ────────────────────────────────────────
-
-kes_ujian!(ujian_tambah {
-    jangka_sama!(tambah(2, 3),   5);
-    jangka_sama!(tambah(0, 0),   0);
-    jangka_sama!(tambah(-1, 1),  0);
-    jangka_sama!(tambah(100, 50), 150)
-});
-
-kes_ujian!(ujian_bahagi {
-    jangka_ok!(bahagi(10.0, 2.0));
-    jangka_sama!(bahagi(10.0, 2.0).unwrap(), 5.0);
-    jangka_err!(bahagi(5.0, 0.0));
-    jangka_ok!(bahagi(0.0, 5.0))
-});
-
-kes_ujian!(ujian_prima {
-    jangka_benar!(adalah_prima(2));
-    jangka_benar!(adalah_prima(3));
-    jangka_benar!(adalah_prima(7));
-    jangka_benar!(adalah_prima(97));
-    jangka_palsu!(adalah_prima(1));
-    jangka_palsu!(adalah_prima(4));
-    jangka_palsu!(adalah_prima(100))
-});
-
-kes_ujian!(ujian_terbalik {
-    jangka_sama!(terbalik("hello"), "olleh".to_string());
-    jangka_sama!(terbalik("Rust"),  "tsuR".to_string());
-    jangka_sama!(terbalik(""),      "".to_string());
-    jangka_sama!(terbalik("a"),     "a".to_string())
-});
-
-// Ujian yang akan gagal (untuk demo)
-kes_ujian!(ujian_demo_gagal {
-    jangka_sama!(tambah(2, 2), 4);      // ✔ betul
-    jangka_sama!(tambah(2, 2), 5);      // ✘ salah — demo gagal
-    jangka_benar!(2 + 2 == 4)           // ✔ betul
-});
-
-// ─── Main ──────────────────────────────────────────────────────
 
 fn main() {
-    let semua_lulus = jalankan_ujian!(
-        ujian_tambah,
-        ujian_bahagi,
-        ujian_prima,
-        ujian_terbalik,
-        ujian_demo_gagal,
-    );
-
-    std::process::exit(if semua_lulus { 0 } else { 1 });
+    println!("{:?}", senarai![1, 2,]);
 }
 ```
 
----
+```text
+error: unexpected end of macro invocation
+ --> src/main.rs:6:36
+  |
+1 | macro_rules! senarai {
+  | -------------------- when calling this macro
+...
+6 |     println!("{:?}", senarai![1, 2,]);
+  |                                    ^ missing tokens in macro arguments
+```
 
-# 📋 Rujukan Pantas — Macros Cheat Sheet
+**Kenapa:** selepas `,`, corak itu menjangka satu lagi `$x`. **Betulkan:** `($($x:expr),* $(,)?)`.
 
-## Struktur Asas
+## Ralat 2: Kata Selepas `expr`
 
-```rust
-macro_rules! nama {
-    // Pattern → Expansion
-    ($x:expr) => { /* kod */ };
-    ($a:expr, $b:expr) => { /* kod berbeza */ };
-    () => { /* tiada argumen */ };
+```rust,compile_fail
+macro_rules! darab {
+    ($a:expr kali $b:expr) => { $a * $b };
+}
+
+fn main() {
+    println!("{}", darab!(3 kali 4));
 }
 ```
 
-## Fragment Specifiers
-
-```
-$x:expr     → sebarang expression
-$x:ident    → identifier (nama)
-$x:ty       → type
-$x:pat      → pattern
-$x:stmt     → statement
-$x:block    → { ... }
-$x:item     → fn/struct/enum/impl
-$x:literal  → 42, "hello", true
-$x:tt       → token tree (paling fleksibel)
-$x:lifetime → 'a
-$x:vis      → pub, pub(crate)
-$x:path     → std::vec::Vec
-$x:meta     → derive(Debug)
+```text
+error: `$a:expr` is followed by `kali`, which is not allowed for `expr` fragments
+ --> src/main.rs:2:14
+  |
+2 |     ($a:expr kali $b:expr) => { $a * $b };
+  |              ^^^^ not allowed after `expr` fragments
+  = note: allowed there are: `=>`, `,` or `;`
 ```
 
-## Repetition
+**Betulkan:** guna `;` sebagai pemisah, `($a:expr ; kali $b:expr)`. Atau guna `$a:tt`, jika hujah itu hanya satu token atau berada dalam kurungan.
 
+## Ralat 3: Pemboleh Ubah yang Tidak Kelihatan
+
+```rust,compile_fail,E0425
+macro_rules! buka {
+    () => { let sambungan = "db"; };
+}
+
+fn main() {
+    buka!();
+    println!("{sambungan}");
+}
 ```
-$( ... )*   → sifar atau lebih kali
-$( ... )+   → satu atau lebih kali
-$( ... )?   → sifar atau satu kali (optional)
 
-Dengan separator:
-$( ... ),*  → sifar atau lebih, dipisah koma
-$( ... ),+  → satu atau lebih, dipisah koma
-$(,)?       → optional trailing comma
+```text
+error[E0425]: cannot find value `sambungan` in this scope
+ --> src/main.rs:7:16
+  |
+1 | macro_rules! buka {
+...
+7 |     println!("{sambungan}");
+  |                ^^^^^^^^^ not found in this scope
+help: an identifier with the same name is defined here, but is not accessible due to macro hygiene
+ --> src/main.rs:2:17
+  |
+2 |     () => { let sambungan = "db"; };
+  |                 ^^^^^^^^^
 ```
 
-## Built-in Macros Berguna dalam Expansion
+**Kenapa:** hygiene. **Betulkan:** terima namanya, `($nama:ident) => { let $nama = "db"; }`, atau jadikan macro itu ungkapan: `let sambungan = buka!();`.
+
+## Ralat 4: Ulangan Tanpa `$( … )*`
+
+```rust,compile_fail
+macro_rules! cetak {
+    ($($x:expr),*) => { println!("{}", $x) };
+}
+
+fn main() {
+    cetak!(1, 2);
+}
+```
+
+```text
+error: variable `x` is still repeating at this depth
+ --> src/main.rs:2:40
+  |
+2 |     ($($x:expr),*) => { println!("{}", $x) };
+  |                                        ^^
+```
+
+**Kenapa:** `$x` ialah senarai, tetapi hasilnya hanya ada satu tempat. **Betulkan:** `$( println!("{}", $x); )*`.
+
+## Ralat 5: `;` dalam Kedudukan Ungkapan
+
+```rust,compile_fail
+macro_rules! log {
+    ($mesej:expr) => { println!("[LOG] {}", $mesej); };
+}
+
+fn main() {
+    match 1 {
+        1 => log!("satu"),
+        _ => log!("lain"),
+    }
+}
+```
+
+```text
+error: trailing semicolon in macro used in expression position
+ --> src/main.rs:2:52
+  |
+1 | macro_rules! log {
+2 |     ($mesej:expr) => { println!("[LOG] {}", $mesej); };
+  |                                                    ^
+...
+7 |         1 => log!("satu"),
+  |              ------------ in this macro invocation
+```
+
+**Kenapa:** `log!(…);` sebagai pernyataan tidak bermasalah. Dalam `match`, ia mesti menjadi satu ungkapan. **Betulkan:** buang `;`. Jika ada beberapa pernyataan, guna kurungan berganda: `=> {{ a(); b() }}`. Pasangan luar milik macro, dan pasangan dalam menjadi blok.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …macro dipanggil sebelum ditulis? | `cannot find macro … in this scope`. Pindahkannya ke atas, atau guna `pub(crate) use`. |
+| …dua ulangan berlainan panjang digunakan bersama? | ``meta-variable `a` repeats 2 times, but `b` repeats 1 time`` |
+| …`$x:expr` dihantar kepada macro lain? | Ia menjadi bungkusan tertutup. Arm yang menunggu token `5` tidak lagi mengenalinya. Hantar sebagai `tt`. |
+| …macro mengandungi `return`? | Ia keluar daripada fungsi **pemanggil**. Berguna, dan mengejutkan. Nyatakannya dalam dokumentasi. |
+| …hujah mengandungi `self`? | Berfungsi jika `self` ditulis oleh pemanggil di dalam method. Jika macro itu sendiri menulis `fn f(&self)`, `self` daripada pemanggil tidak dikenali (E0424). |
+| …macro membungkus hujah dalam `unsafe { $e }`? | Pemanggil menjalankan kod `unsafe` tanpa menulis perkataan itu. Nilai `$e` di luar blok `unsafe` dahulu. |
+| …saya mahu `rustfmt` mengemaskan isi macro? | Ia mengemaskan panggilan seperti fungsi, `m!(1, 2)`. Sintaks ciptaan anda dibiarkan. |
+
+---
+
+# 🏗️ Makmal: Kaunter Tanpa Ulangan
+
+Satu kaunter pesanan. Programnya berjalan tanpa amaran, tetapi:
+
+- nombor resit melangkau;
+- mesej ralat tidak memberitahu berapa stok yang tinggal;
+- pesanan yang dibatalkan disimpan, tetapi tidak dapat dibaca semula. Satu varian ditulis di empat tempat, dan dua daripadanya tersilap.
+
+## Kod Permulaan
+
+`cargo new kaunter`, kemudian ganti `src/main.rs`:
 
 ```rust
-stringify!($x)          // token → &str
-concat!("a", "b")       // gabung literal → &str
-format_args!(...)       // macam format!
-file!()                 // nama fail semasa
-line!()                 // nombor baris semasa
-column!()               // nombor lajur semasa
-module_path!()          // path module semasa
-env!("VAR")             // nilai environment variable semasa compile
+//! Kaunter pesanan sebuah kedai.
+
+// ── Macro ──────────────────────────────────────────────
+
+/// Nilai itu, atau `min` jika nilai itu lebih kecil.
+macro_rules! sekurang {
+    ($nilai:expr, $min:expr) => {
+        if $nilai > $min { $nilai } else { $min }
+    };
+}
+
+/// Pulangkan `Err` dari fungsi pemanggil jika syarat tidak dipenuhi.
+macro_rules! pastikan {
+    ($syarat:expr, $mesej:expr) => {
+        if !$syarat {
+            return Err($mesej.to_string());
+        }
+    };
+}
+
+// ── Status: setiap varian ditulis di empat tempat ──────
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Status {
+    Baharu,
+    Dibayar,
+    Dihantar,
+    Dibatal,
+}
+
+impl Status {
+    pub const SEMUA: &[Status] = &[Status::Baharu, Status::Dibayar, Status::Dihantar];
+
+    pub fn teks(self) -> &'static str {
+        match self {
+            Status::Baharu => "baharu",
+            Status::Dibayar => "dibayar",
+            Status::Dihantar => "dihantar",
+            Status::Dibatal => "batal",
+        }
+    }
+
+    pub fn dari_teks(teks: &str) -> Option<Status> {
+        match teks {
+            "baharu" => Some(Status::Baharu),
+            "dibayar" => Some(Status::Dibayar),
+            "dihantar" => Some(Status::Dihantar),
+            "dibatal" => Some(Status::Dibatal),
+            _ => None,
+        }
+    }
+}
+
+// ── Kaunter ────────────────────────────────────────────
+
+struct Kaunter {
+    akhir: u32,
+}
+
+impl Kaunter {
+    fn ambil(&mut self) -> u32 {
+        self.akhir += 1;
+        self.akhir
+    }
+}
+
+fn semak(kuantiti: u32, stok: u32) -> Result<(), String> {
+    pastikan!(kuantiti > 0, "kuantiti mesti lebih daripada 0");
+    pastikan!(kuantiti <= stok, "stok tidak cukup");
+    Ok(())
+}
+
+fn main() {
+    println!("-- resit (bermula dari 1001)");
+    let mut kaunter = Kaunter { akhir: 1000 };
+    for _ in 0..3 {
+        println!("{}", sekurang!(kaunter.ambil(), 1));
+    }
+
+    println!("-- semak");
+    println!("{:?}", semak(2, 5));
+    println!("{:?}", semak(0, 5));
+    println!("{:?}", semak(8, 5));
+
+    println!("-- status");
+    for s in Status::SEMUA {
+        println!("{} -> {:?}", s.teks(), Status::dari_teks(s.teks()));
+    }
+    println!("jumlah: {}", Status::SEMUA.len());
+    let batal = Status::Dibatal;
+    println!("disimpan {:?}, dibaca semula {:?}", batal.teks(), Status::dari_teks(batal.teks()));
+}
 ```
 
-## Tips
+```text
+-- resit (bermula dari 1001)
+1002
+1004
+1006
+-- semak
+Ok(())
+Err("kuantiti mesti lebih daripada 0")
+Err("stok tidak cukup")
+-- status
+baharu -> Some(Baharu)
+dibayar -> Some(Dibayar)
+dihantar -> Some(Dihantar)
+jumlah: 3
+disimpan "batal", dibaca semula None
+```
 
+## Langkah 1: Resit yang Tidak Melangkau
+
+Baiki `sekurang!`. Jangan ubah `main`. **Output yang dijangka:** `1001`, `1002`, `1003`.
+
+## Langkah 2: Mesej dengan Nombor
+
+Biarkan `pastikan!` menerima teks format **dan hujahnya**, seperti `println!`. Kemudian tukar baris kedua dalam `semak`:
+
+```rust,ignore
+pastikan!(kuantiti <= stok, "stok tinggal {stok}, diminta {}", kuantiti);
 ```
-1. Wrap expansion dengan () untuk elak operator precedence bug
-2. Guna $(,)? untuk trailing comma yang optional
-3. Guna @ident pattern untuk internal rules
-4. $crate:: untuk rujuk crate sendiri dalam #[macro_export]
-5. Debug dengan: cargo expand (crate cargo-expand)
-6. Test macro dengan unit tests macam biasa
+
+**Output yang dijangka:** `Err("stok tinggal 5, diminta 8")`. Baris `pastikan!` yang pertama mesti masih berfungsi, tanpa diubah.
+
+## Langkah 3: Satu Sumber Kebenaran
+
+Tulis `enum_teks!`. Buang `enum Status` dan `impl Status` yang ditulis tangan, dan gantikan dengan ini:
+
+```rust,ignore
+enum_teks! {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub enum Status {
+        Baharu = "baharu",
+        Dibayar = "dibayar",
+        Dihantar = "dihantar",
+        Dibatal = "dibatal",
+    }
+}
 ```
+
+Macro itu mesti menjana enum, `SEMUA`, `teks` dan `dari_teks`. `main` tidak berubah. **Output akhir:**
+
+```text
+-- resit (bermula dari 1001)
+1001
+1002
+1003
+-- semak
+Ok(())
+Err("kuantiti mesti lebih daripada 0")
+Err("stok tinggal 5, diminta 8")
+-- status
+baharu -> Some(Baharu)
+dibayar -> Some(Dibayar)
+dihantar -> Some(Dihantar)
+dibatal -> Some(Dibatal)
+jumlah: 4
+disimpan "dibatal", dibaca semula Some(Dibatal)
+```
+
+## Langkah 4: Bukti
+
+Tambah satu baris sahaja: `Dipulangkan = "dipulangkan",`. Output bertambah satu status, dan jumlah menjadi 5. Dalam kod permulaan, berapa tempat yang perlu anda ubah? Berapa daripadanya yang akan diingatkan oleh compiler?
+
+<details>
+<summary>💡 Petunjuk 1 — resit</summary>
+
+Berapa kali `$nilai` muncul dalam hasilnya? Kurungan tidak membantu: lihat [Bab 4](#bab-4-nilai-sekali-sahaja-).
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — mesej</summary>
+
+`format!` sudah tahu membaca teks format dan hujahnya. Anda hanya perlu menghantar **semua token** selepas koma pertama kepadanya: `$($mesej:tt)+`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — corak enum</summary>
+
+Mulakan daripada `dengan_medan!` dalam [Bab 6](#bab-6-menjana-struct-dan-impl-). Setiap baris ialah `$varian:ident = $teks:literal`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — hasil enum</summary>
+
+Empat hasil, empat ulangan daripada senarai yang sama. `$teks` ialah literal, jadi ia sah sebagai corak dalam `match`. Jangan lupa `_ => None` di luar ulangan.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+**Langkah 1**
+
+```rust,ignore
+macro_rules! sekurang {
+    ($nilai:expr, $min:expr) => {
+        match ($nilai, $min) {
+            (nilai, min) => if nilai > min { nilai } else { min }
+        }
+    };
+}
+```
+
+**Langkah 2**
+
+```rust,ignore
+macro_rules! pastikan {
+    ($syarat:expr, $($mesej:tt)+) => {
+        if !$syarat {
+            return Err(format!($($mesej)+));
+        }
+    };
+}
+```
+
+**Langkah 3**
+
+```rust,ignore
+macro_rules! enum_teks {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $nama:ident {
+            $($varian:ident = $teks:literal),+ $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        $vis enum $nama {
+            $($varian),+
+        }
+
+        impl $nama {
+            $vis const SEMUA: &[$nama] = &[$($nama::$varian),+];
+
+            $vis fn teks(self) -> &'static str {
+                match self {
+                    $($nama::$varian => $teks,)+
+                }
+            }
+
+            $vis fn dari_teks(teks: &str) -> Option<$nama> {
+                match teks {
+                    $($teks => Some($nama::$varian),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+```
+
+**Kenapa begini:**
+
+- **`match ($nilai, $min)`** menilai kedua-duanya sekali. `let nilai = $nilai;` dalam blok `{{ … }}` juga betul di sini. `match` hanya lebih selamat apabila hujah meminjam nilai sementara.
+- **`!$syarat`** tidak memerlukan kurungan, walaupun syaratnya `kuantiti > 0`. `expr` ialah satu unit.
+- **`$($mesej:tt)+`** lebih baik daripada `$fmt:literal, $($x:expr),*`. Semua kebolehan `format!`, termasuk `{stok}` dan `nama = nilai`, datang secara percuma.
+- **Ralat "terlupa satu tempat" sudah mustahil**, kerana hanya ada satu tempat. Itulah alasan terbaik untuk menulis macro: bukan untuk menaip kurang, tetapi supaya dua senarai tidak boleh bercanggah.
+
+**Langkah 4:** empat tempat dalam kod permulaan: varian, `SEMUA`, `teks`, dan `dari_teks`. Compiler hanya mengingatkan tentang satu, iaitu `match self` dalam `teks`. Selepas anda membaikinya, compiler senyap. `SEMUA` dan `dari_teks` boleh tertinggal tanpa satu amaran pun, dan itulah yang berlaku kepada `Dibatal`.
+</details>
+
+## 🏆 Cabaran
+
+1. Beri dua varian teks yang sama. Apa yang compiler katakan, dan kenapa ia tahu?
+2. Tambah `impl std::fmt::Display` kepada `enum_teks!`.
+3. Jadikan `sekurang!` menerima tiga nilai atau lebih, dan buktikan setiap hujah masih dinilai sekali.
+4. Pindahkan ketiga-tiga macro ke crate library sendiri, dan gunakannya dari crate lain. Adakah mana-mana daripadanya memerlukan `$crate`? Bagaimana pula selepas Cabaran 3, jika `sekurang!` memanggil dirinya?
+5. Tulis semula `sekurang!` sebagai fungsi generik. Mana yang lebih baik, dan kenapa?
 
 ---
 
-## 🏆 Cabaran Akhir
+# ✅ Semak Kefahaman
 
-Cuba bina salah satu:
+**1. Pilihan berganda.** Yang mana **mesti** macro?
 
-1. **`impl_display!`** — auto-implement `Display` untuk enum dengan label setiap variant
-2. **`bitmask!`** — generate bitflag constants dan operasi AND/OR/XOR
-3. **`sql!`** — macro yang validate sintaks SQL asas pada compile time
-4. **`route!`** — mini web framework macro: `route!(GET "/api/users" => handler_fn)`
-5. **`fsm!`** — Finite State Machine generator dari deklarasi states dan transitions
+- A) Mencari nilai terbesar daripada dua nombor  B) Mencipta `impl` untuk lapan jenis  C) Menggabungkan dua `String`  D) Membaca fail
+
+<details><summary>Jawapan</summary>
+
+**B.** Fungsi tidak boleh mencipta item. Yang lain ialah fungsi biasa atau generik.
+</details>
+
+**2. Ramal output.**
+
+```rust
+macro_rules! apa {
+    ($n:ident) => { "nama" };
+    ($e:expr) => { "ungkapan" };
+    ($($t:tt)*) => { "token" };
+}
+
+fn main() {
+    println!("{} {} {} {}", apa!(a), apa!(1 + 2), apa!(a b), apa!());
+}
+```
+
+<details><summary>Jawapan</summary>
+
+```text
+nama ungkapan token token
+```
+
+`a b` bukan satu nama, dan bukan satu ungkapan. Tiada satu pun yang **rosak** di tengah jalan: `a` dibaca dengan baik, cuma ada baki. Jadi Rust beralih ke arm seterusnya. Panggilan kosong juga sampai ke `tt`.
+</details>
+
+**3. Cari bug.** `($e:expr) => { if $e.is_err() { println!("gagal: {:?}", $e); } }`
+
+<details><summary>Jawapan</summary>
+
+`$e` dinilai dua kali apabila gagal. Jika `$e` ialah bayaran atau `INSERT`, ia dicuba dua kali. Tulis `if let Err(e) = $e { … }`.
+</details>
+
+**4. Betulkan.** Macro `#[macro_export]` ini berfungsi dalam crate sendiri, tetapi pengguna melihat "cannot find macro `hampir`": `($a:expr, $b:expr) => { hampir!($a, $b, 1e-9) };`
+
+<details><summary>Jawapan</summary>
+
+`$crate::hampir!($a, $b, 1e-9)`. Tanpa `$crate`, nama itu dicari dalam crate pengguna.
+</details>
+
+**5. Terangkan.** Kenapa `let temp` di dalam macro tidak merosakkan `temp` anda, tetapi `fn bantu` di dalam macro boleh bertembung dengan `bantu` anda?
+
+<details><summary>Jawapan</summary>
+
+Hygiene `macro_rules!` meliputi pemboleh ubah tempatan dan label sahaja. Item seperti fungsi dan struct dilihat oleh semua orang dalam module itu.
+</details>
+
+**6. Senario.** Rakan anda mahu macro `simpan!(pengguna, db)` untuk menggantikan tiga baris yang berulang di lima tempat. Apa nasihat anda?
+
+<details><summary>Jawapan</summary>
+
+Fungsi. Tiada hujah berubah-ubah, tiada item dicipta, dan jenisnya diketahui. Fungsi memberi ralat yang jelas dan boleh diuji. Pertimbangkan macro hanya jika fungsi itu tidak dapat ditulis.
+</details>
 
 ---
 
-*Macros dalam Rust — dari `macro_rules!` mudah hingga testing framework sendiri. Selamat belajar!* 🦀
+# 📌 Intipati
+
+- Macro menampal **kod**. Setiap `$x` yang dijalankan ialah satu penilaian lagi.
+- `$x:expr` ialah satu unit. Kurungan gaya C tidak perlu, dan tidak membaiki penilaian berganda.
+- Arm yang khusus di atas. Ralat di dalam `$e:expr` tidak berundur.
+- Hygiene melindungi pemboleh ubah tempatan, bukan fungsi atau jenis.
+- Macro untuk crate lain: `#[macro_export]`, `$crate::`, dan ujian dari luar.
+- Alasan terbaik untuk macro: satu senarai yang menjana beberapa tempat, supaya semuanya sentiasa sama.
+- Fungsi dahulu.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Unsafe Rust](unsafe_rust.md) | **Seterusnya:** janji yang compiler tidak dapat periksa |
+| [Derive](derive_guide.md) | Menulis proc macro yang lengkap |
+| [Match & Pattern Matching](match_advanced.md) | Corak yang sama, untuk nilai |
+| [Unit Testing](unit_testing.md) | Menguji macro dari luar crate |
+| [Modules](modules_project_structure.md) | `pub(crate) use`, laluan, dan visibility |
+
+---
+
+# 📋 Rujukan Pantas: `macro_rules!`
+
+| Mahu | Tulis |
+|---|---|
+| senarai, koma hujung dibenarkan | `($($x:expr),* $(,)?)` |
+| pasangan | `($($k:expr => $v:expr),* $(,)?)` |
+| nilai sekali | `match $x { x => … }` |
+| hasil sebagai blok | `=> {{ …; hasil }}` |
+| hantar kepada `format!` | `$($t:tt)+` dan `format!($($t)+)` |
+| atribut dan visibility | `$(#[$m:meta])* $vis:vis struct $nama:ident` |
+| token kepada teks | `stringify!($x)` |
+| ralat sendiri | `compile_error!("…")` |
+| guna dalam crate ini | `pub(crate) use nama;` |
+| guna dari crate lain | `#[macro_export]` dan `$crate::…` |
+| lihat hasilnya | `cargo expand` |
+
+---
+
+*Penggera kini menerima 31, dan sensor dibaca sekali. Kadang-kadang pembaikan terbaik ialah memberi sesuatu itu nama.* 🦀

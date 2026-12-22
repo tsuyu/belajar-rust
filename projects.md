@@ -84,7 +84,7 @@ aplikasi web production:
 | Jenis Wang (operator & supertrait) | [Advanced Traits › Makmal: Jenis Wang dengan Operator & Supertrait](advanced_traits.md#-makmal-jenis-wang-dengan-operator--supertrait) | `Add`, `Mul<i64>`, `Sum`, supertrait, E0034 |
 | Pustaka Pembalut (Wrapper Library) | [Orphan Rule › Makmal: Pustaka Pembalut](orphan_rule.md#-makmal-pustaka-pembalut) | newtype, RFC 2451, extension trait, blanket impl |
 | Undo/Redo (Command Pattern) | [Design Patterns › Makmal: Undo/Redo dengan Command Pattern](design_patterns.md#-makmal-undoredo-dengan-command-pattern) | trait object, `Box<dyn>`, undo/redo |
-| Bina Testing Framework | [Macros Deklaratif › BAB 11: Mini Project  Bina Testing Framework](macros_declarative.md#bab-11-mini-project--bina-testing-framework-) | `macro_rules!` |
+| Kaunter Tanpa Ulangan | [Macros Deklaratif › Makmal: Kaunter Tanpa Ulangan](macros_declarative.md#-makmal-kaunter-tanpa-ulangan) | `macro_rules!`, enum daripada satu senarai |
 | Safe Wrapper untuk C Library | [Unsafe Rust › BAB 10: Mini Project  Safe Wrapper untuk C Library](unsafe_rust.md#bab-10-mini-project--safe-wrapper-untuk-c-library-) | FFI, `unsafe`, RAII |
 | Parallel File Processor | [Multithreading › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel, Rayon |
 | Audit Data Race | [Data Race Detection › BAB 10: Mini Project  Audit Data Race](data_race_detection.md#bab-10-mini-project--audit-data-race-) | Send/Sync, atomic, TSan |

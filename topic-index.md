@@ -153,6 +153,10 @@ menerangkan semula dari awal.
 | Extension trait | [Orphan Rule › BAB 5: Cara Kerja Sekeliling 3: Extension Trait](orphan_rule.md#bab-5-cara-kerja-sekeliling-3-extension-trait-) | [Design Patterns › BAHAGIAN 9: Extension Trait](design_patterns.md#bahagian-9-extension-trait-) |
 | Sealed trait | [Orphan Rule › Sealed Trait  Hadkan Siapa Boleh Implement](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement) | [Trait System › BAB 8: Marker Traits](trait_system.md#bab-8-marker-traits-) |
 | `macro_rules!` | [Macros Deklaratif](macros_declarative.md) | [Macros Deklaratif › BAB 10: Procedural Macro](macros_declarative.md#bab-10-procedural-macro-) |
+| Fragment specifier (`$x:expr`, `$x:tt`) | [Macros Deklaratif › BAB 2: Fragment Specifiers](macros_declarative.md#bab-2-fragment-specifiers-) | — |
+| Hujah macro dinilai dua kali | [Macros Deklaratif › BAB 4: Nilai Sekali Sahaja](macros_declarative.md#bab-4-nilai-sekali-sahaja-) | — |
+| Hygiene macro | [Macros Deklaratif › BAB 5: Hygiene](macros_declarative.md#bab-5-hygiene-) | — |
+| `#[macro_export]` & `$crate` | [Macros Deklaratif › BAB 8: Berkongsi Macro](macros_declarative.md#bab-8-berkongsi-macro-) | — |
 | Procedural macro & custom derive | [Derive › BAHAGIAN 10: Custom Derive](derive_guide.md#bahagian-10-custom-derive-) | [Macros Deklaratif › BAB 10: Procedural Macro](macros_declarative.md#bab-10-procedural-macro-) |
 | `unsafe` & raw pointer | [Unsafe Rust](unsafe_rust.md) | — |
 | FFI (panggil C) | [Unsafe Rust › BAB 6: FFI  Foreign Function Interface](unsafe_rust.md#bab-6-ffi--foreign-function-interface-) | — |
