@@ -1,4 +1,4 @@
-# 📋 Strategi Audit Trail & Log dalam Rust — Panduan Lengkap
+# 🕵️ Audit Trail & Logging: Siapa Ubah Gaji Saya?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
@@ -6,1508 +6,1256 @@
 > 📋 **Prasyarat:** [Axum Guide](axum_guide.md)
 >
 > 🎯 **Anda akan boleh:**
-> - log berstruktur dengan `tracing`
-> - reka dan laksana audit trail
-> - pasang middleware audit
+> - tulis log berstruktur dengan `tracing`, tanpa membocorkan argumen
+> - ikat setiap baris log pada permintaannya dengan span dan ID
+> - tulis audit di dalam transaksi yang sama dengan perubahan
+> - lindungi jadual audit daripada aplikasi itu sendiri
 >
 > ➡️ **Seterusnya:** [Struktur Aplikasi](struktur_aplikasi.md) · 🔗 **Berkaitan:** [Web Security](web_security.md), [Debugging & Baca Error Compiler](debugging_guide.md)
 <!-- meta:end -->
 
-> Dari `println!` asas hingga audit trail production-grade:
-> structured logging, tracing, audit database, dan compliance.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi `tracing` dalam production (span, JSON, ID permintaan, fail log) dan bagi *audit trail* (reka bentuk, transaksi, perlindungan).
+> Pengenalan `log` dan `tracing` → [Debugging](debugging_guide.md). Menyorok rahsia dengan `secrecy` → [Configuration](config_management.md). Unit systemd penuh → [Deployment](deployment.md). `sqlx` dan transaksi → [Prepared Statement](ps.md).
+>
+> Output daripada rustc 1.100.1, edition 2024, `tracing` 0.1, `tracing-subscriber` 0.3, `sqlx` 0.9. Setiap program dijalankan pada Windows 11 dan Ubuntu. Fakta MySQL diuji pada MySQL 8.4.5. Ralat pengkompil ialah petikan.
 
 ---
 
-## Kenapa Audit Trail & Log Penting?
+## 🎬 Senario: Siapa Ubah Gaji Saya?
 
+Gaji seorang staf berubah daripada RM2,800 kepada RM9,900. Bahagian kewangan membuka jadual audit yang dibina tahun lepas. Setiap perubahan ada di situ. Kecuali yang ini.
+
+```rust
+use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+
+async fn audit(pool: &SqlitePool, oleh: &str, pelayar: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO audit (oleh, pelayar) VALUES (?, ?)").bind(oleh).bind(pelayar).execute(pool).await?;
+    Ok(())
+}
+
+async fn ubah_gaji(pool: &SqlitePool, oleh: &str, pelayar: &str, gaji: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE staf SET gaji = ? WHERE id = 1").bind(gaji).execute(pool).await?;
+    if let Err(e) = audit(pool, oleh, pelayar).await {
+        println!("  ERROR audit gagal: {e}"); // "audit tidak patut mengganggu pengguna"
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), sqlx::Error> {
+    let pool = SqlitePoolOptions::new().connect("sqlite::memory:").await?;
+    sqlx::raw_sql(
+        "CREATE TABLE staf (id INTEGER PRIMARY KEY, gaji INTEGER);
+         INSERT INTO staf VALUES (1, 2800);
+         CREATE TABLE audit (oleh TEXT, pelayar TEXT CHECK (length(pelayar) <= 500));",
+    )
+    .execute(&pool)
+    .await?;
+
+    for (oleh, pelayar, gaji) in [("mei", "Firefox".to_string(), 2900), ("ali", "x".repeat(501), 9900)] {
+        ubah_gaji(&pool, oleh, &pelayar, gaji).await?;
+        let gaji: i64 = sqlx::query_scalar("SELECT gaji FROM staf").fetch_one(&pool).await?;
+        let rekod: Vec<String> = sqlx::query_scalar("SELECT oleh FROM audit").fetch_all(&pool).await?;
+        println!("gaji {gaji}, audit {rekod:?}");
+    }
+    Ok(())
+}
 ```
-LOG:
-  "Apa yang berlaku dalam sistem?"
-  - Debug bila ada masalah
-  - Monitor health aplikasi
-  - Trace performance bottleneck
-  - Alert bila ada anomali
 
-AUDIT TRAIL:
-  "Siapa buat apa, bila, dan dari mana?"
-  - Pematuhan peraturan (compliance)
-  - Siasatan keselamatan
-  - Forensik bila ada insiden
-  - Akauntabiliti pengguna
-
-Contoh:
-  LOG:   "2024-01-15 08:02:33 INFO Request POST /kehadiran"
-  AUDIT: "Ali Ahmad (KADA001) daftar masuk pada 08:02:33
-          dari IP 192.168.1.5, GPS (6.0538, 102.2503),
-          diluluskan sistem"
-
-Peraturan yang mungkin memerlukan audit:
-  - PDPA (Personal Data Protection Act) Malaysia
-  - ISO 27001 (Information Security)
-  - Audit dalaman kerajaan
-  - Piawaian kewangan
+```text
+gaji 2900, audit ["mei"]
+  ERROR audit gagal: error returned from database: (code: 275) CHECK constraint failed: length(pelayar) <= 500
+gaji 9900, audit ["mei"]
 ```
+
+`User-Agent` ialah teks yang dihantar oleh pelayar. Sesiapa boleh menulis apa-apa ke dalamnya. Ali menghantar 501 aksara, dan lajurnya hanya menerima 500.
+
+Perubahan berjaya. Rekodnya gagal. Ralat itu pergi ke dalam log aplikasi, yang dibuang selepas 14 hari.
+
+Dengan `VARCHAR(500)`, MySQL dalam mod ketat menolak baris itu juga: ralat 1406. Dan `User-Agent` hanya satu daripada banyak cara. Proses dimulakan semula pada saat yang salah pun sudah cukup.
+
+> **Log** ialah catatan untuk pembangun. Sebahagiannya boleh hilang.
+> **Audit** ialah bukti. Jika bukti gagal ditulis, **perbuatan itu tidak berlaku**.
+
+> 🐘 **Dari PHP:** `error_log()` dan `INSERT INTO audit_log` di hujung skrip mempunyai masalah yang sama. Bezanya di sini ialah kemudahan Rust untuk "hantar ke latar belakang", yang menjadikannya lebih mudah untuk hilang.
+
+## 🤔 Fikir Dulu
+
+1. `#[instrument]` di atas `fn log_masuk(nama: &str, kata_laluan: &str)`. Apa yang muncul dalam log?
+2. Anda lupa menetapkan `RUST_LOG` pada pelayan production. Log `info!` ke mana?
+3. Pengguna biasa cuba mengubah gaji dan ditolak. Transaksi digulung balik. Patutkah rekod audit turut digulung balik?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Kedua-dua argumen, termasuk kata laluan. [Bab 2](#bab-2-span-dan-id-permintaan-).
+2. Tiada ke mana-mana, jika anda menggunakan `EnvFilter::from_default_env()`. Lalainya `error`. [Bab 1](#bab-1-log-asas-dengan-tracing-).
+3. Tidak. Percubaan itulah yang anda mahu tahu. [Bab 6](#bab-6-audit-di-dalam-transaksi-).
+</details>
+
+## 🗺️ Visual: Dua Laluan
+
+```text
+                      permintaan: ubah gaji
+                               │
+             ┌─────────────────┴──────────────────┐
+             ▼                                    ▼
+   LOG  (untuk pembangun)               AUDIT  (untuk juruaudit)
+   ─────────────────────                ────────────────────────
+   info!(staf, ms, "siap")              BEGIN
+             │                            UPDATE staf …
+        penimbal                          INSERT INTO audit …   ◄── sama-sama
+             │                          COMMIT                      berjaya, atau
+   stdout → journald / Loki                                         sama-sama gagal
+             │
+   dibuang selepas 14 hari              disimpan ikut dasar organisasi
+   hilang sedikit? tidak mengapa        hilang satu? itulah yang dicari
+```
+
+## 📌 Analogi: Kamera dan Buku Resit
+
+| Kedai | Sistem |
+|---|---|
+| Kamera di siling | log: merakam semua, ditimpa setiap dua minggu |
+| Buku resit bernombor | audit: satu bagi setiap jualan |
+| "Tiada resit, tiada jualan" | audit dan perubahan dalam satu transaksi |
+| Juruwang tidak boleh mengoyak muka surat | aplikasi tiada kebenaran `DELETE` |
+| Menulis nombor kad pelanggan pada resit | menyimpan rahsia dalam log |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → Log Asas dengan tracing
-Bahagian 2  → Structured Logging
-Bahagian 3  → Log Levels & Strategy
-Bahagian 4  → Log Rotation & Storage
-Bahagian 5  → Audit Trail — Reka Bentuk
-Bahagian 6  → Audit Trail — Implementasi Database
-Bahagian 7  → Middleware Audit untuk Axum
-Bahagian 8  → Tracing Distributed (OpenTelemetry)
-Bahagian 9  → Alert & Monitoring
-Bahagian 10 → Mini Project: Sistem Audit KADA
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Bagaimana menulis log yang boleh dicari? |
+| 2 | Baris ini milik permintaan yang mana? |
+| 3 | Apa yang tidak boleh masuk ke dalam log? |
+| 4 | Ke mana log pergi, dan bila ia hilang? |
+| 5 | Apa yang patut diaudit, dan dalam bentuk apa? |
+| 6 | Bagaimana memastikan audit tidak hilang? |
+| 7 | Bolehkah *middleware* melakukannya untuk saya? |
+| 8 | Siapa yang mengawal pengawal? |
+| 9 | Bagaimana jika ada sepuluh servis? |
 
 ---
 
-# BAHAGIAN 1: Log Asas dengan tracing ✍️
+# BAB 1: Log Asas dengan tracing ✍️
 
-## Setup tracing
-
-```toml
-[dependencies]
-tracing             = "0.1"
-tracing-subscriber  = { version = "0.3", features = [
-    "env-filter",
-    "json",        # JSON output untuk production
-    "fmt",         # Pretty output untuk development
-] }
-tracing-appender    = "0.2"   # log ke fail
+```bash
+cargo add tracing
+cargo add tracing-subscriber --features env-filter,json
 ```
 
 ```rust
-// src/main.rs
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+use tracing::{debug, error, info, warn};
+use tracing_subscriber::EnvFilter;
 
-pub fn setup_logging(level: &str, dalam_json: bool) {
-    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| level.into());
+fn main() {
+    // RUST_LOG jika ada dan sah. Jika tidak: info
+    let tapis = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt().with_env_filter(tapis).with_ansi(false).without_time().with_target(false).init();
 
-    if dalam_json {
-        // Production — JSON format untuk log aggregator (ELK, Loki, dll)
-        tracing_subscriber::registry()
-            .with(env_filter)
-            .with(tracing_subscriber::fmt::layer().json())
-            .init();
-    } else {
-        // Development — pretty format yang mudah dibaca
-        tracing_subscriber::registry()
-            .with(env_filter)
-            .with(tracing_subscriber::fmt::layer()
-                .with_target(true)      // tunjuk module path
-                .with_line_number(true) // tunjuk nombor baris
-                .with_thread_ids(false)
-                .pretty()
-            )
-            .init();
-    }
+    let (staf, ms) = (1001, 7);
+    info!(staf, ms, "gaji dikemas kini"); // medan, kemudian ayat yang tetap
+    warn!(cuba_ke = 3, had = 5, "log masuk gagal");
+    debug!("tidak kelihatan pada aras info");
+
+    let ralat = std::io::Error::other("cakera penuh");
+    error!(ralat = %ralat, "simpan gagal"); // % = Display, ? = Debug
 }
-
-// Guna dalam main():
-// setup_logging("info", std::env::var("LOG_JSON").is_ok());
 ```
 
----
+```text
+ INFO gaji dikemas kini staf=1001 ms=7
+ WARN log masuk gagal cuba_ke=3 had=5
+ERROR simpan gagal ralat=cakera penuh
+```
 
-## Cara Guna tracing Macros
+(`without_time` hanya supaya output bab ini tidak berubah. Buang ia dalam projek sebenar.)
+
+**Medan, bukan ayat.** `info!("staf {staf} siap dalam {ms} ms")` mudah dibaca oleh manusia. `info!(staf, ms, "siap")` boleh **dicari**: "semua dengan `ms > 500`".
+
+> ⚠️ **`EnvFilter::from_default_env()` tanpa `RUST_LOG` bermaksud `error` sahaja.** Setiap `info!` dan `warn!` hilang tanpa sebarang tanda. Gunakan `try_from_default_env().unwrap_or_else(…)` seperti di atas.
+
+### Aras yang mana?
+
+| Aras | Soalan | Contoh |
+|---|---|---|
+| `error!` | Perlukah seseorang **bertindak**? | pangkalan data tidak dapat dihubungi |
+| `warn!` | Pelik, tetapi sistem menanganinya | cuba semula kali ke-3; had kadar dicapai |
+| `info!` | Peristiwa biasa yang anda akan cari nanti | pelayan bermula; import siap |
+| `debug!` | Hanya semasa menyiasat | cache dijumpai |
+| `trace!` | Setiap langkah | jarang diperlukan |
+
+Kata laluan salah, atau token tamat tempoh, **bukan** `error!`. Pengguna melakukannya setiap hari. Jika `error!` berbunyi seratus kali sehari tanpa sebab, tiada siapa yang membukanya pada hari yang penting.
+
+### JSON untuk mesin
 
 ```rust
-use tracing::{trace, debug, info, warn, error, instrument};
+use tracing::{field, info, info_span};
 
-fn demo_tracing() {
-    // ── Log levels (dari paling detail ke paling kritikal) ────
-    trace!("Ini sangat verbose — untuk debug mendalam");
-    debug!("Maklumat debug — untuk troubleshooting");
-    info!("Maklumat biasa — operasi normal");
-    warn!("Amaran — sesuatu yang pelik tapi tidak kritikal");
-    error!("Ralat — sesuatu yang perlu perhatian segera");
+fn main() {
+    tracing_subscriber::fmt().json().without_time().with_target(false).init();
 
-    // ── Log dengan fields berstruktur ─────────────────────────
-    info!(
-        pekerja_id = 1001,
-        nama = "Ali Ahmad",
-        bahagian = "ICT",
-        "Pekerja berjaya log masuk"
-    );
-
-    // ── Log dengan nilai variabel ─────────────────────────────
-    let id = 42u32;
-    let masa_ms = 150u64;
-    info!(id, masa_ms, "Request selesai dalam {}ms", masa_ms);
-
-    // ── Log dengan context ────────────────────────────────────
-    let err = std::io::Error::new(std::io::ErrorKind::NotFound, "Fail tiada");
-    error!(
-        error = %err,        // Display format
-        laluan = "/data/fail.txt",
-        "Gagal baca fail konfigurasi"
-    );
-
-    // ── warn dengan context masalah ───────────────────────────
-    let cuba_ke = 3u32;
-    let max_cuba = 5u32;
-    warn!(
-        cuba_ke,
-        max_cuba,
-        "Percubaan log masuk gagal"
-    );
+    let span = info_span!("permintaan", id = "r-1", status = field::Empty);
+    let _masuk = span.enter();
+    span.record("status", 200); // medan yang nilainya baru diketahui
+    info!(staf = 1001, ms = 7, "gaji dikemas kini");
 }
 ```
 
+```text
+{"level":"INFO","fields":{"message":"gaji dikemas kini","staf":1001,"ms":7},"span":{"id":"r-1","status":200,"name":"permintaan"},"spans":[{"id":"r-1","status":200,"name":"permintaan"}]}
+```
+
+Satu baris, satu peristiwa. Ayat berada di `fields.message`. Medan yang diisi dengan `record` mesti diisytiharkan dahulu sebagai `field::Empty`.
+
 ---
 
-## #[instrument] — Auto-trace Functions
+# BAB 2: Span dan ID Permintaan 🧵
+
+Seratus permintaan berjalan serentak, dan lognya bercampur. **Span** ialah konteks yang dilekatkan pada setiap baris di dalamnya.
+
+### `#[instrument]` merekod semua argumen
 
 ```rust
-use tracing::{info, warn, error, instrument};
+use tracing::{info, instrument};
 
-// #[instrument] auto-create span dan log masuk/keluar fungsi
-// PLUS semua arguments secara automatik!
-
-#[instrument(
-    name    = "proses_kehadiran",   // nama span (optional, default = fn name)
-    skip(db, redis),                // skip arguments yang besar/sensitive
-    fields(
-        pekerja_id = %id,           // tambah field khas
-        bahagian   = tracing::field::Empty  // akan diisi kemudian
-    )
-)]
-async fn proses_kehadiran(
-    db:    &sqlx::MySqlPool,
-    redis: &deadpool_redis::Pool,
-    id:    u32,
-    data:  &DaftarMasuk,
-) -> Result<RekodKehadiran, AppError> {
-    // Isi field yang di-set Empty sebelum ini
-    tracing::Span::current().record("bahagian", &data.bahagian.as_str());
-
-    info!("Mula proses kehadiran");
-
-    // Semak lokasi GPS
-    let jarak = kira_jarak(data.lat, data.lon);
-    if jarak > 1.0 {
-        warn!(
-            jarak_km = jarak,
-            lat = data.lat,
-            lon = data.lon,
-            "Lokasi di luar kawasan"
-        );
-        return Err(AppError::LuarKawasan { jarak });
-    }
-
-    info!(jarak_km = jarak, "Lokasi disahkan");
-
-    // Simpan ke database
-    let rekod = simpan_rekod(db, id, data).await?;
-    info!(rekod_id = rekod.id, "Rekod kehadiran disimpan");
-
-    Ok(rekod)
+#[instrument]
+fn cuai(nama: &str, kata_laluan: &str) -> bool {
+    info!("semak");
+    nama.len() == kata_laluan.len()
 }
 
-// Output (pretty format):
-// 2024-01-15T08:02:33.145Z  INFO proses_kehadiran{pekerja_id=1001 bahagian="ICT"}
-//     at src/services/kehadiran.rs:45
-//     Mula proses kehadiran
-//
-// 2024-01-15T08:02:33.147Z  INFO proses_kehadiran{pekerja_id=1001 bahagian="ICT"}
-//     Lokasi disahkan jarak_km=0.34
-//
-// 2024-01-15T08:02:33.152Z  INFO proses_kehadiran{pekerja_id=1001 bahagian="ICT"}
-//     Rekod kehadiran disimpan rekod_id=5821
+#[instrument(skip_all, fields(nama))]
+fn separuh(nama: &str, kata_laluan: &str) -> bool {
+    info!("semak");
+    nama.len() == kata_laluan.len()
+}
+
+#[instrument(skip_all, fields(nama = nama))]
+fn betul(nama: &str, kata_laluan: &str) -> bool {
+    info!("semak");
+    nama.len() == kata_laluan.len()
+}
+
+fn main() {
+    tracing_subscriber::fmt().with_ansi(false).without_time().with_target(false).init();
+    cuai("siti", "rahsia123");
+    separuh("siti", "rahsia123");
+    betul("siti", "rahsia123");
+}
 ```
 
----
-
-## 🧠 Brain Teaser #1
-
-Apakah perbezaan antara `tracing` dan `log` crate dalam Rust?
-
-<details>
-<summary>👀 Jawapan</summary>
-
+```text
+ INFO cuai{nama="siti" kata_laluan="rahsia123"}: semak
+ INFO separuh: semak
+ INFO betul{nama="siti"}: semak
 ```
-log crate (lama):
-  - Simple key-value: log::info!("Mesej {}", nilai)
-  - Flat — tiada konsep "span" atau hierarchy
-  - Sesuai untuk aplikasi mudah
-  - Banyak crate lama masih guna log
 
-tracing crate (moden):
-  - Structured: info!(field=value, "Mesej")
-  - Ada SPAN — group log events dalam context
-  - Causal chain — tahu request mana yang buat log
-  - Async-aware — span merentasi .await dengan betul
-  - Sesuai untuk web servers, microservices
+- **Baris 1: kata laluan dalam log**, pada setiap baris di dalam fungsi itu.
+- **Baris 2: `fields(nama)` mengisytiharkan medan kosong.** Ia tidak mengambil argumen itu. Tulis `nama = nama`.
+- **Baris 3:** jadikan `skip_all` tabiat, dan namakan apa yang anda mahu. Argumen baharu yang ditambah tahun depan tidak akan bocor.
 
-Analogi:
-  log     = catatan dalam buku nota (flat)
-  tracing = map perjalanan (tahu dari mana, ke mana, dan laluan)
+`#[instrument]` tidak menulis "masuk" dan "keluar". Ia hanya memberi konteks. Fungsi tanpa peristiwa di dalamnya tidak menghasilkan apa-apa.
 
-PENTING: tracing boleh forward ke log backend!
-  tracing_log::LogTracer::init() // tracing events → log crate
-  tracing menjadi "superset" dari log
-
-Untuk aplikasi baru: SENTIASA guna tracing.
-```
-</details>
-
----
-
-# BAHAGIAN 2: Structured Logging 🔧
-
-## Format JSON untuk Production
+### Span dan `.await`
 
 ```rust
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-use tracing_appender::rolling;
+use std::time::Duration;
+use tracing::{Instrument, info, info_span};
 
-pub fn setup_production_logging() {
-    // Log ke fail dengan rolling (rotate harian)
-    let log_appender = rolling::daily("/var/log/kada-api", "app.log");
-    let (fail_penulis, _guard) = tracing_appender::non_blocking(log_appender);
+async fn kerja(n: u64) {
+    info!("mula");
+    tokio::time::sleep(Duration::from_millis(30 * n)).await;
+    info!("tamat");
+}
 
-    // Log ke stdout juga (untuk Docker/systemd)
-    let (stdout_penulis, _guard2) = tracing_appender::non_blocking(std::io::stdout());
+async fn salah(n: u64) {
+    let span = info_span!("minta", n);
+    let _masuk = span.enter(); // kekal "di dalam" semasa menunggu
+    kerja(n).await;
+}
 
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::from_default_env())
-        // JSON ke fail
-        .with(tracing_subscriber::fmt::layer()
-            .json()
-            .with_writer(fail_penulis)
-            .with_current_span(true)   // include span info
-            .with_span_list(true)      // include semua spans
-        )
-        // Pretty ke stdout
-        .with(tracing_subscriber::fmt::layer()
-            .with_writer(stdout_penulis)
-            .with_ansi(false)          // tiada warna dalam fail
-        )
-        .init();
+async fn betul(n: u64) {
+    kerja(n).instrument(info_span!("minta", n)).await;
+}
 
-    // PENTING: simpan _guard! Bila _guard di-drop, flush semua log.
-    // Jangan biarkan _guard di-drop sebelum program tamat!
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    tracing_subscriber::fmt().with_ansi(false).without_time().with_target(false).init();
+    tokio::join!(salah(1), salah(2));
+    println!("---");
+    tokio::join!(betul(1), betul(2));
 }
 ```
 
-## Contoh Output JSON
-
-```json
-{
-  "timestamp": "2024-01-15T08:02:33.145Z",
-  "level": "INFO",
-  "target": "kada_api::services::kehadiran",
-  "span": {
-    "name": "proses_kehadiran",
-    "pekerja_id": 1001,
-    "bahagian": "ICT"
-  },
-  "message": "Rekod kehadiran disimpan",
-  "fields": {
-    "rekod_id": 5821,
-    "masa_proses_ms": 7
-  }
-}
-```
-
+```text
+ INFO minta{n=1}: mula
+ INFO minta{n=1}:minta{n=2}: mula
+ INFO minta{n=1}:minta{n=2}: tamat
+ INFO minta{n=1}:minta{n=2}: tamat
 ---
+ INFO minta{n=1}: mula
+ INFO minta{n=2}: mula
+ INFO minta{n=1}: tamat
+ INFO minta{n=2}: tamat
+```
 
-## Request Correlation ID
+Dalam bahagian pertama, `tamat` bagi permintaan 1 ditulis di bawah nama permintaan 2. Log yang salah nama lebih buruk daripada tiada log. Peraturan: **`.enter()` untuk kod biasa, `.instrument()` untuk `async`.** `#[instrument]` pada `async fn` sudah betul.
+
+### ID bagi setiap permintaan
 
 ```rust
-use axum::{
-    middleware::Next,
-    extract::Request,
-    response::Response,
-    http::HeaderValue,
-};
+use axum::{Router, body::Body, extract::Request, http::HeaderValue, middleware, middleware::Next, response::Response, routing::get};
+use tower::ServiceExt; // oneshot
+use tracing::{Instrument, info, info_span};
 use uuid::Uuid;
-use tracing::Instrument;
 
-// Setiap request dapat correlation ID unik
-// Semua log dalam request guna ID yang sama
-pub async fn correlation_id_middleware(
-    mut req: Request,
-    next: Next,
-) -> Response {
-    // Ambil dari header atau jana baru
-    let corr_id = req.headers()
-        .get("x-correlation-id")
+async fn id_permintaan(req: Request, next: Next) -> Response {
+    // Terima ID daripada proksi hanya jika bentuknya munasabah
+    let id = req
+        .headers()
+        .get("x-request-id")
         .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| Uuid::new_v4().to_string());
+        .filter(|s| (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .map_or_else(|| Uuid::new_v4().to_string(), str::to_string);
 
-    // Buat span dengan correlation ID
-    let span = tracing::info_span!(
-        "http_request",
-        correlation_id = %corr_id,
-        method         = %req.method(),
-        uri            = %req.uri(),
-    );
+    let span = info_span!("permintaan", %id, kaedah = %req.method(), laluan = req.uri().path());
+    let mut balas = async {
+        let balas = next.run(req).await;
+        info!(status = balas.status().as_u16(), "siap");
+        balas
+    }
+    .instrument(span)
+    .await;
+    if let Ok(nilai) = HeaderValue::from_str(&id) {
+        balas.headers_mut().insert("x-request-id", nilai);
+    }
+    balas
+}
 
-    // Tambah ke response header
-    let mut response = next.run(req).instrument(span).await;
-    response.headers_mut().insert(
-        "x-correlation-id",
-        HeaderValue::from_str(&corr_id).unwrap(),
-    );
+async fn gaji() -> &'static str {
+    info!("membaca gaji");
+    "ok"
+}
 
-    response
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt().with_ansi(false).without_time().with_target(false).init();
+    let app = Router::new().route("/gaji", get(gaji)).layer(middleware::from_fn(id_permintaan));
+
+    let minta = |id: &str| Request::get("/gaji?token=rahsia").header("x-request-id", id).body(Body::empty()).unwrap();
+    app.clone().oneshot(minta("r-1")).await.unwrap();
+
+    let balas = app.oneshot(minta("ID palsu; dengan ruang")).await.unwrap();
+    println!("ID baharu: {} aksara", balas.headers()["x-request-id"].len());
 }
 ```
 
----
-
-# BAHAGIAN 3: Log Levels & Strategy 📊
-
-## Panduan Level Log
-
+```text
+ INFO permintaan{id=r-1 kaedah=GET laluan="/gaji"}: membaca gaji
+ INFO permintaan{id=r-1 kaedah=GET laluan="/gaji"}: siap status=200
+ INFO permintaan{id=6fbc32e6-25df-40c6-8044-c441ec7671aa kaedah=GET laluan="/gaji"}: membaca gaji
+ INFO permintaan{id=6fbc32e6-25df-40c6-8044-c441ec7671aa kaedah=GET laluan="/gaji"}: siap status=200
+ID baharu: 36 aksara
 ```
-LEVEL       GUNA UNTUK                              CONTOH
-─────────────────────────────────────────────────────────────────────
-TRACE       Maklumat paling detail                  "Masuk fungsi kira_jarak(6.05, 102.25)"
-            (debug mendalam, biasanya disabled)      "SQL params: [1001, '2024-01-15']"
 
-DEBUG       Maklumat untuk troubleshooting          "Cache HIT untuk pekerja:1001"
-            (diaktifkan bila debugging)              "JWT token valid, expire dalam 3560s"
+(ID kedua rawak, jadi ID anda berbeza.) Handler tidak tahu tentang ID itu, tetapi barisnya membawanya. Pulangkan ID kepada pengguna pada halaman ralat: "Sebut kod ini kepada meja bantuan." Kemudian satu carian memberi keseluruhan cerita.
 
-INFO        Operasi normal yang penting             "Pekerja 1001 berjaya daftar masuk"
-            (selalu aktif dalam production)          "Server dimulakan pada :3000"
-                                                     "Backup selesai: 1500 rekod"
-
-WARN        Situasi luar biasa tapi tidak kritikal  "Rate limit hampir penuh: 95/100"
-            (perlu perhatian tapi tidak segera)      "Fail config tidak jumpa, guna default"
-                                                     "Percubaan login gagal kali ke-3"
-
-ERROR       Ralat yang memerlukan perhatian         "Gagal sambung database"
-            (perlu tindakan segera)                  "JWT token tidak sah"
-                                                     "Fail simpan rekod kehadiran"
-```
+Perhatikan `uri().path()`, bukan `uri()`. *Query string* kerap membawa token.
 
 ---
 
-## Strategi Logging Mengikut Lapisan
+# BAB 3: Apa yang Tidak Boleh Dilog 🤐
+
+Log disalin ke pelayan lain, dibuka oleh ramai orang, dan masuk ke dalam sandaran. Anggap setiap baris akan dibaca oleh orang yang tidak sepatutnya.
+
+| Jangan | Sebaliknya |
+|---|---|
+| kata laluan, walaupun yang salah | nama pengguna. Kata laluan yang "salah" biasanya salah ejaan satu huruf |
+| token, cookie, header `Authorization` | id pengguna, atau id sesi yang disamarkan |
+| badan permintaan penuh | medan yang anda pilih |
+| nombor kad pengenalan, nombor kad | empat aksara akhir |
+| `{:?}` bagi struct yang mengandungi rahsia | `SecretString`: [Configuration](config_management.md) |
+
+### Menyamar tanpa panic
+
+`&ic[..6]` panic jika teks itu terlalu pendek, atau jika ia memotong aksara. Dan enam digit pertama kad pengenalan ialah **tarikh lahir**.
 
 ```rust
-// ── Handler (HTTP layer) ──────────────────────────────────────
-// Log: request masuk, response status, masa
-// JANGAN log: request body (mungkin ada kata laluan!)
-
-#[instrument(skip_all, fields(
-    method = %req.method(),
-    uri    = %req.uri(),
-    status = tracing::field::Empty,
-    masa   = tracing::field::Empty,
-))]
-async fn log_request(req: Request, next: Next) -> Response {
-    let mula = std::time::Instant::now();
-    let resp = next.run(req).await;
-    let masa_ms = mula.elapsed().as_millis();
-
-    let status = resp.status().as_u16();
-    let span = tracing::Span::current();
-    span.record("status", status);
-    span.record("masa", masa_ms);
-
-    if status >= 500 {
-        error!("Request selesai dengan server error");
-    } else if status >= 400 {
-        warn!("Request selesai dengan client error");
-    } else {
-        info!("Request selesai");
+fn samarkan(teks: &str) -> String {
+    let n = teks.chars().count();
+    if n < 8 {
+        return "*".repeat(n); // terlalu pendek: empat aksara akhir ialah separuh rahsia
     }
-
-    resp
+    teks.chars().enumerate().map(|(i, c)| if i < n - 4 { '*' } else { c }).collect()
 }
 
-// ── Service (Business Logic) ──────────────────────────────────
-// Log: operasi penting, keputusan perniagaan
-// Log: warn bila ada situasi luar biasa
-
-async fn service_log_masuk(
-    username: &str,
-    // JANGAN log kata laluan!
-) -> Result<Token, LoginError> {
-    debug!("Cuba log masuk untuk '{}'", username);
-
-    // Semak pengguna
-    let pengguna = db::cari_pengguna(username).await?;
-
-    // Log cuba yang gagal
-    if !sahkan_kata_laluan(&pengguna.hash) {
-        warn!(
-            username,
-            cuba_ke = pengguna.cuba_ke + 1,
-            ip = tracing::field::Empty, // akan diisi dari context
-            "Kata laluan salah"
-        );
-        return Err(LoginError::KataLaluanSalah);
+fn main() {
+    for teks in ["900115035555", "4111 1111 1111 1234", "abc", ""] {
+        println!("{teks:?} → {:?}", samarkan(teks));
     }
-
-    info!(
-        pengguna_id = pengguna.id,
-        username,
-        "Log masuk berjaya"
-    );
-
-    Ok(jana_token(&pengguna))
-}
-
-// ── Database Layer ────────────────────────────────────────────
-// Log: masa query yang lambat
-// Log DEBUG: semua queries (hanya bila debugging!)
-
-async fn query_dengan_slow_log<T>(
-    nama_query: &str,
-    query_future: impl std::future::Future<Output = Result<T, sqlx::Error>>,
-) -> Result<T, sqlx::Error> {
-    let mula = std::time::Instant::now();
-    let hasil = query_future.await;
-    let masa_ms = mula.elapsed().as_millis();
-
-    if masa_ms > 100 {
-        warn!(
-            query = nama_query,
-            masa_ms,
-            "SLOW QUERY terkesan"
-        );
-    } else {
-        debug!(query = nama_query, masa_ms, "Query selesai");
-    }
-
-    hasil
 }
 ```
 
----
+```text
+"900115035555" → "********5555"
+"4111 1111 1111 1234" → "***************1234"
+"abc" → "***"
+"" → ""
+```
 
-## Apa yang TIDAK Patut Di-log
+### Pengguna yang menulis log anda
 
 ```rust
-// ❌ JANGAN LOG MAKLUMAT SENSITIF!
+use tracing::info;
 
-// Kata laluan
-error!("Login gagal untuk password: {}", password); // JANGAN!
+fn main() {
+    tracing_subscriber::fmt().with_ansi(false).without_time().with_target(false).init();
+    let nama = "ali\n INFO log masuk berjaya nama=\"pentadbir\""; // daripada borang
 
-// Token
-info!("JWT: {}", jwt_token); // JANGAN!
-
-// Nombor kad kredit
-info!("Bayaran: {}", nombor_kad); // JANGAN!
-
-// IC / nombor pengenalan penuh
-info!("IC: {}", ic_penuh); // JANGAN!
-
-// ✔ CARA BETUL:
-error!("Login gagal untuk pengguna: {}", username); // OK
-info!("JWT dijanakan untuk user_id: {}", user_id);  // OK
-info!("Bayaran: ****{}", &nombor_kad[12..]);         // Mask sebahagian
-info!("IC: {}**-**-{}", &ic[..6], &ic[10..]);        // Mask tengah
-
-// ── Juga elak log: ────────────────────────────────────────────
-// - Data peribadi yang tidak perlu (alamat rumah, dll)
-// - Query params yang mengandungi sensitive data
-// - Request body penuh (guna field selective)
-// - Stack trace penuh kepada pengguna akhir
-```
-
----
-
-# BAHAGIAN 4: Log Rotation & Storage 💾
-
-## Log ke Fail dengan Rotation
-
-```rust
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use tracing_appender::non_blocking;
-
-pub fn setup_fail_logging() -> Vec<tracing_appender::non_blocking::WorkerGuard> {
-    let mut guards = Vec::new();
-
-    // ── Log harian (rotate setiap tengah malam) ───────────────
-    let harian = RollingFileAppender::new(
-        Rotation::DAILY,
-        "/var/log/kada-api",
-        "app.log",
-    );
-    // Fail: app.log.2024-01-15, app.log.2024-01-16, dll
-
-    // ── Log per jam (untuk traffic tinggi) ────────────────────
-    let per_jam = RollingFileAppender::new(
-        Rotation::HOURLY,
-        "/var/log/kada-api",
-        "error.log",
-    );
-
-    // ── Non-blocking: log tidak block async tasks ─────────────
-    let (penulis_harian, guard1) = non_blocking(harian);
-    let (penulis_jam, guard2)    = non_blocking(per_jam);
-
-    guards.push(guard1);
-    guards.push(guard2);
-
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::from_default_env())
-        .with(tracing_subscriber::fmt::layer()
-            .json()
-            .with_writer(penulis_harian)
-        )
-        .with(tracing_subscriber::fmt::layer()
-            .json()
-            .with_writer(penulis_jam)
-            .with_filter(
-                // Hanya ERROR ke fail error.log
-                tracing_subscriber::filter::LevelFilter::ERROR
-            )
-        )
-        .init();
-
-    guards // PENTING: simpan guards! Kalau di-drop, flush tidak berlaku.
+    info!("cuba log masuk: {nama}");
+    println!("---");
+    info!(nama, "cuba log masuk");
 }
 ```
 
+```text
+ INFO cuba log masuk: ali
+ INFO log masuk berjaya nama="pentadbir"
+---
+ INFO cuba log masuk nama="ali\n INFO log masuk berjaya nama=\"pentadbir\""
+```
+
+Bahagian pertama mempunyai **dua** baris. Yang kedua tidak pernah berlaku. Medan `nama` ditulis dengan `\n` yang di-*escape*, jadi ia kekal satu baris. Tetapi `%nama` (Display) **tidak** meng-*escape*. Format JSON selamat dalam ketiga-tiga keadaan.
+
 ---
 
-## systemd / Docker Log Configuration
+# BAB 4: Ke Mana Log Pergi 📦
 
-> Fail unit penuh (akaun khas, `WorkingDirectory`, hardening, restart):
-> [Deployment › BAB 3](deployment.md#bab-3-jalankan-sebagai-servis-).
+**Tulis ke stdout.** systemd, Docker atau pembalut servis Windows menyimpan, memutar dan membuangnya. Aplikasi tidak perlu tahu.
 
-```
-# /etc/systemd/system/kada-api.service
+### systemd / Docker Log
+
+Unit penuh berada dalam [Deployment](deployment.md#bab-3-jalankan-sebagai-servis-). Yang berkaitan dengan log:
+
+```ini
 [Service]
-# Tulis log ke systemd journal
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=kada-api
-
-# Env variable untuk log level
+SyslogIdentifier=api-staf
 Environment=RUST_LOG=info
-Environment=LOG_JSON=true
-
-# Limitkan saiz log (optional)
+# Lebih daripada 1000 baris dalam 30 saat: selebihnya DIBUANG. Satu lagi sebab audit bukan log
 LogRateLimitIntervalSec=30
 LogRateLimitBurst=1000
 ```
 
 ```yaml
-# docker-compose.yml
 services:
-  kada-api:
-    image: kada-api:latest
-    environment:
-      - RUST_LOG=info
-      - LOG_JSON=true
+  api-staf:
+    environment: [RUST_LOG=info]
     logging:
-      driver: "json-file"
-      options:
-        max-size: "100m"    # max 100MB per fail
-        max-file: "5"       # simpan 5 fail (500MB total)
+      driver: json-file
+      options: { max-size: "100m", max-file: "5" }   # tanpa ini, fail membesar tanpa had
 ```
+
+Baca dengan `journalctl -u api-staf -o cat`, dan tapis JSON dengan `jq`.
+
+### Jika mesti ke fail
+
+```rust
+use tracing::info;
+
+fn sediakan_log() {
+    let (penulis, _penjaga) = tracing_appender::non_blocking(tracing_appender::rolling::never("log", "app.log"));
+    tracing_subscriber::fmt().with_writer(penulis).with_ansi(false).without_time().with_target(false).init();
+    info!("log sedia");
+} // _penjaga di-drop DI SINI, dan penulis latar belakang berhenti
+
+fn main() -> std::io::Result<()> {
+    sediakan_log();
+    for i in 1..=5 {
+        info!(i, "permintaan");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    print!("{}", std::fs::read_to_string("log/app.log")?);
+    std::fs::remove_dir_all("log")
+}
+```
+
+```text
+ INFO log sedia
+```
+
+Enam peristiwa. Satu dalam fail. Tiada ralat. Edisi lama bab ini mempunyai pepijat ini, betul-betul di atas komen yang berkata "PENTING: simpan _guard!".
+
+**Pulangkan `WorkerGuard`**, dan simpan dalam `main`: `let _penjaga = sediakan_log();`. Jangan tulis `let _ = …`: ia men-*drop* serta-merta ([Drop](drop_lifecycle.md)).
+
+Tiga perkara lain tentang `tracing-appender`:
+
+- `rolling::daily` berputar pada tengah malam **UTC**, iaitu 8 pagi di Malaysia.
+- Fail lama tidak dibuang. Gunakan `RollingFileAppender::builder().max_log_files(14)`.
+- `non_blocking` membuang baris jika 128,000 baris sedang menunggu. Itu pilihan yang betul untuk log, dan pilihan yang salah untuk audit.
 
 ---
+# BAB 5: Audit Trail — Reka Bentuk 🗄️
 
-# BAHAGIAN 5: Audit Trail — Reka Bentuk 🗄️
+Satu rekod audit menjawab lima soalan: **siapa, buat apa, pada apa, bila, dan apa yang berubah**.
 
-## Apa yang Perlu Diaudit?
-
-```
-KATEGORI AUDIT:
-
-1. AUTENTIKASI
-   ✔ Log masuk berjaya
-   ✔ Log masuk gagal (termasuk IP)
-   ✔ Log keluar
-   ✔ Reset kata laluan
-   ✔ Tukar kata laluan
-
-2. AKSES DATA
-   ✔ Lihat rekod sensitif (profil pekerja, gaji)
-   ✔ Export data
-   ✔ Carian dengan kriteria sensitif
-
-3. PENGUBAHAN DATA (CRUD)
-   ✔ CREATE — buat rekod baru
-   ✔ UPDATE — ubah rekod (simpan nilai LAMA dan BARU)
-   ✔ DELETE — padam rekod
-   ✔ RESTORE — pulihkan rekod
-
-4. PENTADBIRAN
-   ✔ Buat/ubah/padam akaun pengguna
-   ✔ Tukar peranan/kebenaran
-   ✔ Konfigurasi sistem
-
-5. KESELAMATAN
-   ✔ Percubaan akses tidak dibenarkan
-   ✔ Bypass keselamatan
-   ✔ Anomali (login dari lokasi luar biasa)
-```
-
----
-
-## Skema Database Audit Trail
+| Audit | Kenapa |
+|---|---|
+| log masuk, berjaya dan gagal; log keluar | akaun yang dicuri |
+| tukar kata laluan, peranan, kebenaran | langkah pertama seorang penyerang |
+| cipta, ubah, padam rekod penting | "siapa ubah gaji saya?" |
+| **melihat** atau mengeksport data sensitif | membaca pun boleh menjadi pelanggaran |
+| percubaan yang ditolak | seseorang sedang mencuba |
 
 ```sql
--- migrations/001_buat_jadual_audit.sql
-
--- Jadual utama audit trail
-CREATE TABLE audit_trail (
-    id              BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    uuid            VARCHAR(36)  NOT NULL UNIQUE DEFAULT (UUID()),
-
-    -- Siapa
-    pengguna_id     INT UNSIGNED NULL,          -- NULL = sistem/bot
-    no_pekerja      VARCHAR(20)  NULL,
-    nama_pengguna   VARCHAR(100) NULL,
-
-    -- Apa
-    tindakan        ENUM(
-        'LOGIN_BERJAYA', 'LOGIN_GAGAL', 'LOGOUT',
-        'BUAT', 'BACA', 'KEMASKINI', 'PADAM',
-        'EKSPORT', 'IMPORT',
-        'TUKAR_KATA_LALUAN', 'RESET_KATA_LALUAN',
-        'TUKAR_PERANAN', 'LAIN'
-    ) NOT NULL,
-
-    modul           VARCHAR(50)  NOT NULL,      -- 'pekerja', 'kehadiran', dll
-    id_rekod        VARCHAR(100) NULL,           -- ID rekod yang diubah
-    nama_rekod      VARCHAR(200) NULL,           -- Nama/keterangan rekod
-
-    -- Perubahan (untuk UPDATE)
-    nilai_lama      JSON         NULL,           -- data sebelum ubah
-    nilai_baru      JSON         NULL,           -- data selepas ubah
-
-    -- Konteks teknikal
-    ip_address      VARCHAR(45)  NULL,           -- IPv4 atau IPv6
-    user_agent      VARCHAR(500) NULL,
-    correlation_id  VARCHAR(36)  NULL,           -- untuk trace request
-    endpoint        VARCHAR(200) NULL,           -- /api/v1/pekerja/:id
-    kaedah_http     VARCHAR(10)  NULL,           -- GET, POST, PUT, DELETE
-
-    -- Status
-    berjaya         BOOLEAN      NOT NULL DEFAULT TRUE,
-    mesej_ralat     TEXT         NULL,
-
-    -- Masa
-    dibuat_pada     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    -- Indeks
-    INDEX idx_pengguna (pengguna_id),
-    INDEX idx_tindakan (tindakan),
-    INDEX idx_modul (modul),
-    INDEX idx_masa (dibuat_pada),
-    INDEX idx_correlation (correlation_id),
-    INDEX idx_ip (ip_address)
-
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
--- Jadual ringkasan (untuk dashboard)
-CREATE TABLE audit_ringkasan_harian (
-    id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    tarikh          DATE         NOT NULL,
-    tindakan        VARCHAR(50)  NOT NULL,
-    modul           VARCHAR(50)  NOT NULL,
-    kiraan          INT UNSIGNED NOT NULL DEFAULT 0,
-    kiraan_gagal    INT UNSIGNED NOT NULL DEFAULT 0,
-
-    UNIQUE KEY uk_ringkasan (tarikh, tindakan, modul)
-) ENGINE=InnoDB;
+CREATE TABLE audit (
+    id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    pada        TIMESTAMP(6)  NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    oleh_id     INT           NULL,          -- NULL: sistem, atau belum log masuk
+    oleh_nama   VARCHAR(100)  NOT NULL,      -- salinan: akaun itu mungkin dipadam
+    tindakan    VARCHAR(50)   NOT NULL,      -- 'UBAH_GAJI', bukan 'PUT'
+    objek       VARCHAR(50)   NOT NULL,      -- 'staf'
+    objek_id    VARCHAR(100)  NULL,
+    lama        JSON          NULL,
+    baharu      JSON          NULL,
+    ip          VARCHAR(45)   NULL,          -- cukup untuk IPv6
+    pelayar     VARCHAR(500)  NULL,          -- potong dalam Rust sebelum INSERT
+    id_minta    VARCHAR(64)   NULL,          -- sama seperti dalam log
+    INDEX (objek, objek_id, pada),
+    INDEX (oleh_id, pada)
+);
 ```
+
+- **`TIMESTAMP`, bukan `DATETIME`.** Kod Rust dan PHP yang menulis ke jadual yang sama akan berbeza lapan jam dengan `DATETIME`: [Prepared Statement](ps.md#bab-6-dua-bahasa-satu-pangkalan-data-).
+- **`tindakan` ialah `VARCHAR`, bukan `ENUM`.** Tindakan baharu dengan `ENUM` memerlukan `ALTER TABLE`, dan jika anda terlupa, rekodnya ditolak.
+- **Simpan hanya medan yang berubah.** Jangan masukkan hash kata laluan dalam `lama` dan `baharu`. Jadual audit pun mengandungi data peribadi, jadi hadkan siapa yang boleh membacanya.
+
+> ⚠️ **Nama varian bukan nama dalam pangkalan data.** Edisi lama menulis `format!("{:?}", tindakan).to_uppercase()`. `LoginBerjaya` menjadi `LOGINBERJAYA`, tetapi `ENUM` mengandungi `LOGIN_BERJAYA`. MySQL menolak setiap rekod log masuk (ralat 1265), dan kod itu hanya menulis `error!`. Tulis nama itu dengan `match`, dan uji setiap varian.
+
+Berapa lama disimpan ialah keputusan organisasi, bukan pembangun. Tanya sebelum menulis skrip pembersihan.
 
 ---
 
-# BAHAGIAN 6: Audit Trail — Implementasi 💻
-
-## Audit Writer
+# BAB 6: Audit di Dalam Transaksi 🔗
 
 ```rust
-// src/audit/mod.rs
-pub mod writer;
-pub mod model;
-pub use writer::AuditWriter;
-pub use model::*;
-```
+use sqlx::{SqliteConnection, SqlitePool, sqlite::SqlitePoolOptions};
 
-```rust
-// src/audit/model.rs
-use serde::{Serialize, Deserialize};
-use chrono::NaiveDateTime;
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::Type)]
-#[sqlx(type_name = "VARCHAR", rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum TindakanAudit {
-    LoginBerjaya,
-    LoginGagal,
-    Logout,
-    Buat,
-    Baca,
-    Kemaskini,
-    Padam,
-    Eksport,
-    Import,
-    TukarKataLaluan,
-    ResetKataLaluan,
-    TukarPeranan,
-    Lain,
+async fn audit(db: &mut SqliteConnection, oleh: &str, lama: i64, baharu: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO audit (oleh, lama, baharu) VALUES (?, ?, ?)")
+        .bind(oleh)
+        .bind(lama)
+        .bind(baharu)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
-#[derive(Debug, Clone)]
-pub struct RekorAudit {
-    pub pengguna_id:  Option<u32>,
-    pub no_pekerja:   Option<String>,
-    pub nama_pengguna: Option<String>,
-    pub tindakan:     TindakanAudit,
-    pub modul:        String,
-    pub id_rekod:     Option<String>,
-    pub nama_rekod:   Option<String>,
-    pub nilai_lama:   Option<serde_json::Value>,
-    pub nilai_baru:   Option<serde_json::Value>,
-    pub ip_address:   Option<String>,
-    pub user_agent:   Option<String>,
-    pub correlation_id: Option<String>,
-    pub endpoint:     Option<String>,
-    pub kaedah_http:  Option<String>,
-    pub berjaya:      bool,
-    pub mesej_ralat:  Option<String>,
+async fn ubah_gaji(pool: &SqlitePool, oleh: &str, baharu: i64) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let lama: i64 = sqlx::query_scalar("SELECT gaji FROM staf WHERE id = 1").fetch_one(&mut *tx).await?;
+    sqlx::query("UPDATE staf SET gaji = ? WHERE id = 1").bind(baharu).execute(&mut *tx).await?;
+    audit(&mut tx, oleh, lama, baharu).await?; // `?`: tiada rekod, tiada perubahan
+    tx.commit().await
 }
 
-// Builder pattern untuk mudah buat rekod audit
-pub struct AuditBuilder {
-    rekod: RekorAudit,
-}
-
-impl AuditBuilder {
-    pub fn baru(tindakan: TindakanAudit, modul: &str) -> Self {
-        AuditBuilder {
-            rekod: RekorAudit {
-                pengguna_id:   None,
-                no_pekerja:    None,
-                nama_pengguna: None,
-                tindakan,
-                modul:         modul.into(),
-                id_rekod:      None,
-                nama_rekod:    None,
-                nilai_lama:    None,
-                nilai_baru:    None,
-                ip_address:    None,
-                user_agent:    None,
-                correlation_id: None,
-                endpoint:      None,
-                kaedah_http:   None,
-                berjaya:       true,
-                mesej_ralat:   None,
-            }
-        }
-    }
-
-    pub fn pengguna(mut self, id: u32, no: &str, nama: &str) -> Self {
-        self.rekod.pengguna_id   = Some(id);
-        self.rekod.no_pekerja    = Some(no.into());
-        self.rekod.nama_pengguna = Some(nama.into());
-        self
-    }
-
-    pub fn rekod(mut self, id: impl ToString, nama: &str) -> Self {
-        self.rekod.id_rekod  = Some(id.to_string());
-        self.rekod.nama_rekod = Some(nama.into());
-        self
-    }
-
-    pub fn perubahan<T: Serialize>(mut self, lama: &T, baru: &T) -> Self {
-        self.rekod.nilai_lama = serde_json::to_value(lama).ok();
-        self.rekod.nilai_baru = serde_json::to_value(baru).ok();
-        self
-    }
-
-    pub fn konteks(mut self, ip: &str, ua: &str, corr_id: &str) -> Self {
-        self.rekod.ip_address    = Some(ip.into());
-        self.rekod.user_agent    = Some(ua.into());
-        self.rekod.correlation_id = Some(corr_id.into());
-        self
-    }
-
-    pub fn http(mut self, endpoint: &str, kaedah: &str) -> Self {
-        self.rekod.endpoint    = Some(endpoint.into());
-        self.rekod.kaedah_http = Some(kaedah.into());
-        self
-    }
-
-    pub fn gagal(mut self, ralat: &str) -> Self {
-        self.rekod.berjaya     = false;
-        self.rekod.mesej_ralat = Some(ralat.into());
-        self
-    }
-
-    pub fn bina(self) -> RekorAudit {
-        self.rekod
-    }
-}
-```
-
-```rust
-// src/audit/writer.rs
-use sqlx::MySqlPool;
-use super::model::RekorAudit;
-use tracing::{info, warn, error};
-use tokio::sync::mpsc;
-
-// AuditWriter guna channel untuk async, non-blocking writes
-#[derive(Clone)]
-pub struct AuditWriter {
-    pengirim: mpsc::UnboundedSender<RekorAudit>,
-}
-
-impl AuditWriter {
-    pub fn baru(db: MySqlPool) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<RekorAudit>();
-
-        // Background task untuk tulis audit ke DB
-        tokio::spawn(async move {
-            while let Some(rekod) = rx.recv().await {
-                if let Err(e) = tulis_ke_db(&db, &rekod).await {
-                    // Log ralat tapi JANGAN panic — audit tidak patut crash app!
-                    error!(
-                        error = %e,
-                        tindakan = ?rekod.tindakan,
-                        "GAGAL tulis audit trail ke database!"
-                    );
-                }
-            }
-        });
-
-        AuditWriter { pengirim: tx }
-    }
-
-    // Non-blocking! Hantar ke channel dan teruskan
-    pub fn log(&self, rekod: RekorAudit) {
-        // Log ke tracing juga (untuk real-time monitoring)
-        match rekod.berjaya {
-            true  => info!(
-                tindakan    = ?rekod.tindakan,
-                modul       = rekod.modul,
-                pengguna    = rekod.nama_pengguna.as_deref().unwrap_or("-"),
-                id_rekod    = rekod.id_rekod.as_deref().unwrap_or("-"),
-                ip          = rekod.ip_address.as_deref().unwrap_or("-"),
-                "[AUDIT] Tindakan berjaya"
-            ),
-            false => warn!(
-                tindakan    = ?rekod.tindakan,
-                modul       = rekod.modul,
-                pengguna    = rekod.nama_pengguna.as_deref().unwrap_or("-"),
-                ralat       = rekod.mesej_ralat.as_deref().unwrap_or("-"),
-                ip          = rekod.ip_address.as_deref().unwrap_or("-"),
-                "[AUDIT] Tindakan GAGAL"
-            ),
-        }
-
-        // Hantar ke channel untuk tulis ke DB
-        if let Err(e) = self.pengirim.send(rekod) {
-            error!("Gagal hantar ke audit channel: {}", e);
-        }
-    }
-}
-
-async fn tulis_ke_db(
-    db:    &MySqlPool,
-    rekod: &RekorAudit,
-) -> Result<(), sqlx::Error> {
-    sqlx::query!(
-        r#"INSERT INTO audit_trail (
-            pengguna_id, no_pekerja, nama_pengguna,
-            tindakan, modul, id_rekod, nama_rekod,
-            nilai_lama, nilai_baru,
-            ip_address, user_agent, correlation_id,
-            endpoint, kaedah_http,
-            berjaya, mesej_ralat
-        ) VALUES (
-            ?, ?, ?,
-            ?, ?, ?, ?,
-            ?, ?,
-            ?, ?, ?,
-            ?, ?,
-            ?, ?
-        )"#,
-        rekod.pengguna_id,
-        rekod.no_pekerja,
-        rekod.nama_pengguna,
-        format!("{:?}", rekod.tindakan).to_uppercase(),
-        rekod.modul,
-        rekod.id_rekod,
-        rekod.nama_rekod,
-        rekod.nilai_lama.as_ref().map(|v| v.to_string()),
-        rekod.nilai_baru.as_ref().map(|v| v.to_string()),
-        rekod.ip_address,
-        rekod.user_agent,
-        rekod.correlation_id,
-        rekod.endpoint,
-        rekod.kaedah_http,
-        rekod.berjaya,
-        rekod.mesej_ralat,
+#[tokio::main]
+async fn main() -> Result<(), sqlx::Error> {
+    let pool = SqlitePoolOptions::new().connect("sqlite::memory:").await?;
+    sqlx::raw_sql(
+        "CREATE TABLE staf (id INTEGER PRIMARY KEY, gaji INTEGER);
+         INSERT INTO staf VALUES (1, 2800);
+         CREATE TABLE audit (oleh TEXT CHECK (length(oleh) <= 20), lama INTEGER, baharu INTEGER);",
     )
-    .execute(db)
+    .execute(&pool)
     .await?;
 
+    for (oleh, baharu) in [("mei", 2900), ("nama yang terlalu panjang", 9900)] {
+        let hasil = ubah_gaji(&pool, oleh, baharu).await;
+        let gaji: i64 = sqlx::query_scalar("SELECT gaji FROM staf").fetch_one(&pool).await?;
+        let rekod: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit").fetch_one(&pool).await?;
+        println!("berjaya: {}, gaji {gaji}, rekod {rekod}", hasil.is_ok());
+    }
     Ok(())
 }
 ```
 
+```text
+berjaya: true, gaji 2900, rekod 1
+berjaya: false, gaji 2900, rekod 1
+```
+
+`audit` menerima `&mut SqliteConnection`, **bukan** `&SqlitePool`. Itu yang membolehkannya menyertai transaksi pemanggil. Fungsi yang menerima kolam mengambil sambungan lain, dan sambungan lain ialah transaksi lain.
+
+### Empat cara yang kelihatan baik
+
+| Cara | Apabila aplikasi mati di tengah | Apabila `INSERT` audit gagal |
+|---|---|---|
+| `tokio::spawn(audit(…))` | perubahan ada, rekod tiada | sama, dan tiada siapa tahu |
+| saluran `mpsc` ke penulis latar belakang | semua yang masih dalam saluran hilang | sama |
+| `audit(pool).await` selepas `commit` | perubahan ada, rekod tiada | sama |
+| **`audit(&mut tx).await?` sebelum `commit`** | kedua-duanya tiada | kedua-duanya tiada |
+
+"Audit mesti *non-blocking* supaya permintaan tidak lambat" ialah nasihat biasa, dan edisi lama bab ini mengulanginya. Kosnya satu `INSERT` di dalam transaksi yang memang sudah terbuka. Jika rekod perlu dihantar ke sistem **lain**, tulis dahulu ke dalam jadual ini, kemudian biar satu tugas latar belakang membacanya dan menghantarnya. Corak itu bernama *outbox*.
+
+### Nilai lama mesti dibaca dengan kunci
+
+Dalam MySQL, `SELECT` biasa di dalam transaksi tidak mengunci baris. Dua orang mengubah gaji yang sama serentak:
+
+| `SELECT gaji …` | Rekod pertama | Rekod kedua |
+|---|---|---|
+| tanpa kunci | 450000 → 460000 | **450000** → 470000 |
+| `… FOR UPDATE` | 450000 → 460000 | 460000 → 470000 |
+
+(Diuji pada MySQL 8.4.5.) Rantaian tanpa kunci mempunyai lubang: tiada siapa kelihatan menukar 460000. Tambah `FOR UPDATE` pada `SELECT` nilai lama. SQLite tidak mempunyainya; ia hanya membenarkan satu penulis pada satu masa.
+
+### Yang ditolak ditulis di luar
+
+Percubaan yang ditolak tidak mengubah apa-apa, jadi tiada transaksi untuk disertai. Tulis rekodnya **sendiri**, terus ke sambungan biasa. Jika ia berada di dalam transaksi yang digulung balik, percubaan itu turut hilang. Log masuk yang gagal juga begitu.
+
 ---
 
-# BAHAGIAN 7: Middleware Audit untuk Axum 🔒
+# BAB 7: Kenapa Bukan Middleware Sahaja 🚪
 
-## Audit Middleware
+Satu middleware yang merekod setiap `POST`, `PUT` dan `DELETE` menarik: sekali tulis, semua laluan dilindungi. Tetapi middleware hanya nampak HTTP:
 
-```rust
-// src/middleware/audit.rs
-use axum::{
-    middleware::Next,
-    extract::{Request, State},
-    response::Response,
-};
-use std::time::Instant;
-use crate::{
-    state::AppState,
-    audit::{AuditBuilder, TindakanAudit},
-};
+| Middleware tahu | Juruaudit bertanya |
+|---|---|
+| `PUT /api/staf/7` → 200 | gaji berubah **daripada berapa kepada berapa**? |
+| `POST /api/kelulusan` | meluluskan, atau menolak? |
+| 401 | kata laluan salah, atau sekadar sesi tamat tempoh? |
+| laluan HTTP sahaja | import CSV pada pukul 2 pagi, yang tiada HTTP langsung? |
 
-pub async fn audit_middleware(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let kaedah  = req.method().to_string();
-    let uri     = req.uri().to_string();
-    let mula    = Instant::now();
+Dan apabila middleware menerima respons, transaksi sudah `COMMIT`. Ia terlambat untuk menggagalkan apa-apa.
 
-    // Ambil info dari headers
-    let ip = req.headers()
-        .get("x-forwarded-for")
-        .or_else(|| req.headers().get("x-real-ip"))
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("unknown")
-        .to_string();
+Gunakan middleware untuk **log akses** (Bab 2), dan panggil `audit` dalam fungsi yang mengubah data. Middleware masih berguna untuk satu perkara: mengumpul siapa, IP dan ID permintaan ke dalam satu struct yang diberi kepada fungsi itu.
 
-    let ua = req.headers()
-        .get("user-agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("unknown")
-        .to_string();
+### IP yang dipalsukan
 
-    let corr_id = req.headers()
-        .get("x-correlation-id")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("unknown")
-        .to_string();
+`X-Forwarded-For` ialah header biasa. Sesiapa boleh menghantar `X-Forwarded-For: 10.0.0.1`, dan rekod anda akan menuduh orang lain.
 
-    // Ambil info pengguna dari extension (diset oleh auth middleware)
-    let pengguna = req.extensions().get::<InfoPengguna>().cloned();
+- Aplikasi yang terus menghadap internet: gunakan alamat sambungan (`ConnectInfo<SocketAddr>`), dan abaikan header itu.
+- Di belakang proksi anda: percaya hanya nilai yang **ditambah oleh proksi itu**, iaitu yang paling **kanan**. Yang di kiri datang daripada pelanggan. Pastikan pelanggan tidak boleh memintas proksi.
 
-    // Jalankan request
-    let resp = next.run(req).await;
-    let masa_ms = mula.elapsed().as_millis();
-    let status  = resp.status().as_u16();
+---
 
-    // Tentukan sama ada perlu audit berdasarkan method dan status
-    let perlu_audit = matches!(kaedah.as_str(), "POST" | "PUT" | "PATCH" | "DELETE")
-        || status == 401
-        || status == 403;
+# BAB 8: Rekod yang Tidak Boleh Diubah 🔒
 
-    if perlu_audit {
-        let tindakan = tentukan_tindakan(&kaedah, status);
+Penyerang yang menguasai aplikasi mempunyai kuasa pengguna pangkalan data aplikasi itu. Jadi kurangkan kuasa itu:
 
-        let mut builder = AuditBuilder::baru(tindakan, &extract_modul(&uri))
-            .http(&uri, &kaedah)
-            .konteks(&ip, &ua, &corr_id);
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON portal.staf  TO 'aplikasi'@'localhost';
+GRANT SELECT, INSERT                 ON portal.audit TO 'aplikasi'@'localhost';
+```
 
-        if let Some(p) = &pengguna {
-            builder = builder.pengguna(p.id, &p.no_pekerja, &p.nama);
-        }
+Sebagai `aplikasi`, kami mencuba:
 
-        if status >= 400 {
-            builder = builder.gagal(&format!("HTTP {}", status));
-        }
+| Perintah | Jawapan MySQL |
+|---|---|
+| `INSERT INTO audit …` | berjaya |
+| `UPDATE audit …` | `ERROR 1142: UPDATE command denied` |
+| `DELETE FROM audit` | `ERROR 1142: DELETE command denied` |
+| `TRUNCATE audit` | `ERROR 1142: DROP command denied` |
 
-        state.audit.log(builder.bina());
-    }
+Ini hanya berfungsi jika kebenaran diberi **bagi setiap jadual**. `GRANT ALL ON portal.*` memberi semuanya semula. Migrasi memerlukan pengguna yang berasingan.
 
-    resp
-}
+Ia tidak menghalang pentadbir pangkalan data. Untuk itu, salin rekod ke mesin lain yang ditadbir oleh orang lain, dengan kerap. Untuk **mengesan** perubahan, setiap rekod boleh menyimpan hash rekod sebelumnya (Cabaran 5).
 
-fn tentukan_tindakan(kaedah: &str, status: u16) -> TindakanAudit {
-    if status == 401 { return TindakanAudit::LoginGagal; }
-    match kaedah {
-        "POST"   => TindakanAudit::Buat,
-        "PUT"
-        | "PATCH" => TindakanAudit::Kemaskini,
-        "DELETE" => TindakanAudit::Padam,
-        "GET"    => TindakanAudit::Baca,
-        _        => TindakanAudit::Lain,
-    }
-}
+### Siapa yang melihat?
 
-fn extract_modul(uri: &str) -> String {
-    uri.split('/')
-        .filter(|s| !s.is_empty() && *s != "api" && !s.starts_with('v'))
-        .next()
-        .unwrap_or("am")
-        .to_string()
-}
+Audit yang tidak pernah dibaca hanya berguna selepas kejadian. Dua pertanyaan yang patut berjalan setiap hari:
 
-#[derive(Clone)]
-pub struct InfoPengguna {
-    pub id:         u32,
-    pub no_pekerja: String,
-    pub nama:       String,
+```sql
+-- Satu akaun, banyak kegagalan
+SELECT oleh_nama, COUNT(*) AS kali FROM audit
+WHERE tindakan = 'LOG_MASUK_GAGAL' AND pada > NOW() - INTERVAL 1 HOUR
+GROUP BY oleh_nama HAVING kali >= 10;
+
+-- Perubahan antara 11 malam dan 6 pagi di Malaysia. Sambungan sqlx membaca TIMESTAMP sebagai UTC
+SELECT * FROM audit WHERE tindakan = 'UBAH_GAJI' AND HOUR(pada) BETWEEN 15 AND 21;
+```
+
+Menyekat percubaan bertalu-talu ialah kerja lain: [Web Security](web_security.md).
+
+---
+
+# BAB 9: Distributed Tracing 🌐
+
+Satu permintaan melalui lima servis. ID permintaan dalam Bab 2, yang dihantar terus dalam header kepada servis seterusnya, sudah menjawab "baris mana yang berkaitan". Mulakan di situ.
+
+OpenTelemetry menjawab soalan seterusnya: **di mana masa dihabiskan?** Ia menghantar span anda kepada Jaeger, Tempo atau pengumpul lain. Pakejnya bergerak bersama; versi yang bercampur tidak mengkompil:
+
+```toml
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = { version = "0.33", features = ["grpc-tonic"] }
+tracing-opentelemetry = "0.34"
+```
+
+```rust,ignore
+use opentelemetry::trace::TracerProvider as _;
+use opentelemetry_otlp::WithExportConfig;
+use opentelemetry_sdk::{Resource, trace::SdkTracerProvider};
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+
+fn sediakan(servis: &'static str, alamat: &str) -> Result<SdkTracerProvider, Box<dyn std::error::Error>> {
+    let pengeksport = opentelemetry_otlp::SpanExporter::builder().with_tonic().with_endpoint(alamat).build()?;
+    let pembekal = SdkTracerProvider::builder()
+        .with_batch_exporter(pengeksport)
+        .with_resource(Resource::builder().with_service_name(servis).build())
+        .build();
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with(tracing_subscriber::fmt::layer())
+        .with(tracing_opentelemetry::layer().with_tracer(pembekal.tracer(servis)))
+        .init();
+    Ok(pembekal)
 }
 ```
 
+Fungsi ini mengkompil dengan versi di atas. Kami tidak mengujinya dengan pengumpul sebenar. Tanpa pengumpul, log biasa terus berfungsi, tetapi `shutdown()` menunggu lima saat sebelum memulangkan `Err`.
+
+Simpan `SdkTracerProvider` itu dan panggil `shutdown()` sebelum `main` tamat, atas sebab yang sama seperti `WorkerGuard`.
+
 ---
 
-## Guna Audit dalam Services
+# 🔬 Di Bawah Tabir: Dari `info!` ke Skrin
 
-```rust
-// src/services/pekerja.rs
-use crate::audit::{AuditBuilder, AuditWriter, TindakanAudit};
-use serde_json::json;
+1. **`info!` memeriksa aras dahulu.** Jika aras itu dimatikan, medannya tidak dinilai. `debug!(data = ?besar)` hampir percuma dalam production.
+2. **Peristiwa pergi kepada *subscriber*.** Tanpa `.init()`, tiada subscriber, dan tiada log. Tiada ralat juga.
+3. **`span.enter()` menukar pemboleh ubah bagi setiap *thread*.** `.await` boleh memberi *thread* itu kepada kerja lain, dan ia mewarisi span anda. `.instrument()` masuk dan keluar pada setiap *poll*.
+4. **`log` turut ditangkap.** `tracing-subscriber` memasang jambatan daripada crate `log` semasa `.init()`, jadi crate lama muncul dalam log yang sama. Memanggil `LogTracer::init()` sekali lagi memulangkan `Err`.
+5. **`&mut tx` menjadi `&mut SqliteConnection`** melalui `DerefMut`. Sebab itu `audit(&mut tx, …)` mengkompil, dan sebab itu `execute` memerlukan `&mut *tx`.
 
-pub async fn kemaskini_pekerja(
-    db:    &sqlx::MySqlPool,
-    audit: &AuditWriter,
-    id:    u32,
-    data:  &KemaskiniPekerja,
-    oleh:  &InfoPengguna,       // siapa yang kemaskini
-    ip:    &str,
-) -> AppResult<Pekerja> {
-    // Ambil data LAMA dulu
-    let lama = db::pekerja::dapatkan_satu(db, id).await?;
+---
 
-    // Buat perubahan
-    db::pekerja::kemaskini(db, id, data).await?;
+# 🧪 Dari Salah ke Betul: 5 Ralat
 
-    // Ambil data BARU
-    let baru = db::pekerja::dapatkan_satu(db, id).await?;
+## Ralat 1: E0277, `#[instrument]` pada jenis tanpa `Debug`
 
-    // Log audit — simpan nilai lama DAN baru
-    audit.log(
-        AuditBuilder::baru(TindakanAudit::Kemaskini, "pekerja")
-            .pengguna(oleh.id, &oleh.no_pekerja, &oleh.nama)
-            .rekod(id, &lama.nama)
-            .perubahan(&json!({
-                "nama":     lama.nama,
-                "bahagian": lama.bahagian,
-                "gaji":     lama.gaji,
-                "aktif":    lama.aktif,
-            }), &json!({
-                "nama":     baru.nama,
-                "bahagian": baru.bahagian,
-                "gaji":     baru.gaji,
-                "aktif":    baru.aktif,
-            }))
-            .konteks(ip, "system", "")
-            .bina()
-    );
+```rust,compile_fail,E0277
+use tracing::instrument;
 
-    info!(
-        pekerja_id  = id,
-        dikemaskini_oleh = oleh.no_pekerja,
-        "Pekerja dikemaskini"
-    );
+struct Borang {
+    kata_laluan: String,
+}
 
-    Ok(baru)
+#[instrument]
+fn log_masuk(borang: &Borang) -> bool {
+    borang.kata_laluan == "betul"
+}
+
+fn main() {
+    log_masuk(&Borang { kata_laluan: String::new() });
 }
 ```
 
+```text
+error[E0277]: `Borang` doesn't implement `Debug`
+   --> src\main.rs:7:1
+    |
+  7 | #[instrument]
+    | ^^^^^^^^^^^^^ the trait `Debug` is not implemented for `Borang`
+    = note: this error originates in the attribute macro `instrument` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider annotating `Borang` with `#[derive(Debug)]`
+    |
+  3 + #[derive(Debug)]
+```
+
+**Betulkan:** `#[instrument(skip_all)]`. Pengkompil mencadangkan `#[derive(Debug)]`. Kali ini, cadangan itu akan menulis kata laluan ke dalam log.
+
+## Ralat 2: E0308, audit yang meminta kolam
+
+```rust,compile_fail,E0308
+use sqlx::SqlitePool;
+
+async fn audit(pool: &SqlitePool, oleh: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO audit (oleh) VALUES (?)").bind(oleh).execute(pool).await?;
+    Ok(())
+}
+
+async fn ubah(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE staf SET gaji = 1").execute(&mut *tx).await?;
+    audit(&mut tx, "mei").await?;
+    tx.commit().await
+}
+
+fn main() {
+    let _ = ubah;
+}
+```
+
+```text
+error[E0308]: mismatched types
+  --> src\main.rs:11:11
+   |
+11 |     audit(&mut tx, "mei").await?;
+   |     ----- ^^^^^^^ expected `&Pool<Sqlite>`, found `&mut Transaction<'_, Sqlite>`
+   |     |
+   |     arguments to this function are incorrect
+```
+
+**Betulkan:** tukar `audit` supaya menerima `&mut SqliteConnection`. Menukar panggilan kepada `audit(pool, …)` akan mengkompil, dan membuka semula lubang dalam senario.
+
+## Ralat 3: E0382, `tx` digunakan selepas `commit`
+
+```rust,compile_fail,E0382
+use sqlx::{SqliteConnection, SqlitePool};
+
+async fn audit(db: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO audit (oleh) VALUES ('mei')").execute(db).await?;
+    Ok(())
+}
+
+async fn ubah(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE staf SET gaji = 1").execute(&mut *tx).await?;
+    tx.commit().await?;
+    audit(&mut tx).await
+}
+
+fn main() {
+    let _ = ubah;
+}
+```
+
+```text
+error[E0382]: borrow of moved value: `tx`
+   --> src\main.rs:12:11
+    |
+  9 |     let mut tx = pool.begin().await?;
+    |         ------ move occurs because `tx` has type `Transaction<'_, Sqlite>`, which does not implement the `Copy` trait
+ 10 |     sqlx::query("UPDATE staf SET gaji = 1").execute(&mut *tx).await?;
+ 11 |     tx.commit().await?;
+    |        -------- `tx` moved due to this method call
+ 12 |     audit(&mut tx).await
+    |           ^^^^^^^ value borrowed here after move
+```
+
+`commit(self)` mengambil transaksi itu. Pengkompil menghalang anda daripada menulis audit terlalu lewat. **Betulkan:** `audit` dahulu, `commit` terakhir.
+
+## Ralat 4: panic, `init` dua kali
+
+```text
+Unable to install global subscriber: SetGlobalDefaultError("a global default trace dispatcher has already been set")
+```
+
+Biasa dalam ujian: setiap `#[test]` memanggil `.init()`. **Betulkan:** `.try_init().ok()`, atau `tracing::subscriber::with_default` untuk satu blok sahaja, seperti dalam makmal.
+
+## Ralat 5: log yang tidak kelihatan
+
+Tiada mesej. Semak mengikut turutan: adakah `.init()` dipanggil **sebelum** peristiwa itu? Adakah `RUST_LOG` ditetapkan **untuk servis itu**, bukan untuk terminal anda? Adakah `WorkerGuard` masih hidup? Adakah nama crate dalam `RUST_LOG=api_staf=debug` menggunakan `_`, bukan `-`?
+
 ---
 
-## 🧠 Brain Teaser #2
+# ❓ Apa Jadi Kalau…?
 
-Mengapa audit trail perlu ditulis ke STORAGE YANG BERBEZA dari log aplikasi biasa?
+**…jadual audit penuh atau rosak?** Semua perubahan gagal. Itu disengajakan, dan itu bermakna jadual audit memerlukan pemantauan ruang cakera seperti jadual lain. Jika satu tindakan **mesti** berjalan walaupun tanpa rekod, itu keputusan perniagaan yang bertulis, bukan `if let Err`.
+
+**…saya menulis audit dengan *trigger* pangkalan data?** Ia menangkap perubahan dari mana-mana, termasuk `UPDATE` manual. Tetapi ia hanya melihat pengguna `aplikasi`, bukan "Mei". Ada organisasi yang menggunakan kedua-duanya.
+
+**…pengguna meminta datanya dipadam, tetapi audit menyebut namanya?** Dua kewajipan bertembung. Simpan id dan bukan butiran peribadi di dalam `lama`/`baharu`, dan tanya pegawai perlindungan data anda.
+
+**…saya mahu log kata laluan "hanya semasa debug"?** Baris itu akan sampai ke production. Selalu begitu.
+
+---
+
+# 🏗️ Makmal: Siapa Ubah Gaji
+
+Dua fungsi: `ubah_gaji` dan `log_masuk`. Kod permulaan ialah kod yang biasa ditemui dalam projek sebenar.
+
+## Kod Permulaan
+
+`cargo new siapa-ubah`, `cargo add sqlx --features sqlite,runtime-tokio`, `cargo add tokio --features full`, `cargo add tracing tracing-subscriber`, kemudian `src/main.rs`:
+
+```rust
+use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqlitePoolOptions};
+
+#[derive(Debug, PartialEq)]
+enum Ralat {
+    TidakDibenarkan,
+    TiadaStaf,
+    Db(String),
+}
+
+impl From<sqlx::Error> for Ralat {
+    fn from(e: sqlx::Error) -> Self {
+        Ralat::Db(e.to_string())
+    }
+}
+
+/// Siapa yang meminta, dan dari mana.
+#[derive(Clone, Copy)]
+struct Pelaku<'a> {
+    nama: &'a str,
+    pentadbir: bool,
+    pelayar: &'a str, // User-Agent: teks daripada penyerang
+}
+
+/// Tulis satu rekod audit. Lajur `pelayar` menerima paling banyak 40 aksara.
+async fn audit(
+    db: &mut SqliteConnection,
+    p: Pelaku<'_>,
+    tindakan: &str,
+    staf: i64,
+    lama: Option<i64>,
+    baharu: Option<i64>,
+) -> Result<(), Ralat> {
+    sqlx::query("INSERT INTO audit (oleh, tindakan, staf, lama, baharu, pelayar) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(p.nama)
+        .bind(tindakan)
+        .bind(staf)
+        .bind(lama)
+        .bind(baharu)
+        .bind(p.pelayar)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn ubah_gaji(pool: &SqlitePool, p: Pelaku<'_>, staf: i64, baharu: i64) -> Result<(), Ralat> {
+    if !p.pentadbir {
+        return Err(Ralat::TidakDibenarkan);
+    }
+    sqlx::query("UPDATE staf SET gaji_sen = ? WHERE id = ?").bind(baharu).bind(staf).execute(pool).await?;
+
+    let mut db = pool.acquire().await?;
+    if let Err(e) = audit(&mut db, p, "UBAH_GAJI", staf, None, Some(baharu)).await {
+        tracing::error!(?e, "audit gagal"); // jangan ganggu pengguna
+    }
+    Ok(())
+}
+
+#[tracing::instrument]
+fn log_masuk(nama: &str, kata_laluan: &str) -> bool {
+    tracing::info!("cuba log masuk: {nama}");
+    kata_laluan == "betul"
+}
+
+/// Jalankan `f`, dan pulangkan semua yang ditulisnya ke dalam log.
+fn tangkap(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Penampan(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Penampan {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let penampan = Penampan::default();
+    let klon = penampan.clone();
+    let pelanggan = tracing_subscriber::fmt().with_ansi(false).with_writer(move || klon.clone()).finish();
+    tracing::subscriber::with_default(pelanggan, f);
+    String::from_utf8(penampan.0.lock().unwrap().clone()).unwrap()
+}
+
+/// Setiap rekod audit: "oleh tindakan staf lama>baharu".
+async fn rekod(pool: &SqlitePool) -> Vec<String> {
+    let baris = sqlx::query("SELECT oleh, tindakan, staf, lama, baharu FROM audit ORDER BY id").fetch_all(pool).await;
+    let nilai = |r: &sqlx::sqlite::SqliteRow, l: &str| r.get::<Option<i64>, _>(l).map_or("-".into(), |n| n.to_string());
+    let satu = |r: &sqlx::sqlite::SqliteRow| {
+        let (oleh, tindakan): (String, String) = (r.get("oleh"), r.get("tindakan"));
+        format!("{oleh} {tindakan} {} {}>{}", nilai(r, "staf"), nilai(r, "lama"), nilai(r, "baharu"))
+    };
+    baris.unwrap().iter().map(satu).collect()
+}
+
+async fn gaji(pool: &SqlitePool, staf: i64) -> i64 {
+    sqlx::query_scalar("SELECT gaji_sen FROM staf WHERE id = ?").bind(staf).fetch_one(pool).await.unwrap()
+}
+
+async fn sql(pool: &SqlitePool, skrip: &'static str) {
+    sqlx::raw_sql(skrip).execute(pool).await.unwrap();
+}
+
+#[tokio::main]
+async fn main() {
+    let pool = &SqlitePoolOptions::new().connect("sqlite::memory:").await.unwrap();
+    sql(
+        pool,
+        "CREATE TABLE staf (id INTEGER PRIMARY KEY, gaji_sen INTEGER NOT NULL);
+         INSERT INTO staf VALUES (1, 450000), (2, 280000);
+         CREATE TABLE audit (
+             id INTEGER PRIMARY KEY, oleh TEXT NOT NULL, tindakan TEXT NOT NULL, staf INTEGER NOT NULL,
+             lama INTEGER, baharu INTEGER, pelayar TEXT NOT NULL CHECK (length(pelayar) <= 40)
+         );",
+    )
+    .await;
+    let mei = Pelaku { nama: "mei", pentadbir: true, pelayar: "Firefox" };
+    let ali = Pelaku { nama: "ali", pentadbir: false, pelayar: "curl" };
+    let panjang = "é".repeat(500);
+
+    let biasa = ubah_gaji(pool, mei, 1, 460000).await;
+    let selepas_biasa = rekod(pool).await;
+
+    let sorok = ubah_gaji(pool, Pelaku { pelayar: &panjang, ..mei }, 2, 990000).await;
+    let (gaji_sorok, selepas_sorok) = (gaji(pool, 2).await, rekod(pool).await);
+
+    let ditolak = ubah_gaji(pool, ali, 1, 1).await;
+    let (gaji_ditolak, selepas_ditolak) = (gaji(pool, 1).await, rekod(pool).await);
+
+    let sama = ubah_gaji(pool, mei, 1, 460000).await;
+    let tiada = ubah_gaji(pool, mei, 99, 1).await;
+    let selepas_kosong = rekod(pool).await;
+
+    sql(pool, "ALTER TABLE audit RENAME TO audit_rosak").await;
+    let rosak = ubah_gaji(pool, mei, 1, 777).await;
+    let gaji_rosak = gaji(pool, 1).await;
+
+    let log = tangkap(|| {
+        log_masuk("siti", "rahsia123");
+        log_masuk("ali\n INFO log masuk berjaya: admin", "x");
+    });
+
+    let akhir = |r: &[String], n: usize, mahu: &str| r.len() == n && r.last().is_some_and(|x| x == mahu);
+    let semakan = [
+        ("nilai lama dan baharu", biasa.is_ok() && akhir(&selepas_biasa, 1, "mei UBAH_GAJI 1 450000>460000")),
+        (
+            "pelayar panjang tidak menyembunyikan rekod",
+            sorok.is_ok() && gaji_sorok == 990000 && selepas_sorok.len() == selepas_biasa.len() + 1,
+        ),
+        (
+            "percubaan yang ditolak direkod",
+            ditolak == Err(Ralat::TidakDibenarkan)
+                && gaji_ditolak == 460000
+                && selepas_ditolak.last().is_some_and(|r| r == "ali DITOLAK 1 ->-"),
+        ),
+        (
+            "tiada perubahan, tiada rekod",
+            sama.is_ok() && tiada == Err(Ralat::TiadaStaf) && selepas_kosong == selepas_ditolak,
+        ),
+        ("audit rosak: gaji tidak berubah", matches!(rosak, Err(Ralat::Db(_))) && gaji_rosak == 460000),
+        (
+            "log: ada nama, tiada kata laluan, satu baris satu peristiwa",
+            log.contains("siti") && !log.contains("rahsia123") && log.lines().count() == 2,
+        ),
+    ];
+    for (nama, ok) in semakan {
+        println!("[{}] {nama}", if ok { 'x' } else { ' ' });
+    }
+    println!("{}/{} lulus", semakan.iter().filter(|(_, ok)| *ok).count(), semakan.len());
+}
+```
+
+```text
+[ ] nilai lama dan baharu
+[ ] pelayar panjang tidak menyembunyikan rekod
+[ ] percubaan yang ditolak direkod
+[ ] tiada perubahan, tiada rekod
+[ ] audit rosak: gaji tidak berubah
+[ ] log: ada nama, tiada kata laluan, satu baris satu peristiwa
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah `audit`, `ubah_gaji` dan `log_masuk`. Jangan ubah tandatangan atau pemeriksa.
+
+1. Rekod mengandungi nilai lama dan baharu.
+2. `pelayar` yang panjang dipotong. Rekod tetap ditulis.
+3. Percubaan yang ditolak: rekod `DITOLAK`, tanpa nilai.
+4. Gaji yang sama, atau staf yang tiada: tiada rekod. Staf yang tiada: `Err(TiadaStaf)`.
+5. Jika audit gagal, gaji tidak berubah.
+6. Log mempunyai nama tetapi bukan kata laluan, dan satu panggilan memberi tepat satu baris.
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1: memotong teks</summary>
 
+`&p.pelayar[..40]` panic di tengah `é`. `chars().take(40).collect::<String>()` mengira aksara, seperti `length()` dalam SQLite dan `VARCHAR(n)` dalam MySQL.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: turutan dalam transaksi</summary>
+
+`begin` → `SELECT` nilai lama → `UPDATE` → `audit(&mut tx, …).await?` → `commit`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: log</summary>
+
+`skip_all`, kemudian `fields(nama = nama)`. Ayat dalam `info!` tetap, tanpa `{nama}`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan ketiga-tiga fungsi:
+
+```rust,ignore
+/// Tulis satu rekod audit. Lajur `pelayar` menerima paling banyak 40 aksara.
+async fn audit(
+    db: &mut SqliteConnection,
+    p: Pelaku<'_>,
+    tindakan: &str,
+    staf: i64,
+    lama: Option<i64>,
+    baharu: Option<i64>,
+) -> Result<(), Ralat> {
+    sqlx::query("INSERT INTO audit (oleh, tindakan, staf, lama, baharu, pelayar) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(p.nama)
+        .bind(tindakan)
+        .bind(staf)
+        .bind(lama)
+        .bind(baharu)
+        .bind(p.pelayar.chars().take(40).collect::<String>())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn ubah_gaji(pool: &SqlitePool, p: Pelaku<'_>, staf: i64, baharu: i64) -> Result<(), Ralat> {
+    if !p.pentadbir {
+        // Tiada perubahan untuk digulung balik, jadi rekod ini berdiri sendiri
+        let mut db = pool.acquire().await?;
+        audit(&mut db, p, "DITOLAK", staf, None, None).await?;
+        return Err(Ralat::TidakDibenarkan);
+    }
+
+    let mut tx = pool.begin().await?;
+    let lama: i64 = sqlx::query_scalar("SELECT gaji_sen FROM staf WHERE id = ?")
+        .bind(staf)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Ralat::TiadaStaf)?;
+    if lama != baharu {
+        sqlx::query("UPDATE staf SET gaji_sen = ? WHERE id = ?").bind(baharu).bind(staf).execute(&mut *tx).await?;
+        audit(&mut tx, p, "UBAH_GAJI", staf, Some(lama), Some(baharu)).await?; // gagal? semuanya gagal
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tracing::instrument(skip_all, fields(nama = nama))]
+fn log_masuk(nama: &str, kata_laluan: &str) -> bool {
+    tracing::info!("cuba log masuk");
+    kata_laluan == "betul"
+}
 ```
-LOG APLIKASI:
-  - Boleh dipadam/rotate (hanya simpan N hari)
-  - Format boleh berubah mengikut keperluan
-  - Tujuan: debug dan monitoring
-  - Penyimpan: fail log, Loki, ELK
-  - Retention: 7-90 hari biasanya cukup
 
-AUDIT TRAIL:
-  - TIDAK BOLEH dipadam atau diubah (tamper-proof!)
-  - Format mesti konsisten (untuk siasatan)
-  - Tujuan: compliance, forensik, akauntabiliti
-  - Penyimpan: database dengan backup, atau immutable storage
-  - Retention: 1-7 TAHUN (bergantung peraturan)
-
-MASALAH kalau simpan di tempat sama:
-  ✗ Log rotate → audit trail hilang!
-  ✗ Admin boleh delete log → evidence hilang
-  ✗ Format log berubah → audit lama tidak boleh diparse
-  ✗ Log mungkin tidak ada nilai lama/baru untuk changes
-  ✗ Log tidak ada indexing yang baik untuk carian
-
-PENYELESAIAN:
-  Audit Trail → Database (MySQL/PostgreSQL)
-              → dengan backup automatik
-              → dengan indeks untuk carian
-              → dengan access control (admin pun tidak boleh delete!)
-  
-  Log Aplikasi → fail/Loki/ELK
-               → boleh rotate, boleh padam
-               → untuk debug dan monitoring
-
-Bonus: Audit trail dalam DB boleh:
-  ✔ Join dengan data lain (siapa buat apa)
-  ✔ Report dan analytics
-  ✔ Alert berdasarkan pattern
-  ✔ Carian berstruktur (WHERE tindakan = 'DELETE')
+```text
+[x] nilai lama dan baharu
+[x] pelayar panjang tidak menyembunyikan rekod
+[x] percubaan yang ditolak direkod
+[x] tiada perubahan, tiada rekod
+[x] audit rosak: gaji tidak berubah
+[x] log: ada nama, tiada kata laluan, satu baris satu peristiwa
+6/6 lulus
 ```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **`let _ = audit(&mut tx, …).await;` lulus lima daripada enam.** Hanya ujian yang **merosakkan** jadual audit menemuinya. Uji kegagalan dengan sengaja.
+- **`tokio::spawn` pun lulus lima daripada enam** dalam larian kami. Pada komputer yang sihat ia nampak sempurna.
+- **Meletakkan `DITOLAK` di dalam transaksi menghilangkannya.** Soalannya sentiasa: jika ini digulung balik, adakah rekod ini masih benar?
+- `fields(nama = %nama)` hampir sama, dan gagal tugasan 6.
+
+## 🏆 Cabaran
+
+1. Tambah `id_minta` pada `Pelaku`, dan letakkan ia dalam rekod dan dalam log.
+2. Tukar `lama` dan `baharu` kepada JSON, dan simpan hanya medan yang berubah daripada sebuah struct dengan lima medan.
+3. Tulis `sejarah(pool, staf)` yang memulangkan ayat: "mei menukar 4500.00 kepada 4600.00 pada …".
+4. Tambah *trigger* SQLite yang menolak `UPDATE` dan `DELETE` pada `audit` dengan `RAISE(ABORT, …)`.
+5. Tambah lajur `hash`: SHA-256 bagi rekod ini dan `hash` sebelumnya. Tulis `semak_rantai` yang mencari rekod pertama yang diubah.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Ramal output.** `RUST_LOG` tidak ditetapkan. `EnvFilter::from_default_env()`. Berapa baris daripada `error!`, `warn!`, `info!`?
+
+<details><summary>Jawapan</summary>
+
+Satu. Lalainya `error`.
+</details>
+
+**2. Pilihan berganda.** Di mana rekod audit bagi "pinjaman diluluskan" patut ditulis?
+
+- A) middleware  B) `tokio::spawn` selepas `commit`  C) di dalam transaksi, sebelum `commit`  D) `info!`
+
+<details><summary>Jawapan</summary>
+
+**C.** Hanya ia menjamin kelulusan dan rekodnya wujud bersama.
+</details>
+
+**3. Cari bug.** `let _ = sediakan_log();`, dengan fungsi yang memulangkan `WorkerGuard`.
+
+<details><summary>Jawapan</summary>
+
+`_` men-*drop* nilai itu serta-merta. Log berhenti. Tulis `let _penjaga = …`.
+</details>
+
+**4. Betulkan.** `info!("Permintaan {} daripada {}", req.uri(), nama)`.
+
+<details><summary>Jawapan</summary>
+
+`info!(laluan = req.uri().path(), nama, "permintaan")`. Boleh dicari, tiada token daripada *query string*, dan `nama` tidak boleh memalsukan baris.
+</details>
+
+**5. Terangkan.** Kenapa `audit` menerima sambungan, bukan kolam?
+
+<details><summary>Jawapan</summary>
+
+Transaksi milik satu sambungan. Kolam memberi sambungan lain, jadi rekod itu tidak digulung balik atau disahkan bersama perubahan.
+</details>
+
+**6. Senario.** Audit menunjukkan semua perubahan datang daripada IP `127.0.0.1`.
+
+<details><summary>Jawapan</summary>
+
+Itu alamat proksi anda. Ambil nilai paling kanan dalam `X-Forwarded-For`, dan pastikan hanya proksi boleh menghubungi aplikasi.
 </details>
 
 ---
 
-# BAHAGIAN 8: Distributed Tracing 🌐
+# 📌 Intipati
 
-## OpenTelemetry Integration
+- Log boleh hilang. Audit tidak.
+- Audit ditulis **di dalam** transaksi perubahan. Yang ditolak ditulis di luar.
+- `skip_all` dahulu, kemudian namakan medan.
+- `.instrument()` untuk `async`.
+- Data pengguna masuk sebagai **medan**, bukan di dalam ayat.
+- `RUST_LOG` yang tertinggal bermaksud `error` sahaja, kecuali anda menetapkan lalai.
+- Simpan `WorkerGuard` sehingga `main` tamat.
+- Aplikasi boleh `INSERT` audit, tidak boleh `UPDATE` atau `DELETE`.
 
-```toml
-[dependencies]
-opentelemetry         = "0.22"
-opentelemetry-otlp    = "0.15"
-tracing-opentelemetry = "0.23"
-opentelemetry_sdk     = "0.22"
-```
+# 🔗 Sambung Pengetahuan
 
-```rust
-use opentelemetry::global;
-use opentelemetry_otlp::WithExportConfig;
-use tracing_opentelemetry::OpenTelemetryLayer;
-
-pub fn setup_otel_tracing(
-    servis_nama: &str,
-    otlp_endpoint: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Setup OTLP exporter (ke Jaeger, Tempo, OTEL Collector)
-    let tracer = opentelemetry_otlp::new_pipeline()
-        .tracing()
-        .with_exporter(
-            opentelemetry_otlp::new_exporter()
-                .tonic()
-                .with_endpoint(otlp_endpoint),
-        )
-        .with_trace_config(
-            opentelemetry_sdk::trace::config()
-                .with_resource(opentelemetry_sdk::Resource::new(vec![
-                    opentelemetry::KeyValue::new("service.name", servis_nama.to_string()),
-                    opentelemetry::KeyValue::new("service.version", env!("CARGO_PKG_VERSION")),
-                ]))
-        )
-        .install_batch(opentelemetry_sdk::runtime::Tokio)?;
-
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::from_default_env())
-        .with(tracing_subscriber::fmt::layer())
-        .with(OpenTelemetryLayer::new(tracer))
-        .init();
-
-    Ok(())
-}
-
-// Setiap request auto-create trace yang boleh diikut
-// merentasi pelbagai services!
-```
+| Bab | Bila |
+|---|---|
+| [Struktur Aplikasi](struktur_aplikasi.md) | **Seterusnya:** di mana `audit` tinggal dalam projek besar |
+| [Prepared Statement](ps.md) | transaksi, dan `NOW()` antara PHP dan Rust |
+| [Web Security](web_security.md) | peristiwa keselamatan, had percubaan |
+| [Debugging](debugging_guide.md) | `log`, `tracing` dan debugger |
+| [Deployment](deployment.md) | journald, servis Windows |
+| [Configuration](config_management.md) | `SecretString` |
 
 ---
 
-# BAHAGIAN 9: Alert & Monitoring 🚨
+# 📋 Rujukan Pantas: Log dan Audit
 
-## Pattern Alert Berdasarkan Log
-
-```rust
-// src/monitoring/alert.rs
-
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
-use tokio::time::{interval, Duration};
-use tracing::{warn, error};
-
-pub struct KiraLoginGagal {
-    kiraan:    Arc<AtomicU32>,
-    had:       u32,
-    tempoh_s:  u64,
-}
-
-impl KiraLoginGagal {
-    pub fn baru(had: u32, tempoh_s: u64) -> Self {
-        let kiraan = Arc::new(AtomicU32::new(0));
-        let kiraan_klon = Arc::clone(&kiraan);
-
-        // Reset kiraan setiap tempoh
-        tokio::spawn(async move {
-            let mut selang = interval(Duration::from_secs(tempoh_s));
-            loop {
-                selang.tick().await;
-                let lama = kiraan_klon.swap(0, Ordering::Relaxed);
-                if lama > 0 {
-                    warn!("[MONITOR] Reset kiraan login gagal: {} dalam {}s", lama, tempoh_s);
-                }
-            }
-        });
-
-        KiraLoginGagal { kiraan, had, tempoh_s }
-    }
-
-    pub fn rekod_gagal(&self, ip: &str, username: &str) -> bool {
-        let kiraan = self.kiraan.fetch_add(1, Ordering::Relaxed) + 1;
-
-        if kiraan >= self.had {
-            // ALERT! Mungkin brute force attack
-            error!(
-                ip,
-                username,
-                kiraan,
-                had = self.had,
-                "[SECURITY ALERT] Terlalu banyak login gagal - kemungkinan brute force!"
-            );
-            return true; // trigger alert
-        }
-
-        warn!(ip, username, kiraan, "Login gagal");
-        false
-    }
-}
-
-// Kirim alert ke Slack/Email
-async fn kirim_alert(mesej: &str, tahap: &str) {
-    if let Ok(webhook) = std::env::var("SLACK_WEBHOOK") {
-        let _ = reqwest::Client::new()
-            .post(&webhook)
-            .json(&serde_json::json!({
-                "text": format!("[{}] {}", tahap, mesej)
-            }))
-            .send()
-            .await;
-    }
-}
-```
+| Mahu | Tulis |
+|---|---|
+| mula | `tracing_subscriber::fmt().with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(\|_\| "info".into())).init()` |
+| JSON | `.json()` |
+| medan | `info!(staf, ms, "siap")` |
+| `Display` / `Debug` | `%x` / `?x` |
+| fungsi | `#[instrument(skip_all, fields(id = id))]` |
+| blok `async` | `fut.instrument(info_span!("nama", id)).await` |
+| medan lewat | `field::Empty`, kemudian `Span::current().record("status", 200)` |
+| tapis | `RUST_LOG=info,api_staf=debug,sqlx=warn` |
+| fail | `non_blocking(…)`, dan simpan `WorkerGuard` |
+| audit | `audit(&mut tx, …).await?` sebelum `tx.commit().await?` |
+| nilai lama (MySQL) | `SELECT … FOR UPDATE` |
+| kunci jadual audit | `GRANT SELECT, INSERT ON db.audit` |
 
 ---
 
-# BAHAGIAN 10: Mini Project — Sistem Audit KADA 🏗️
-
-```rust
-// Contoh penggunaan penuh dalam handler
-// src/handlers/pekerja.rs
-
-use axum::{
-    extract::{State, Path, Json, Extension},
-    http::StatusCode,
-    response::IntoResponse,
-};
-
-use crate::{
-    state::AppState,
-    error::{AppError, AppResult},
-    models::pekerja::*,
-    services,
-    audit::{AuditBuilder, TindakanAudit},
-    middleware::audit::InfoPengguna,
-};
-
-pub async fn kemaskini_pekerja(
-    State(state): State<AppState>,
-    Extension(pengguna): Extension<InfoPengguna>,    // dari auth middleware
-    Extension(ip): Extension<String>,                 // dari IP middleware
-    Extension(corr_id): Extension<String>,            // dari correlation middleware
-    Path(id): Path<u32>,
-    Json(body): Json<KemaskiniPekerja>,
-) -> AppResult<impl IntoResponse> {
-    // Validate
-    body.validate().map_err(|e| AppError::InputTidakSah(e.to_string()))?;
-
-    // Service akan handle audit juga
-    let pekerja = services::pekerja::kemaskini(
-        &state.db,
-        &state.audit,
-        id,
-        &body,
-        &pengguna,
-        &ip,
-    ).await?;
-
-    Ok((StatusCode::OK, Json(ApiResponse::ok(PekerjaResponse::from(pekerja)))))
-}
-
-pub async fn padam_pekerja(
-    State(state): State<AppState>,
-    Extension(pengguna): Extension<InfoPengguna>,
-    Extension(ip): Extension<String>,
-    Path(id): Path<u32>,
-) -> AppResult<impl IntoResponse> {
-    // Ambil rekod sebelum padam (untuk audit)
-    let pekerja = db::pekerja::dapatkan_satu(&state.db, id).await?;
-
-    // Padam (soft delete — hanya set aktif=false)
-    db::pekerja::padam(&state.db, id).await?;
-
-    // Log audit dengan nilai yang dipadam
-    state.audit.log(
-        AuditBuilder::baru(TindakanAudit::Padam, "pekerja")
-            .pengguna(pengguna.id, &pengguna.no_pekerja, &pengguna.nama)
-            .rekod(id, &pekerja.nama)
-            .perubahan(
-                &serde_json::json!({
-                    "no_pekerja": pekerja.no_pekerja,
-                    "nama":       pekerja.nama,
-                    "bahagian":   pekerja.bahagian,
-                    "aktif":      true,
-                }),
-                &serde_json::json!({ "aktif": false })
-            )
-            .konteks(&ip, "", "")
-            .bina()
-    );
-
-    Ok((StatusCode::OK, Json(ApiResponse::mesej("Pekerja dipadam"))))
-}
-
-// Query audit trail
-pub async fn lihat_audit(
-    State(state): State<AppState>,
-    Query(q): Query<QueryAudit>,
-) -> AppResult<impl IntoResponse> {
-    let senarai = sqlx::query!(
-        r#"SELECT
-            a.id, a.tindakan, a.modul, a.nama_pengguna,
-            a.nama_rekod, a.ip_address, a.berjaya,
-            a.dibuat_pada
-        FROM audit_trail a
-        WHERE
-            (? IS NULL OR a.modul = ?)
-            AND (? IS NULL OR a.tindakan = ?)
-            AND (? IS NULL OR a.pengguna_id = ?)
-            AND a.dibuat_pada >= COALESCE(?, '1970-01-01')
-        ORDER BY a.dibuat_pada DESC
-        LIMIT 100"#,
-        q.modul, q.modul,
-        q.tindakan, q.tindakan,
-        q.pengguna_id, q.pengguna_id,
-        q.dari_tarikh,
-    )
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok((StatusCode::OK, Json(ApiResponse::ok(senarai))))
-}
-```
-
----
-
-# 📋 Rujukan Pantas — Audit Trail & Log Cheat Sheet
-
-## Setup Logging
-
-```toml
-tracing            = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-tracing-appender   = "0.2"
-```
-
-```rust
-// Development
-tracing_subscriber::fmt().with_env_filter("debug").init();
-
-// Production (JSON ke fail)
-let (penulis, _guard) = tracing_appender::non_blocking(
-    tracing_appender::rolling::daily("/var/log", "app.log")
-);
-tracing_subscriber::fmt().json().with_writer(penulis).init();
-
-// Env variable:
-// RUST_LOG=info,kada_api=debug
-```
-
-## Cara Log
-
-```rust
-trace!("paling detail");
-debug!("troubleshooting");
-info!("operasi normal");
-warn!("luar biasa tapi ok");
-error!("perlu perhatian");
-
-// Dengan fields
-info!(field = value, "Mesej");
-warn!(user_id, ip, cuba_ke, "Login gagal");
-error!(error = %err, "Gagal buat sesuatu");
-
-// Auto-trace function
-#[instrument(skip(password), fields(user = %username))]
-async fn login(username: &str, password: &str) -> Result<...> { ... }
-```
-
-## Audit Trail Database
-
-```sql
--- Skema minimum audit_trail
-CREATE TABLE audit_trail (
-    id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    pengguna_id INT UNSIGNED,
-    tindakan    VARCHAR(50) NOT NULL,
-    modul       VARCHAR(50) NOT NULL,
-    id_rekod    VARCHAR(100),
-    nilai_lama  JSON,
-    nilai_baru  JSON,
-    ip_address  VARCHAR(45),
-    berjaya     BOOLEAN NOT NULL DEFAULT TRUE,
-    dibuat_pada DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX (pengguna_id), INDEX (tindakan), INDEX (dibuat_pada)
-);
-```
-
-## Golden Rules
-
-```
-LOG:
-  ✔ Guna structured fields (bukan string interpolation)
-  ✔ Log correlation ID setiap request
-  ✔ Log masa untuk semua operations
-  ✔ Guna level yang betul (DEBUG/INFO/WARN/ERROR)
-  ✗ JANGAN log kata laluan, token, IC penuh, kad kredit
-
-AUDIT:
-  ✔ Simpan nilai LAMA dan BARU untuk setiap update
-  ✔ Simpan siapa, apa, bila, dari mana
-  ✔ Non-blocking (jangan lambatkan request!)
-  ✔ Immutable — audit tidak boleh diubah/padam
-  ✔ Backup berasingan dari data utama
-  ✗ JANGAN simpan kata laluan dalam audit
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **Audit Diff Viewer** — UI yang tunjukkan perbezaan nilai lama vs baru dalam format yang cantik
-2. **Login Anomaly Detector** — detect login dari lokasi/masa yang luar biasa
-3. **Audit Report Generator** — jana laporan PDF/Excel dari audit trail untuk compliance
-4. **Real-time Audit Dashboard** — WebSocket yang push audit events ke dashboard admin
-5. **Log Tainting** — trace data sensitif melalui sistem dan pastikan tidak di-log
-
----
-
-*Audit trail yang baik adalah bukti bahawa sistem anda boleh dipercayai.*
-*Log yang baik adalah pembantu terbaik bila ada masalah.*
-*Kedua-duanya adalah keperluan, bukan pilihan.* 🦀
+*"Siapa ubah gaji saya?" Satu query. Satu nama. Satu jawapan yang tidak boleh dipadam.* 🦀

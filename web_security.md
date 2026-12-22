@@ -964,7 +964,7 @@ pub fn csp_header() -> &'static str {
 <!-- ✅ SELAMAT — auto-escaped -->
 <p>Nama: {{ nama }}</p>
 <!-- Kalau nama = "<script>alert('xss')</script>"
-     Output: &lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt; -->
+     Output: &#60;script&#62;alert(&#39;xss&#39;)&#60;/script&#62; -->
 
 <!-- ⚠️ HATI-HATI — hanya guna untuk trusted content! -->
 <div>{{ kandungan_html|safe }}</div>

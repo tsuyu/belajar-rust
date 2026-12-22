@@ -248,7 +248,8 @@ dotenvy = "0.15"
 
 ```text
 .env.example   → COMMIT. Senarai semua pembolehubah, dengan nilai contoh yang palsu.
-.env           → JANGAN commit. Masukkan dalam .gitignore. Nilai sebenar untuk laptop anda.
+.env           → JANGAN commit. Nilai sebenar untuk laptop anda. Dalam .gitignore, tulis `.env*` dan
+                 `!.env.example`: `.env` sahaja tidak mengabaikan `.env.production`.
 production     → Tiada .env. Env var ditetapkan oleh pengurus servis (systemd, servis
                  Windows, platform kontena) atau sistem pengurusan rahsia.
 ```
@@ -1173,7 +1174,7 @@ CORAK
   fn muat(cari: impl Fn(&str) -> Option<String>) -> Result<Config, Vec<String>>
 
 .ENV (dotenvy 0.15)
-  .env.example commit · .env dalam .gitignore · production tanpa .env
+  .env.example commit · .env* dalam .gitignore · production tanpa .env
   tidak menimpa env sedia ada · fail rosak = dimuat separuh
   Err(e) if e.not_found() => Ok(())
 

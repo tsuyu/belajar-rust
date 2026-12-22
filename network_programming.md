@@ -1,1659 +1,1220 @@
-# 🌐 Network Programming dalam Rust — Panduan Lengkap
+# 🌐 Networking: Satu Hantar, Berapa Terima?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Async/Await Asas](async.md)
 >
 > 🎯 **Anda akan boleh:**
-> - tulis server dan client TCP/UDP
-> - guna `reqwest` sebagai HTTP client
-> - faham TLS dan WebSocket
+> - terangkan kenapa satu `write` bukan satu `read`
+> - tanda sempadan mesej, dengan had saiz
+> - kesan sambungan yang mati secara senyap
+> - layan ramai klien, termasuk yang diam
+> - pilih antara TCP, UDP, HTTP, WebSocket dan gRPC
+> - panggil API dengan `reqwest`: had masa, status, satu `Client`
+> - terangkan apa yang disemak oleh TLS
+> - baca dan betulkan 5 ralat rangkaian
 >
 > ➡️ **Seterusnya:** [Axum Guide](axum_guide.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md), [Async Rust Lanjutan](async_rust_guide.md)
 <!-- meta:end -->
 
-> Dari TCP socket asas hingga HTTP server async yang production-ready.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
-
-> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+> Bab ini rumah **canonical** bagi TCP, UDP, had masa rangkaian, klien HTTP (`reqwest`) dan TLS.
+> Pelayan HTTP, WebSocket dan SSE → [Axum](axum_guide.md). `spawn`, `select!` dan `Semaphore` → [Async](async.md). Tutup pelayan dengan sopan, dan reverse proxy → [Deployment](deployment.md).
+>
+> Output daripada rustc 1.100.1, edition 2024, `tokio` 1, `reqwest` 0.13. Semua contoh bercakap dengan diri sendiri melalui `127.0.0.1`, jadi anda tidak memerlukan Internet. Setiap program dijalankan pada Windows 11 dan pada Ubuntu. Ralat pengkompil ialah petikan.
 
 ---
 
-## Kenapa Rust untuk Network Programming?
+## 🎬 Senario: `BAYAR 100` + `BAYAR 200` = ?
 
+Sebuah kaunter menghantar arahan bayaran kepada pelayan. Dua `write`, jadi pelayan akan menerima dua mesej. Ia berfungsi sepanjang minggu semasa ujian.
+
+```rust
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+
+fn main() -> std::io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0")?;
+    let alamat = pendengar.local_addr()?;
+
+    let kaunter = thread::spawn(move || {
+        let mut strim = TcpStream::connect(alamat).unwrap();
+        strim.write_all(b"BAYAR 100\n").unwrap();
+        strim.write_all(b"BAYAR 200\n").unwrap();
+    });
+    kaunter.join().unwrap(); // pelayan sibuk sebentar
+
+    let (mut strim, _) = pendengar.accept()?;
+    let mut buf = [0; 12];
+    loop {
+        let n = strim.read(&mut buf)?;
+        println!("{n:>2} bait: {:?}", String::from_utf8_lossy(&buf[..n]));
+        if n == 0 {
+            return Ok(());
+        }
+    }
+}
 ```
-Masalah bahasa lain:
-  C/C++:   Cepat tapi buffer overflow, memory leaks, crashes
-  Python:  Selamat tapi LAMBAT, GIL hadkan concurrency
-  Java:    Selamat tapi berat, high memory usage
-  Node.js: Async bagus tapi single-threaded, JS overhead
 
-Rust penyelesaian:
-  ✔ Kelajuan setara C (no GC, no runtime)
-  ✔ Memory safety (no buffer overflow, no use-after-free)
-  ✔ Async/await yang ergonomic (Tokio)
-  ✔ Zero-cost abstractions
-  ✔ Fearless concurrency (ownership prevent data races)
-
-Contoh guna:
-  Discord   → Guna Rust untuk menggantikan Go service
-  Cloudflare → HTTP proxy dalam Rust
-  AWS       → Firecracker VM (Lambda, Fargate)
-  Dropbox   → Storage backend
-  Mozilla   → Firefox networking stack
+```text
+12 bait: "BAYAR 100\nBA"
+ 8 bait: "YAR 200\n"
+ 0 bait: ""
 ```
+
+Tiada bait yang hilang, dan susunannya betul. Tetapi **sempadan mesej sudah tiada**. Satu `write` boleh sampai sebagai separuh `read`, atau sebagai sebahagian daripada `read` yang sama dengan mesej lain.
+
+TCP menghantar **aliran bait**, bukan mesej. Itu satu daripada dua perkara yang mengejutkan semua orang. Yang kedua: apabila rangkaian putus, selalunya **tiada siapa memberitahu anda**. Bab ini tentang kedua-duanya.
+
+> 🐘 **Dari PHP:** `file_get_contents('https://…')` dan `curl` menyembunyikan semua ini. Strim PHP pun ada had masa lalai (`default_socket_timeout`, 60 saat). Dalam Rust, had masa ialah tugas anda.
+
+## 🤔 Fikir Dulu
+
+1. `write_all` memulangkan `Ok(())`. Adakah pelayan di sebelah sana sudah menerima data itu?
+2. Klien menyambung, kemudian kabelnya dicabut. Berapa lama `read()` menunggu?
+3. `reqwest` menerima `404 Not Found`. Adakah `send().await?` memberi ralat?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Belum tentu. Data itu baru masuk ke penimbal sistem operasi anda. [Bab 3](#ok-bukan-bermaksud-sampai).
+2. Selama-lamanya, jika anda tidak menetapkan had. [Bab 3](#bab-3-had-masa-dan-kematian-senyap-).
+3. Tidak. Pelayan menjawab, jadi permintaan itu "berjaya". [Bab 6](#404-bukan-err).
+</details>
+
+## 🗺️ Visual: Aliran, Bukan Bungkusan
+
+```text
+  klien                      TCP                          pelayan
+  write "BAYAR 100\n" ─┐
+                       ├─►  B A Y A R _ 1 0 0 \n B A Y A R _ 2 0 0 \n
+  write "BAYAR 200\n" ─┘    └──────── read ─────────┘└───── read ─────┘
+                               12 bait                  8 bait
+
+  klien                      UDP                          pelayan
+  send "satu" ───────►  [ satu ]  ───────────────────►  recv "satu"
+  send "dua"  ───────►  [ dua  ]  ────── ✗ hilang
+  send "tiga" ───────►  [ tiga ]  ───────────────────►  recv "tiga"
+```
+
+## 📌 Analogi: Paip dan Poskad
+
+| Dunia sebenar | Rangkaian |
+|---|---|
+| Tuang dua gelas air ke dalam paip. Di hujung sana, tiada "gelas" | TCP |
+| Letak **botol bertanda** di dalam paip | *framing*: baris baharu, atau panjang di depan |
+| Poskad: setiap satu utuh, mungkin hilang, mungkin tidak ikut giliran | UDP |
+| Telefon senyap: dia berfikir, atau talian putus? | sebab adanya had masa |
+| Sampul berlak dengan nama penerima | TLS |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → TCP — Asas Networking
-Bahagian 2  → UDP — Connectionless
-Bahagian 3  → Async Networking dengan Tokio
-Bahagian 4  → HTTP Client dengan reqwest
-Bahagian 5  → HTTP Server dengan axum
-Bahagian 6  → WebSocket
-Bahagian 7  → DNS & Nama Host
-Bahagian 8  → TLS / HTTPS
-Bahagian 9  → gRPC
-Bahagian 10 → Mini Project: KADA API Server
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Siapa boleh menyambung ke pelayan saya? |
+| 2 | Di mana satu mesej berakhir? |
+| 3 | Bagaimana jika sebelah sana senyap? |
+| 4 | Bagaimana melayan ramai klien? |
+| 5 | Bila UDP? |
+| 6 | Bagaimana memanggil API orang lain? |
+| 7 | Apa yang TLS semak? |
+| 8 | Protokol mana untuk projek saya? |
 
 ---
 
-# BAHAGIAN 1: TCP — Asas Networking 🔌
-
-## TCP Asas — Synchronous
-
-```toml
-# Cargo.toml — tiada dependency tambahan untuk std networking!
-[package]
-name = "tcp-asas"
-version = "0.1.0"
-edition = "2024"
-```
+# BAB 1: Alamat, Port, Pintu 🚪
 
 ```rust
-// ── TCP Server ────────────────────────────────────────────────
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+
+fn main() -> std::io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0")?; // port 0: "beri saya mana-mana yang kosong"
+    let alamat: SocketAddr = pendengar.local_addr()?;
+    println!("port diberi: {}", alamat.port() != 0);
+
+    println!("bind sekali lagi: {:?}", TcpListener::bind(alamat).map_err(|e| e.kind()).err());
+
+    drop(pendengar);
+    println!("tiada pendengar:  {:?}", TcpStream::connect(alamat).map_err(|e| e.kind()).err());
+
+    // Nama → alamat. Ini bertanya kepada sistem operasi, dan boleh menyekat
+    let jumpa = ("localhost", 80).to_socket_addrs()?.any(|a| a.ip().is_loopback());
+    println!("localhost: {jumpa}");
+    println!("{:?}", "localhost".parse::<IpAddr>()); // `parse` tidak bertanya DNS
+    Ok(())
+}
+```
+
+```text
+port diberi: true
+bind sekali lagi: Some(AddrInUse)
+tiada pendengar:  Some(ConnectionRefused)
+localhost: true
+Err(AddrParseError(Ip))
+```
+
+| `bind` kepada | Siapa boleh menyambung |
+|---|---|
+| `127.0.0.1:3000` | program pada komputer yang sama sahaja |
+| `0.0.0.0:3000` | sesiapa yang boleh sampai ke komputer itu |
+| `[::1]:3000` | komputer yang sama, melalui IPv6 |
+
+Mula dengan `127.0.0.1`. `0.0.0.0` membuka pintu ke rangkaian. Ia diperlukan dalam bekas Docker, dan pada pelayan ia biasanya tidak diperlukan jika [reverse proxy](deployment.md) berada di depan.
+
+**`localhost` boleh bermaksud dua alamat.** Pada Windows kami, ia memberi `[::1]` dahulu, kemudian `127.0.0.1`. `TcpStream::connect` mencuba kesemuanya. Pelayan yang hanya `bind` pada satu daripadanya tidak kelihatan melalui yang lain.
+
+---
+
+# BAB 2: Di Mana Mesej Berakhir? ✂️
+
+Dua cara menanda sempadan (*framing*):
+
+| | Baris | Panjang di depan |
+|---|---|---|
+| Rupa | `BAYAR 100\n` | `00 00 00 09` `BAYAR 100` |
+| Isi | teks tanpa `\n` | apa-apa bait |
+| Boleh ditaip dengan tangan | ya | tidak |
+| Digunakan oleh | SMTP, Redis (sebahagian), log | HTTP/2, protokol pangkalan data |
+
+Untuk baris, `BufReader` sudah tahu caranya:
+
+```rust
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::io::{Read, Write, BufRead, BufReader};
 use std::thread;
 
-fn kendalikan_klien(mut strim: TcpStream) {
-    let alamat = strim.peer_addr().unwrap();
-    println!("Klien sambung: {}", alamat);
+const HAD: u64 = 64;
 
-    let mut baca = BufReader::new(strim.try_clone().unwrap());
+/// `None` di hujung sambungan.
+fn baca_baris(r: &mut impl BufRead) -> io::Result<Option<String>> {
     let mut baris = String::new();
+    let n = r.by_ref().take(HAD).read_line(&mut baris)?;
+    match baris.strip_suffix('\n') {
+        _ if n == 0 => Ok(None),
+        Some(isi) => Ok(Some(isi.trim_end_matches('\r').to_string())),
+        None => Err(io::Error::new(io::ErrorKind::InvalidData, "baris terputus atau terlalu panjang")),
+    }
+}
 
+fn main() -> io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0")?;
+    let alamat = pendengar.local_addr()?;
+    let kaunter = thread::spawn(move || {
+        let mut strim = TcpStream::connect(alamat).unwrap();
+        for cebisan in ["BAYAR 1", "00\nBAYAR 200\r\nBA", "YAR 300\n", &"x".repeat(500)] {
+            strim.write_all(cebisan.as_bytes()).unwrap();
+        }
+    });
+
+    let (strim, _) = pendengar.accept()?;
+    let mut pembaca = BufReader::new(strim);
     loop {
-        baris.clear();
-        match baca.read_line(&mut baris) {
-            Ok(0) => {
-                println!("Klien {} putus", alamat);
-                break;
-            }
-            Ok(_) => {
-                let mesej = baris.trim();
-                println!("Terima dari {}: {}", alamat, mesej);
-
-                if mesej == "keluar" { break; }
-
-                // Echo balik dengan uppercase
-                let balas = format!("ECHO: {}\n", mesej.to_uppercase());
-                strim.write_all(balas.as_bytes()).unwrap();
-            }
+        match baca_baris(&mut pembaca) {
+            Ok(Some(baris)) => println!("{baris:?}"),
+            Ok(None) => break,
             Err(e) => {
-                eprintln!("Error baca: {}", e);
+                println!("ralat: {e}");
                 break;
             }
         }
     }
-}
-
-fn jalankan_server_tcp() {
-    let pendengar = TcpListener::bind("127.0.0.1:7878").unwrap();
-    println!("Server TCP dengat pada 127.0.0.1:7878");
-
-    for sambungan in pendengar.incoming() {
-        match sambungan {
-            Ok(strim) => {
-                // Spawn thread untuk setiap klien
-                thread::spawn(|| kendalikan_klien(strim));
-            }
-            Err(e) => eprintln!("Error sambungan: {}", e),
-        }
-    }
+    kaunter.join().unwrap();
+    Ok(())
 }
 ```
 
-```rust,ignore
-// ── TCP Client ────────────────────────────────────────────────
-use std::net::TcpStream;
-use std::io::{Write, BufRead, BufReader};
-
-fn klien_tcp() {
-    let mut strim = TcpStream::connect("127.0.0.1:7878").unwrap();
-    println!("Sambung ke server!");
-
-    let mesej_list = ["hello", "world", "rust networking", "keluar"];
-
-    let mut pembaca = BufReader::new(strim.try_clone().unwrap());
-    let mut balas = String::new();
-
-    for mesej in &mesej_list {
-        // Hantar mesej
-        writeln!(strim, "{}", mesej).unwrap();
-        println!("Hantar: {}", mesej);
-
-        if *mesej == "keluar" { break; }
-
-        // Terima balas
-        balas.clear();
-        pembaca.read_line(&mut balas).unwrap();
-        println!("Balas: {}", balas.trim());
-    }
-}
-
-fn main() {
-    // Jalankan server dalam thread
-    thread::spawn(|| jalankan_server_tcp());
-    thread::sleep(std::time::Duration::from_millis(100));
-
-    // Jalankan klien
-    klien_tcp();
-}
+```text
+"BAYAR 100"
+"BAYAR 200"
+"BAYAR 300"
+ralat: baris terputus atau terlalu panjang
 ```
+
+- **`BufReader` mengumpul cebisan** sehingga ia menemui `\n`. Buat **satu** `BufReader` bagi setiap sambungan. Yang kedua akan kehilangan bait yang sudah disimpan oleh yang pertama.
+- **`take(HAD)` bukan pilihan.** Tanpa had, `read_line` membaca sehingga `\n` muncul. Klien yang tidak pernah menghantar `\n` akan memenuhkan memori anda.
+- **Selepas satu bingkai rosak, tutup sambungan itu.** Anda tidak lagi tahu di mana mesej seterusnya bermula.
+- `read_exact(&mut buf)` ialah pasangannya untuk protokol berpanjang: ia menunggu sehingga `buf` penuh. Anda akan menulisnya dalam [Makmal](#-makmal-pelayan-kaunter).
 
 ---
 
-## TCP dengan Thread Pool
+# BAB 3: Had Masa dan Kematian Senyap ⏳
 
 ```rust
+use std::io::{ErrorKind, Read};
 use std::net::{TcpListener, TcpStream};
-use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
-use std::collections::VecDeque;
-use std::thread;
+use std::time::Duration;
 
-struct KoleksiThread {
-    pekerja: Vec<thread::JoinHandle<()>>,
-    pengirim: Arc<Mutex<VecDeque<TcpStream>>>,
-}
+fn main() -> std::io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0")?;
+    let mut klien = TcpStream::connect(pendengar.local_addr()?)?;
+    let (pelayan, _) = pendengar.accept()?;
+    let mut buf = [0; 64];
 
-impl KoleksiThread {
-    fn baru(saiz: usize) -> Self {
-        let barisan: Arc<Mutex<VecDeque<TcpStream>>> =
-            Arc::new(Mutex::new(VecDeque::new()));
+    // Pelayan hidup, tetapi tidak berkata apa-apa
+    klien.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let e = klien.read(&mut buf).unwrap_err();
+    println!("had masa: {}", matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock));
 
-        let mut pekerja = Vec::new();
-
-        for id in 0..saiz {
-            let barisan_klon = Arc::clone(&barisan);
-            pekerja.push(thread::spawn(move || {
-                loop {
-                    let strim = {
-                        let mut barisan = barisan_klon.lock().unwrap();
-                        barisan.pop_front()
-                    };
-
-                    if let Some(mut s) = strim {
-                        let mut buf = [0u8; 1024];
-                        if let Ok(n) = s.read(&mut buf) {
-                            let mesej = String::from_utf8_lossy(&buf[..n]);
-                            println!("Worker {}: {}", id, mesej.trim());
-                            s.write_all(b"HTTP/1.1 200 OK\r\n\r\nHello!\r\n").ok();
-                        }
-                    } else {
-                        thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                }
-            }));
-        }
-
-        KoleksiThread { pekerja, pengirim: barisan }
-    }
-
-    fn tambah_kerja(&self, strim: TcpStream) {
-        self.pengirim.lock().unwrap().push_back(strim);
-    }
+    drop(pelayan); // pelayan menutup sambungan
+    println!("ditutup:  {:?}", klien.read(&mut buf)?);
+    Ok(())
 }
 ```
 
----
-
-## 🧠 Brain Teaser #1
-
-Apakah perbezaan utama antara TCP dan UDP?
-
-<details>
-<summary>👀 Jawapan</summary>
-
+```text
+had masa: true
+ditutup:  0
 ```
-TCP (Transmission Control Protocol):
-  ✔ Connection-oriented — handshake sebelum hantar data
-  ✔ Reliable — data dijamin sampai dan dalam order
-  ✔ Flow control — prevent sender overwhelm receiver
-  ✔ Error checking — checksums + retransmission
-  ✗ Lebih lambat (overhead handshake + acknowledgment)
-  ✗ Lebih banyak header overhead
-  Guna untuk: HTTP, HTTPS, email, SSH, database
 
-UDP (User Datagram Protocol):
-  ✔ Connectionless — hantar terus tanpa handshake
-  ✔ Sangat LAJU — tiada overhead
-  ✔ Packet kecil — minimal header
-  ✗ Tidak reliable — packet boleh hilang atau out-of-order
-  ✗ Tiada flow control
-  Guna untuk: video streaming, game online, DNS, VoIP
+**Semak kedua-dua jenis.** Had masa yang sama memberi `TimedOut` pada Windows, dan `WouldBlock` pada Linux.
 
-Analogi:
-  TCP = Pos berdaftar dengan resit (dijamin sampai)
-  UDP = Surat biasa (mungkin hilang, tapi murah dan laju)
-```
-</details>
+`Ok(0)` bermaksud sebelah sana sudah selesai menghantar. Ia bukan "tiada data buat masa ini". Gelung yang mengabaikan `Ok(0)` akan berpusing pada 100% CPU.
 
----
+| Apa yang berlaku | Apa yang anda nampak |
+|---|---|
+| Tiada program pada port itu | `ConnectionRefused` |
+| Firewall membuang paket | `connect` menunggu berpuluh saat. Guna `connect_timeout` |
+| Nama salah | ralat daripada `to_socket_addrs`, dengan teks yang berbeza bagi setiap OS |
+| Sebelah sana menutup | `read` memberi `Ok(0)` |
+| Proses sebelah sana mati mengejut | `ConnectionReset`, atau `Ok(0)` |
+| Kabel dicabut, komputer padam | **tiada apa-apa**. Hanya had masa yang akan memberitahu anda |
 
-# BAHAGIAN 2: UDP — Connectionless 📡
+Kami mengukur satu perbezaan lagi: sambungan ke port `127.0.0.1` yang tertutup ditolak dalam 0.05 ms pada Ubuntu, dan dalam **2 saat** pada Windows, kerana Windows mencuba semula sendiri.
 
-## UDP Server dan Client
+## `Ok` Bukan Bermaksud Sampai
 
 ```rust
-use std::net::UdpSocket;
-use std::thread;
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
 
-fn server_udp() {
-    let soket = UdpSocket::bind("127.0.0.1:9999").unwrap();
-    println!("UDP Server dengar pada :9999");
+fn main() -> std::io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0")?;
+    let mut klien = TcpStream::connect(pendengar.local_addr()?)?;
+    let (pelayan, _) = pendengar.accept()?;
+    drop(pelayan); // pelayan sudah tiada
+    std::thread::sleep(Duration::from_millis(100));
 
-    let mut buf = [0u8; 65535];
-
-    loop {
-        match soket.recv_from(&mut buf) {
-            Ok((saiz, dari)) => {
-                let mesej = String::from_utf8_lossy(&buf[..saiz]);
-                println!("UDP dari {}: {}", dari, mesej.trim());
-
-                // Balas kepada pengirim
-                let balas = format!("ACK: {}", mesej.trim());
-                soket.send_to(balas.as_bytes(), dari).unwrap();
-            }
-            Err(e) => eprintln!("Error UDP: {}", e),
-        }
-    }
-}
-
-fn klien_udp() {
-    let soket = UdpSocket::bind("127.0.0.1:0").unwrap(); // port rawak
-    soket.connect("127.0.0.1:9999").unwrap();
-
-    let mesej_list = ["hello", "udp", "no connection needed"];
-
-    let mut buf = [0u8; 65535];
-
-    for mesej in &mesej_list {
-        soket.send(mesej.as_bytes()).unwrap();
-        println!("Hantar UDP: {}", mesej);
-
-        // Terima balas (dengan timeout!)
-        soket.set_read_timeout(Some(
-            std::time::Duration::from_secs(2)
-        )).unwrap();
-
-        match soket.recv(&mut buf) {
-            Ok(n) => println!("Balas: {}", String::from_utf8_lossy(&buf[..n])),
-            Err(_) => println!("Timeout — tiada balas"),
-        }
-    }
-}
-
-fn main() {
-    thread::spawn(|| server_udp());
-    thread::sleep(std::time::Duration::from_millis(100));
-    klien_udp();
+    println!("bayaran pertama: {}", klien.write_all(b"BAYAR 100\n").is_ok());
+    std::thread::sleep(Duration::from_millis(100));
+    println!("bayaran kedua:   {}", klien.write_all(b"BAYAR 200\n").is_ok());
+    Ok(())
 }
 ```
+
+```text
+bayaran pertama: true
+bayaran kedua:   false
+```
+
+Bayaran pertama "berjaya" dihantar kepada pelayan yang sudah tiada. `write` hanya menyerahkan bait kepada sistem operasi. **Satu-satunya bukti ialah balasan** daripada aplikasi di sebelah sana: "BAYAR 100 diterima".
+
+## Cuba Semula, dengan Berhati-hati
+
+Balasan tidak sampai. Adakah bayaran itu diproses? Anda **tidak tahu**. Mungkin permintaan yang hilang, atau mungkin balasannya.
+
+| Permintaan | Cuba semula? |
+|---|---|
+| "Beri baki akaun 42" | Ya. Dua kali sama seperti sekali (*idempotent*) |
+| "Tetapkan alamat kepada X" | Ya |
+| "Tolak RM100" | **Tidak**, kecuali setiap permintaan membawa ID unik, dan pelayan menolak ID yang sudah diproses |
+
+Kemudian, tiga peraturan untuk gelung itu: ada **had** kali, tunggu yang **berganda** (1 s, 2 s, 4 s), dan sedikit **rawak** supaya seribu klien tidak kembali serentak. Jangan cuba semula ralat yang tidak akan sembuh, seperti `404` atau kata laluan salah.
 
 ---
 
-## UDP Broadcast & Multicast
+# BAB 4: Ramai Klien 👥
+
+Pelayan yang melayan seorang demi seorang akan tersekat pada klien pertama yang diam. Dua penyelesaian:
+
+| | Satu *thread* setiap sambungan | Tokio |
+|---|---|---|
+| Kod | `std` sahaja, mudah | `async` |
+| Beratus sambungan | baik | baik |
+| Beribu sambungan yang kebanyakannya diam | mahal | itulah tujuannya |
 
 ```rust
-use std::net::UdpSocket;
-
-fn demo_broadcast() {
-    // Broadcast — hantar ke semua dalam network
-    let soket = UdpSocket::bind("0.0.0.0:0").unwrap();
-    soket.set_broadcast(true).unwrap();
-
-    let mesej = b"Siapa ada di sini?";
-    soket.send_to(mesej, "255.255.255.255:9999").unwrap();
-    println!("Broadcast dihantar!");
-}
-
-fn demo_terima_broadcast() {
-    let soket = UdpSocket::bind("0.0.0.0:9999").unwrap();
-    soket.set_broadcast(true).unwrap();
-
-    let mut buf = [0u8; 1024];
-    println!("Dengar broadcast...");
-
-    let (n, dari) = soket.recv_from(&mut buf).unwrap();
-    println!("Broadcast dari {}: {}",
-        dari,
-        String::from_utf8_lossy(&buf[..n])
-    );
-}
-```
-
----
-
-# BAHAGIAN 3: Async Networking dengan Tokio ⚡
-
-## Setup Tokio
-
-```toml
-[dependencies]
-tokio = { version = "1", features = ["full"] }
-```
-
-## Async TCP Server
-
-```rust
+use std::io;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, AsyncBufReadExt, BufReader};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
 
-#[tokio::main]
-async fn main() {
-    let pendengar = TcpListener::bind("127.0.0.1:8080").await.unwrap();
-    println!("Async TCP Server pada :8080");
+const SABAR: Duration = Duration::from_millis(200);
 
+async fn layan(mut strim: TcpStream) -> io::Result<()> {
+    let (baca, mut tulis) = strim.split();
+    let mut pembaca = BufReader::new(baca);
     loop {
-        let (strim, alamat) = pendengar.accept().await.unwrap();
-        println!("Sambungan baru: {}", alamat);
+        let mut baris = String::new();
+        // Had masa DAN had saiz bagi setiap baris
+        let n = timeout(SABAR, (&mut pembaca).take(1024).read_line(&mut baris)).await??;
+        if n == 0 {
+            return Ok(());
+        }
+        timeout(SABAR, tulis.write_all(baris.to_uppercase().as_bytes())).await??;
+    }
+}
 
-        // Spawn task async — tidak block!
+async fn pelayan(pendengar: TcpListener) {
+    let tempat = Arc::new(Semaphore::new(100)); // paling banyak 100 klien serentak
+    loop {
+        let izin = tempat.clone().acquire_owned().await.expect("semaphore tidak ditutup");
+        let Ok((strim, dari)) = pendengar.accept().await else { continue };
         tokio::spawn(async move {
-            kendalikan_async(strim).await;
+            if let Err(e) = layan(strim).await {
+                println!("pelayan: {} diputuskan: {:?}", dari.ip(), e.kind());
+            }
+            drop(izin);
         });
     }
 }
 
-async fn kendalikan_async(strim: TcpStream) {
-    let (pembaca, mut penulis) = strim.into_split();
-    let mut buf_pembaca = BufReader::new(pembaca);
-    let mut baris = String::new();
-
-    loop {
-        baris.clear();
-        match buf_pembaca.read_line(&mut baris).await {
-            Ok(0) => break, // sambungan ditutup
-            Ok(_) => {
-                let mesej = baris.trim().to_string();
-                println!("Terima: {}", mesej);
-                let balas = format!("ECHO: {}\n", mesej);
-                penulis.write_all(balas.as_bytes()).await.unwrap();
-            }
-            Err(e) => { eprintln!("Error: {}", e); break; }
-        }
-    }
-}
-```
-
----
-
-## Async UDP dengan Tokio
-
-```rust
-use tokio::net::UdpSocket;
-
 #[tokio::main]
-async fn main() {
-    // Server
-    let server = tokio::spawn(async {
-        let soket = UdpSocket::bind("127.0.0.1:9000").await.unwrap();
-        println!("Async UDP Server pada :9000");
+async fn main() -> io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0").await?;
+    let alamat = pendengar.local_addr()?;
+    tokio::spawn(pelayan(pendengar));
 
-        let mut buf = [0u8; 1024];
-        loop {
-            let (n, dari) = soket.recv_from(&mut buf).await.unwrap();
-            let mesej = String::from_utf8_lossy(&buf[..n]);
-            println!("UDP dari {}: {}", dari, mesej);
-            soket.send_to(b"OK", dari).await.unwrap();
-        }
-    });
+    let mut diam = TcpStream::connect(alamat).await?; // menyambung, kemudian tidak berkata apa-apa
 
-    // Client
-    let klien = tokio::spawn(async {
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+    let mut rajin = BufReader::new(TcpStream::connect(alamat).await?);
+    rajin.write_all(b"apa khabar\n").await?;
+    let mut balas = String::new();
+    rajin.read_line(&mut balas).await?;
+    println!("rajin: {balas:?}");
+    drop(rajin);
 
-        let soket = UdpSocket::bind("0.0.0.0:0").await.unwrap();
-        soket.send_to(b"Hello UDP Async!", "127.0.0.1:9000").await.unwrap();
-
-        let mut buf = [0u8; 1024];
-        let (n, _) = soket.recv_from(&mut buf).await.unwrap();
-        println!("Balas: {}", String::from_utf8_lossy(&buf[..n]));
-    });
-
-    let (_, _) = tokio::join!(server, klien);
-}
-```
-
----
-
-## Timeout dan Retry
-
-```rust
-use tokio::net::TcpStream;
-use tokio::time::{timeout, Duration};
-use std::io;
-
-async fn sambung_dengan_timeout(
-    alamat: &str,
-    masa_tunggu: Duration,
-) -> io::Result<TcpStream> {
-    timeout(masa_tunggu, TcpStream::connect(alamat))
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Sambungan timeout"))?
-}
-
-async fn sambung_dengan_retry(
-    alamat: &str,
-    max_cuba: u32,
-) -> io::Result<TcpStream> {
-    let mut cuba = 0;
-    loop {
-        match sambung_dengan_timeout(alamat, Duration::from_secs(5)).await {
-            Ok(strim) => {
-                println!("Berjaya sambung selepas {} percubaan!", cuba + 1);
-                return Ok(strim);
-            }
-            Err(e) if cuba < max_cuba => {
-                cuba += 1;
-                eprintln!("Percubaan {} gagal: {}. Cuba lagi...", cuba, e);
-                tokio::time::sleep(Duration::from_millis(1000 * cuba as u64)).await;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-#[tokio::main]
-async fn main() {
-    match sambung_dengan_retry("127.0.0.1:8080", 3).await {
-        Ok(_strim) => println!("Sambungan berjaya!"),
-        Err(e)    => eprintln!("Gagal sambung: {}", e),
-    }
-}
-```
-
----
-
-# BAHAGIAN 4: HTTP Client dengan reqwest 📥
-
-```toml
-[dependencies]
-tokio   = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["json"] }
-serde   = { version = "1", features = ["derive"] }
-serde_json = "1"
-```
-
-## GET Request
-
-```rust
-use reqwest;
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Deserialize)]
-struct PostAPI {
-    id:     u32,
-    title:  String,
-    body:   String,
-    userId: u32,
-}
-
-#[tokio::main]
-async fn main() -> Result<(), reqwest::Error> {
-    let klien = reqwest::Client::new();
-
-    // ── GET Request Mudah ─────────────────────────────────────
-    let balas = klien
-        .get("https://jsonplaceholder.typicode.com/posts/1")
-        .send()
-        .await?;
-
-    println!("Status: {}", balas.status());
-    println!("Headers: {:?}", balas.headers());
-
-    // Parse sebagai JSON
-    let post: PostAPI = balas.json().await?;
-    println!("{:#?}", post);
-
-    // ── GET dengan query parameters ───────────────────────────
-    let posts: Vec<PostAPI> = klien
-        .get("https://jsonplaceholder.typicode.com/posts")
-        .query(&[("userId", "1"), ("_limit", "3")])
-        .send()
-        .await?
-        .json()
-        .await?;
-
-    println!("Dapat {} posts", posts.len());
-
-    // ── GET text ──────────────────────────────────────────────
-    let html = reqwest::get("https://httpbin.org/html")
-        .await?
-        .text()
-        .await?;
-
-    println!("HTML panjang: {} bytes", html.len());
-
-    // ── GET bytes ─────────────────────────────────────────────
-    let gambar = reqwest::get("https://httpbin.org/image/png")
-        .await?
-        .bytes()
-        .await?;
-
-    println!("Gambar saiz: {} bytes", gambar.len());
-
+    println!("diam:  {:?}", diam.read(&mut [0; 8]).await?);
     Ok(())
 }
 ```
 
+```text
+rajin: "APA KHABAR\n"
+pelayan: 127.0.0.1 diputuskan: TimedOut
+diam:  0
+```
+
+- **`.await??`**: lapisan pertama ialah had masa, lapisan kedua ialah ralat I/O. [Ralat 5](#ralat-5-timeout-membungkus-result) menunjukkan apa yang berlaku jika anda terlupa satu.
+- **Ralat satu klien berakhir dalam tugasnya sendiri.** `unwrap()` di dalam `layan` hanya mematikan tugas itu, tetapi `?` dalam gelung `accept` mematikan pelayan.
+- **`accept` pun boleh gagal**, contohnya apabila proses kehabisan pemegang fail. Jangan keluar daripada gelung. Pelayan sebenar menunggu sebentar sebelum mencuba lagi.
+- **`Semaphore`** menghalang satu lakaran serangan yang mudah: buka sambungan sehingga memori habis.
+
 ---
 
-## POST, Headers, Auth
+# BAB 5: UDP: Poskad 📮
 
 ```rust
-use reqwest::{Client, header};
-use serde::{Serialize, Deserialize};
+use std::net::UdpSocket;
+use std::time::Duration;
 
-#[derive(Debug, Serialize)]
-struct BuatPost {
-    title:  String,
-    body:   String,
-    userId: u32,
-}
+fn main() -> std::io::Result<()> {
+    let penerima = UdpSocket::bind("127.0.0.1:0")?;
+    penerima.set_read_timeout(Some(Duration::from_millis(500)))?;
+    let sensor = UdpSocket::bind("127.0.0.1:0")?;
 
-#[derive(Debug, Deserialize)]
-struct BalasPost {
-    id:     u32,
-    title:  String,
-}
+    for bacaan in ["suhu=27.5", "suhu=27.6"] {
+        sensor.send_to(bacaan.as_bytes(), penerima.local_addr()?)?;
+    }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // ── Bina klien dengan header default ─────────────────────
-    let mut headers_lalai = header::HeaderMap::new();
-    headers_lalai.insert(
-        header::USER_AGENT,
-        header::HeaderValue::from_static("KADA-App/1.0"),
-    );
+    let mut buf = [0; 1500];
+    for _ in 0..2 {
+        let (n, dari) = penerima.recv_from(&mut buf)?;
+        println!("{:?} dari {}", String::from_utf8_lossy(&buf[..n]), dari.ip());
+    }
 
-    let klien = Client::builder()
-        .default_headers(headers_lalai)
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
-
-    // ── POST JSON ─────────────────────────────────────────────
-    let data_baru = BuatPost {
-        title:  "Hello dari Rust".into(),
-        body:   "Rust networking adalah hebat!".into(),
-        userId: 1,
-    };
-
-    let balas: BalasPost = klien
-        .post("https://jsonplaceholder.typicode.com/posts")
-        .json(&data_baru)
-        .send()
-        .await?
-        .json()
-        .await?;
-
-    println!("Post dicipta dengan ID: {}", balas.id);
-
-    // ── POST dengan form data ─────────────────────────────────
-    let _balas = klien
-        .post("https://httpbin.org/post")
-        .form(&[("nama", "Ali"), ("bahagian", "ICT")])
-        .send()
-        .await?;
-
-    // ── Request dengan Authorization ──────────────────────────
-    let _balas = klien
-        .get("https://api.example.com/protected")
-        .bearer_auth("token_jwt_anda_di_sini")
-        .send()
-        .await?;
-
-    // ── PUT Request ───────────────────────────────────────────
-    let _kemaskini = klien
-        .put("https://jsonplaceholder.typicode.com/posts/1")
-        .json(&data_baru)
-        .send()
-        .await?;
-
-    // ── DELETE Request ────────────────────────────────────────
-    let status = klien
-        .delete("https://jsonplaceholder.typicode.com/posts/1")
-        .send()
-        .await?
-        .status();
-
-    println!("Delete status: {}", status);
-
+    drop(penerima);
+    // Tiada siapa mendengar
+    println!("{:?}", sensor.send_to(b"suhu=27.7", "127.0.0.1:9")?);
     Ok(())
 }
 ```
 
----
-
-## Muat Turun Fail
-
-```rust
-use reqwest::Client;
-use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
-use futures_util::StreamExt;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let klien = Client::new();
-    let url = "https://httpbin.org/bytes/1048576"; // 1MB
-
-    let mut balas = klien.get(url).send().await?;
-
-    let jumlah = balas.content_length().unwrap_or(0);
-    println!("Muat turun {} bytes...", jumlah);
-
-    let mut fail = File::create("muat_turun.bin").await?;
-    let mut muat_turun: u64 = 0;
-
-    // Streaming download — tidak load semua ke memory!
-    while let Some(chunk) = balas.chunk().await? {
-        fail.write_all(&chunk).await?;
-        muat_turun += chunk.len() as u64;
-
-        if jumlah > 0 {
-            print!("\rProgress: {:.1}%", muat_turun as f64 / jumlah as f64 * 100.0);
-        }
-    }
-
-    println!("\nMuat turun selesai: {} bytes", muat_turun);
-    tokio::fs::remove_file("muat_turun.bin").await?;
-    Ok(())
-}
+```text
+"suhu=27.5" dari 127.0.0.1
+"suhu=27.6" dari 127.0.0.1
+9
 ```
+
+Dua `send`, dua `recv`: sempadan dikekalkan. Tetapi hantaran terakhir kepada port yang kosong pun memberi `Ok(9)`.
+
+| | TCP | UDP |
+|---|---|---|
+| Sampai? | ya, atau ralat akhirnya | mungkin |
+| Mengikut susunan? | ya | mungkin tidak |
+| Dua kali? | tidak | boleh berlaku |
+| Sempadan mesej | tiada | ada |
+| Guna untuk | hampir semua perkara | bacaan sensor, DNS, suara dan video langsung |
+
+- **Datagram yang lebih besar daripada `buf`** dipotong senyap pada Linux. Pada Windows, `recv_from` memberi ralat. Beri `buf` yang cukup besar.
+- Kekalkan isi di bawah kira-kira 1,200 bait. Yang lebih besar mungkin dipecahkan dalam perjalanan, dan satu serpihan yang hilang membuang semuanya.
+- **Alamat pengirim boleh dipalsukan.** Jangan guna `dari` sebagai bukti identiti.
+- Jika anda mula menambah nombor turutan dan hantar semula di atas UDP, berhenti. Itu TCP, atau QUIC.
 
 ---
 
-# BAHAGIAN 5: HTTP Server dengan axum 🖥️
-
-```toml
-[dependencies]
-tokio  = { version = "1", features = ["full"] }
-axum   = "0.8"
-serde  = { version = "1", features = ["derive"] }
-serde_json = "1"
-tower  = "0.5"
-tower-http = { version = "0.6", features = ["cors", "trace"] }
-```
-
-## Server Asas
-
-```rust
-use axum::{
-    Router,
-    routing::{get, post, put, delete},
-    extract::{Path, State, Json, Query},
-    http::StatusCode,
-    response::IntoResponse,
-};
-use serde::{Serialize, Deserialize};
-use std::sync::{Arc, Mutex};
-use std::collections::HashMap;
-
-// ── Data types ────────────────────────────────────────────────
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct Pekerja {
-    id:       u32,
-    nama:     String,
-    bahagian: String,
-    gaji:     f64,
-}
-
-#[derive(Debug, Deserialize)]
-struct BuatPekerja {
-    nama:     String,
-    bahagian: String,
-    gaji:     f64,
-}
-
-#[derive(Debug, Deserialize)]
-struct QuerySaring {
-    bahagian: Option<String>,
-    had:      Option<usize>,
-}
-
-type Db = Arc<Mutex<HashMap<u32, Pekerja>>>;
-
-// ── Handlers ──────────────────────────────────────────────────
-
-async fn halaman_utama() -> impl IntoResponse {
-    (StatusCode::OK, "KADA Mobile API v2.0")
-}
-
-async fn senarai_pekerja(
-    State(db): State<Db>,
-    Query(saring): Query<QuerySaring>,
-) -> impl IntoResponse {
-    let db = db.lock().unwrap();
-    let mut senarai: Vec<&Pekerja> = db.values().collect();
-
-    if let Some(bah) = &saring.bahagian {
-        senarai.retain(|p| p.bahagian.to_lowercase() == bah.to_lowercase());
-    }
-
-    if let Some(had) = saring.had {
-        senarai.truncate(had);
-    }
-
-    let hasil: Vec<Pekerja> = senarai.into_iter().cloned().collect();
-    (StatusCode::OK, Json(hasil))
-}
-
-async fn dapatkan_pekerja(
-    State(db): State<Db>,
-    Path(id): Path<u32>,
-) -> impl IntoResponse {
-    let db = db.lock().unwrap();
-    match db.get(&id) {
-        Some(p) => (StatusCode::OK, Json(Some(p.clone()))).into_response(),
-        None    => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-async fn buat_pekerja(
-    State(db): State<Db>,
-    Json(baru): Json<BuatPekerja>,
-) -> impl IntoResponse {
-    let mut db = db.lock().unwrap();
-    let id = db.keys().max().copied().unwrap_or(0) + 1;
-
-    let pekerja = Pekerja {
-        id,
-        nama:     baru.nama,
-        bahagian: baru.bahagian,
-        gaji:     baru.gaji,
-    };
-
-    db.insert(id, pekerja.clone());
-    (StatusCode::CREATED, Json(pekerja))
-}
-
-async fn padam_pekerja(
-    State(db): State<Db>,
-    Path(id): Path<u32>,
-) -> impl IntoResponse {
-    let mut db = db.lock().unwrap();
-    match db.remove(&id) {
-        Some(_) => StatusCode::NO_CONTENT,
-        None    => StatusCode::NOT_FOUND,
-    }
-}
-
-// ── Main ──────────────────────────────────────────────────────
-
-#[tokio::main]
-async fn main() {
-    let db: Db = Arc::new(Mutex::new(HashMap::new()));
-
-    // Isi data awal
-    {
-        let mut d = db.lock().unwrap();
-        d.insert(1, Pekerja { id: 1, nama: "Ali Ahmad".into(), bahagian: "ICT".into(), gaji: 4500.0 });
-        d.insert(2, Pekerja { id: 2, nama: "Siti Hawa".into(), bahagian: "HR".into(), gaji: 3800.0 });
-        d.insert(3, Pekerja { id: 3, nama: "Amin Razak".into(), bahagian: "ICT".into(), gaji: 5000.0 });
-    }
-
-    let app = Router::new()
-        .route("/",              get(halaman_utama))
-        .route("/pekerja",       get(senarai_pekerja).post(buat_pekerja))
-        .route("/pekerja/{id}",   get(dapatkan_pekerja).delete(padam_pekerja))
-        .with_state(db);
-
-    let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-    println!("Server berjalan pada http://localhost:3000");
-    axum::serve(pendengar, app).await.unwrap();
-}
-```
-
----
-
-## Middleware dan Error Handling
-
-```rust
-use axum::{
-    middleware::{self, Next},
-    extract::Request,
-    response::Response,
-    http::HeaderMap,
-};
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
-
-// ── Auth Middleware ───────────────────────────────────────────
-async fn semak_auth(
-    headers: HeaderMap,
-    req: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    let token = headers
-        .get("Authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    match token {
-        Some("token_sah") => Ok(next.run(req).await),
-        _ => Err(StatusCode::UNAUTHORIZED),
-    }
-}
-
-// ── Custom Error Response ─────────────────────────────────────
-#[derive(Serialize)]
-struct MesejRalat {
-    ralat: String,
-    kod:   u16,
-}
-
-async fn pengendalian_404() -> impl IntoResponse {
-    let ralat = MesejRalat {
-        ralat: "Halaman tidak dijumpai".into(),
-        kod:   404,
-    };
-    (StatusCode::NOT_FOUND, Json(ralat))
-}
-
-// ── App dengan middleware ─────────────────────────────────────
-fn bina_app(db: Db) -> Router {
-    let laluan_awam = Router::new()
-        .route("/", get(halaman_utama))
-        .route("/sihat", get(|| async { "OK" }));
-
-    let laluan_lindung = Router::new()
-        .route("/pekerja", get(senarai_pekerja).post(buat_pekerja))
-        .route("/pekerja/{id}", get(dapatkan_pekerja).delete(padam_pekerja))
-        .layer(middleware::from_fn(semak_auth));
-
-    Router::new()
-        .merge(laluan_awam)
-        .merge(laluan_lindung)
-        .fallback(pengendalian_404)
-        .layer(CorsLayer::permissive())
-        .layer(TraceLayer::new_for_http())
-        .with_state(db)
-}
-```
-
----
-
-# BAHAGIAN 6: WebSocket 🔄
-
-```toml
-[dependencies]
-tokio      = { version = "1", features = ["full"] }
-axum       = { version = "0.8", features = ["ws"] }
-futures    = "0.3"
-```
-
-```rust
-use axum::{
-    Router,
-    routing::get,
-    extract::ws::{WebSocket, WebSocketUpgrade, Message},
-    response::IntoResponse,
-};
-use futures::{StreamExt, SinkExt};
-
-async fn ws_pengendalian(ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.on_upgrade(|soket| kendalikan_ws(soket))
-}
-
-async fn kendalikan_ws(mut soket: WebSocket) {
-    println!("WebSocket klien sambung!");
-
-    // Hantar mesej selamat datang
-    soket.send(Message::Text("Selamat datang ke KADA WebSocket!".into()))
-        .await
-        .ok();
-
-    // Loop terima dan balas mesej
-    while let Some(mesej) = soket.recv().await {
-        match mesej {
-            Ok(Message::Text(teks)) => {
-                println!("WS terima: {}", teks);
-                let balas = format!("Echo: {}", teks);
-                if soket.send(Message::Text(balas.into())).await.is_err() { // axum 0.8: String → Utf8Bytes
-                    break; // klien putus
-                }
-            }
-            Ok(Message::Binary(data)) => {
-                println!("Binary: {} bytes", data.len());
-                soket.send(Message::Binary(data)).await.ok();
-            }
-            Ok(Message::Close(_)) | Err(_) => {
-                println!("WS klien putus");
-                break;
-            }
-            _ => {}
-        }
-    }
-}
-
-// ── WebSocket dengan broadcast ────────────────────────────────
-use std::sync::Arc;
-use tokio::sync::broadcast;
-
-struct AppState {
-    tx: broadcast::Sender<String>,
-}
-
-async fn ws_siaran(
-    ws: WebSocketUpgrade,
-    axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-) -> impl IntoResponse {
-    ws.on_upgrade(|soket| kendalikan_siaran(soket, state))
-}
-
-async fn kendalikan_siaran(soket: WebSocket, state: Arc<AppState>) {
-    let (mut pengirim, mut penerima) = soket.split();
-    let mut rx = state.tx.subscribe();
-
-    // Task: terima broadcast dan hantar ke klien
-    let mut hantar_task = tokio::spawn(async move {
-        while let Ok(mesej) = rx.recv().await {
-            if pengirim.send(Message::Text(mesej.into())).await.is_err() {
-                break;
-            }
-        }
-    });
-
-    // Task: terima dari klien dan broadcast
-    let tx = state.tx.clone();
-    let mut terima_task = tokio::spawn(async move {
-        while let Some(Ok(Message::Text(teks))) = penerima.next().await {
-            tx.send(teks.to_string()).ok(); // Utf8Bytes → String
-        }
-    });
-
-    // Tunggu mana-mana task selesai
-    tokio::select! {
-        _ = &mut hantar_task  => terima_task.abort(),
-        _ = &mut terima_task => hantar_task.abort(),
-    }
-}
-
-#[tokio::main]
-async fn main() {
-    let (tx, _rx) = broadcast::channel(100);
-    let state = Arc::new(AppState { tx });
-
-    let app = Router::new()
-        .route("/ws", get(ws_pengendalian))
-        .route("/siaran", get(ws_siaran))
-        .with_state(state);
-
-    let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-    println!("WebSocket server pada ws://localhost:3000/ws");
-    axum::serve(pendengar, app).await.unwrap();
-}
-```
-
----
-
-# BAHAGIAN 7: DNS & Nama Host 🔍
-
-```rust
-use std::net::{ToSocketAddrs, SocketAddr};
-use tokio::net::lookup_host;
-
-fn main() {
-    // ── Resolve hostname (sync) ───────────────────────────────
-
-    // ToSocketAddrs — resolve nama host ke IP
-    let alamat: Vec<SocketAddr> = "google.com:80"
-        .to_socket_addrs()
-        .unwrap()
-        .collect();
-
-    for a in &alamat {
-        println!("google.com → {}", a);
-    }
-
-    // Guna IP terus
-    let terus: Vec<SocketAddr> = "93.184.216.34:80"
-        .to_socket_addrs()
-        .unwrap()
-        .collect();
-
-    println!("IP terus: {:?}", terus);
-}
-
-// ── Async DNS lookup ──────────────────────────────────────────
-#[tokio::main]
-async fn dns_async() {
-    let alamat: Vec<SocketAddr> = lookup_host("rust-lang.org:443")
-        .await
-        .unwrap()
-        .collect();
-
-    println!("rust-lang.org:");
-    for a in &alamat {
-        println!("  {}", a);
-    }
-}
-
-// ── Dapatkan hostname tempatan ────────────────────────────────
-fn info_host() {
-    use std::net::IpAddr;
-
-    // Dapatkan semua interface IP
-    // (perlu crate 'local-ip-address' atau 'if-addrs')
-
-    // Cara mudah dengan socket trick
-    let soket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    soket.connect("8.8.8.8:80").unwrap();
-    let ip_tempatan = soket.local_addr().unwrap().ip();
-    println!("IP tempatan: {}", ip_tempatan);
-}
-```
-
----
-
-# BAHAGIAN 8: TLS / HTTPS 🔐
-
-```toml
-[dependencies]
-tokio       = { version = "1", features = ["full"] }
-tokio-rustls = "0.24"
-rustls      = "0.21"
-reqwest     = { version = "0.12", features = ["json", "rustls-tls"] }
-axum        = "0.8"
-axum-server = { version = "0.7", features = ["tls-rustls"] }
-```
-
-## HTTPS Client
-
-```rust
-use reqwest::Client;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // reqwest guna HTTPS secara automatik!
-    // (pastikan URL bermula dengan https://)
-
-    let klien = Client::builder()
-        .use_rustls_tls() // guna rustls untuk TLS
-        .build()?;
-
-    let balas = klien
-        .get("https://httpbin.org/json")
-        .send()
-        .await?;
-
-    println!("Status: {}", balas.status());
-
-    let data: serde_json::Value = balas.json().await?;
-    println!("{:#?}", data);
-
-    // Untuk self-signed cert (development sahaja!)
-    let klien_dev = Client::builder()
-        .danger_accept_invalid_certs(true) // JANGAN di production!
-        .build()?;
-
-    Ok(())
-}
-```
-
-## HTTPS Server dengan Self-Signed Cert
+# BAB 6: Klien HTTP dengan reqwest 📥
 
 ```bash
-# Jana self-signed certificate untuk development
-openssl req -x509 -newkey rsa:4096 \
-    -keyout kunci.pem -out cert.pem \
-    -days 365 -nodes \
-    -subj "/CN=localhost"
+cargo add reqwest --features json
+cargo add tokio --features full
+cargo add serde --features derive
 ```
 
 ```rust
-use axum_server::tls_rustls::RustlsConfig;
-use axum::{Router, routing::get};
+use axum::{Json, Router, http::StatusCode, routing::get};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
-#[tokio::main]
-async fn main() {
-    let konfig = RustlsConfig::from_pem_file("cert.pem", "kunci.pem")
-        .await
-        .unwrap();
+#[derive(Debug, Serialize, Deserialize)]
+struct Pekerja {
+    nama: String,
+}
 
+/// API orang lain, untuk contoh ini.
+async fn api_palsu() -> std::io::Result<String> {
     let app = Router::new()
-        .route("/", get(|| async { "HTTPS Server!" }));
-
-    let alamat = std::net::SocketAddr::from(([127, 0, 0, 1], 443));
-    println!("HTTPS server pada https://localhost");
-
-    axum_server::bind_rustls(alamat, konfig)
-        .serve(app.into_make_service())
-        .await
-        .unwrap();
-}
-```
-
----
-
-# BAHAGIAN 9: gRPC 📞
-
-```toml
-[dependencies]
-tonic      = "0.10"
-prost      = "0.12"
-tokio      = { version = "1", features = ["full"] }
-
-[build-dependencies]
-tonic-build = "0.10"
-```
-
-```protobuf
-// proto/pekerja.proto
-syntax = "proto3";
-package pekerja;
-
-message DapatkanPekerjaPermintaan {
-    uint32 id = 1;
+        .route("/pekerja/1", get(|| async { Json(Pekerja { nama: "Siti".into() }) }))
+        .route("/lambat", get(|| async { tokio::time::sleep(Duration::from_secs(5)).await }))
+        .fallback(|| async { (StatusCode::NOT_FOUND, "tiada di sini") });
+    let pendengar = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let alamat = pendengar.local_addr()?;
+    tokio::spawn(async move { axum::serve(pendengar, app).await });
+    Ok(format!("http://{alamat}"))
 }
 
-message PekerjaMaklumat {
-    uint32 id     = 1;
-    string nama   = 2;
-    string jabatan = 3;
-    double gaji   = 4;
-}
-
-service SyarikatPerkhidmatan {
-    rpc DapatkanPekerja (DapatkanPekerjaPermintaan) returns (PekerjaMaklumat);
-}
-```
-
-```rust,ignore
-// build.rs
-fn main() {
-    tonic_build::compile_protos("proto/pekerja.proto").unwrap();
-}
-```
-
-```rust,ignore
-// Server gRPC
-use tonic::{transport::Server, Request, Response, Status};
-
-pub mod pekerja {
-    tonic::include_proto!("pekerja");
-}
-
-use pekerja::syarikat_perkhidmatan_server::{SyarikatPerkhidmatan, SyarikatPerkhidmatanServer};
-use pekerja::{DapatkanPekerjaPermintaan, PekerjaMaklumat};
-
-#[derive(Default)]
-pub struct SyarikatPerkhidmatanImpl;
-
-#[tonic::async_trait]
-impl SyarikatPerkhidmatan for SyarikatPerkhidmatanImpl {
-    async fn dapatkan_pekerja(
-        &self,
-        permintaan: Request<DapatkanPekerjaPermintaan>,
-    ) -> Result<Response<PekerjaMaklumat>, Status> {
-        let id = permintaan.into_inner().id;
-
-        // Simulate DB lookup
-        if id == 1 {
-            Ok(Response::new(PekerjaMaklumat {
-                id,
-                nama:    "Ali Ahmad".into(),
-                jabatan: "ICT".into(),
-                gaji:    4500.0,
-            }))
-        } else {
-            Err(Status::not_found(format!("Pekerja {} tidak dijumpai", id)))
-        }
-    }
+async fn cari(klien: &reqwest::Client, url: String) -> Result<Pekerja, reqwest::Error> {
+    klien.get(url).send().await?.error_for_status()?.json().await
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let alamat = "[::1]:50051".parse()?;
-    let perkhidmatan = SyarikatPerkhidmatanImpl::default();
+    let asas = api_palsu().await?;
+    let klien = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_millis(500)) // seluruh permintaan, termasuk membaca isi
+        .build()?;
 
-    println!("gRPC Server pada {}", alamat);
+    println!("{:?}", cari(&klien, format!("{asas}/pekerja/1")).await?);
 
-    Server::builder()
-        .add_service(SyarikatPerkhidmatanServer::new(perkhidmatan))
-        .serve(alamat)
-        .await?;
+    let e = cari(&klien, format!("{asas}/pekerja/9")).await.unwrap_err();
+    println!("status {:?}, had masa {}", e.status(), e.is_timeout());
 
+    let e = cari(&klien, format!("{asas}/lambat")).await.unwrap_err();
+    println!("status {:?}, had masa {}", e.status(), e.is_timeout());
+
+    // Tanpa error_for_status
+    let r = klien.get(format!("{asas}/pekerja/9")).send().await?;
+    println!("{} → {}", r.status(), r.json::<Pekerja>().await.unwrap_err().is_decode());
     Ok(())
 }
 ```
 
----
-
-# BAHAGIAN 10: Mini Project — KADA API Server 🏗️
-
-```toml
-[dependencies]
-tokio       = { version = "1", features = ["full"] }
-axum        = "0.8"
-serde       = { version = "1", features = ["derive"] }
-serde_json  = "1"
-tower-http  = { version = "0.6", features = ["cors", "trace"] }
-reqwest     = { version = "0.12", features = ["json"] }
-uuid        = { version = "1", features = ["v4"] }
-chrono      = { version = "0.4", features = ["serde"] }
-tokio-rustls = "0.24"
-thiserror   = "2"
+```text
+Pekerja { nama: "Siti" }
+status Some(404), had masa false
+status None, had masa true
+404 Not Found → true
 ```
 
+## 404 Bukan `Err`
+
+`send().await?` gagal hanya jika **tiada jawapan**: sambungan ditolak, had masa, TLS. `404` dan `500` ialah jawapan. Tanpa `error_for_status()`, anda akan cuba menghurai halaman ralat sebagai `Pekerja`, dan mesejnya bercakap tentang JSON, bukan tentang 404.
+
+Jika API itu menghantar butiran ralat dalam isi, semak `status()` dahulu, kemudian baca isi mengikut jenis yang sesuai.
+
+## Lima Tabiat
+
+1. **Satu `Client` untuk seluruh program.** Ia menyimpan kumpulan sambungan. `reqwest::get(…)` membuat yang baharu setiap kali. `clone()` murah.
+2. **Sentiasa tetapkan `timeout`.** `reqwest` tiada had keseluruhan secara lalai.
+3. **Jangan cetak ralat mentah kepada pengguna.** Ia mengandungi URL penuh, mungkin dengan token dalam pertanyaan. `e.without_url()` membuangnya.
+4. **Bina pertanyaan dengan `.query(&[…])`**, bukan `format!`. Ia meng-*encode* `&` dan ruang. Dalam 0.13, tambah ciri `query`. (`.form` pula memerlukan ciri `form`.)
+5. **Hadkan apa yang anda baca.** `.json()` dan `.bytes()` memuatkan seluruh isi ke memori. Untuk fail besar, baca `chunk().await?` dalam gelung, tulis setiap satu ke fail, dan berhenti jika jumlahnya melebihi had.
+
+> 🔒 **URL daripada pengguna ialah pintu masuk.** "Beri kami URL gambar profil" membolehkan orang luar menyuruh **pelayan anda** membuka `http://127.0.0.1:6379/`, atau alamat dalaman yang lain. Serangan ini dinamakan SSRF. Terima hanya hos dalam senarai yang anda tulis, dan matikan ubah hala dengan `redirect(Policy::none())`, kerana hos yang dibenarkan boleh mengubah hala ke alamat dalaman.
+
+---
+
+# BAB 7: TLS: Siapa di Sebelah Sana? 🔐
+
+TLS melakukan **dua** perkara: menyulitkan data, dan membuktikan identiti pelayan. Orang selalu lupa yang kedua.
+
 ```rust
-use axum::{
-    Router,
-    routing::{get, post},
-    extract::{State, Json, Path, Query},
-    http::StatusCode,
-    response::IntoResponse,
-    middleware::{self, Next},
-    extract::Request,
-};
-use serde::{Serialize, Deserialize};
+use std::error::Error;
 use std::sync::Arc;
-use tokio::sync::RwLock;
-use std::collections::HashMap;
-use chrono::Utc;
-use uuid::Uuid;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 
-// ─── Types ────────────────────────────────────────────────────
+/// Pelayan HTTPS dengan sijil yang ia tandatangani sendiri, untuk nama "localhost".
+async fn pelayan() -> Result<(u16, String), Box<dyn Error>> {
+    let sijil = rcgen::generate_simple_self_signed(vec!["localhost".to_string()])?;
+    let kunci = PrivateKeyDer::try_from(sijil.signing_key.serialize_der())?;
+    let kripto = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let tetapan = ServerConfig::builder_with_provider(kripto)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![sijil.cert.der().clone()], kunci)?;
+    let penerima = TlsAcceptor::from(Arc::new(tetapan));
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Pekerja {
-    id:           String,
-    no_pekerja:   String,
-    nama:         String,
-    bahagian:     String,
-    aktif:        bool,
-    dibuat_pada:  String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct RekodKehadiran {
-    id:           String,
-    id_pekerja:   String,
-    masa_masuk:   String,
-    masa_keluar:  Option<String>,
-    koordinat:    Koordinat,
-    kaedah:       String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Koordinat {
-    lat: f64,
-    lon: f64,
-}
-
-#[derive(Debug, Deserialize)]
-struct BuatPekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-}
-
-#[derive(Debug, Deserialize)]
-struct DaftarMasuk {
-    id_pekerja: String,
-    koordinat:  Koordinat,
-    kaedah:     String,  // "gps", "selfie", "manual"
-}
-
-#[derive(Debug, Serialize)]
-struct ApiResponse<T: Serialize> {
-    berjaya:    bool,
-    data:       Option<T>,
-    mesej:      Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    fn ok(data: T) -> Self {
-        ApiResponse { berjaya: true, data: Some(data), mesej: None }
-    }
-    fn mesej(mesej: &str) -> ApiResponse<()> {
-        ApiResponse { berjaya: true, data: None, mesej: Some(mesej.into()) }
-    }
-}
-
-impl ApiResponse<()> {
-    fn ralat(mesej: &str) -> Self {
-        ApiResponse { berjaya: false, data: None, mesej: Some(mesej.into()) }
-    }
-}
-
-// ─── App State ────────────────────────────────────────────────
-
-#[derive(Default, Clone)]
-struct AppState {
-    pekerja:   Arc<RwLock<HashMap<String, Pekerja>>>,
-    kehadiran: Arc<RwLock<Vec<RekodKehadiran>>>,
-}
-
-impl AppState {
-    fn baru() -> Self {
-        let mut state = AppState::default();
-
-        // Data awal
-        let pekerja_awal = vec![
-            Pekerja {
-                id: "p001".into(), no_pekerja: "KADA001".into(),
-                nama: "Ali Ahmad".into(), bahagian: "ICT".into(),
-                aktif: true, dibuat_pada: Utc::now().to_rfc3339(),
-            },
-            Pekerja {
-                id: "p002".into(), no_pekerja: "KADA002".into(),
-                nama: "Siti Hawa".into(), bahagian: "HR".into(),
-                aktif: true, dibuat_pada: Utc::now().to_rfc3339(),
-            },
-        ];
-
-        let mut peta = HashMap::new();
-        for p in pekerja_awal {
-            peta.insert(p.id.clone(), p);
+    let pendengar = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let port = pendengar.local_addr()?.port();
+    tokio::spawn(async move {
+        while let Ok((strim, _)) = pendengar.accept().await {
+            if let Ok(mut tls) = penerima.accept(strim).await {
+                let _ = tls.read(&mut [0; 1024]).await;
+                let _ = tls.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nrahsa").await;
+                let _ = tls.shutdown().await;
+            }
         }
-        *state.pekerja.try_write().unwrap() = peta;
-        state
+    });
+    Ok((port, sijil.cert.pem()))
+}
+
+/// Punca sebenar berada di hujung rantai `source()`.
+fn punca(e: &dyn Error) -> String {
+    match e.source() {
+        Some(dalam) => punca(dalam),
+        None => e.to_string().chars().take(46).collect(),
     }
 }
-
-// ─── Middleware ────────────────────────────────────────────────
-
-async fn log_permintaan(req: Request, next: Next) -> impl IntoResponse {
-    let kaedah = req.method().clone();
-    let uri    = req.uri().clone();
-    let masa   = Utc::now().format("%H:%M:%S").to_string();
-
-    println!("[{}] {} {}", masa, kaedah, uri);
-    next.run(req).await
-}
-
-// ─── Handlers ─────────────────────────────────────────────────
-
-async fn sihat() -> impl IntoResponse {
-    Json(serde_json::json!({
-        "status": "OK",
-        "nama":   "KADA Mobile API",
-        "versi":  "2.1.0",
-        "masa":   Utc::now().to_rfc3339(),
-    }))
-}
-
-async fn senarai_pekerja(
-    State(state): State<AppState>,
-) -> impl IntoResponse {
-    let pekerja = state.pekerja.read().await;
-    let mut senarai: Vec<Pekerja> = pekerja.values().cloned().collect();
-    senarai.sort_by(|a, b| a.nama.cmp(&b.nama));
-    Json(ApiResponse::ok(senarai))
-}
-
-async fn dapatkan_pekerja(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    let pekerja = state.pekerja.read().await;
-    match pekerja.get(&id) {
-        Some(p) => (StatusCode::OK, Json(ApiResponse::ok(p.clone()))).into_response(),
-        None    => (StatusCode::NOT_FOUND,
-                    Json(ApiResponse::<()>::ralat("Pekerja tidak dijumpai"))).into_response(),
-    }
-}
-
-async fn buat_pekerja(
-    State(state): State<AppState>,
-    Json(baru): Json<BuatPekerja>,
-) -> impl IntoResponse {
-    if baru.nama.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST,
-                Json(ApiResponse::<()>::ralat("Nama tidak boleh kosong"))).into_response();
-    }
-
-    let id = Uuid::new_v4().to_string();
-    let pekerja = Pekerja {
-        id:          id.clone(),
-        no_pekerja:  baru.no_pekerja,
-        nama:        baru.nama,
-        bahagian:    baru.bahagian,
-        aktif:       true,
-        dibuat_pada: Utc::now().to_rfc3339(),
-    };
-
-    state.pekerja.write().await.insert(id, pekerja.clone());
-    println!("  → Pekerja baru: {}", pekerja.nama);
-
-    (StatusCode::CREATED, Json(ApiResponse::ok(pekerja))).into_response()
-}
-
-async fn daftar_masuk(
-    State(state): State<AppState>,
-    Json(data): Json<DaftarMasuk>,
-) -> impl IntoResponse {
-    // Semak pekerja wujud
-    let pekerja = state.pekerja.read().await;
-    if !pekerja.contains_key(&data.id_pekerja) {
-        return (StatusCode::NOT_FOUND,
-                Json(ApiResponse::<()>::ralat("Pekerja tidak dijumpai"))).into_response();
-    }
-    drop(pekerja);
-
-    // Semak dalam kawasan (koordinat KADA Kemubu)
-    let jarak = kira_jarak(data.koordinat.lat, data.koordinat.lon, 6.0538, 102.2503);
-    if jarak > 1.0 {
-        return (StatusCode::FORBIDDEN,
-                Json(ApiResponse::<()>::ralat(
-                    &format!("Lokasi di luar kawasan ({:.2}km dari pejabat)", jarak)
-                ))).into_response();
-    }
-
-    let rekod = RekodKehadiran {
-        id:          Uuid::new_v4().to_string(),
-        id_pekerja:  data.id_pekerja.clone(),
-        masa_masuk:  Utc::now().to_rfc3339(),
-        masa_keluar: None,
-        koordinat:   data.koordinat,
-        kaedah:      data.kaedah,
-    };
-
-    state.kehadiran.write().await.push(rekod.clone());
-    println!("  → Kehadiran: pekerja {} ({:.2}km)", data.id_pekerja, jarak);
-
-    (StatusCode::CREATED, Json(ApiResponse::ok(rekod))).into_response()
-}
-
-async fn senarai_kehadiran(
-    State(state): State<AppState>,
-) -> impl IntoResponse {
-    let kehadiran = state.kehadiran.read().await;
-    Json(ApiResponse::ok(kehadiran.clone()))
-}
-
-fn kira_jarak(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let dlat = (lat2 - lat1).to_radians();
-    let dlon = (lon2 - lon1).to_radians();
-    let a = (dlat/2.0).sin().powi(2)
-          + lat1.to_radians().cos() * lat2.to_radians().cos()
-          * (dlon/2.0).sin().powi(2);
-    6371.0 * 2.0 * a.sqrt().atan2((1.0-a).sqrt())
-}
-
-// ─── Main ──────────────────────────────────────────────────────
 
 #[tokio::main]
-async fn main() {
-    use tower_http::cors::CorsLayer;
+async fn main() -> Result<(), Box<dyn Error>> {
+    let (port, pem) = pelayan().await?;
+    let url = format!("https://localhost:{port}/");
 
-    let state = AppState::baru();
+    println!("{}", punca(&reqwest::get(&url).await.unwrap_err()));
 
-    let app = Router::new()
-        .route("/",             get(sihat))
-        .route("/sihat",        get(sihat))
-        .route("/pekerja",      get(senarai_pekerja).post(buat_pekerja))
-        .route("/pekerja/{id}",  get(dapatkan_pekerja))
-        .route("/kehadiran",    get(senarai_kehadiran).post(daftar_masuk))
-        .layer(middleware::from_fn(log_permintaan))
-        .layer(CorsLayer::permissive())
-        .with_state(state);
+    let sijil = reqwest::Certificate::from_pem(pem.as_bytes())?;
+    let klien = reqwest::Client::builder().tls_certs_merge([sijil]).build()?;
+    println!("{:?}", klien.get(&url).send().await?.text().await?);
 
-    let pendengar = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-
-    println!("{}", "═".repeat(50));
-    println!("  KADA Mobile API Server");
-    println!("  http://localhost:3000");
-    println!("{}", "═".repeat(50));
-    println!("  Endpoint:");
-    println!("  GET  /sihat");
-    println!("  GET  /pekerja");
-    println!("  POST /pekerja");
-    println!("  GET  /pekerja/{{id}}");
-    println!("  GET  /kehadiran");
-    println!("  POST /kehadiran");
-    println!("{}", "═".repeat(50));
-
-    axum::serve(pendengar, app).await.unwrap();
+    // Sijil dipercayai, nama tidak sepadan
+    let salah = klien.get(format!("https://127.0.0.1:{port}/")).send().await.unwrap_err();
+    println!("nama salah ditolak: {}", punca(&salah).starts_with("invalid peer certificate"));
+    Ok(())
 }
 ```
+
+```text
+invalid peer certificate: UnknownIssuer
+"rahsa"
+nama salah ditolak: true
+```
+
+| Mesej | Maksud | Betulkan |
+|---|---|---|
+| `UnknownIssuer` | tiada siapa yang anda percayai menandatangani sijil itu | tambah sijil CA **itu** pada klien |
+| nama tidak sah | sijil untuk hos lain | guna nama yang ada dalam sijil |
+| `Expired` | sijil tamat, atau jam komputer salah | perbaharui, atau betulkan jam |
+
+**Jangan guna `tls_danger_accept_invalid_certs(true)`.** Ia masih menyulitkan data, tetapi sesiapa di tengah jalan boleh menjadi "pelayan". Dalam pembangunan pun, tambah sijil itu seperti di atas. Tetapan sementara itulah yang sampai ke production.
+
+Untuk **pelayan** anda sendiri, cara biasa ialah membiarkan nginx, Caddy atau IIS memegang sijil, dan aplikasi mendengar pada `127.0.0.1`: [Deployment](deployment.md).
 
 ---
 
-# 📋 Rujukan Pantas — Network Programming Cheat Sheet
+# BAB 8: Pilih Protokol ⚖️
 
-## Crates Utama
+| Keperluan | Pilih |
+|---|---|
+| Pelayar web, aplikasi mudah alih, rakan niaga | HTTP dan JSON: [Axum](axum_guide.md) |
+| Pelayan menolak kemas kini kepada pelayar | SSE. Dua hala: WebSocket. Kedua-duanya dalam [Axum](axum_guide.md) |
+| Banyak servis dalaman, kontrak yang ketat, strim | gRPC (`tonic`): jenis dijana daripada fail `.proto` |
+| Kerja yang mesti selesai walaupun penerima sedang mati | baris gilir: [Redis](redis_integration.md) |
+| Peranti lama dengan protokol sendiri | TCP mentah, seperti bab ini |
+| Bacaan yang cepat basi | UDP |
 
-```toml
-# Async runtime (WAJIB untuk networking)
-tokio = { version = "1", features = ["full"] }
+Jangan cipta protokol sendiri jika HTTP mencukupi. HTTP sudah ada framing, had masa, cache, log, pemampatan dan alat nyahpepijat.
 
-# HTTP Client
-reqwest = { version = "0.12", features = ["json"] }
+---
+# 🔬 Di Bawah Tabir
 
-# HTTP Server
-axum = "0.8"
-tower-http = { version = "0.6", features = ["cors", "trace"] }
+## Ke Mana Perginya `write`?
 
-# WebSocket
-axum = { version = "0.8", features = ["ws"] }
-
-# gRPC
-tonic = "0.10"
-prost = "0.12"
-
-# TLS
-rustls = "0.21"
-tokio-rustls = "0.24"
+```text
+  aplikasi anda        kernel anda            rangkaian          kernel sana         aplikasi sana
+  ─────────────        ───────────            ─────────          ───────────         ─────────────
+  write_all(…) ───►  penimbal hantar  ───►  segmen, ACK,  ───►  penimbal terima ───► read(…)
+       │                    │              hantar semula               │
+       └─ Ok(()) di sini    └─ penuh? write menunggu                  └─ penuh? penghantar diperlahankan
 ```
 
-## TCP Patterns
+- `Ok(())` diberi sebaik sahaja bait masuk ke penimbal **pertama**.
+- Kernel bebas menggabungkan atau memecahkan. Sebab itulah sempadan `write` hilang.
+- Jika aplikasi sana tidak membaca, kedua-dua penimbal penuh, dan `write` anda **tersekat**. Itulah tekanan balik (*backpressure*). Sebab itu juga `write` memerlukan had masa.
 
-```rust
-// Server
-let pendengar = TcpListener::bind("0.0.0.0:port").await?;
-let (strim, alamat) = pendengar.accept().await?;
-tokio::spawn(async move { kendalikan(strim).await; });
+## `TcpStream` ialah Satu Nombor
 
-// Client
-let strim = TcpStream::connect("host:port").await?;
-let (pembaca, penulis) = strim.into_split();
+`TcpStream` hanya memegang pemegang soket daripada OS. `drop` menutupnya, seperti [fail](file_operations.md). `Read` dan `Write` dilaksanakan untuk `&TcpStream` juga, jadi dua *thread* boleh berkongsi satu sambungan: satu membaca, satu menulis.
 
-// Read/Write
-let mut buf = [0u8; 1024];
-let n = strim.read(&mut buf).await?;
-strim.write_all(data).await?;
-```
+`try_clone()` membuat pemegang kedua kepada sambungan yang **sama**. Sambungan itu ditutup hanya apabila kedua-duanya dilepaskan. Untuk menamatkan arah penghantaran sahaja, panggil `shutdown(Shutdown::Write)`.
 
-## HTTP Client Patterns
+## Kenapa Kadang-kadang Lewat 40 ms?
 
-```rust
-let klien = reqwest::Client::new();
+Kernel boleh menahan segmen kecil sebentar, dengan harapan dapat menggabungkannya (algoritma Nagle). Protokol yang bertukar mesej kecil pergi balik boleh terasa lambat. `set_nodelay(true)` mematikannya. Lebih baik lagi: bina seluruh bingkai dalam satu `Vec<u8>`, kemudian panggil `write_all` **sekali**.
 
-// GET
-let balas = klien.get(url).send().await?;
-let data: T = balas.json().await?;
+---
 
-// POST JSON
-let balas = klien.post(url).json(&data).send().await?;
+# 🧪 Dari Salah ke Betul: 5 Ralat
 
-// Dengan headers
-klien.get(url)
-    .bearer_auth("token")
-    .header("X-Custom", "value")
-    .send().await?;
-```
+## Ralat 1: `BufReader` Mengambil Strim
 
-## HTTP Server Patterns (axum)
+```rust,compile_fail,E0382
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 
-```rust
-// Route
-Router::new()
-    .route("/", get(handler))
-    .route("/{id}", get(get_one).put(update).delete(remove))
-
-// Handler
-async fn handler(
-    State(state): State<AppState>,
-    Path(id): Path<u32>,
-    Query(q): Query<QueryParams>,
-    Json(body): Json<RequestBody>,
-) -> impl IntoResponse {
-    (StatusCode::OK, Json(response))
+fn layan(mut strim: TcpStream) -> std::io::Result<()> {
+    let mut pembaca = BufReader::new(strim);
+    let mut baris = String::new();
+    pembaca.read_line(&mut baris)?;
+    strim.write_all(baris.as_bytes())
 }
 
-// State (shared app state)
-let app = Router::new()
-    .route("/", get(handler))
-    .with_state(Arc::new(state));
+fn main() {
+    let _ = layan;
+}
 ```
 
-## WebSocket Patterns
+```text
+error[E0382]: borrow of moved value: `strim`
+ --> src\main.rs:8:5
+  |
+4 | fn layan(mut strim: TcpStream) -> std::io::Result<()> {
+  |          --------- move occurs because `strim` has type `TcpStream`, which does not implement the `Copy` trait
+5 |     let mut pembaca = BufReader::new(strim);
+  |                                      ----- value moved here
+...
+8 |     strim.write_all(baris.as_bytes())
+  |     ^^^^^ value borrowed here after move
+```
+
+**Betulkan:** `BufReader::new(&strim)`, kemudian `(&strim).write_all(…)`. `&TcpStream` boleh membaca dan menulis. Untuk dua *thread*, guna `try_clone()`.
+
+## Ralat 2: `write_all` Tidak Dijumpai
+
+```rust,compile_fail,E0599
+use std::net::TcpStream;
+
+fn main() -> std::io::Result<()> {
+    let mut strim = TcpStream::connect("127.0.0.1:7878")?;
+    strim.write_all(b"BAYAR 100\n")?;
+    Ok(())
+}
+```
+
+```text
+error[E0599]: no method named `write_all` found for struct `TcpStream` in the current scope
+   --> src\main.rs:5:11
+    |
+  5 |     strim.write_all(b"BAYAR 100\n")?;
+    |           ^^^^^^^^^
+    = help: items from traits can only be used if the trait is in scope
+help: trait `Write` which provides `write_all` is implemented but not in scope; perhaps you want to import it
+    |
+  1 + use std::io::Write;
+```
+
+**Kenapa:** `write_all` milik trait `Write`. **Betulkan:** `use std::io::Write;`. Untuk Tokio pula, `use tokio::io::AsyncWriteExt;`.
+
+## Ralat 3: Teks Bukan Bait
+
+```rust,compile_fail,E0308
+use std::io::Write;
+use std::net::TcpStream;
+
+fn main() -> std::io::Result<()> {
+    let mut strim = TcpStream::connect("127.0.0.1:7878")?;
+    strim.write_all("BAYAR 100\n")?;
+    Ok(())
+}
+```
+
+```text
+error[E0308]: mismatched types
+   --> src\main.rs:6:21
+    |
+  6 |     strim.write_all("BAYAR 100\n")?;
+    |           --------- ^^^^^^^^^^^^^ expected `&[u8]`, found `&str`
+    |           |
+    |           arguments to this method are incorrect
+help: consider adding a leading `b`
+    |
+  6 |     strim.write_all(b"BAYAR 100\n")?;
+    |                     +
+```
+
+**Betulkan:** `b"BAYAR 100\n"`, atau `teks.as_bytes()`. Rangkaian hanya kenal bait. `writeln!(strim, "BAYAR {jumlah}")` pun boleh, tetapi ia mungkin memanggil `write` beberapa kali.
+
+## Ralat 4: Terlupa `.await`
+
+```rust,compile_fail,E0277
+use tokio::net::TcpStream;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let strim = TcpStream::connect("127.0.0.1:7878")?;
+    println!("{:?}", strim.peer_addr());
+    Ok(())
+}
+```
+
+```text
+error[E0277]: the `?` operator can only be applied to values that implement `Try`
+ --> src\main.rs:5:17
+  |
+5 |     let strim = TcpStream::connect("127.0.0.1:7878")?;
+  |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the `?` operator cannot be applied to type `impl Future<Output = Result<tokio::net::TcpStream, std::io::Error>>`
+help: consider `await`ing on the `Future`
+  |
+5 |     let strim = TcpStream::connect("127.0.0.1:7878").await?;
+  |                                                     ++++++
+```
+
+**Kenapa:** `connect` dalam Tokio memulangkan `Future`, bukan `Result`. **Betulkan:** `.await?`.
+
+## Ralat 5: `timeout` Membungkus `Result`
+
+```rust,compile_fail,E0599
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpStream;
+use tokio::time::timeout;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let mut strim = timeout(Duration::from_secs(3), TcpStream::connect("127.0.0.1:7878")).await?;
+    strim.write_all(b"BAYAR 100\n").await?;
+    Ok(())
+}
+```
+
+```text
+error[E0599]: the method `write_all` exists for enum `Result<tokio::net::TcpStream, std::io::Error>`, but its trait bounds were not satisfied
+   --> src\main.rs:9:11
+    |
+  9 |     strim.write_all(b"BAYAR 100\n").await?;
+    |           ^^^^^^^^^ method cannot be called on `Result<tokio::net::TcpStream, std::io::Error>` due to unsatisfied trait bounds
+help: consider using `Result::expect` to unwrap the `tokio::net::TcpStream` value, panicking if the value is a `Result::Err`
+    |
+  9 |     strim.expect("REASON").write_all(b"BAYAR 100\n").await?;
+    |          +++++++++++++++++
+```
+
+**Kenapa:** satu `?` membuka had masa. Di dalamnya masih ada `Result` daripada `connect`.
+
+**Betulkan:** `.await??`. Cadangan pengkompil (`expect`) akan compile, tetapi pelayan yang mati akan menjadi panik dalam program anda.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Soalan | Jawapan |
+|---|---|
+| …`bind` memberi `AddrInUse`? | Program lain, atau salinan lama program anda, masih memegang port itu. |
+| …`bind` pada port 80 memberi `PermissionDenied`? | Pada Linux, port di bawah 1024 memerlukan keizinan khas. Guna reverse proxy. |
+| …saya guna `write` dan bukan `write_all`? | Ia boleh menulis sebahagian sahaja. Clippy menolaknya: `unused_io_amount`. |
+| …saya panggil `std::net` di dalam `async fn`? | *Thread* Tokio itu tersekat sepanjang masa menunggu: [Async Lanjutan](async_rust_guide.md). |
+| …berfungsi dengan `127.0.0.1`, gagal dari komputer lain? | `bind("127.0.0.1")`, atau firewall. |
+| …dua proses memerlukan port yang sama dalam ujian? | Guna port 0, dan baca `local_addr()`. |
+| …mesej perlu dirahsiakan pada LAN sendiri? | Guna TLS juga. "Rangkaian dalaman" bukan penyulitan. |
+
+---
+
+# 🏗️ Makmal: Pelayan Kaunter
+
+Protokol kaunter itu ditulis semula: 4 bait panjang, kemudian isi. Pelayan membalas dalam huruf besar. Kod permulaan berfungsi untuk satu klien yang sopan pada rangkaian yang sempurna.
+
+## Kod Permulaan
+
+`cargo new kaunter`, kemudian `src/main.rs`. Tiada crate tambahan:
 
 ```rust
-async fn ws_handler(ws: WebSocketUpgrade) -> impl IntoResponse {
-    ws.on_upgrade(|soket| async {
-        let (mut pengirim, mut penerima) = soket.split();
-        while let Some(Ok(msg)) = penerima.next().await {
-            pengirim.send(msg).await.ok();
+//! Protokol: 4 bait panjang (big-endian), kemudian isi. Pelayan membalas isi itu dalam huruf besar.
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Isi paling panjang yang diterima, dalam bait.
+const HAD: usize = 1024;
+/// Klien yang diam selama ini diputuskan.
+const SABAR: Duration = Duration::from_millis(600);
+
+fn tulis_mesej(w: &mut impl Write, isi: &[u8]) -> io::Result<()> {
+    w.write(isi)?;
+    Ok(())
+}
+
+/// `None`: klien menutup sambungan dengan sopan, di antara dua mesej.
+fn baca_mesej(r: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+    let mut buf = vec![0; HAD];
+    let n = r.read(&mut buf)?;
+    buf.truncate(n);
+    Ok(Some(buf))
+}
+
+fn layan(mut strim: TcpStream) -> io::Result<()> {
+    let _ = SABAR;
+    while let Some(isi) = baca_mesej(&mut strim)? {
+        tulis_mesej(&mut strim, &isi.to_ascii_uppercase())?;
+    }
+    Ok(())
+}
+
+fn pelayan(pendengar: TcpListener) {
+    while let Ok((strim, _)) = pendengar.accept() {
+        if layan(strim).is_err() {
+            return;
         }
-    })
+    }
+}
+
+/// Cuba sehingga `kali` kali. Tunggu `mula`, kemudian dua kali ganda setiap kali.
+fn cuba<T>(kali: u32, mula: Duration, mut kerja: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let _ = (kali, mula);
+    kerja()
+}
+
+/// Rangkaian yang teruk: satu bait setiap kali.
+struct Sebait<T>(T);
+impl<T: Read> Read for Sebait<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = buf.len().min(1);
+        self.0.read(&mut buf[..n])
+    }
+}
+impl<T: Write> Write for Sebait<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.write(&buf[..buf.len().min(1)])
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+fn hidupkan() -> SocketAddr {
+    let pendengar = TcpListener::bind("127.0.0.1:0").unwrap();
+    let alamat = pendengar.local_addr().unwrap();
+    thread::spawn(move || pelayan(pendengar));
+    alamat
+}
+
+/// Hantar satu bingkai yang betul, dan tunggu balasan tidak lebih daripada 300 ms.
+fn tanya(alamat: SocketAddr, isi: &str) -> io::Result<String> {
+    let mut strim = TcpStream::connect(alamat)?;
+    strim.set_read_timeout(Some(Duration::from_millis(300)))?;
+    strim.write_all(&(isi.len() as u32).to_be_bytes())?;
+    strim.write_all(isi.as_bytes())?;
+    let mut balas = vec![0; 4 + isi.len()];
+    strim.read_exact(&mut balas)?;
+    Ok(String::from_utf8_lossy(&balas[4..]).into_owned())
+}
+
+fn main() {
+    let jenis = |bait: &[u8]| baca_mesej(&mut Sebait(bait)).map_err(|e| e.kind());
+
+    let mut wayar = Sebait(Vec::new());
+    for isi in ["bayar 100", "", "bayar 200"] {
+        tulis_mesej(&mut wayar, isi.as_bytes()).unwrap();
+    }
+    let mut terima = Sebait(wayar.0.as_slice());
+    let mesej: Vec<_> = (0..4).map(|_| baca_mesej(&mut terima).ok().flatten()).collect();
+
+    let rosak = hidupkan();
+    TcpStream::connect(rosak).unwrap().write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+    thread::sleep(Duration::from_millis(50));
+    let selepas_rosak = tanya(rosak, "apa khabar");
+
+    let sibuk = hidupkan();
+    let mut diam = TcpStream::connect(sibuk).unwrap();
+    diam.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    let orang_lain = tanya(sibuk, "saya dahulu");
+    let diputuskan = diam.read(&mut [0; 1]);
+
+    let gagal = |jenis: io::ErrorKind, sembuh_pada: u32| {
+        let (mut n, mula) = (0, Instant::now());
+        let hasil = cuba(4, Duration::from_millis(20), || {
+            n += 1;
+            if n < sembuh_pada { Err(io::Error::from(jenis)) } else { Ok(n) }
+        });
+        (hasil.ok(), n, mula.elapsed() >= Duration::from_millis(60))
+    };
+
+    let semakan = [
+        (
+            "mesej sampai utuh, sebait demi sebait",
+            mesej == [Some(b"bayar 100".to_vec()), Some(vec![]), Some(b"bayar 200".to_vec()), None],
+        ),
+        (
+            "panjang palsu ditolak",
+            jenis(&[255, 255, 255, 255, 1]) == Err(io::ErrorKind::InvalidData)
+                && jenis(&[0, 0, 4, 1]) == Err(io::ErrorKind::InvalidData),
+        ),
+        (
+            "putus di tengah mesej ialah ralat",
+            jenis(&[]) == Ok(None)
+                && jenis(&[0, 0]) == Err(io::ErrorKind::UnexpectedEof)
+                && jenis(&[0, 0, 0, 5, b'a', b'b']) == Err(io::ErrorKind::UnexpectedEof),
+        ),
+        ("klien rosak tidak menjatuhkan pelayan", selepas_rosak.is_ok_and(|b| b == "APA KHABAR")),
+        (
+            "klien diam tidak menghalang orang lain, dan diputuskan",
+            orang_lain.is_ok_and(|b| b == "SAYA DAHULU") && matches!(diputuskan, Ok(0)),
+        ),
+        (
+            "cuba semula: ada had, dan hanya jika berbaloi",
+            gagal(io::ErrorKind::ConnectionRefused, 3) == (Some(3), 3, true)
+                && gagal(io::ErrorKind::TimedOut, 99) == (None, 4, true)
+                && gagal(io::ErrorKind::PermissionDenied, 3) == (None, 1, false),
+        ),
+    ];
+    for (nama, ok) in &semakan {
+        println!("[{}] {nama}", if *ok { 'x' } else { ' ' });
+    }
+    println!("{}/{} lulus", semakan.iter().filter(|(_, ok)| *ok).count(), semakan.len());
 }
 ```
 
+```text
+[ ] mesej sampai utuh, sebait demi sebait
+[ ] panjang palsu ditolak
+[ ] putus di tengah mesej ialah ralat
+[ ] klien rosak tidak menjatuhkan pelayan
+[ ] klien diam tidak menghalang orang lain, dan diputuskan
+[ ] cuba semula: ada had, dan hanya jika berbaloi
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah lima fungsi itu. Jangan ubah pemeriksa.
+
+1. **`tulis_mesej`** dan **`baca_mesej`**: 4 bait `u32` big-endian, kemudian isi. Pemeriksa memberi satu bait setiap kali.
+2. **`baca_mesej`**: panjang melebihi `HAD` ialah `InvalidData`. Semak sebelum memperuntukkan memori.
+3. **`baca_mesej`**: putus sebelum bait pertama ialah `Ok(None)`. Putus selepas itu ialah `UnexpectedEof`.
+4. **`pelayan`**: ralat satu klien tidak menghentikan gelung.
+5. **`layan`** dan **`pelayan`**: klien yang diam tidak menghalang orang lain, dan diputuskan selepas `SABAR`.
+6. **`cuba`**: ada had kali, tunggu berganda, dan berhenti segera bagi ralat yang tidak akan sembuh.
+
+<details>
+<summary>💡 Petunjuk 1: membaca dengan tepat</summary>
+
+`read_exact` mengisi seluruh penimbal, atau memberi `UnexpectedEof`. Tetapi ia tidak dapat membezakan "tiada mesej lagi" daripada "separuh mesej". Baca bait **pertama** dengan `read`, dan semak `0`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: klien diam</summary>
+
+`thread::spawn` bagi setiap sambungan, dan `set_read_timeout` di permulaan `layan`. Had masa menjadi `Err`, `?` keluar daripada `layan`, dan `drop` menutup sambungan.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: cuba</summary>
+
+Gelung `1..kali` untuk percubaan yang boleh gagal, dan satu panggilan terakhir di luar gelung. Ralat percubaan terakhir itulah yang dipulangkan.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan lima fungsi itu:
+
+```rust,ignore
+fn tulis_mesej(w: &mut impl Write, isi: &[u8]) -> io::Result<()> {
+    let panjang = u32::try_from(isi.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let mut bingkai = panjang.to_be_bytes().to_vec();
+    bingkai.extend_from_slice(isi);
+    w.write_all(&bingkai)
+}
+
+/// `None`: klien menutup sambungan dengan sopan, di antara dua mesej.
+fn baca_mesej(r: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+    let mut kepala = [0; 4];
+    if r.read(&mut kepala[..1])? == 0 {
+        return Ok(None);
+    }
+    r.read_exact(&mut kepala[1..])?;
+
+    let panjang = u32::from_be_bytes(kepala) as usize;
+    if panjang > HAD {
+        // Semak SEBELUM memperuntukkan memori
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("mesej {panjang} bait")));
+    }
+    let mut isi = vec![0; panjang];
+    r.read_exact(&mut isi)?;
+    Ok(Some(isi))
+}
+
+fn layan(mut strim: TcpStream) -> io::Result<()> {
+    strim.set_read_timeout(Some(SABAR))?;
+    strim.set_write_timeout(Some(SABAR))?;
+    while let Some(isi) = baca_mesej(&mut strim)? {
+        tulis_mesej(&mut strim, &isi.to_ascii_uppercase())?;
+    }
+    Ok(())
+}
+
+fn pelayan(pendengar: TcpListener) {
+    for strim in pendengar.incoming() {
+        let Ok(strim) = strim else { continue };
+        thread::spawn(move || {
+            let _ = layan(strim); // satu klien gagal: log di sini, dan teruskan
+        });
+    }
+}
+
+/// Cuba sehingga `kali` kali. Tunggu `mula`, kemudian dua kali ganda setiap kali.
+fn cuba<T>(kali: u32, mula: Duration, mut kerja: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    use io::ErrorKind::{ConnectionRefused, ConnectionReset, TimedOut, WouldBlock};
+    let mut tunggu = mula;
+    for _ in 1..kali {
+        match kerja() {
+            Err(e) if matches!(e.kind(), ConnectionRefused | ConnectionReset | TimedOut | WouldBlock) => {
+                thread::sleep(tunggu);
+                tunggu *= 2;
+            }
+            siap => return siap, // berjaya, atau ralat yang tidak akan sembuh
+        }
+    }
+    kerja()
+}
+```
+
+```text
+[x] mesej sampai utuh, sebait demi sebait
+[x] panjang palsu ditolak
+[x] putus di tengah mesej ialah ralat
+[x] klien rosak tidak menjatuhkan pelayan
+[x] klien diam tidak menghalang orang lain, dan diputuskan
+[x] cuba semula: ada had, dan hanya jika berbaloi
+6/6 lulus
+```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **`baca_mesej` menerima `impl Read`**, bukan `TcpStream`. Sebab itu ia boleh diuji dengan tatasusunan bait, tanpa rangkaian. Pemeriksa `Sebait` mencipta rangkaian paling teruk di dunia dalam sepuluh baris.
+- **Klien rosak itu menghantar HTTP.** `GET ` dibaca sebagai panjang 1,195,725,856 bait. Tanpa had, pelayan memperuntukkan 1.1 GB untuk satu pelayar yang tersesat.
+- **Satu had masa menyelesaikan dua masalah**: klien yang diam, dan komputer yang dicabut kabelnya.
+- `cuba` tidak tahu apa-apa tentang rangkaian. Ia menerima apa-apa `FnMut` yang memulangkan `io::Result`.
+
+## 🏆 Cabaran
+
+1. Tukar `pelayan` kepada Tokio, dengan `Semaphore` dari [Bab 4](#bab-4-ramai-klien-).
+2. Tambah ID permintaan 8 bait di depan setiap mesej. Pelayan mengingati ID yang sudah diproses, dan memulangkan balasan yang sama.
+3. Tambah rawak pada masa menunggu dalam `cuba`.
+4. Klien menghantar satu bait setiap 500 ms. `SABAR` tidak pernah tercapai. Bagaimana anda menghadkan **seluruh mesej**?
+5. Tulis proksi TCP: terima sambungan, sambung ke pelayan lain, dan salin kedua-dua arah dengan `tokio::io::copy_bidirectional`.
+
 ---
 
-## 🏆 Cabaran Akhir
+# ✅ Semak Kefahaman
 
-Cuba bina salah satu:
+**1. Pilihan berganda.** Klien memanggil `write_all` tiga kali. Berapa kali `read` pelayan akan berjaya?
 
-1. **Chat Server** — WebSocket server yang broadcast mesej ke semua klien dengan room support
-2. **Load Balancer** — proxy TCP yang agihkan sambungan ke beberapa backend servers
-3. **HTTP Proxy** — proxy yang forward HTTP request, log, dan cache response
-4. **File Server** — serve static files dengan range request dan streaming
-5. **API Gateway** — aggregate beberapa microservice API ke satu endpoint
+- A) tepat 3  B) sekurang-kurangnya 3  C) paling banyak 3  D) tidak dapat ditentukan
+
+<details><summary>Jawapan</summary>
+
+**D.** Satu `read` boleh mengambil semuanya, dan satu `write` boleh dibaca dalam banyak cebisan.
+</details>
+
+**2. Cari bug.**
+
+```rust,ignore
+let mut buf = [0; 1024];
+strim.read(&mut buf)?;
+let teks = String::from_utf8_lossy(&buf);
+```
+
+<details><summary>Jawapan</summary>
+
+Tiga bug. Bilangan bait dibuang, jadi `teks` mengandungi ratusan `\0`. Satu `read` mungkin bukan seluruh mesej. Dan `Ok(0)` tidak dikendalikan.
+</details>
+
+**3. Betulkan.** Klien API anda memberi "error decoding response body" pada waktu malam.
+
+<details><summary>Jawapan</summary>
+
+Kemungkinan besar API itu menghantar halaman ralat HTML dengan status 502 atau 503. Tambah `error_for_status()?` sebelum `.json()`, dan log status itu.
+</details>
+
+**4. Terangkan.** Kenapa `connect_timeout` sahaja tidak cukup?
+
+<details><summary>Jawapan</summary>
+
+Ia hanya meliputi jabat tangan. Pelayan boleh menerima sambungan, kemudian diam. `read` dan `write` memerlukan had masing-masing, atau satu had untuk seluruh permintaan.
+</details>
+
+**5. Senario.** Pembayaran RM500 mendapat had masa. Pengguna menekan "Cuba lagi". Apa yang perlu ada sebelum butang itu selamat?
+
+<details><summary>Jawapan</summary>
+
+Satu ID unik yang dijana **sebelum** percubaan pertama, dan dihantar dengan kedua-dua percubaan. Pelayan menyimpannya bersama keputusan. Percubaan kedua dengan ID yang sama memulangkan keputusan pertama, bukan membuat bayaran baharu.
+</details>
+
+**6. Betul atau salah?** "Sambungan itu HTTPS, jadi saya boleh abaikan ralat sijil dalam rangkaian pejabat."
+
+<details><summary>Jawapan</summary>
+
+**Salah.** Tanpa semakan sijil, anda menyulitkan data kepada sesiapa sahaja yang menjawab. Tambah sijil CA pejabat pada klien.
+</details>
 
 ---
 
-*Network programming dalam Rust — selamat seperti Python, laju seperti C.*
-*Dengan Tokio dan axum, bina server yang boleh handle jutaan request.* 🦀
+# 📌 Intipati
+
+- TCP ialah aliran bait. Anda yang menanda sempadan mesej.
+- Setiap bacaan ada **had masa** dan **had saiz**.
+- `Ok` daripada `write` bukan resit. Hanya balasan aplikasi ialah bukti.
+- `Ok(0)` ialah penamat. Had masa ialah `TimedOut` atau `WouldBlock`.
+- Cuba semula hanya apa yang selamat dibuat dua kali.
+- `reqwest`: satu `Client`, `timeout`, `error_for_status`.
+- TLS membuktikan **siapa**. Jangan matikan semakan itu.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Axum](axum_guide.md) | **Seterusnya:** biar HTTP menguruskan framing |
+| [Async](async.md) | `spawn`, `select!`, `Semaphore` |
+| [Async Lanjutan](async_rust_guide.md) | pembatalan, dan kod yang menyekat |
+| [File Operations](file_operations.md) | `Read`, `Write` dan `BufReader` |
+| [Error Handling](error_handling.md) | ralat dengan konteks |
+| [Web Security](web_security.md) | sisi pelayan |
+| [Deployment](deployment.md) | TLS di reverse proxy, dan tutup dengan sopan |
+
+---
+
+# 📋 Rujukan Pantas: Networking
+
+| Mahu | Tulis |
+|---|---|
+| dengar | `TcpListener::bind("127.0.0.1:3000")?` |
+| port kosong untuk ujian | `bind("127.0.0.1:0")?`, `local_addr()?` |
+| sambung dengan had | `TcpStream::connect_timeout(&alamat, d)?` |
+| had baca / tulis | `set_read_timeout(Some(d))?`, `set_write_timeout(Some(d))?` |
+| baris, dengan had | `pembaca.by_ref().take(HAD).read_line(&mut s)?` |
+| tepat n bait | `read_exact(&mut buf)?` |
+| u32 ke wayar | `n.to_be_bytes()`, `u32::from_be_bytes(b)` |
+| tamat menghantar | `shutdown(Shutdown::Write)?` |
+| Tokio: had masa | `timeout(d, kerja).await??` |
+| UDP | `send_to(b, alamat)?`, `recv_from(&mut buf)?` |
+| GET JSON | `klien.get(u).send().await?.error_for_status()?.json::<T>().await?` |
+| POST JSON | `klien.post(u).json(&data).send().await?` |
+| token | `.bearer_auth(token)` |
+| percaya satu CA | `.tls_certs_merge([Certificate::from_pem(…)?])` |
+
+---
+
+*Di sebelah sana, seseorang mencabut kabel. Pelayan menunggu enam ratus milisaat, menutup sambungan itu, dan terus melayan orang lain.* 🦀

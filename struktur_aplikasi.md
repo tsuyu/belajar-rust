@@ -1,907 +1,726 @@
-# 🏗️ Cadangan Struktur Aplikasi Rust — Panduan Lengkap
+# 🏗️ Struktur Aplikasi: Satu Peraturan, Dua Pintu
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Modules & Struktur Projek](modules_project_structure.md), [Axum Guide](axum_guide.md)
 >
 > 🎯 **Anda akan boleh:**
-> - susun projek REST API, web app, CLI dan workspace
-> - ikut konvensyen penamaan dan lapisan
+> - letakkan peraturan perniagaan di tempat yang dilalui oleh setiap pintu
+> - susun projek API, web dan CLI dengan arah kebergantungan yang betul
+> - tulis `main.rs` nipis supaya ujian dan binari lain boleh menggunakan kod anda
+> - tentukan bila satu crate cukup, dan bila workspace berbaloi
 >
 > ➡️ **Seterusnya:** [Deployment, CI/CD & Troubleshooting](deployment.md) · 🔗 **Berkaitan:** [Modules & Struktur Projek](modules_project_structure.md), [Cargo & Projek](cargo.md)
 <!-- meta:end -->
 
-> Struktur projek yang betul dari awal jimat masa kemudian.
-> Panduan untuk REST API, Web App, CLI, dan Workspace.
-> Termasuk Cargo.toml, konvensyen, dan anti-patterns.
-
-> 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
+> Bab ini rumah **canonical** bagi susunan **aplikasi**: lapisan mana memanggil lapisan mana, dan di mana setiap fail tinggal, bagi API, web, CLI dan workspace.
+> `mod`, `pub` dan `use` → [Modules](modules_project_structure.md). `[workspace]` → [Cargo](cargo.md). Tetapan dan rahsia → [Configuration](config_management.md). Selepas ia siap → [Deployment](deployment.md).
+>
+> Output daripada rustc 1.100.1, edition 2024. Projek `api-staf` dalam bab ini dibina, diuji dan dijalankan sebagai projek sebenar pada Windows 11 dengan MySQL 8.4.5. Program lain dijalankan pada Windows 11 dan Ubuntu.
 
 ---
 
-## Prinsip Asas Struktur Rust
+## 🎬 Senario: Pintu Belakang
 
+Syarikat mempunyai satu peraturan: gaji minimum RM1,700. Peraturan itu ditulis, diuji, dan berfungsi. Enam bulan kemudian, 38 staf mempunyai gaji RM17.
+
+Borang web menolaknya. Import CSV setiap malam tidak.
+
+```rust
+#[derive(Clone)]
+struct Staf {
+    nama: String,
+    gaji_sen: i64,
+}
+
+// handlers/staf.rs, ditulis pada bulan Januari
+fn handler_web(simpanan: &mut Vec<Staf>, s: Staf) -> u16 {
+    if s.gaji_sen < 170_000 {
+        return 422;
+    }
+    simpanan.push(s);
+    201
+}
+
+// bin/import.rs, ditulis pada bulan Julai oleh orang lain
+fn import_malam(simpanan: &mut Vec<Staf>, fail: &[Staf]) {
+    for s in fail {
+        simpanan.push(s.clone());
+    }
+}
+
+fn main() {
+    let mut simpanan = Vec::new();
+    let ali = Staf { nama: "Ali".into(), gaji_sen: 1_700 }; // ringgit, bukan sen
+
+    println!("web    → {}", handler_web(&mut simpanan, ali.clone()));
+    import_malam(&mut simpanan, &[ali]);
+    for s in &simpanan {
+        println!("import → {} disimpan dengan RM{}", s.nama, s.gaji_sen / 100);
+    }
+}
 ```
-1. FLAT IS BETTER THAN NESTED
-   Jangan buat hierarki modul yang terlalu dalam.
-   Modul patut mencerminkan domain, bukan teknologi.
 
-2. SEPARATE CONCERNS
-   handlers/ → HTTP layer (terima request, hantar response)
-   services/ → Business logic (aturan perniagaan)
-   models/   → Data structures
-   db/       → Database access
-   config/   → Konfigurasi
-
-3. DEPENDENCY DIRECTION
-   handlers → services → db
-   (lapisan atas bergantung pada lapisan bawah, bukan sebaliknya)
-
-4. ERROR TYPES EARLY
-   Definisikan AppError dari awal.
-   Semua fungsi return Result<T, AppError>.
+```text
+web    → 422
+import → Ali disimpan dengan RM17
 ```
+
+Tiada siapa menulis pepijat. Peraturan itu hanya tinggal di tempat yang salah: di dalam **satu pintu**, dan bukan di dalam rumah.
+
+Struktur aplikasi bukan tentang nama folder. Ia menjawab satu soalan: **apabila pintu baharu dibuka, adakah peraturan mengikutnya?**
+
+> 🐘 **Dari PHP:** `simpan_staf.php` dan `cron_import.php`, masing-masing dengan `INSERT` sendiri. Masalah yang sama, dan penyelesaian yang sama. Rust menambah satu perkara: `mod` dan `pub` membolehkan pengkompil menolak jalan pintas ke fungsi `db`.
+
+## 🤔 Fikir Dulu
+
+1. Fungsi yang menyemak gaji minimum memulangkan `StatusCode::UNPROCESSABLE_ENTITY`. Apa masalahnya apabila import memanggilnya?
+2. Semua kod anda berada di bawah `main.rs`. Bolehkah `tests/staf.rs` memanggilnya?
+3. `.gitignore` anda mengandungi `.env`. Adakah `.env.production` selamat?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Import tiada HTTP. Peraturan yang bercakap HTTP hanya boleh digunakan oleh satu pintu. [Bab 1](#bab-1-arah-kebergantungan-).
+2. Tidak. [Struktur 1](#struktur-1-rest-api--axum--sqlx-).
+3. Tidak. Git akan menyimpannya. [Konvensyen](#konvensyen-fail-env).
+</details>
+
+## 🗺️ Visual: Satu Rumah, Banyak Pintu
+
+```text
+     PINTU                      PERATURAN                STORAN
+     tahu HTTP / CSV / clap     tahu perniagaan          tahu SQL
+
+  handlers/staf.rs ──────┐
+     JSON → DaftarStaf   │
+                         ├──►  services/staf.rs  ──►  db/staf.rs  ──►  MySQL
+  bin/import.rs ─────────┤       daftar()                simpan()
+     CSV → DaftarStaf    │       dapatkan()              cari()
+                         │
+  tests/staf.rs ─────────┘
+                              ◄── Err(Ralat::TidakSah) ──
+  422 + JSON  ◄── handlers     tiada nombor HTTP
+  "rekod 2: …" ◄── import
+
+  Anak panah pergi ke KANAN sahaja. services tidak pernah `use axum`.
+```
+
+## 📌 Analogi: Restoran
+
+| Restoran | Aplikasi |
+|---|---|
+| Kaunter, *drive-through*, aplikasi telefon | handler, import, CLI |
+| Dapur dengan satu buku resipi | `services` |
+| Bilik stor | `db` |
+| Pelayan menyampaikan "ikan habis" dengan sopan | handler menukar `Ralat` kepada 409 |
+| Tukang masak tidak bertanya anda datang dari kaunter mana | `services` tidak tahu tentang HTTP |
+| Pelanggan tidak masuk ke bilik stor | `mod db;` tanpa `pub` |
+
+---
+
+## Peta Pembelajaran
+
+| Bahagian | Soalan |
+|---|---|
+| Bab 1 | Lapisan mana boleh memanggil lapisan mana? |
+| Struktur 1 | Bagaimana sebuah REST API disusun, fail demi fail? |
+| Struktur 2 | Apa yang bertambah untuk laman HTML? |
+| Struktur 3 | Bagaimana dengan alat CLI? |
+| Struktur 4 | Bila satu crate tidak lagi cukup? |
+| Konvensyen | Nama, `.env`, `.gitignore` dan ujian |
+
+---
+
+# BAB 1: Arah Kebergantungan 🧭
+
+| Lapisan | Kerja | Boleh `use` | Tidak boleh |
+|---|---|---|---|
+| `handlers/` | terjemah HTTP masuk dan keluar | `services`, `models`, `axum` | SQL, peraturan |
+| `services/` | peraturan, turutan kerja, transaksi | `db`, `models` | `axum`, `clap` |
+| `db/` | SQL | `sqlx`, `models` | peraturan, HTTP |
+| `models/` | struct yang dikongsi | hampir tiada apa-apa | semua lapisan di atas |
+
+Projek lain menggunakan nama lain: `controllers` dan `repository`, contohnya. Nama tidak penting. **Arah** yang penting.
+
+Tiga soalan untuk menentukan tempat:
+
+1. *Adakah import malam memerlukannya juga?* Ya → `services`.
+2. *Adakah ia masih benar jika tiada web?* Ya → `services`.
+3. *Adakah ia menyebut nama lajur?* Ya → `db`.
+
+Semakan yang pantas, dan sesuai untuk CI:
+
+```bash
+grep -rnE 'axum|StatusCode' src/services src/db src/error.rs && echo "HTTP bocor ke dalam"
+```
+
+### Ralat juga mempunyai arah
+
+`services` memulangkan ralat **perniagaan**: `EmelDigunakan`. Pintu memutuskan maksudnya: 409 bagi HTTP, "rekod 3: …" bagi import. Jika `services` memulangkan `StatusCode`, setiap pintu lain mesti memahami HTTP.
+
+### Bila lapisan itu terlalu banyak?
+
+Aplikasi dengan tiga laluan dan satu jadual tidak memerlukan empat folder. Mulakan dengan `main.rs`, `lib.rs`, dan satu fail bagi setiap bahagian. Pecahkan apabila anda **berasa sakit**: pintu kedua muncul, atau fail melebihi beberapa ratus baris.
+
+`services` yang hanya memanggil `db` tanpa menambah apa-apa pun boleh diterima, seperti `dapatkan` di bawah. Ia menyimpan tempat untuk peraturan yang akan datang. *Trait* `StafRepository` dengan satu pelaksanaan sahaja lebih sukar dipertahankan. Tambah *trait* apabila pelaksanaan kedua benar-benar wujud.
 
 ---
 
 # STRUKTUR 1: REST API — Axum + SQLx 🌐
 
-## Untuk Projek Sederhana (Satu Crate)
-
-```
-kada-api/
+```text
+api-staf/
 ├── Cargo.toml
-├── .env
-├── .env.example
-├── .gitignore
-├── README.md
-│
-├── migrations/                    ← SQL migrations
-│   ├── 001_buat_jadual_pekerja.sql
-│   ├── 002_buat_jadual_kehadiran.sql
-│   └── 003_tambah_indeks.sql
-│
+├── .env.example              ← di-commit. .env tidak
+├── migrations/
+│   └── 0001_staf.sql
 ├── src/
-│   ├── main.rs                    ← entry point, setup server
-│   ├── lib.rs                     ← (optional) untuk testing
-│   │
-│   ├── config.rs                  ← baca env variables
-│   ├── error.rs                   ← AppError + IntoResponse
-│   ├── state.rs                   ← AppState (db pool, redis, dll)
-│   │
-│   ├── models/                    ← data structures
-│   │   ├── mod.rs
-│   │   ├── pekerja.rs
-│   │   └── kehadiran.rs
-│   │
-│   ├── db/                        ← database queries
-│   │   ├── mod.rs
-│   │   ├── pekerja.rs
-│   │   └── kehadiran.rs
-│   │
-│   ├── handlers/                  ← HTTP handlers (thin layer!)
-│   │   ├── mod.rs
-│   │   ├── pekerja.rs
-│   │   └── kehadiran.rs
-│   │
-│   ├── services/                  ← business logic
-│   │   ├── mod.rs
-│   │   ├── auth.rs
-│   │   └── kehadiran.rs
-│   │
-│   ├── middleware/                ← axum middleware
-│   │   ├── mod.rs
-│   │   ├── auth.rs
-│   │   └── logging.rs
-│   │
-│   └── routes.rs                  ← semua routes dalam satu tempat
-│
-└── tests/
-    ├── common/
-    │   └── mod.rs                 ← test helpers
-    ├── test_pekerja.rs
-    └── test_kehadiran.rs
+│   ├── main.rs               ← 4 baris
+│   ├── lib.rs                ← run(): segala yang berlaku semasa mula
+│   ├── config.rs             ← satu-satunya std::env::var
+│   ├── state.rs              ← AppState
+│   ├── error.rs              ← Ralat perniagaan
+│   ├── routes.rs             ← senarai laluan
+│   ├── handlers/{mod,staf}.rs
+│   ├── services/{mod,staf}.rs
+│   ├── db/{mod,staf}.rs
+│   ├── models/{mod,staf}.rs
+│   └── bin/import.rs         ← pintu kedua
+└── tests/staf.rs
 ```
 
----
-
-## Cargo.toml — REST API
+Setiap `mod.rs` hanya mengandungi `pub mod staf;`, kecuali `handlers/mod.rs`. Semua fail di bawah disalin daripada projek yang kami jalankan.
 
 ```toml
 [package]
-name    = "kada-api"
+name = "api-staf"
 version = "0.1.0"
 edition = "2024"
-
-[[bin]]
-name = "kada-api"
-path = "src/main.rs"
-
-[[bin]]
-name = "migrate"
-path = "src/bin/migrate.rs"
+default-run = "api-staf"
 
 [dependencies]
-# Async runtime
-tokio    = { version = "1", features = ["full"] }
-
-# Web framework
-axum           = "0.8"
-tower          = "0.5"
-tower-http     = { version = "0.6", features = ["cors", "trace", "timeout"] }
-
-# Database
-sqlx = { version = "0.9", features = [
-    "runtime-tokio", "tls-rustls",
-    "mysql",           # atau "postgres"
-    "macros",          # query! macro
-    "chrono",          # DateTime support
-    "uuid",
-] }
-
-# Cache
-redis         = { version = "1", features = ["tokio-comp"] }
-deadpool-redis = "0.23"
-
-# Serialization
-serde      = { version = "1", features = ["derive"] }
+anyhow = "1"
+axum = "0.8"
+csv = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-# Authentication
-jsonwebtoken = { version = "12", features = ["rust_crypto"] }  # 12: pilih backend (Web Security)
-bcrypt       = "0.15"
-
-# Validation
-validator = { version = "0.20", features = ["derive"] }
-
-# Error handling
+sqlx = { version = "0.9", features = ["mysql", "runtime-tokio", "tls-rustls"] }
 thiserror = "2"
-anyhow    = "1"
-
-# Config
-dotenvy = "0.15"
-config  = "0.14"
-
-# Logging
-tracing            = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-
-# Utilities
-uuid    = { version = "1", features = ["v4", "serde"] }
-chrono  = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-tokio-test  = "0.4"
-axum-test   = "21"       # versi 21.x serasi axum 0.8
-sqlx        = { version = "0.9", features = ["migrate"] }  # untuk #[sqlx::test]
+tower = { version = "0.5", features = ["util"] }
 ```
 
----
+### Permulaan: `main.rs` nipis, `lib.rs` memegang semuanya
 
-## Fail-fail Utama
-
-> Contoh ringkas sahaja. Untuk validasi semasa startup, rahsia (`SecretString`, `Debug`
-> yang disorok), `.env` dan config berlapis, lihat
-> [Configuration Management](config_management.md).
-
-```rust
-// src/config.rs
-use serde::Deserialize;
-
-// Tiada derive(Debug): database_url dan jwt_secret ialah rahsia.
-#[derive(Deserialize, Clone)]
-pub struct Config {
-    pub host:       String,
-    pub port:       u16,
-    pub database_url: String,
-    pub redis_url:  String,
-    pub jwt_secret: String,
-    pub log_level:  String,
-}
-
-impl Config {
-    pub fn dari_env() -> Result<Self, config::ConfigError> {
-        // Abaikan HANYA "tiada fail"; .env rosak dimuat separuh kalau ralat ditelan.
-        if let Err(e) = dotenvy::dotenv() {
-            if !e.not_found() {
-                panic!("Fail .env rosak: {e}");
-            }
-        }
-
-        config::Config::builder()
-            .set_default("host",      "0.0.0.0")?
-            .set_default("port",      8080)?
-            .set_default("log_level", "info")?
-            .add_source(config::Environment::default())
-            .build()?
-            .try_deserialize()
-    }
-}
-```
-
-```rust
-// src/error.rs
-use axum::{http::StatusCode, response::{IntoResponse, Json}};
-use serde_json::json;
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum AppError {
-    #[error("Tidak dijumpai: {0}")]
-    TidakJumpai(String),
-
-    #[error("Tidak dibenarkan")]
-    TidakDibenarkan,
-
-    #[error("Input tidak sah: {0}")]
-    InputTidakSah(String),
-
-    #[error("Konflik: {0}")]
-    Konflik(String),
-
-    #[error("Database error: {0}")]
-    Database(#[from] sqlx::Error),
-
-    #[error("Redis error: {0}")]
-    Redis(#[from] redis::RedisError),
-
-    #[error("Ralat dalaman: {0}")]
-    Dalaman(String),
-}
-
-impl IntoResponse for AppError {
-    fn into_response(self) -> axum::response::Response {
-        let (status, mesej) = match &self {
-            AppError::TidakJumpai(m)    => (StatusCode::NOT_FOUND, m.clone()),
-            AppError::TidakDibenarkan   => (StatusCode::UNAUTHORIZED,
-                                            "Tidak dibenarkan".into()),
-            AppError::InputTidakSah(m)  => (StatusCode::UNPROCESSABLE_ENTITY, m.clone()),
-            AppError::Konflik(m)        => (StatusCode::CONFLICT, m.clone()),
-            AppError::Database(e)       => {
-                tracing::error!("DB error: {}", e);
-                (StatusCode::INTERNAL_SERVER_ERROR, "Ralat pangkalan data".into())
-            }
-            AppError::Redis(e)          => {
-                tracing::error!("Redis error: {}", e);
-                (StatusCode::INTERNAL_SERVER_ERROR, "Ralat cache".into())
-            }
-            AppError::Dalaman(m)        => {
-                tracing::error!("Ralat dalaman: {}", m);
-                (StatusCode::INTERNAL_SERVER_ERROR, "Ralat dalaman".into())
-            }
-        };
-
-        (status, Json(json!({ "ralat": mesej, "kod": status.as_u16() }))).into_response()
-    }
-}
-
-pub type AppResult<T> = Result<T, AppError>;
-```
-
-```rust
-// src/state.rs
-use sqlx::MySqlPool;
-use deadpool_redis::Pool as RedisPool;
-use crate::config::Config;
-
-#[derive(Clone)]
-pub struct AppState {
-    pub db:     MySqlPool,
-    pub redis:  RedisPool,
-    pub config: Config,
-}
-
-impl AppState {
-    pub async fn baru(config: Config) -> Result<Self, Box<dyn std::error::Error>> {
-        // Database pool
-        let db = sqlx::MySqlPool::connect(&config.database_url).await?;
-
-        // Redis pool
-        let redis = deadpool_redis::Config::from_url(&config.redis_url)
-            .create_pool(Some(deadpool_redis::Runtime::Tokio1))?;
-
-        Ok(AppState { db, redis, config })
-    }
-}
-```
-
-```rust
-// src/models/pekerja.rs
-use serde::{Serialize, Deserialize};
-use sqlx::FromRow;
-use uuid::Uuid;
-use chrono::NaiveDateTime;
-use validator::Validate;
-
-// ── DB Model (dari database) ──────────────────────────────────
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct Pekerja {
-    pub id:         u32,
-    pub uuid:       String,
-    pub no_pekerja: String,
-    pub nama:       String,
-    pub bahagian:   String,
-    pub gaji:       f64,
-    pub aktif:      bool,
-    pub dibuat_pada: NaiveDateTime,
-}
-
-// ── Request DTO (dari klien) ──────────────────────────────────
-#[derive(Debug, Deserialize, Validate)]
-pub struct BuatPekerja {
-    #[validate(length(min = 1, max = 20, message = "No pekerja 1-20 aksara"))]
-    pub no_pekerja: String,
-
-    #[validate(length(min = 2, max = 100, message = "Nama 2-100 aksara"))]
-    pub nama:       String,
-
-    #[validate(length(min = 1, message = "Bahagian diperlukan"))]
-    pub bahagian:   String,
-
-    #[validate(range(min = 0.0, message = "Gaji tidak boleh negatif"))]
-    pub gaji:       f64,
-}
-
-// ── Response DTO (ke klien) ───────────────────────────────────
-#[derive(Debug, Serialize)]
-pub struct PekerjaResponse {
-    pub id:         u32,
-    pub no_pekerja: String,
-    pub nama:       String,
-    pub bahagian:   String,
-    pub gaji:       f64,
-    pub aktif:      bool,
-}
-
-impl From<Pekerja> for PekerjaResponse {
-    fn from(p: Pekerja) -> Self {
-        PekerjaResponse {
-            id:         p.id,
-            no_pekerja: p.no_pekerja,
-            nama:       p.nama,
-            bahagian:   p.bahagian,
-            gaji:       p.gaji,
-            aktif:      p.aktif,
-        }
-    }
-}
-
-// ── Generic API Response ──────────────────────────────────────
-#[derive(Debug, Serialize)]
-pub struct ApiResponse<T: Serialize> {
-    pub berjaya: bool,
-    pub data:    Option<T>,
-    pub mesej:   Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    pub fn ok(data: T) -> Self {
-        ApiResponse { berjaya: true, data: Some(data), mesej: None }
-    }
-}
-
-impl ApiResponse<()> {
-    pub fn mesej(mesej: &str) -> Self {
-        ApiResponse { berjaya: true, data: None, mesej: Some(mesej.into()) }
-    }
-}
-```
-
-```rust
-// src/db/pekerja.rs
-use sqlx::MySqlPool;
-use crate::{error::AppResult, models::pekerja::*};
-
-pub async fn senarai(
-    db: &MySqlPool,
-    bahagian: Option<&str>,
-    had: u32,
-    offset: u32,
-) -> AppResult<Vec<Pekerja>> {
-    let pekerja = if let Some(b) = bahagian {
-        sqlx::query_as!(
-            Pekerja,
-            "SELECT * FROM pekerja WHERE bahagian = ? AND aktif = 1 LIMIT ? OFFSET ?",
-            b, had, offset
-        )
-        .fetch_all(db)
-        .await?
-    } else {
-        sqlx::query_as!(
-            Pekerja,
-            "SELECT * FROM pekerja WHERE aktif = 1 LIMIT ? OFFSET ?",
-            had, offset
-        )
-        .fetch_all(db)
-        .await?
-    };
-
-    Ok(pekerja)
-}
-
-pub async fn dapatkan_satu(db: &MySqlPool, id: u32) -> AppResult<Pekerja> {
-    sqlx::query_as!(
-        Pekerja,
-        "SELECT * FROM pekerja WHERE id = ?",
-        id
-    )
-    .fetch_optional(db)
-    .await?
-    .ok_or_else(|| crate::error::AppError::TidakJumpai(
-        format!("Pekerja ID {} tidak dijumpai", id)
-    ))
-}
-
-pub async fn simpan(db: &MySqlPool, data: &BuatPekerja) -> AppResult<u32> {
-    // Semak duplikat
-    let ada: bool = sqlx::query_scalar!(
-        "SELECT EXISTS(SELECT 1 FROM pekerja WHERE no_pekerja = ?)",
-        data.no_pekerja
-    )
-    .fetch_one(db)
-    .await?
-    .map(|v| v > 0)
-    .unwrap_or(false);
-
-    if ada {
-        return Err(crate::error::AppError::Konflik(
-            format!("No pekerja '{}' sudah wujud", data.no_pekerja)
-        ));
-    }
-
-    let id = sqlx::query!(
-        "INSERT INTO pekerja (no_pekerja, nama, bahagian, gaji) VALUES (?, ?, ?, ?)",
-        data.no_pekerja, data.nama, data.bahagian, data.gaji
-    )
-    .execute(db)
-    .await?
-    .last_insert_id();
-
-    Ok(id as u32)
-}
-```
-
-```rust
-// src/handlers/pekerja.rs
-use axum::{
-    extract::{State, Path, Query, Json},
-    http::StatusCode,
-    response::IntoResponse,
-};
-use serde::Deserialize;
-use validator::Validate;
-
-use crate::{
-    state::AppState,
-    error::{AppError, AppResult},
-    models::pekerja::*,
-    db,
-};
-
-#[derive(Debug, Deserialize)]
-pub struct QueryParam {
-    pub bahagian: Option<String>,
-    pub halaman:  Option<u32>,
-    pub saiz:     Option<u32>,
-}
-
-pub async fn senarai(
-    State(state): State<AppState>,
-    Query(q): Query<QueryParam>,
-) -> AppResult<impl IntoResponse> {
-    let halaman = q.halaman.unwrap_or(1).max(1);
-    let saiz    = q.saiz.unwrap_or(20).min(100);
-    let offset  = (halaman - 1) * saiz;
-
-    let pekerja = db::pekerja::senarai(
-        &state.db,
-        q.bahagian.as_deref(),
-        saiz,
-        offset,
-    ).await?;
-
-    let response: Vec<PekerjaResponse> = pekerja.into_iter()
-        .map(PekerjaResponse::from)
-        .collect();
-
-    Ok((StatusCode::OK, Json(ApiResponse::ok(response))))
-}
-
-pub async fn dapatkan(
-    State(state): State<AppState>,
-    Path(id): Path<u32>,
-) -> AppResult<impl IntoResponse> {
-    let pekerja = db::pekerja::dapatkan_satu(&state.db, id).await?;
-    Ok((StatusCode::OK, Json(ApiResponse::ok(PekerjaResponse::from(pekerja)))))
-}
-
-pub async fn buat(
-    State(state): State<AppState>,
-    Json(body): Json<BuatPekerja>,
-) -> AppResult<impl IntoResponse> {
-    // Validate input
-    body.validate()
-        .map_err(|e| AppError::InputTidakSah(e.to_string()))?;
-
-    let id = db::pekerja::simpan(&state.db, &body).await?;
-    let pekerja = db::pekerja::dapatkan_satu(&state.db, id).await?;
-
-    Ok((StatusCode::CREATED, Json(ApiResponse::ok(PekerjaResponse::from(pekerja)))))
-}
-```
-
-```rust
-// src/routes.rs
-use axum::{Router, routing::{get, post, put, delete}};
-use crate::{handlers, state::AppState, middleware};
-
-pub fn bina_router(state: AppState) -> Router {
-    let laluan_awam = Router::new()
-        .route("/sihat", get(handlers::am::sihat));
-
-    let laluan_api = Router::new()
-        .route("/pekerja",      get(handlers::pekerja::senarai)
-                                .post(handlers::pekerja::buat))
-        .route("/pekerja/{id}",  get(handlers::pekerja::dapatkan)
-                                .put(handlers::pekerja::kemaskini)
-                                .delete(handlers::pekerja::padam))
-        .route("/kehadiran",    get(handlers::kehadiran::senarai)
-                                .post(handlers::kehadiran::daftar))
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            middleware::auth::semak_jwt,
-        ));
-
-    Router::new()
-        .merge(laluan_awam)
-        .nest("/api/v1", laluan_api)
-        .with_state(state)
+```rust,ignore
+// src/main.rs
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    api_staf::run().await
 }
 ```
 
 ```rust,ignore
-// src/main.rs
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-
-mod config;
-mod error;
-mod state;
-mod models;
+// src/lib.rs
+pub mod config;
 mod db;
+pub mod error;
 mod handlers;
-mod services;
-mod middleware;
+pub mod models;
 mod routes;
+pub mod services;
+pub mod state;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Config
+pub use routes::router;
+
+use tracing_subscriber::EnvFilter;
+
+/// Segala yang berlaku semasa mula. `main` hanya memanggil fungsi ini.
+pub async fn run() -> anyhow::Result<()> {
+    let tapis = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt().with_env_filter(tapis).init();
+
     let config = config::Config::dari_env()?;
+    let state = state::AppState::baru(&config).await?;
+    sqlx::migrate!().run(&state.db).await?;
 
-    // Logging
-    tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "info".into()))
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
-    tracing::info!("Memulakan {} v{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
-
-    // State
-    let state = state::AppState::baru(config.clone()).await?;
-
-    // Router
-    let app = routes::bina_router(state)
-        .layer(tower_http::cors::CorsLayer::permissive())
-        .layer(tower_http::trace::TraceLayer::new_for_http());
-
-    let alamat = format!("{}:{}", config.host, config.port);
-    let pendengar = tokio::net::TcpListener::bind(&alamat).await?;
-
-    tracing::info!("Server berjalan pada http://{}", alamat);
-    axum::serve(pendengar, app).await?;
-
+    let pendengar = tokio::net::TcpListener::bind(config.alamat).await?;
+    tracing::info!(alamat = %config.alamat, "sedia");
+    axum::serve(pendengar, router(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
     Ok(())
 }
 ```
 
----
+Ujian dalam `tests/` ialah crate yang berasingan. Ia hanya boleh melihat **library**. Kod yang tinggal di bawah `main.rs` tidak boleh diuji dari situ, dan `bin/import.rs` pun tidak boleh menggunakannya ([Ralat 1](#ralat-1-e0433-ujian-yang-tidak-nampak-kod-anda)).
 
+`mod db;` dan `mod handlers;` tanpa `pub`: import **tidak boleh** memanggil `db::staf::simpan` terus. Jalan pintas dalam senario kini ditolak oleh pengkompil. Ia bukan tembok penuh: `AppState.db` masih `pub`, jadi import yang degil boleh menulis `INSERT` sendiri melalui kolam itu. Semakan kod masih diperlukan.
+
+```rust,ignore
+// src/config.rs
+use anyhow::Context;
+use std::net::SocketAddr;
+
+/// Satu-satunya fail yang memanggil `std::env::var`. Tiada `Debug`: ada rahsia di dalamnya.
+pub struct Config {
+    pub alamat: SocketAddr,
+    pub database_url: String,
+}
+
+impl Config {
+    pub fn dari_env() -> anyhow::Result<Self> {
+        let alamat = std::env::var("ALAMAT").unwrap_or_else(|_| "127.0.0.1:3000".into());
+        Ok(Config {
+            alamat: alamat.parse().context("ALAMAT mesti seperti 127.0.0.1:3000")?,
+            database_url: std::env::var("DATABASE_URL").context("DATABASE_URL belum ditetapkan")?,
+        })
+    }
+}
+```
+
+```rust,ignore
+// src/state.rs
+use crate::config::Config;
+use sqlx::MySqlPool;
+
+/// Apa yang dikongsi oleh semua handler. Murah untuk di-`clone`: kolam ialah `Arc`.
+#[derive(Clone)]
+pub struct AppState {
+    pub db: MySqlPool,
+}
+
+impl AppState {
+    pub async fn baru(config: &Config) -> anyhow::Result<Self> {
+        Ok(AppState { db: MySqlPool::connect(&config.database_url).await? })
+    }
+}
+```
+
+`run()` membaca persekitaran sebenar. Ia **tidak** memuatkan `.env`. Semasa pembangunan:
+
+```bash
+DATABASE_URL='mysql://buku:kata@127.0.0.1:3306/latihan' cargo run          # Bash
+$env:DATABASE_URL = 'mysql://buku:kata@127.0.0.1:3306/latihan'; cargo run  # PowerShell
+```
+
+Mahu fail `.env`? Tambah `dotenvy` pada baris pertama `run()`, dengan cara yang betul: [Configuration › Bab 3](config_management.md#bab-3-fail-env-dengan-dotenvy-).
+
+Lalai `127.0.0.1`, bukan `0.0.0.0`: aplikasi yang baru dimuat turun tidak patut terus terbuka kepada rangkaian. Untuk `SecretString` dan mengumpul semua ralat tetapan sekali gus: [Configuration](config_management.md).
+
+### Dalam: model, ralat, peraturan, SQL
+
+```rust,ignore
+// src/models/staf.rs
+use serde::{Deserialize, Serialize};
+
+/// Baris dalam jadual.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct Staf {
+    pub id: i32,
+    pub nama: String,
+    pub emel: String,
+    pub gaji_sen: i64,
+}
+
+/// Permintaan untuk mendaftar. Datang daripada JSON **atau** CSV.
+#[derive(Debug, Deserialize)]
+pub struct DaftarStaf {
+    pub nama: String,
+    pub emel: String,
+    pub gaji_sen: i64,
+}
+```
+
+```rust,ignore
+// src/error.rs
+/// Apa yang boleh gagal dalam perniagaan ini. Tiada nombor HTTP di sini.
+#[derive(Debug, thiserror::Error)]
+pub enum Ralat {
+    #[error("{0}")]
+    TidakSah(&'static str),
+    #[error("staf tidak dijumpai")]
+    TiadaStaf,
+    #[error("emel sudah digunakan")]
+    EmelDigunakan,
+    #[error("ralat pangkalan data")]
+    Db(#[from] sqlx::Error),
+}
+```
+
+```rust,ignore
+// src/services/staf.rs
+use crate::{db, error::Ralat, models::staf::*};
+use sqlx::MySqlPool;
+
+pub const GAJI_MIN_SEN: i64 = 170_000;
+
+/// Satu-satunya cara seorang staf didaftarkan, dari mana-mana pintu.
+pub async fn daftar(pool: &MySqlPool, mut baharu: DaftarStaf) -> Result<Staf, Ralat> {
+    baharu.nama = baharu.nama.trim().to_string();
+    baharu.emel = baharu.emel.trim().to_lowercase();
+    if baharu.nama.is_empty() {
+        return Err(Ralat::TidakSah("nama diperlukan"));
+    }
+    if !baharu.emel.contains('@') {
+        return Err(Ralat::TidakSah("emel tidak sah"));
+    }
+    if baharu.gaji_sen < GAJI_MIN_SEN {
+        return Err(Ralat::TidakSah("gaji di bawah minimum"));
+    }
+    let id = db::staf::simpan(pool, &baharu).await?;
+    Ok(Staf { id, nama: baharu.nama, emel: baharu.emel, gaji_sen: baharu.gaji_sen })
+}
+
+pub async fn dapatkan(pool: &MySqlPool, id: i32) -> Result<Staf, Ralat> {
+    db::staf::cari(pool, id).await?.ok_or(Ralat::TiadaStaf)
+}
+```
+
+```rust,ignore
+// src/db/staf.rs
+use crate::{error::Ralat, models::staf::*};
+use sqlx::MySqlPool;
+
+pub async fn cari(pool: &MySqlPool, id: i32) -> Result<Option<Staf>, Ralat> {
+    let staf = sqlx::query_as("SELECT id, nama, emel, gaji_sen FROM staf WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(staf)
+}
+
+pub async fn simpan(pool: &MySqlPool, s: &DaftarStaf) -> Result<i32, Ralat> {
+    let hasil = sqlx::query("INSERT INTO staf (nama, emel, gaji_sen) VALUES (?, ?, ?)")
+        .bind(&s.nama)
+        .bind(&s.emel)
+        .bind(s.gaji_sen)
+        .execute(pool)
+        .await
+        .map_err(|e| match e.as_database_error() {
+            Some(d) if d.is_unique_violation() => Ralat::EmelDigunakan,
+            _ => Ralat::Db(e),
+        })?;
+    i32::try_from(hasil.last_insert_id()).map_err(|e| Ralat::Db(sqlx::Error::Decode(e.into())))
+}
+```
+
+```sql
+-- migrations/0001_staf.sql
+CREATE TABLE staf (
+    id       INT AUTO_INCREMENT PRIMARY KEY,
+    nama     VARCHAR(100) NOT NULL,
+    emel     VARCHAR(190) NOT NULL UNIQUE,
+    gaji_sen BIGINT       NOT NULL
+);
+```
+
+Tiga pilihan yang mudah terlepas pandang:
+
+- **`gaji_sen: i64`**, bukan `gaji: f64`. [Currency](currency_handling_rust.md).
+- **Emel berulang ditangkap daripada kekangan `UNIQUE`**, bukan dengan `SELECT` dahulu. Dua permintaan serentak boleh lulus `SELECT` bersama-sama.
+- **Kekangan itu diterjemah di dalam `db`**, kerana hanya `db` yang tahu tentang indeks.
+
+### Pintu pertama: HTTP
+
+```rust,ignore
+// src/handlers/mod.rs
+pub mod staf;
+
+use crate::error::Ralat;
+use axum::{Json, http::StatusCode, response::IntoResponse, response::Response};
+
+/// Di SINI ralat perniagaan menjadi HTTP. Tiada fail lain yang tahu nombor-nombor ini.
+impl IntoResponse for Ralat {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Ralat::TidakSah(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Ralat::TiadaStaf => StatusCode::NOT_FOUND,
+            Ralat::EmelDigunakan => StatusCode::CONFLICT,
+            Ralat::Db(e) => {
+                tracing::error!(ralat = ?e, "pangkalan data"); // butiran ke log sahaja
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        };
+        (status, Json(serde_json::json!({ "ralat": self.to_string() }))).into_response()
+    }
+}
+```
+
+```rust,ignore
+// src/handlers/staf.rs
+use crate::{error::Ralat, models::staf::*, services, state::AppState};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+
+pub async fn daftar(
+    State(s): State<AppState>,
+    Json(baharu): Json<DaftarStaf>,
+) -> Result<(StatusCode, Json<Staf>), Ralat> {
+    Ok((StatusCode::CREATED, Json(services::staf::daftar(&s.db, baharu).await?)))
+}
+
+pub async fn dapatkan(State(s): State<AppState>, Path(id): Path<i32>) -> Result<Json<Staf>, Ralat> {
+    Ok(Json(services::staf::dapatkan(&s.db, id).await?))
+}
+```
+
+```rust,ignore
+// src/routes.rs
+use crate::{handlers::staf, state::AppState};
+use axum::{
+    Router,
+    routing::{get, post},
+};
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/staf", post(staf::daftar))
+        .route("/api/staf/{id}", get(staf::dapatkan))
+        .with_state(state)
+}
+```
+
+Handler itu satu baris. Itu tandanya ia di tempat yang betul. `impl IntoResponse` berada di `handlers`, bukan `error.rs`, jadi `error.rs` kekal bebas daripada HTTP.
+
+### Pintu kedua: import
+
+```rust,ignore
+// src/bin/import.rs
+//! Pintu kedua: `import < staf.csv`
+use api_staf::{config::Config, models::staf::DaftarStaf, services, state::AppState};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let state = AppState::baru(&Config::dari_env()?).await?;
+    let mut fail = csv::Reader::from_reader(std::io::stdin());
+    for (i, baris) in fail.deserialize::<DaftarStaf>().enumerate() {
+        match services::staf::daftar(&state.db, baris?).await {
+            Ok(s) => println!("{}: id {}", s.nama, s.id),
+            Err(e) => eprintln!("rekod {}: {e}", i + 1),
+        }
+    }
+    Ok(())
+}
+```
+
+Kami menjalankan pelayan, kemudian menghantar rekod yang sama melalui kedua-dua pintu:
+
+```text
+$ cargo run --bin import < staf.csv
+Amin: id 1
+rekod 2: gaji di bawah minimum
+rekod 3: emel sudah digunakan
+
+$ curl -X POST http://127.0.0.1:3000/api/staf … '{"nama":"Mei","emel":"mei@example.com","gaji_sen":1}'
+{"ralat":"gaji di bawah minimum"}        (422)
+```
+
+Satu peraturan. Dua pintu. Dua bahasa.
+
+### Ujian ikut lapisan
+
+```rust,ignore
+// tests/staf.rs
+use api_staf::{error::Ralat, models::staf::DaftarStaf, router, services, state::AppState};
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use sqlx::MySqlPool;
+use tower::ServiceExt; // oneshot
+
+fn siti(gaji_sen: i64) -> DaftarStaf {
+    DaftarStaf { nama: " Siti ".into(), emel: "SITI@example.com".into(), gaji_sen }
+}
+
+/// Peraturan diuji TANPA HTTP.
+#[sqlx::test]
+async fn gaji_di_bawah_minimum_ditolak(pool: MySqlPool) {
+    assert!(matches!(services::staf::daftar(&pool, siti(1)).await, Err(Ralat::TidakSah(_))));
+}
+
+#[sqlx::test]
+async fn emel_yang_sama_ditolak(pool: MySqlPool) -> Result<(), Ralat> {
+    let s = services::staf::daftar(&pool, siti(200_000)).await?;
+    assert_eq!((s.nama.as_str(), s.emel.as_str()), ("Siti", "siti@example.com"));
+    assert!(matches!(services::staf::daftar(&pool, siti(200_000)).await, Err(Ralat::EmelDigunakan)));
+    Ok(())
+}
+
+/// HTTP hanya diuji untuk terjemahannya.
+#[sqlx::test]
+async fn ralat_menjadi_status(pool: MySqlPool) {
+    let app = router(AppState { db: pool });
+    let hantar = |gaji: i64| {
+        let badan = format!(r#"{{"nama":"Siti","emel":"siti@example.com","gaji_sen":{gaji}}}"#);
+        let req = Request::post("/api/staf").header("content-type", "application/json").body(Body::from(badan)).unwrap();
+        app.clone().oneshot(req)
+    };
+    assert_eq!(hantar(1).await.unwrap().status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(hantar(200_000).await.unwrap().status(), StatusCode::CREATED);
+    assert_eq!(hantar(200_000).await.unwrap().status(), StatusCode::CONFLICT);
+
+    let req = Request::get("/api/staf/99").body(Body::empty()).unwrap();
+    assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+```
+
+`#[sqlx::test]` membuat satu pangkalan data baharu bagi **setiap** ujian, menjalankan `migrations/`, dan membuangnya jika ujian itu lulus. Pengguna MySQL anda memerlukan kebenaran untuk pangkalan data yang bernama `_sqlx_test_…`:
+
+```sql
+GRANT ALL ON `\_sqlx\_test\_%`.* TO 'buku'@'localhost';   -- pelayan pembangunan SAHAJA
+```
+
+Tanpanya: `Access denied for user … to database '_sqlx_test_…'`. Lagi tentang ujian: [Unit Testing](unit_testing.md).
+
+---
 # STRUKTUR 2: Web App — Axum + Askama + SQLx 🖥️
 
-```
-kada-web/
-├── Cargo.toml
-├── .env
-├── .gitignore
-│
+Lapisan dalam tidak berubah. Hanya pintunya bertukar daripada JSON kepada HTML:
+
+```text
+portal-staf/
+├── askama.toml               ← pilihan
 ├── migrations/
-│   └── 001_init.sql
-│
-├── static/                        ← fail statik
-│   ├── css/
-│   │   └── app.css
-│   ├── js/
-│   │   └── app.js
-│   └── images/
-│
-├── templates/                     ← Askama templates
-│   ├── asas.html                  ← base template
-│   ├── _macros.html               ← reusable macros
-│   ├── halaman_utama.html
-│   ├── auth/
-│   │   ├── log_masuk.html
-│   │   └── daftar.html
-│   └── pekerja/
-│       ├── senarai.html
-│       ├── profil.html
-│       └── borang.html
-│
+├── static/{css,js,vendor}/   ← pustaka JS disimpan sendiri, bukan dari CDN
+├── templates/
+│   ├── asas.html             ← kerangka: {% block isi %}
+│   ├── ralat.html
+│   └── staf/{senarai,borang}.html
 └── src/
-    ├── main.rs
-    ├── config.rs
-    ├── error.rs
-    ├── state.rs
-    ├── filters.rs                 ← custom Askama filters
-    │
-    ├── models/
-    │   ├── mod.rs
-    │   └── pekerja.rs
-    │
-    ├── db/
-    │   ├── mod.rs
-    │   └── pekerja.rs
-    │
+    ├── main.rs  lib.rs  config.rs  state.rs  error.rs  routes.rs
+    ├── filters.rs            ← penapis Askama
+    ├── templates/staf.rs     ← struct #[derive(Template)]
     ├── handlers/
-    │   ├── mod.rs
-    │   ├── auth.rs                ← login, logout, register
-    │   ├── pekerja.rs
-    │   └── api/                   ← JSON API endpoints
-    │       └── mod.rs
-    │
-    ├── services/
-    │   ├── mod.rs
+    │   ├── staf.rs
     │   ├── auth.rs
-    │   └── sesi.rs
-    │
-    └── routes.rs
+    │   └── api/staf.rs       ← JSON, jika perlu
+    └── services/  db/  models/
 ```
+
+- **Dua folder `templates`.** Yang di akar memegang `.html`. Yang di dalam `src` memegang struct Rust.
+- **Handler halaman dan handler API memanggil `services` yang sama.** Bezanya hanya pada bentuk jawapan.
+- **Struct template hanya mempunyai medan yang dipaparkan.** Jangan beri `Staf` penuh jika halaman itu tidak memaparkan gaji.
+
+Projek penuh yang boleh dijalankan: [CRUD](crud.md). Template: [Askama](askama_guide.md). Log masuk dan sesi: [Session](session_management.md).
 
 ---
 
 # STRUKTUR 3: CLI Tool 💻
 
-```
-kada-cli/
-├── Cargo.toml
-├── .env.example
-├── README.md
-│
+```text
+alat-staf/
 └── src/
-    ├── main.rs                    ← entry point, setup clap
-    │
-    ├── cli/                       ← CLI argument definitions
-    │   ├── mod.rs
-    │   └── args.rs
-    │
-    ├── commands/                  ← satu fail per subcommand
-    │   ├── mod.rs
-    │   ├── import.rs              ← `kada-cli import pekerja.csv`
-    │   ├── eksport.rs             ← `kada-cli eksport --format json`
-    │   ├── laporan.rs             ← `kada-cli laporan gaji --bulan 01`
-    │   └── sync.rs                ← `kada-cli sync --server api.example.com`
-    │
-    ├── config.rs
-    ├── error.rs
-    │
-    └── utils/
-        ├── mod.rs
-        ├── format.rs              ← table formatting, progress bar
-        └── fail.rs                ← file helpers
+    ├── main.rs               ← 4 baris
+    ├── lib.rs                ← run(args)
+    ├── args.rs               ← struct clap sahaja
+    ├── arahan/{import,eksport}.rs
+    └── services/
 ```
 
-```toml
-# Cargo.toml — CLI Tool
-[package]
-name    = "kada-cli"
-version = "0.1.0"
-edition = "2024"
-
-[[bin]]
-name = "kada"
-path = "src/main.rs"
-
-[dependencies]
-# CLI parsing
-clap = { version = "4", features = ["derive", "env"] }
-
-# Output formatting
-tabled     = "0.15"        # buat jadual
-indicatif  = "0.17"        # progress bar
-console    = "0.15"        # terminal colors
-dialoguer  = "0.11"        # interactive prompts
-
-# HTTP client (untuk sync dengan API)
-reqwest = { version = "0.12", features = ["json", "blocking"] }
-
-# CSV
-csv   = "1"
-serde = { version = "1", features = ["derive"] }
-
-# Async runtime
-tokio = { version = "1", features = ["full"] }
-
-# Error handling
-thiserror = "2"
-anyhow    = "1"
-
-# Config
-dotenvy = "0.15"
-```
+Di sini, `clap` ialah pintunya. Definisi argumen dan kerja sebenar berada dalam fail yang berlainan:
 
 ```rust
-// src/cli/args.rs
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use std::path::PathBuf;
 
-#[derive(Parser, Debug)]
-#[command(
-    name    = "kada",
-    version = env!("CARGO_PKG_VERSION"),
-    about   = "KADA Mobile CLI Tool",
-    long_about = None,
-)]
-pub struct Cli {
-    /// URL API server
-    #[arg(long, env = "KADA_API_URL", default_value = "http://localhost:3000")]
-    pub api_url: String,
-
-    /// Token autentikasi
-    #[arg(long, env = "KADA_TOKEN")]
-    pub token: Option<String>,
-
-    /// Tahap verbose (guna -v, -vv, -vvv)
-    #[arg(short, long, action = clap::ArgAction::Count)]
-    pub verbose: u8,
-
+#[derive(Parser)]
+#[command(name = "alat-staf")]
+struct Args {
     #[command(subcommand)]
-    pub arahan: Arahan,
+    arahan: Arahan,
 }
 
-#[derive(Subcommand, Debug)]
-pub enum Arahan {
-    /// Import data pekerja dari CSV
+#[derive(Subcommand)]
+enum Arahan {
+    /// Import staf daripada CSV
     Import {
-        /// Laluan fail CSV
-        fail: std::path::PathBuf,
-
-        /// Tindihan rekod yang ada
+        fail: PathBuf,
+        /// Semak sahaja, jangan simpan
         #[arg(long)]
-        tindih: bool,
+        cuba: bool,
     },
-
-    /// Eksport data ke CSV atau JSON
+    /// Eksport semua staf
     Eksport {
-        /// Format output (csv atau json)
-        #[arg(short, long, default_value = "csv")]
-        format: String,
-
-        /// Laluan output
-        #[arg(short, long)]
-        output: Option<std::path::PathBuf>,
-    },
-
-    /// Jana laporan gaji
-    Laporan {
-        #[command(subcommand)]
-        jenis: JenisLaporan,
-    },
-
-    /// Sync dengan server
-    Sync {
-        /// Arah sync (push atau pull)
-        #[arg(default_value = "pull")]
-        arah: String,
+        #[arg(long, value_enum, default_value_t = Format::Csv)]
+        format: Format,
     },
 }
 
-#[derive(Subcommand, Debug)]
-pub enum JenisLaporan {
-    /// Laporan gaji bulanan
-    Gaji {
-        #[arg(short, long)]
-        bulan: u8,
-        #[arg(short, long)]
-        tahun: u32,
-    },
-    /// Laporan kehadiran
-    Kehadiran {
-        #[arg(short, long)]
-        bulan: u8,
-    },
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum Format {
+    Csv,
+    Json,
+}
+
+fn run(args: Args) -> String {
+    match args.arahan {
+        Arahan::Import { fail, cuba } => format!("import {} (cuba: {cuba})", fail.display()),
+        Arahan::Eksport { format } => format!("eksport sebagai {format:?}"),
+    }
+}
+
+fn main() {
+    // Projek sebenar: run(Args::parse()). Di sini kami memberi argumen sendiri
+    for baris in ["alat-staf import staf.csv --cuba", "alat-staf eksport", "alat-staf eksport --format xml"] {
+        match Args::try_parse_from(baris.split(' ')) {
+            Ok(args) => println!("{}", run(args)),
+            Err(e) => println!("{}", e.to_string().lines().next().unwrap_or_default()),
+        }
+    }
 }
 ```
+
+```text
+import staf.csv (cuba: true)
+eksport sebagai Csv
+error: invalid value 'xml' for '--format <FORMAT>'
+```
+
+`format: String` memaksa anda menyemak ejaan di dalam program. `ValueEnum` menolaknya di pintu, dan `--help` menyenaraikan pilihannya. Kerana `run` menerima `Args`, ujian boleh memanggilnya tanpa melancarkan proses.
+
+Rahsia tidak patut menjadi argumen: ia kelihatan dalam senarai proses. Baca daripada persekitaran.
 
 ---
 
 # STRUKTUR 4: Workspace Besar 🏢
 
-> **Rujukan canonical:** [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-) menerangkan `[workspace]`, `[workspace.dependencies]`, `[workspace.lints]`, `resolver` dan perintah workspace. Bahagian ini hanya menunjukkan cara susunan production mengaplikasikannya.
+> **Canonical:** [Cargo › Bahagian 7](cargo.md#bahagian-7-workspace-) menerangkan `[workspace]`, `[workspace.dependencies]`, `[workspace.lints]` dan perintahnya. Bahagian ini hanya menjawab **bila** dan **di mana garisnya**.
 
-## Untuk Aplikasi Production
-
-```
-kada-platform/
-├── Cargo.toml                     ← Workspace root
-├── Cargo.lock
-├── .gitignore
-├── README.md
-├── docker-compose.yml
-│
-├── crates/
-│   │
-│   ├── kada-core/                 ← Shared types, utilities, traits
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── models/
-│   │       ├── error.rs
-│   │       └── utils/
-│   │
-│   ├── kada-db/                   ← Database layer
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── lib.rs
-│   │       ├── migrations/
-│   │       └── repositories/
-│   │
-│   ├── kada-api/                  ← REST API server
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── main.rs
-│   │       ├── handlers/
-│   │       └── middleware/
-│   │
-│   ├── kada-web/                  ← Web portal (HTML)
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── main.rs
-│   │       └── handlers/
-│   │
-│   ├── kada-worker/               ← Background jobs
-│   │   ├── Cargo.toml
-│   │   └── src/
-│   │       ├── main.rs
-│   │       └── jobs/
-│   │
-│   └── kada-cli/                  ← CLI tool
-│       ├── Cargo.toml
-│       └── src/
-│           └── main.rs
-│
-└── tools/                         ← Development scripts
-    ├── setup.sh
-    └── seed.sql
+```text
+platform/
+├── Cargo.toml                ← [workspace], resolver = "3", members = ["crates/*"]
+├── Cargo.lock                ← satu untuk semua
+└── crates/
+    ├── teras/                ← services + models + error. Tiada axum, tiada clap
+    ├── storan/               ← db + migrations
+    ├── api/                  ← bin: axum
+    ├── portal/               ← bin: axum + askama
+    ├── pekerja/              ← bin: kerja berjadual
+    └── alat/                 ← bin: clap
 ```
 
-## Cargo.toml Root
+Lapisan yang sama. Kini garisnya dijaga oleh `Cargo.toml`: `teras` tidak boleh `use axum`, kerana ia tidak menyenaraikannya.
 
-Untuk susunan enam crate di atas, root `Cargo.toml` hanya perlu:
+| Tanda anda memerlukannya | Bukan tanda |
+|---|---|
+| dua binari dengan kebergantungan yang sangat berbeza | "projek ini akan menjadi besar" |
+| satu pasukan bagi setiap binari | lebih daripada 20 fail |
+| `teras` digunakan oleh repo lain | mahu nampak kemas |
 
-```toml
-[workspace]
-members = [
-    "crates/kada-core",
-    "crates/kada-db",
-    "crates/kada-api",
-    "crates/kada-web",
-    "crates/kada-worker",
-    "crates/kada-cli",
-]
-resolver = "3"
-```
-
-Kongsi dependency yang dipakai beberapa crate (contoh `tokio`, `serde`, `sqlx`, `axum`, `redis`, `uuid`, `chrono`, `dotenvy`, `validator`) dalam `[workspace.dependencies]`, kemudian setiap member guna `{ workspace = true }`. Crate dalam (`kada-core`, `kada-db`) didaftarkan sebagai path dependency. Penjelasan penuh, `[workspace.lints]` dan perintah: [Cargo — Bahagian 7: Workspace](cargo.md#bahagian-7-workspace-).
+`src/bin/import.rs` dalam satu crate sudah memberi anda dua binari dan satu `services`. Kebanyakan aplikasi berhenti di situ.
 
 ---
 
@@ -909,221 +728,613 @@ Kongsi dependency yang dipakai beberapa crate (contoh `tokio`, `serde`, `sqlx`, 
 
 ## Penamaan
 
-```
-Fail/modul  → snake_case          (pekerja.rs, auth_service.rs)
-Struct      → PascalCase          (Pekerja, AppState, JwtClaims)
-Enum        → PascalCase          (AppError, StatusPekerja)
-Fungsi      → snake_case          (dapatkan_pekerja, buat_token_jwt)
-Constants   → SCREAMING_SNAKE     (MAX_LOGIN_CUBA, JWT_EXPIRY_SAAT)
-Trait       → PascalCase          (PekerjaRepository, Searchable)
-```
+| Benda | Bentuk | Contoh |
+|---|---|---|
+| crate, folder projek | `kebab-case` | `api-staf`, dan `use api_staf::…` dalam kod |
+| fail, module, fungsi | `snake_case` | `jadual_syif.rs`, `daftar` |
+| struct, enum, trait | `PascalCase` | `DaftarStaf` |
+| pemalar | `SCREAMING_SNAKE_CASE` | `GAJI_MIN_SEN` |
+| struct ikut peranan | akhiran atau awalan yang sama di seluruh projek | `Staf` (baris), `DaftarStaf` (permintaan) |
+
+Nama module sudah memberi konteks: `services::staf::daftar`, bukan `services::staf::daftar_staf_service`. Pilih satu bahasa untuk nama domain, dan ikut nama dalam pangkalan data.
 
 ## Konvensyen Fail .env
 
-> Perangkap `dotenvy` (fail rosak dimuat separuh, tidak menimpa env sedia ada):
-> [Configuration Management › BAB 3](config_management.md#bab-3-fail-env-dengan-dotenvy-).
+`.env.example` di-commit, dengan nama tetapan dan nilai **palsu**. Selebihnya tidak. Perangkap `dotenvy`: [Configuration › Bab 3](config_management.md#bab-3-fail-env-dengan-dotenvy-).
+
+Edisi lama bab ini mencadangkan `.env` dan `*.env` dalam `.gitignore`. Kami mengujinya dengan `git check-ignore`:
+
+| Fail | `.env` + `*.env` | `.env*` + `!.env.example` |
+|---|---|---|
+| `.env` | diabaikan | diabaikan |
+| `.env.production` | **di-commit** | diabaikan |
+| `.env.local` | **di-commit** | diabaikan |
+| `.env.example` | di-commit | di-commit |
+
+```gitignore
+/target
+.env*
+!.env.example
+*.pem
+*.key
+*.log
+```
+
+`Cargo.lock` **di-commit**. Folder `.sqlx/` juga, jika anda menggunakan `query!`.
+
+Rahsia yang pernah di-commit kekal dalam sejarah. Memadam fail itu tidak mencukupi. **Tukar rahsia itu.**
+
+## Bermula
 
 ```bash
-# .env.example — commit ini!
-DATABASE_URL=mysql://pengguna:katalaluan@localhost/nama_db
-REDIS_URL=redis://127.0.0.1:6379
-JWT_SECRET=ganti_dengan_secret_yang_kuat
-PORT=3000
-HOST=0.0.0.0
-LOG_LEVEL=debug
-
-# .env — JANGAN commit! (dalam .gitignore)
-DATABASE_URL=mysql://root:rahsia@localhost/kada_db
-JWT_SECRET=super_secret_key_production_abc123
+cargo new api-staf && cd api-staf
+printf '/target\n.env*\n!.env.example\n' > .gitignore
+cargo add axum anyhow csv serde_json thiserror tracing
+cargo add tokio --features full
+cargo add serde --features derive
+cargo add tracing-subscriber --features env-filter
+cargo add sqlx --features mysql,runtime-tokio,tls-rustls
+cargo add tower --dev --features util
 ```
 
-## Layout Modul — Cara yang Betul
+Satu baris bagi setiap crate yang mempunyai `--features`: [Ralat 3](#ralat-3-cargo-add-dengan-dua-crate-dan-satu-ciri).
 
-```rust
-// ✔ CARA BETUL: mod.rs sebagai re-exporter sahaja
-// src/models/mod.rs
-pub mod pekerja;
-pub mod kehadiran;
-pub use pekerja::Pekerja;         // re-export untuk kemudahan
-pub use kehadiran::Kehadiran;
+---
 
-// ✔ CARA BETUL: satu fail = satu tanggungjawab
-// src/db/pekerja.rs — hanya query database pekerja
+# 🔬 Di Bawah Tabir: Satu Pakej, Beberapa Crate
 
-// ❌ ELAK: god module — satu fail semua benda
-// src/everything.rs  ← JANGAN!
+Dalam `api-staf`, `cargo test` membina empat crate yang berasingan:
 
-// ❌ ELAK: nested terlalu dalam
-// src/api/v1/handlers/pekerja/crud/update.rs ← TERLALU DALAM!
+| Fail akar | Crate | Melihat |
+|---|---|---|
+| `src/lib.rs` | library `api_staf` | semua module |
+| `src/main.rs` | binari `api-staf` | hanya yang `pub` dalam library |
+| `src/bin/import.rs` | binari `import` | hanya yang `pub` dalam library |
+| `tests/staf.rs` | ujian `staf` | hanya yang `pub` dalam library, dan `dev-dependencies` |
+
+1. **`mod x;` dalam `main.rs` dan sekali lagi dalam `lib.rs`** mengkompil fail itu **dua kali**, sebagai dua jenis yang berlainan. `main.rs` patut menulis `api_staf::…`: [Modules](modules_project_structure.md).
+2. **`tests/bantuan.rs` ialah satu lagi crate ujian.** Kod bantuan yang dikongsi berada dalam `tests/bantuan/mod.rs`.
+3. **`mod db;` tanpa `pub` dalam library** memberi amaran `dead_code` bagi fungsi yang tidak lagi dipanggil. Dengan `pub mod db;`, pengkompil mengandaikan ada orang luar yang menggunakannya.
+4. **`sqlx::migrate!()` membaca `migrations/` semasa compile** dan menyimpannya di dalam binari. Pelayan tidak memerlukan folder itu.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: E0433, ujian yang tidak nampak kod anda
+
+Projek dengan `src/main.rs` sahaja, dan `tests/staf.rs` yang memanggil `api_staf::sah(1)`:
+
+```text
+error[E0433]: cannot find module or crate `api_staf` in this scope
+ --> tests\staf.rs:3:14
+  |
+3 |     assert!(!api_staf::sah(1));
+  |              ^^^^^^^^ use of unresolved module or unlinked crate `api_staf`
+  |
+  = help: if you wanted to use a crate named `api_staf`, use `cargo add api_staf` to add it to your `Cargo.toml`
 ```
 
-## Error Handling Pattern
+Cadangan `cargo add api_staf` itu menyesatkan, dan berbahaya: ia mencari crate orang lain dengan nama itu. **Betulkan:** cipta `src/lib.rs`, pindahkan kod ke situ, dan jadikannya `pub`.
 
-```rust,ignore
-// ✔ Guna thiserror untuk library/crate
-#[derive(Debug, thiserror::Error)]
-pub enum AppError { ... }
+## Ralat 2: E0603, pintu belakang yang tertutup
 
-// ✔ Guna ? untuk propagate
-pub async fn dapatkan(db: &Pool, id: u32) -> AppResult<Pekerja> {
-    sqlx::query_as!(...).fetch_optional(db).await?
-        .ok_or_else(|| AppError::TidakJumpai(format!("ID {}", id)))
-}
-
-// ✔ Guna anyhow untuk binary/main
-fn main() -> anyhow::Result<()> {
-    let config = Config::dari_env()?;
-    Ok(())
-}
-
-// ❌ JANGAN unwrap() dalam production code
-let data = query.fetch_one(&db).unwrap(); // ← BAHAYA!
-```
-
-## Testing Structure
-
-```rust
-// src/db/pekerja.rs — unit test dalam fail yang sama
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::MySqlPool;
-
-    #[sqlx::test]                    // auto-manage test DB!
-    async fn test_simpan_pekerja(pool: MySqlPool) {
-        let data = BuatPekerja { ... };
-        let id = simpan(&pool, &data).await.unwrap();
-        assert!(id > 0);
+```rust,compile_fail,E0603
+mod aplikasi {
+    pub mod services {
+        pub fn daftar(gaji_sen: i64) -> bool {
+            gaji_sen >= 170_000 && super::db::simpan(gaji_sen)
+        }
+    }
+    mod db {
+        pub fn simpan(gaji_sen: i64) -> bool {
+            gaji_sen > 0
+        }
     }
 }
 
-// tests/integration/test_pekerja.rs — integration test
-#[tokio::test]
-async fn test_api_pekerja() {
-    let app = bina_test_app().await;
-    let response = app.get("/api/v1/pekerja").send().await;
-    assert_eq!(response.status(), 200);
+fn main() {
+    println!("{}", aplikasi::services::daftar(200_000));
+    println!("{}", aplikasi::db::simpan(1)); // import malam
 }
 ```
 
----
-
-# .gitignore Standard untuk Rust
-
-```gitignore
-# Build
-/target
-
-# Environment
-.env
-*.env
-!.env.example
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
-*.log
-logs/
-
-# Database
-*.sqlite
-*.db
-
-# Certificates
-*.pem
-*.key
-*.crt
-
-# Temporary
-tmp/
-temp/
+```text
+error[E0603]: module `db` is private
+  --> src\main.rs:16:30
+   |
+16 |     println!("{}", aplikasi::db::simpan(1)); // import malam
+   |                              ^^  ------ function `simpan` is not publicly re-exported
+   |                              |
+   |                              private module
+   |
 ```
 
----
+Ini ralat yang **anda mahu**. **Betulkan** pemanggilnya, bukan `mod db`.
 
-# 📋 Rujukan Pantas — Checklist Projek Baru
+## Ralat 3: `cargo add` dengan dua crate dan satu ciri
 
-## Langkah Bermula
-
-```bash
-# 1. Buat projek
-cargo new nama-projek
-# atau workspace (rujuk cargo.md Bahagian 7):
-mkdir nama-projek && cd nama-projek
-
-# 2. Setup .gitignore
-echo "/target\n.env" > .gitignore
-
-# 3. Buat .env.example
-touch .env.example .env
-
-# 4. Tambah dependencies asas
-cargo add tokio --features full
-cargo add serde --features derive
-cargo add thiserror
-cargo add tracing tracing-subscriber --features env-filter
-
-# 5. Untuk web API:
-cargo add axum
-cargo add sqlx --features "runtime-tokio tls-rustls mysql macros"
-cargo add tower-http --features "cors trace"
-
-# 6. Buat struktur folder
-mkdir -p src/{models,db,handlers,services,middleware}
-
-# 7. Buat fail asas
-touch src/{config,error,state,routes}.rs
-
-# 8. Jalankan
-cargo run
+```text
+$ cargo add tracing tracing-subscriber --features env-filter
+error: feature `env-filter` must be qualified by the dependency it's being activated for, like `tracing/env-filter`, `tracing-subscriber/env-filter`
 ```
 
-## Checklist Sebelum Production
+Baris ini berada dalam edisi lama bab ini. **Betulkan:** dua perintah, atau `--features tracing-subscriber/env-filter`.
 
-> Butiran setiap perkara Deployment (health check, graceful shutdown, servis, rollback):
-> [Deployment, CI/CD & Troubleshooting](deployment.md).
+## Ralat 4: binari yang diisytiharkan tetapi tiada
 
+```text
+error: can't find bin `migrate` at path `…\src\bin\migrate.rs`
 ```
-Keselamatan:
-  ✔ JWT secret dalam environment variable (bukan hardcode)
-  ✔ SQL query guna parameterized (bukan string interpolation)
-  ✔ Input validation dengan crate validator
-  ✔ Rate limiting untuk endpoint sensitif
-  ✔ CORS dikonfigurasi dengan betul
 
-Performance:
-  ✔ Connection pooling untuk database (sqlx pool)
-  ✔ Connection pooling untuk Redis
-  ✔ Gunakan &str / &[T] bukannya String/Vec bila boleh
-  ✔ Logging tidak block async tasks
+`[[bin]]` dalam `Cargo.toml` menunjuk ke fail yang belum ditulis, dan **seluruh** projek berhenti dibina. **Betulkan:** buang `[[bin]]`. Cargo menemui `src/main.rs` dan setiap fail dalam `src/bin/` dengan sendirinya.
 
-Error Handling:
-  ✔ Tiada .unwrap() dalam business logic
-  ✔ Error disertai konteks (with_context)
-  ✔ Log error level yang betul (error!/warn!/info!)
-  ✔ Response error tidak dedah internal detail
+## Ralat 5: E0117, menterjemah ralat milik orang lain
 
-Testing:
-  ✔ Unit tests untuk business logic (services/)
-  ✔ Integration tests untuk endpoints
-  ✔ Test untuk happy path DAN error path
+```rust,compile_fail,E0117
+use axum::{http::StatusCode, response::IntoResponse, response::Response};
 
-Deployment:
-  ✔ cargo build --release
-  ✔ Dockerfile atau binary distribution
-  ✔ Health check endpoint /sihat
-  ✔ Graceful shutdown
+impl IntoResponse for std::io::Error {
+    fn into_response(self) -> Response {
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    }
+}
+
+fn main() {}
 ```
+
+```text
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+ --> src\main.rs:3:1
+  |
+3 | impl IntoResponse for std::io::Error {
+  | ^^^^^^^^^^^^^^^^^^^^^^--------------
+  |                       |
+  |                       `std::io::Error` is not defined in the current crate
+  |
+```
+
+**Betulkan:** `enum Ralat` sendiri dengan `#[from]`, seperti `error.rs`. Lagi: [Orphan Rule](orphan_rule.md).
 
 ---
 
-*Struktur yang baik dari awal = kod yang mudah dijaga.*
-*Ikut konvensyen Rust, separation of concerns, dan error-first design.* 🦀
+# ❓ Apa Jadi Kalau…?
+
+**…satu tindakan memerlukan dua jadual?** `services` membuka transaksi, dan setiap fungsi `db` menerima `&mut MySqlConnection`. Audit masuk ke dalam transaksi yang sama: [Audit Trail](audit_trail_logging.md).
+
+**…`services/staf.rs` menjadi 900 baris?** Pecahkan ikut **kerja**: `services/staf/daftar.rs`, `services/staf/cuti.rs`. Bukan ikut jenis: `structs.rs`, `helpers.rs`.
+
+**…saya mahu susunan ikut ciri (`staf/handler.rs`, `staf/service.rs`)?** Baik juga, terutamanya apabila ada banyak ciri. Arah kebergantungan tetap sama. [Modules](modules_project_structure.md#ikut-lapisan-atau-ikut-ciri) membandingkannya.
+
+**…halaman dikira dengan `(halaman - 1) * saiz` dalam `u32`?** `?halaman=4294967295` melimpah: panic dalam debug, nombor yang salah dalam release. Hadkan `halaman` di pintu.
+
+**…validasi: di pintu atau di dalam?** Bentuk di pintu: JSON yang sah, nombor yang benar nombor. Peraturan di dalam. `Path<i32>` ialah semakan bentuk; "gaji minimum" ialah peraturan.
+
+---
+
+# 🏗️ Makmal: Dua Pintu, Satu Peraturan
+
+Tempahan bilik mesyuarat. HTTP menyemak masa dan pertindihan. Import tidak menyemak apa-apa, dan membuang ralat. Satu fail sahaja; setiap `mod` di bawah ialah satu folder dalam projek sebenar.
+
+Peraturannya: dari jam 8 hingga 18, paling lama 4 jam, dan tiada pertindihan dalam bilik yang sama. Tempahan yang bermula tepat apabila yang lain tamat **dibenarkan**.
+
+## Kod Permulaan
+
+`cargo new bilik`, `cargo add axum serde_json`, `cargo add serde --features derive`, `cargo add tokio --features full`, `cargo add tower --features util`, kemudian `src/main.rs`:
+
+```rust
+use axum::{Json, Router, extract::State, http::StatusCode, response::IntoResponse, response::Response, routing::post};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+
+/// Satu tempahan bilik mesyuarat, dalam jam penuh: 9 hingga 11.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Tempahan {
+    bilik: String,
+    mula: u8,
+    tamat: u8,
+}
+
+/// Lapisan storan. Dalam projek sebenar: `db/tempahan.rs` dengan SQL.
+mod storan {
+    use super::Tempahan;
+
+    #[derive(Default)]
+    pub struct Storan {
+        pub senarai: Vec<Tempahan>,
+        pub rosak: bool,
+    }
+
+    impl Storan {
+        pub fn simpan(&mut self, t: Tempahan) -> Result<(), String> {
+            if self.rosak {
+                return Err("cakera /data/tempahan.db penuh".into());
+            }
+            self.senarai.push(t);
+            Ok(())
+        }
+    }
+}
+use storan::Storan;
+
+type Kongsi = Arc<Mutex<Storan>>;
+
+#[derive(Debug, PartialEq)]
+enum Ralat {
+    Storan(String),
+}
+
+/// Peraturan perniagaan. Tiada HTTP, tiada CSV.
+mod perkhidmatan {
+    use super::*;
+
+    pub fn tempah(storan: &Mutex<Storan>, t: Tempahan) -> Result<(), Ralat> {
+        storan.lock().unwrap().simpan(t).map_err(Ralat::Storan) // TODO: peraturan
+    }
+}
+
+/// Pintu 1: HTTP.
+mod http {
+    use super::*;
+
+    async fn tempah(State(s): State<Kongsi>, Json(t): Json<Tempahan>) -> Response {
+        if t.mula < 8 || t.tamat > 18 || t.mula >= t.tamat || t.tamat - t.mula > 4 {
+            return (StatusCode::BAD_REQUEST, "masa tidak sah").into_response();
+        }
+        if s.lock().unwrap().senarai.iter().any(|x| x.bilik == t.bilik && x.mula < t.tamat && t.mula < x.tamat) {
+            return (StatusCode::BAD_REQUEST, "bilik sudah ditempah").into_response();
+        }
+        match perkhidmatan::tempah(&s, t) {
+            Ok(()) => StatusCode::CREATED.into_response(),
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:?}")).into_response(),
+        }
+    }
+
+    pub fn router(s: Kongsi) -> Router {
+        Router::new().route("/tempahan", post(tempah)).with_state(s)
+    }
+}
+
+/// Pintu 2: import malam. Setiap baris: `bilik,mula,tamat`. Pulangkan mesej bagi baris yang gagal.
+mod import {
+    use super::*;
+
+    pub fn jalankan(storan: &Mutex<Storan>, csv: &str) -> Vec<String> {
+        let mut gagal = Vec::new();
+        for (i, baris) in csv.lines().enumerate() {
+            let medan: Vec<&str> = baris.split(',').collect();
+            let [bilik, mula, tamat] = medan[..] else {
+                gagal.push(format!("baris {}: perlu tiga medan", i + 1));
+                continue;
+            };
+            let (Ok(mula), Ok(tamat)) = (mula.parse(), tamat.parse()) else {
+                gagal.push(format!("baris {}: jam bukan nombor", i + 1));
+                continue;
+            };
+            let _ = perkhidmatan::tempah(storan, Tempahan { bilik: bilik.into(), mula, tamat });
+        }
+        gagal
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    use tower::ServiceExt; // oneshot
+
+    let hantar = async |s: &Kongsi, bilik: &str, mula: u8, tamat: u8| {
+        let badan = serde_json::json!({ "bilik": bilik, "mula": mula, "tamat": tamat }).to_string();
+        let req = axum::http::Request::post("/tempahan").header("content-type", "application/json").body(badan).unwrap();
+        let r = http::router(s.clone()).oneshot(req).await.unwrap();
+        let status = r.status().as_u16();
+        let badan = axum::body::to_bytes(r.into_body(), 10_000).await.unwrap();
+        (status, String::from_utf8_lossy(&badan).into_owned())
+    };
+    let ralat = |r: &(u16, String), status: u16, mesej: &str| {
+        let json: serde_json::Value = serde_json::from_str(&r.1).unwrap_or_default();
+        r.0 == status && json["ralat"] == mesej
+    };
+    let t = |bilik: &str, mula, tamat| Tempahan { bilik: bilik.into(), mula, tamat };
+
+    // Perkhidmatan sahaja: tiada HTTP
+    let s = Kongsi::default();
+    let salah = [(7, 9), (17, 19), (10, 10), (11, 10), (8, 13)].map(|(a, b)| perkhidmatan::tempah(&s, t("A", a, b)));
+    let betul = [(8, 10), (10, 14), (17, 18)].map(|(a, b)| perkhidmatan::tempah(&s, t("A", a, b)));
+    let bertindih = perkhidmatan::tempah(&s, t("A", 9, 11));
+    let bilik_lain = perkhidmatan::tempah(&s, t("B", 9, 11));
+    let jumlah = s.lock().unwrap().senarai.len();
+
+    // HTTP
+    let h = Kongsi::default();
+    let (cipta, awal) = (hantar(&h, "A", 9, 11).await, hantar(&h, "A", 6, 7).await);
+    let (dua, jumlah_h) = (hantar(&h, "A", 10, 12).await, h.lock().unwrap().senarai.len());
+    h.lock().unwrap().rosak = true;
+    let rosak = hantar(&h, "B", 9, 11).await;
+
+    // Import
+    let i = Kongsi::default();
+    let gagal = import::jalankan(&i, "A,9,11\nA,10,12\nB,3,4\nC,x,9\nB,9,10");
+    let jumlah_i = i.lock().unwrap().senarai.len();
+
+    let semakan = [
+        ("perkhidmatan: masa", salah.iter().all(Result::is_err) && betul.iter().all(Result::is_ok)),
+        ("perkhidmatan: bertindih", bertindih.is_err() && bilik_lain.is_ok() && jumlah == 4),
+        (
+            "HTTP: 201, 422 dan 409 dengan JSON",
+            cipta.0 == 201 && ralat(&awal, 422, "masa tidak sah") && ralat(&dua, 409, "bilik sudah ditempah"),
+        ),
+        ("HTTP: ralat storan tidak bocor", ralat(&rosak, 500, "ralat dalaman") && jumlah_h == 1),
+        ("import: peraturan yang sama", jumlah_i == 2),
+        (
+            "import: setiap baris yang gagal dilaporkan",
+            gagal == ["baris 2: bilik sudah ditempah", "baris 3: masa tidak sah", "baris 4: jam bukan nombor"],
+        ),
+    ];
+    for (nama, ok) in semakan {
+        println!("[{}] {nama}", if ok { 'x' } else { ' ' });
+    }
+    println!("{}/{} lulus", semakan.iter().filter(|(_, ok)| *ok).count(), semakan.len());
+}
+```
+
+```text
+[ ] perkhidmatan: masa
+[ ] perkhidmatan: bertindih
+[ ] HTTP: 201, 422 dan 409 dengan JSON
+[ ] HTTP: ralat storan tidak bocor
+[ ] import: peraturan yang sama
+[ ] import: setiap baris yang gagal dilaporkan
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah `Ralat`, `perkhidmatan`, `http` dan `import`. Jangan ubah `storan` atau pemeriksa.
+
+1. `perkhidmatan::tempah` menolak masa yang tidak sah.
+2. Ia menolak pertindihan. Semakan dan simpanan berada di bawah **satu** kunci.
+3. HTTP: 201, 422 (`masa tidak sah`) dan 409 (`bilik sudah ditempah`), sebagai `{"ralat": "…"}`.
+4. Ralat storan: 500 dengan `ralat dalaman`. Butirannya ke log sahaja.
+5. Import mengikut peraturan yang sama.
+6. Import melaporkan setiap baris yang gagal: `baris 2: bilik sudah ditempah`.
+
+<details>
+<summary>💡 Petunjuk 1: mula dari dalam</summary>
+
+Tambah `MasaTidakSah` dan `Bertindih` pada `Ralat`. Pindahkan dua `if` daripada `http` ke `perkhidmatan`. Tugasan 5 siap dengan sendirinya.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: satu kunci</summary>
+
+`let mut storan = storan.lock().unwrap();` sebelum semakan pertindihan, dan `storan.simpan(t)` pada pembolehubah yang sama.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: dua bahasa</summary>
+
+`impl Display for Ralat` untuk manusia. `impl IntoResponse for Ralat` di dalam `mod http`, untuk status. Import hanya memerlukan `to_string()`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan semuanya di antara `type Kongsi` dan pemeriksa:
+
+```rust,ignore
+#[derive(Debug, PartialEq)]
+enum Ralat {
+    MasaTidakSah,
+    Bertindih,
+    Storan(String),
+}
+
+/// Untuk pengguna. Butiran storan tidak disebut.
+impl std::fmt::Display for Ralat {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Ralat::MasaTidakSah => "masa tidak sah",
+            Ralat::Bertindih => "bilik sudah ditempah",
+            Ralat::Storan(_) => "ralat dalaman",
+        })
+    }
+}
+
+/// Peraturan perniagaan. Tiada HTTP, tiada CSV.
+mod perkhidmatan {
+    use super::*;
+
+    const BUKA: u8 = 8;
+    const TUTUP: u8 = 18;
+    const PALING_LAMA: u8 = 4;
+
+    pub fn tempah(storan: &Mutex<Storan>, t: Tempahan) -> Result<(), Ralat> {
+        if t.mula < BUKA || t.tamat > TUTUP || t.mula >= t.tamat || t.tamat - t.mula > PALING_LAMA {
+            return Err(Ralat::MasaTidakSah);
+        }
+        // Satu kunci bagi semakan DAN simpanan: tiada siapa boleh mencelah di antaranya
+        let mut storan = storan.lock().unwrap();
+        if storan.senarai.iter().any(|x| x.bilik == t.bilik && x.mula < t.tamat && t.mula < x.tamat) {
+            return Err(Ralat::Bertindih);
+        }
+        storan.simpan(t).map_err(Ralat::Storan)
+    }
+}
+
+/// Pintu 1: HTTP.
+mod http {
+    use super::*;
+
+    impl IntoResponse for Ralat {
+        fn into_response(self) -> Response {
+            let status = match &self {
+                Ralat::MasaTidakSah => StatusCode::UNPROCESSABLE_ENTITY,
+                Ralat::Bertindih => StatusCode::CONFLICT,
+                Ralat::Storan(butiran) => {
+                    eprintln!("ERROR storan: {butiran}"); // projek sebenar: tracing::error!
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            };
+            (status, Json(serde_json::json!({ "ralat": self.to_string() }))).into_response()
+        }
+    }
+
+    async fn tempah(State(s): State<Kongsi>, Json(t): Json<Tempahan>) -> Result<StatusCode, Ralat> {
+        perkhidmatan::tempah(&s, t)?;
+        Ok(StatusCode::CREATED)
+    }
+
+    pub fn router(s: Kongsi) -> Router {
+        Router::new().route("/tempahan", post(tempah)).with_state(s)
+    }
+}
+
+/// Pintu 2: import malam. Setiap baris: `bilik,mula,tamat`. Pulangkan mesej bagi baris yang gagal.
+mod import {
+    use super::*;
+
+    fn satu(storan: &Mutex<Storan>, baris: &str) -> Result<(), String> {
+        let medan: Vec<&str> = baris.split(',').collect();
+        let [bilik, mula, tamat] = medan[..] else {
+            return Err("perlu tiga medan".into());
+        };
+        let (Ok(mula), Ok(tamat)) = (mula.parse(), tamat.parse()) else {
+            return Err("jam bukan nombor".into());
+        };
+        perkhidmatan::tempah(storan, Tempahan { bilik: bilik.into(), mula, tamat }).map_err(|e| e.to_string())
+    }
+
+    pub fn jalankan(storan: &Mutex<Storan>, csv: &str) -> Vec<String> {
+        let hasil = csv.lines().map(|b| satu(storan, b)).enumerate();
+        hasil.filter_map(|(i, r)| r.err().map(|e| format!("baris {}: {e}", i + 1))).collect()
+    }
+}
+```
+
+```text
+[x] perkhidmatan: masa
+[x] perkhidmatan: bertindih
+[x] HTTP: 201, 422 dan 409 dengan JSON
+[x] HTTP: ralat storan tidak bocor
+[x] import: peraturan yang sama
+[x] import: setiap baris yang gagal dilaporkan
+6/6 lulus
+```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **Handler menjadi dua baris.** Tiada `if` yang tinggal di dalamnya.
+- **Import dibetulkan tanpa menulis satu peraturan pun.** Pintu ketiga pun akan begitu.
+- **Dua ujian pertama tidak menggunakan HTTP.** Ia pendek, pantas, dan menyebut peraturan dengan jelas.
+- **`peraturan` yang disimpan dalam `http`** masih lulus kedua-dua ujian HTTP. Hanya ujian terhadap `perkhidmatan` dan `import` yang menemuinya.
+
+## 🏆 Cabaran
+
+1. Pecahkan fail ini kepada `lib.rs`, `services/`, `handlers/` dan `bin/import.rs`. Jadikan `storan` tidak `pub`.
+2. Tambah pintu ketiga: `batal`, melalui HTTP dan CLI. Siapa yang boleh membatalkan? Di mana peraturan itu tinggal?
+3. Gantikan `Vec` dengan SQLite. Fail mana yang berubah?
+4. Import kini menyimpan baris yang baik dan melangkau yang buruk. Tambah mod "semua atau tiada".
+5. Ambil satu projek PHP lama anda. Lukis pintunya. Berapa kali setiap peraturan ditulis?
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Ramal output.** `src/main.rs` mengandungi `mod services;`, dan `src/lib.rs` juga. Berapa kali `services` dikompil?
+
+<details><summary>Jawapan</summary>
+
+Dua kali, sebagai dua module yang berasingan. `services::Staf` dalam `main` bukan jenis yang sama dengan `api_staf::services::Staf`.
+</details>
+
+**2. Pilihan berganda.** "Staf dalam tempoh percubaan tidak boleh memohon cuti." Di mana?
+
+- A) JavaScript dalam borang  B) handler  C) `services`  D) `WHERE` dalam `db`
+
+<details><summary>Jawapan</summary>
+
+**C.** A boleh dipintas. B hanya melindungi satu pintu. D menyembunyikan peraturan itu di dalam SQL, dan hasilnya kelihatan seperti "staf tidak dijumpai".
+</details>
+
+**3. Cari bug.** `services::staf::daftar` memulangkan `Result<Json<Staf>, StatusCode>`.
+
+<details><summary>Jawapan</summary>
+
+Kedua-dua jenis itu ialah HTTP. Import mesti membuka `Json` dan mentafsir 409. Pulangkan `Result<Staf, Ralat>`.
+</details>
+
+**4. Betulkan.** Fail `.env.production` dengan kata laluan sebenar berada dalam repo sejak setahun lalu.
+
+<details><summary>Jawapan</summary>
+
+Tukar kata laluan itu dahulu. Kemudian `git rm --cached .env.production`, dan `.env*` dengan `!.env.example` dalam `.gitignore`. Sejarah masih menyimpannya, sebab itu langkah pertama ialah menukar.
+</details>
+
+**5. Terangkan.** Kenapa `main.rs` patut hanya memanggil `run()`?
+
+<details><summary>Jawapan</summary>
+
+Kerana `tests/` dan binari lain hanya boleh melihat library. Apa-apa yang tinggal dalam `main.rs` tidak boleh diuji atau digunakan semula.
+</details>
+
+**6. Senario.** Rakan sekerja mahu enam crate dalam workspace untuk sebuah laman dengan empat halaman.
+
+<details><summary>Jawapan</summary>
+
+Tanya masalah yang diselesaikan. Module dengan `pub` yang betul sudah menjaga garis itu. Memecahkan kemudian adalah mudah **jika** arah kebergantungan sudah betul. Menggabungkan enam `Cargo.toml` tidak semudah itu.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Peraturan tinggal di tempat yang dilalui oleh **setiap** pintu.
+- Anak panah pergi satu arah: pintu → `services` → `db`.
+- `services` tidak tahu HTTP. `db` tidak tahu peraturan.
+- `main.rs` memanggil `run()`. Selebihnya dalam `lib.rs`.
+- `mod db;` tanpa `pub` menolak jalan pintas ke SQL.
+- `.env*` dan `!.env.example`, bukan `.env` sahaja.
+- Mulakan kecil. Pecahkan apabila pintu kedua tiba.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Deployment](deployment.md) | **Seterusnya:** jalankan ia di pelayan |
+| [CRUD](crud.md) | web app penuh dengan susunan ini |
+| [Modules](modules_project_structure.md) | `pub`, `pub(crate)` dan fasad |
+| [Cargo](cargo.md) | workspace dan ciri |
+| [Error Handling](error_handling.md) | mereka bentuk `Ralat` |
+| [Audit Trail](audit_trail_logging.md) | transaksi yang merentas beberapa fungsi `db` |
+
+---
+
+# 📋 Rujukan Pantas: Di Mana Saya Letak Ini?
+
+| Kod | Tempat |
+|---|---|
+| membaca `std::env::var` | `config.rs` sahaja |
+| kolam, pelanggan HTTP | `state.rs` |
+| senarai laluan | `routes.rs` |
+| `Json`, `Path`, `StatusCode`, `Redirect` | `handlers/` |
+| "tidak boleh", "mesti", "paling banyak" | `services/` |
+| `SELECT`, `INSERT` | `db/` |
+| kekangan `UNIQUE` → ralat perniagaan | `db/` |
+| ralat perniagaan → status | `handlers/mod.rs` |
+| struct yang dikongsi | `models/` |
+| kerja berjadual, import | `src/bin/` atau subarahan `clap` |
+| ujian peraturan | terhadap `services` |
+| ujian laluan | `tests/`, dengan `oneshot` |
+
+### Sebelum production
+
+- [ ] Tiada rahsia dalam repo; `git check-ignore .env.production` memberi jawapan
+- [ ] Setiap laluan yang mengubah data memeriksa siapa pemanggilnya: [Web Security](web_security.md)
+- [ ] Ralat 500 tidak menyebut SQL, laluan fail atau nama pelayan
+- [ ] `cargo clippy --all-targets -- -D warnings` dan `cargo test` lulus
+- [ ] Perubahan penting diaudit: [Audit Trail](audit_trail_logging.md)
+- [ ] *Health check*, penutupan yang sopan dan cara berpatah balik: [Deployment](deployment.md)
+
+---
+
+*Pintu baharu akan sentiasa dibuka. Pastikan peraturannya sudah berada di dalam rumah.* 🦀

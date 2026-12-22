@@ -36,6 +36,8 @@ menerangkan semula dari awal.
 | Enum dengan data | [Struct & Enum › BAB 5: Enum dengan Data](struct_enum.md#bab-5-enum-dengan-data-) | — |
 | `match` & exhaustiveness | [Match & Pattern Matching › BAB 1: match Asas & Exhaustive](match_advanced.md#bab-1-match-asas--exhaustive-) | — |
 | Guard & binding `@` | [Match & Pattern Matching › BAB 4: Guards  if dalam match](match_advanced.md#bab-4-guards--if-dalam-match-) | [Match & Pattern Matching › BAB 5: Binding   Operator](match_advanced.md#bab-5-binding---operator-) |
+| Susunan lengan `match`, `unreachable_patterns` | [Match & Pattern Matching › BAB 2: Susunan Lengan](match_advanced.md#bab-2-susunan-lengan-) | [Match & Pattern Matching › Ralat 4: amaran  lengan tidak boleh dicapai (dan bug sebenar!)](match_advanced.md#ralat-4-amaran--lengan-tidak-boleh-dicapai-dan-bug-sebenar) |
+| `match` pada tuple (jadual keputusan) | [Match & Pattern Matching › Dua Nilai Serentak](match_advanced.md#dua-nilai-serentak) | — |
 | `if let`, `while let`, `let else`, if-let chain | [if let, while let, let else](if_let.md) | [Match & Pattern Matching › Dari Salah ke Betul: 6 Ralat Pattern Biasa](match_advanced.md#-dari-salah-ke-betul-6-ralat-pattern-biasa) |
 | Destructuring | [Destructuring](destructuring.md) | — |
 | Module, `pub`, `use` | [Modules & Struktur Projek](modules_project_structure.md) | — |
@@ -118,7 +120,9 @@ menerangkan semula dari awal.
 | Closure & `move` | [Closures & Iterators › BAB 2: Closure Menangkap Variable](closures_iterators.md#bab-2-closure-menangkap-variable-) | [Syntax Tradeoffs › BAB 9: Closures  Tiga Jenis yang Mengelirukan](syntax_tradeoffs.md#bab-9-closures--tiga-jenis-yang-mengelirukan-) |
 | Iterator & sifat malas (lazy) | [Closures & Iterators › BAB 6: Iterator Itu Malas (Lazy)](closures_iterators.md#bab-6-iterator-itu-malas-lazy-) | [Chaining & Idiomatic](chaining_idiomatic.md) |
 | `Box`, `Rc`, `Arc`, `Weak` | [Smart Pointers](smart_pointers.md) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
-| `Cow` (clone on write) | [Smart Pointers › BAB 8: Cow<T>  Clone on Write](smart_pointers.md#bab-8-cowt--clone-on-write-) | [Clone vs Alternatif › BAB 6: Alternatif 4  Cow<T>  Clone On Write](clone_vs_alternatives.md#bab-6-alternatif-4--cowt--clone-on-write-) |
+| Kitaran `Rc`, `upgrade()`, `new_cyclic` | [Smart Pointers › BAB 6: Weak<T>  Elak Reference Cycle](smart_pointers.md#bab-6-weakt--elak-reference-cycle-) | [Linked List › Rc ke Dua-dua Arah: Bocor](linkedlists.md#rc-ke-dua-dua-arah-bocor) |
+| `Rc::get_mut`, `Rc::make_mut`, `Rc::try_unwrap` | [Smart Pointers › BAB 4: Mengubah Isi Rc](smart_pointers.md#bab-4-mengubah-isi-rc-) | [Smart Pointers › BAB 5: Mengambil Semula Isinya](smart_pointers.md#bab-5-mengambil-semula-isinya-) |
+| `Cow` (clone on write) | [Smart Pointers › BAB 7: Cow<T>  Clone on Write](smart_pointers.md#bab-7-cowt--clone-on-write-) | [Clone vs Alternatif › BAB 6: Alternatif 4  Cow<T>  Clone On Write](clone_vs_alternatives.md#bab-6-alternatif-4--cowt--clone-on-write-) |
 | `Cell` & `RefCell` | [Interior Mutability](interior_mutability.md) | — |
 | Pinjaman `RefCell`/`Mutex` yang hidup terlalu lama | [Interior Mutability › BAB 3: Pinjaman yang Hidup Terlalu Lama](interior_mutability.md#bab-3-pinjaman-yang-hidup-terlalu-lama-) | [Drop & Lifecycle › BAB 6: Mutex Lock  Deadlock dari Scope Salah](drop_lifecycle.md#bab-6-mutex-lock--deadlock-dari-scope-salah-) |
 | Memulangkan `Ref` (`Ref::map`) | [Interior Mutability › Pinjaman yang Dipulangkan](interior_mutability.md#pinjaman-yang-dipulangkan) | — |
@@ -213,18 +217,30 @@ menerangkan semula dari awal.
 | Medan rahsia yang bocor dalam jawapan JSON | [Serde (JSON/TOML) › Rahsia: Dua Jenis, Bukan Satu Attribute](serde.md#rahsia-dua-jenis-bukan-satu-attribute) | [Web Security](web_security.md) |
 | Konfigurasi (env, `.env`, config berlapis) | [Configuration Management](config_management.md) | [Serde (JSON/TOML) › TOML  Konfigurasi](serde.md#toml--konfigurasi), [Struktur Aplikasi › Konvensyen Fail .env](struktur_aplikasi.md#konvensyen-fail-env) |
 | Rahsia dalam config (`secrecy`, `Debug` disorok) | [Configuration Management › BAB 4: Rahsia](config_management.md#bab-4-rahsia-) | [Web Security](web_security.md) |
-| CSV | [CSV Manipulation](csv_manipulation.md) | — |
-| Tarikh, masa & zon waktu | [DateTime & Timezone](datetime_timezone.md) | — |
+| CSV | [CSV Manipulation](csv_manipulation.md) | [Serde (JSON/TOML)](serde.md) |
+| Baris data yang rosak: buang, laporkan, atau berhenti | [CSV Manipulation › BAB 3: Data Kotor](csv_manipulation.md#bab-3-data-kotor-) | — |
+| CSV dan Excel (BOM, `;`, formula) | [CSV Manipulation › BAB 4: Excel Masuk ke Bilik](csv_manipulation.md#bab-4-excel-masuk-ke-bilik-) | — |
+| Tarikh, masa & zon waktu | [DateTime & Timezone](datetime_timezone.md) | [Serde (JSON/TOML)](serde.md) |
+| "Hari ini" dan julat sehari dalam pangkalan data | [DateTime & Timezone › BAB 2: Hari Ini, di Mana?](datetime_timezone.md#bab-2-hari-ini-di-mana-) | — |
+| Tambah bulan, umur, hari bekerja | [DateTime & Timezone › BAB 5: Kira](datetime_timezone.md#bab-5-kira-) | — |
+| Jam yang dilangkau atau berulang (DST) | [DateTime & Timezone › BAB 6: Apabila Jam Melompat](datetime_timezone.md#bab-6-apabila-jam-melompat-) | — |
 | Wang & mata wang | [Currency Handling](currency_handling_rust.md) | [Nombor Besar & Overflow › BAB 6: Decimal](large_numbers.md#bab-6-decimal-) |
+| Pembundaran, cukai dan peratus | [Currency Handling › BAB 2: Bahagi Bermaksud Bundar](currency_handling_rust.md#bab-2-bahagi-bermaksud-bundar-) | — |
+| Bahagi bil tanpa kehilangan sen | [Currency Handling › BAB 3: Agih Tanpa Kehilangan](currency_handling_rust.md#bab-3-agih-tanpa-kehilangan-) | — |
+| Kadar tukaran | [Currency Handling › BAB 5: Tukar](currency_handling_rust.md#bab-5-tukar-) | — |
 | TCP/UDP | [Networking](network_programming.md) | — |
-| HTTP client (`reqwest`) | [Networking › BAHAGIAN 4: HTTP Client dengan reqwest](network_programming.md#bahagian-4-http-client-dengan-reqwest-) | — |
-| TLS / HTTPS | [Networking › BAHAGIAN 8: TLS / HTTPS](network_programming.md#bahagian-8-tls--https-) | — |
+| Had masa dan cuba semula | [Networking › BAB 3: Had Masa dan Kematian Senyap](network_programming.md#bab-3-had-masa-dan-kematian-senyap-) | [Async Rust Lanjutan](async_rust_guide.md) |
+| HTTP client (`reqwest`) | [Networking › BAB 6: Klien HTTP dengan reqwest](network_programming.md#bab-6-klien-http-dengan-reqwest-) | — |
+| TLS / HTTPS | [Networking › BAB 7: TLS: Siapa di Sebelah Sana?](network_programming.md#bab-7-tls-siapa-di-sebelah-sana-) | — |
 | Axum: router, extractor, state | [Axum Guide](axum_guide.md) | — |
 | Error HTTP (`IntoResponse`) | [Axum Guide › BAHAGIAN 6: Error Handling](axum_guide.md#bahagian-6-error-handling-) | — |
 | Middleware Tower | [Axum Guide › BAHAGIAN 7: Middleware & Layer](axum_guide.md#bahagian-7-middleware--layer-) | — |
-| Template HTML (Askama) | [Askama Templating](askama_guide.md) | — |
+| Template HTML (Askama) | [Askama Templating](askama_guide.md) | [CRUD](crud.md) |
+| Escape dalam URL, atribut dan skrip | [Askama Templating › BAB 6: Escape Bergantung pada Tempat](askama_guide.md#bab-6-escape-bergantung-pada-tempat-) | [Web Security](web_security.md) |
 | Actix-web | [Actix Web Guide](actix_web_guide.md) | — |
-| SQLx & prepared statement | [Prepared Statement (MySQLi → SQLx)](ps.md) | — |
+| SQLx & prepared statement | [Prepared Statement (MySQLi → SQLx)](ps.md) | [CRUD](crud.md) |
+| Jenis MySQL ke jenis Rust | [Prepared Statement (MySQLi → SQLx) › BAB 4: Nilai yang Kembali](ps.md#bab-4-nilai-yang-kembali-) | — |
+| PHP dan Rust berkongsi satu pangkalan data (`NOW()`, `OR`) | [Prepared Statement (MySQLi → SQLx) › BAB 6: Dua Bahasa, Satu Pangkalan Data](ps.md#bab-6-dua-bahasa-satu-pangkalan-data-) | [DateTime & Timezone](datetime_timezone.md) |
 | Aplikasi CRUD | [CRUD](crud.md) | — |
 | Connection pool | [Drop & Lifecycle › Connection Pool RAII](drop_lifecycle.md#connection-pool-raii) | [Redis Integration › BAHAGIAN 5: Connection Pool dengan deadpool-redis](redis_integration.md#bahagian-5-connection-pool-dengan-deadpool-redis-) |
 | Redis | [Redis Integration](redis_integration.md) | — |
@@ -234,14 +250,15 @@ menerangkan semula dari awal.
 | Authorization (RBAC) | [Web Security › BAHAGIAN 3: Authorization  RBAC](web_security.md#bahagian-3-authorization--rbac-) | — |
 | SQL injection, XSS, CSRF | [Web Security › BAHAGIAN 5: SQL Injection Prevention](web_security.md#bahagian-5-sql-injection-prevention-) | [Web Security › BAHAGIAN 6: XSS Prevention](web_security.md#bahagian-6-xss-prevention-), [Web Security › BAHAGIAN 7: CSRF Protection](web_security.md#bahagian-7-csrf-protection-) |
 | Rate limiting | [Web Security › BAHAGIAN 8: Rate Limiting & Brute Force](web_security.md#bahagian-8-rate-limiting--brute-force-) | [Redis Integration › Pattern 3: Rate Limiting](redis_integration.md#pattern-3-rate-limiting) |
-| Logging & tracing | [Audit Trail & Logging › BAHAGIAN 1: Log Asas dengan tracing](audit_trail_logging.md#bahagian-1-log-asas-dengan-tracing-) | [Debugging & Baca Error Compiler › TAHAP 3: Logging  Untuk Kod Yang Lebih Serius](debugging_guide.md#tahap-3-logging--untuk-kod-yang-lebih-serius-) |
-| Audit trail | [Audit Trail & Logging › BAHAGIAN 5: Audit Trail  Reka Bentuk](audit_trail_logging.md#bahagian-5-audit-trail--reka-bentuk-) | — |
-| Distributed tracing (OpenTelemetry) | [Audit Trail & Logging › BAHAGIAN 8: Distributed Tracing](audit_trail_logging.md#bahagian-8-distributed-tracing-) | — |
+| Logging & tracing | [Audit Trail & Logging › BAB 1: Log Asas dengan tracing](audit_trail_logging.md#bab-1-log-asas-dengan-tracing-) | [Debugging & Baca Error Compiler › TAHAP 3: Logging  Untuk Kod Yang Lebih Serius](debugging_guide.md#tahap-3-logging--untuk-kod-yang-lebih-serius-) |
+| Audit trail | [Audit Trail & Logging › BAB 5: Audit Trail  Reka Bentuk](audit_trail_logging.md#bab-5-audit-trail--reka-bentuk-) | — |
+| Audit dalam transaksi yang sama | [Audit Trail & Logging › BAB 6: Audit di Dalam Transaksi](audit_trail_logging.md#bab-6-audit-di-dalam-transaksi-) | [Prepared Statement (MySQLi → SQLx) › BAB 5: Menulis](ps.md#bab-5-menulis-) |
+| Distributed tracing (OpenTelemetry) | [Audit Trail & Logging › BAB 9: Distributed Tracing](audit_trail_logging.md#bab-9-distributed-tracing-) | — |
 | Struktur aplikasi production | [Struktur Aplikasi](struktur_aplikasi.md) | [Modules & Struktur Projek](modules_project_structure.md) |
 | Design pattern dalam Rust | [Design Patterns](design_patterns.md) | [Idiomatic Rust](idiomatic_rust.md) |
 | Deployment & CI/CD | [Deployment, CI/CD & Troubleshooting](deployment.md) | [Cargo & Projek › CI/CD dengan Cargo](cargo.md#cicd-dengan-cargo) |
 | Health check (liveness vs readiness) | [Deployment, CI/CD & Troubleshooting › Liveness vs Readiness](deployment.md#liveness-vs-readiness) | — |
-| Servis systemd / Windows | [Deployment, CI/CD & Troubleshooting › BAB 3: Jalankan sebagai Servis](deployment.md#bab-3-jalankan-sebagai-servis-) | [Audit Trail & Logging › systemd / Docker Log Configuration](audit_trail_logging.md#systemd--docker-log-configuration) |
+| Servis systemd / Windows | [Deployment, CI/CD & Troubleshooting › BAB 3: Jalankan sebagai Servis](deployment.md#bab-3-jalankan-sebagai-servis-) | [Audit Trail & Logging › systemd / Docker Log](audit_trail_logging.md#systemd--docker-log) |
 | Benchmarking (criterion, divan, black_box) | [Benchmarking & Profiling](benchmarking.md) | [Cargo & Projek › BAHAGIAN 6: Cargo Profiles](cargo.md#bahagian-6-cargo-profiles-), [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) |
 | Profiling (samply, flamegraph) | [Benchmarking & Profiling › BAB 6: Profiling  Di Mana Masa Dihabiskan](benchmarking.md#bab-6-profiling--di-mana-masa-dihabiskan-) | [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) |
 | Troubleshooting production | [Deployment, CI/CD & Troubleshooting › BAB 7: Troubleshooting Production](deployment.md#bab-7-troubleshooting-production-) | [Debugging & Baca Error Compiler](debugging_guide.md) |

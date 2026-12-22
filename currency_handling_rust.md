@@ -1,4 +1,4 @@
-# 💰 Pengendalian Wang & Kadar Tukaran dalam Rust
+# 💰 Wang: Ke Mana Hilangnya Satu Sen?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
@@ -6,1264 +6,1281 @@
 > 📋 **Prasyarat:** [Nombor Besar & Overflow](large_numbers.md), [Struct & Enum](struct_enum.md)
 >
 > 🎯 **Anda akan boleh:**
-> - simpan wang sebagai integer, bukan float
-> - tukar mata wang dan bundarkan dengan betul
+> - simpan wang sebagai sen dalam jenis sendiri
+> - bundarkan sekali, dengan cara yang dipilih
+> - bahagi bil tanpa kehilangan sen
+> - halang ringgit ditambah dengan yen semasa compile
+> - tukar mata wang tanpa menyongsangkan kadar
+> - baca dan paparkan amaun negatif dengan betul
+> - pilih antara sen, `Decimal`, `BIGINT` dan `DECIMAL`
+> - baca dan betulkan 5 ralat jenis wang
 >
 > ➡️ **Seterusnya:** [Networking](network_programming.md) · 🔗 **Berkaitan:** [Nombor Besar & Overflow](large_numbers.md), [Serde (JSON/TOML)](serde.md)
 <!-- meta:end -->
 
-> Simpan wang sebagai integer (unit terkecil), bukan float.
-> Float = ralat pembulatan. Integer = tepat 100%.
+> Bab ini rumah **canonical** bagi wang: pembundaran, agihan, mata wang dan kadar tukaran.
+> Kenapa `f64` tidak tepat, dan asas `Decimal` → [Nombor Besar](large_numbers.md#bab-5-float-hampir-bukan-tepat-). `as` dan `TryFrom` → [Type Conversions](type_conversions.md). Membaca `"RM 3,500.00"` daripada fail → [CSV](csv_manipulation.md#wang-dalam-csv).
+>
+> Output daripada rustc 1.100.1, edition 2024, `rust_decimal` 1. Setiap program dijalankan pada Windows 11 dan pada Ubuntu. Ralat pengkompil ialah petikan. Kadar cukai dan kadar tukaran di sini ialah contoh.
 
 ---
 
-## Kenapa Integer, Bukan Float?
+## 🎬 Senario: Beza Satu Sen
+
+Sebuah restoran sudah membuang semua `f64`. Wang disimpan sebagai sen dalam `i64`, seperti yang dinasihatkan semua orang. Setiap hujung bulan, jumlah resit dan jumlah lejar masih berbeza.
 
 ```rust
-// ❌ MASALAH dengan float
-let harga = 0.1_f64 + 0.2_f64;
-println!("{}", harga); // 0.30000000000000004 — SALAH!
+/// Bundarkan ke sen terdekat.
+fn cukai(sen: i64) -> i64 {
+    (sen * 8 + 50) / 100
+}
 
-// Wang: $1.50 + $1.70 = $3.20
-let a = 1.50_f64;
-let b = 1.70_f64;
-println!("{:.10}", a + b); // 3.2000000000000002 — TIDAK TEPAT!
+fn main() {
+    let nasi_ayam = [590, 590, 590]; // tiga pinggan, RM5.90 sepinggan
 
-// ✔ PENYELESAIAN: simpan dalam sen (integer)
-let a: i64 = 150; // $1.50
-let b: i64 = 170; // $1.70
-println!("{}", a + b); // 320 → $3.20 — TEPAT!
+    let resit: i64 = nasi_ayam.iter().map(|&harga| cukai(harga)).sum();
+    let lejar = cukai(nasi_ayam.iter().sum());
+
+    println!("cukai dalam resit: {resit} sen");
+    println!("cukai dalam lejar: {lejar} sen");
+}
 ```
+
+```text
+cukai dalam resit: 141 sen
+cukai dalam lejar: 142 sen
+```
+
+Kedua-duanya integer. Kedua-duanya membundarkan dengan betul. Resit membundarkan **tiga kali**, dan lejar **sekali**.
+
+Integer menyelesaikan masalah **menambah**. Sen hilang di tempat lain: semasa anda **membahagi**. Setiap pembahagian ialah satu keputusan tentang siapa yang mendapat sen terakhir. Bab ini mengajar anda membuat keputusan itu dengan sengaja.
+
+> 🐘 **Dari PHP:** `round($harga * 0.08, 2)` di merata tempat ialah masalah yang sama. `bcmath` memberi ketepatan, tetapi tidak menjawab bila untuk membundarkan.
+
+## 🤔 Fikir Dulu
+
+1. RM10.00 dibahagi tiga orang. Berapa seorang?
+2. Pelanggan terhutang 50 sen: `-50`. Apa yang dicetak oleh `format!("RM{}.{:02}", sen / 100, (sen % 100).abs())`?
+3. ¥500 disimpan sebagai berapa "sen"?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. RM3.34, RM3.33 dan RM3.33. Jawapan "RM3.33" menghilangkan satu sen. [Bab 3](#bab-3-agih-tanpa-kehilangan-).
+2. `RM0.50`. Hutang itu menjadi kredit. [Bab 6](#tanda-tolak-yang-hilang).
+3. 500. Yen tiada unit kecil. [Bab 4](#bab-4-mata-wang-ialah-jenis-).
+</details>
+
+## 🗺️ Visual: Di Mana Sen Boleh Hilang
+
+```text
+   teks "12.50"      kira                     simpan / papar
+        │              │                            │
+        ▼              ▼                            ▼
+   ┌─────────┐   ┌───────────┐   ┌──────────┐   ┌─────────┐
+   │  baca   │──►│  +   −    │──►│ ÷  %  ⇄  │──►│  papar  │
+   └─────────┘   │  × kuantiti│  └──────────┘   └─────────┘
+    tolak apa    └───────────┘    BUNDAR:        jangan kira
+    yang tidak     tepat, tiada   sekali, dan    selepas ini
+    difahami       pembundaran    pilih cara
+```
+
+## 📌 Analogi: Memotong Kek dengan Pisau Tumpul
+
+| Memotong kek | Wang |
+|---|---|
+| Kek hanya boleh dipotong pada tanda tertentu | sen ialah unit terkecil |
+| 10 potong, 3 orang: seseorang mendapat 4 | baki pembahagian |
+| Tuan rumah memutuskan siapa, **sebelum** memotong | peraturan pembundaran |
+| Potong semula setiap serpihan, dan remah bertambah | membundarkan setiap baris |
+| Kek tidak boleh ditambah dengan pai | mata wang berbeza |
 
 ---
 
-## Konsep Utama
+## Peta Pembelajaran
 
-```
-MATA WANG       UNIT TERKECIL    DECIMAL    CONTOH
-────────────────────────────────────────────────────
-USD (Dolar)     Sen (cent)       2          $1.50  → 150
-MYR (Ringgit)   Sen              2          RM4.50 → 450
-EUR (Euro)      Cent             2          €2.99  → 299
-GBP (Pound)     Penny            2          £1.00  → 100
-JPY (Yen)       Yen (tiada sen)  0          ¥500   → 500
-KWD (Dinar)     Fils             3          1.500  → 1500
-BHD (Dinar)     Fils             3          0.500  → 500
-OMR (Rial)      Baisa            3          1.250  → 1250
-IQD (Dinar)     Fils             3          1.000  → 1000
-
-KADAR TUKARAN: simpan × 10000 (4 decimal places)
-  1 USD = 4.2356 MYR  →  simpan: 42356
-  1 USD = 0.0063 JPY  →  simpan: 63  (dalam 10000 unit)
-  Bahagi 10000 untuk dapat kadar sebenar
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Bagaimana menyimpan wang? |
+| 2 | Bagaimana membundarkan, dan bila? |
+| 3 | Bagaimana membahagi tanpa kehilangan sen? |
+| 4 | Bagaimana menghalang RM + USD? |
+| 5 | Bagaimana menukar mata wang? |
+| 6 | Bagaimana membaca dan memaparkannya? |
+| 7 | Bila guna `Decimal`? Apa dalam JSON dan MySQL? |
 
 ---
 
-## Peta Kandungan
+# BAB 1: Sen dalam Kotak 📦
 
-```
-Bahagian 1  → Struct Mata Wang (Currency)
-Bahagian 2  → Struct Wang (Money)
-Bahagian 3  → Operasi Aritmetik
-Bahagian 4  → Kadar Tukaran (ExchangeRate)
-Bahagian 5  → Penukaran Mata Wang
-Bahagian 6  → Pembulatan & Rounding
-Bahagian 7  → Format Paparan
-Bahagian 8  → Serde (JSON/API)
-Bahagian 9  → Kes-kes Tepi (Edge Cases)
-Bahagian 10 → Contoh Lengkap: Sistem Invois
-```
-
----
-
-# Bahagian 1: Struct Mata Wang
+`i64` memegang nombor yang tepat, tetapi ia tidak tahu apa maksudnya. `harga + kuantiti` akan compile. Beri ia satu jenis:
 
 ```rust
-/// Definisi mata wang dengan decimal places
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Currency {
-    /// Kod ISO 4217 (contoh: "USD", "MYR", "JPY")
-    pub code: &'static str,
-    /// Simbol paparan (contoh: "$", "RM", "¥")
-    pub symbol: &'static str,
-    /// Bilangan decimal (minor unit exponent)
-    /// USD = 2 (sen), JPY = 0, KWD = 3 (fils)
-    pub decimals: u8,
-}
+use std::iter::Sum;
+use std::ops::{Add, Mul, Neg, Sub};
 
-impl Currency {
-    /// Faktor pembahagi untuk paparan
-    /// USD → 100, JPY → 1, KWD → 1000
-    pub const fn factor(&self) -> i64 {
-        match self.decimals {
-            0 => 1,
-            1 => 10,
-            2 => 100,
-            3 => 1_000,
-            4 => 10_000,
-            _ => 100, // default
-        }
+/// Wang dalam sen. RM1.50 ialah `Sen(150)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+struct Sen(i64);
+
+impl Add for Sen {
+    type Output = Sen;
+    fn add(self, lain: Sen) -> Sen {
+        Sen(self.0 + lain.0)
     }
 }
-
-// ── Senarai mata wang biasa ───────────────────────────────────
-
-pub const USD: Currency = Currency { code: "USD", symbol: "$",    decimals: 2 };
-pub const MYR: Currency = Currency { code: "MYR", symbol: "RM",   decimals: 2 };
-pub const EUR: Currency = Currency { code: "EUR", symbol: "€",    decimals: 2 };
-pub const GBP: Currency = Currency { code: "GBP", symbol: "£",    decimals: 2 };
-pub const SGD: Currency = Currency { code: "SGD", symbol: "S$",   decimals: 2 };
-pub const AUD: Currency = Currency { code: "AUD", symbol: "A$",   decimals: 2 };
-pub const JPY: Currency = Currency { code: "JPY", symbol: "¥",    decimals: 0 };
-pub const KRW: Currency = Currency { code: "KRW", symbol: "₩",    decimals: 0 };
-pub const KWD: Currency = Currency { code: "KWD", symbol: "KD",   decimals: 3 };
-pub const BHD: Currency = Currency { code: "BHD", symbol: "BD",   decimals: 3 };
-pub const OMR: Currency = Currency { code: "OMR", symbol: "OMR",  decimals: 3 };
-
-#[cfg(test)]
-mod currency_tests {
-    use super::*;
-
-    #[test]
-    fn test_factors() {
-        assert_eq!(USD.factor(), 100);
-        assert_eq!(JPY.factor(), 1);
-        assert_eq!(KWD.factor(), 1000);
-        assert_eq!(MYR.factor(), 100);
+impl Sub for Sen {
+    type Output = Sen;
+    fn sub(self, lain: Sen) -> Sen {
+        Sen(self.0 - lain.0)
     }
 }
-```
-
----
-
-# Bahagian 2: Struct Wang (Money)
-
-```rust
-use std::fmt;
-
-/// Wang dalam unit terkecil (minor units)
-///
-/// # Contoh
-/// - `Money { amount: 150, currency: USD }` = $1.50
-/// - `Money { amount: 500, currency: JPY }` = ¥500
-/// - `Money { amount: 1500, currency: KWD }` = 1.500 KWD
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Money {
-    /// Amaun dalam unit terkecil (sen, fils, penny, dll)
-    /// Boleh negatif (untuk debit/refund)
-    pub amount: i64,
-    pub currency: Currency,
-}
-
-impl Money {
-    // ── Pembina (Constructors) ────────────────────────────────
-
-    /// Buat dari unit terkecil (cara paling selamat)
-    /// `Money::from_minor(150, USD)` = $1.50
-    pub fn from_minor(amount: i64, currency: Currency) -> Self {
-        Money { amount, currency }
-    }
-
-    /// Buat dari nilai major dengan decimal
-    /// `Money::from_major(1, 50, USD)` = $1.50
-    /// `Money::from_major(0, 500, JPY)` = RALAT (JPY tiada decimal)
-    pub fn from_major(major: i64, minor: u32, currency: Currency) -> Result<Self, MoneyError> {
-        // Semak minor tidak melebihi had decimal mata wang
-        let max_minor = currency.factor() as u32;
-        if minor >= max_minor {
-            return Err(MoneyError::InvalidMinorUnit {
-                got: minor,
-                max: max_minor - 1,
-                currency: currency.code,
-            });
-        }
-
-        let sign = if major < 0 { -1 } else { 1 };
-        let amount = major.abs() * currency.factor() + minor as i64;
-        Ok(Money { amount: amount * sign, currency })
-    }
-
-    /// Buat dari f64 (HATI-HATI: kemungkinan ralat pembulatan!)
-    /// Lebih baik guna `from_minor` atau `from_major`
-    pub fn from_f64(value: f64, currency: Currency) -> Self {
-        let amount = (value * currency.factor() as f64).round() as i64;
-        Money { amount, currency }
-    }
-
-    /// Wang sifar
-    pub fn zero(currency: Currency) -> Self {
-        Money { amount: 0, currency }
-    }
-
-    // ── Getter ────────────────────────────────────────────────
-
-    /// Bahagian major (ringgit, dolar, dll)
-    /// $1.50 → 1
-    pub fn major(&self) -> i64 {
-        self.amount / self.currency.factor()
-    }
-
-    /// Bahagian minor (sen, fils, penny, dll)
-    /// $1.50 → 50
-    pub fn minor(&self) -> i64 {
-        (self.amount % self.currency.factor()).abs()
-    }
-
-    /// Nilai sebagai f64 (untuk display atau kiraan kasar sahaja)
-    pub fn as_f64(&self) -> f64 {
-        self.amount as f64 / self.currency.factor() as f64
-    }
-
-    /// Semak sama ada sifar
-    pub fn is_zero(&self) -> bool { self.amount == 0 }
-
-    /// Semak sama ada positif
-    pub fn is_positive(&self) -> bool { self.amount > 0 }
-
-    /// Semak sama ada negatif
-    pub fn is_negative(&self) -> bool { self.amount < 0 }
-
-    /// Nilai mutlak
-    pub fn abs(&self) -> Self {
-        Money { amount: self.amount.abs(), currency: self.currency }
-    }
-
-    /// Negasi
-    pub fn negate(&self) -> Self {
-        Money { amount: -self.amount, currency: self.currency }
+impl Neg for Sen {
+    type Output = Sen;
+    fn neg(self) -> Sen {
+        Sen(-self.0)
     }
 }
-
-// ── Error Types ────────────────────────────────────────────────
-
-#[derive(Debug, thiserror::Error)]
-pub enum MoneyError {
-    #[error("Mata wang berbeza: {left} vs {right}")]
-    CurrencyMismatch { left: &'static str, right: &'static str },
-
-    #[error("Unit minor {got} melebihi had untuk {currency} (max: {max})")]
-    InvalidMinorUnit { got: u32, max: u32, currency: &'static str },
-
-    #[error("Pembahagian dengan sifar")]
-    DivisionByZero,
-
-    #[error("Limpahan integer (overflow)")]
-    Overflow,
-}
-
-#[cfg(test)]
-mod money_tests {
-    use super::*;
-
-    #[test]
-    fn test_from_minor() {
-        let wang = Money::from_minor(150, USD);
-        assert_eq!(wang.major(), 1);
-        assert_eq!(wang.minor(), 50);
-        assert_eq!(wang.amount, 150);
-    }
-
-    #[test]
-    fn test_from_major() {
-        let wang = Money::from_major(4, 50, MYR).unwrap();
-        assert_eq!(wang.amount, 450);
-
-        // JPY tiada decimal — minor mesti 0
-        let yen = Money::from_major(500, 0, JPY).unwrap();
-        assert_eq!(yen.amount, 500);
-
-        // KWD 3 decimal
-        let kwd = Money::from_major(1, 500, KWD).unwrap();
-        assert_eq!(kwd.amount, 1500);
-    }
-
-    #[test]
-    fn test_from_major_invalid() {
-        // Minor 100 tidak sah untuk USD (max 99)
-        assert!(Money::from_major(1, 100, USD).is_err());
-        // Minor 1 tidak sah untuk JPY (tiada decimal)
-        assert!(Money::from_major(500, 1, JPY).is_err());
-    }
-
-    #[test]
-    fn test_negative() {
-        let wang = Money::from_minor(-150, USD);
-        assert_eq!(wang.major(), -1);
-        assert_eq!(wang.minor(), 50); // minor sentiasa positif
-        assert!(wang.is_negative());
+impl Mul<i64> for Sen {
+    type Output = Sen;
+    fn mul(self, kuantiti: i64) -> Sen {
+        Sen(self.0 * kuantiti)
     }
 }
-```
-
----
-
-# Bahagian 3: Operasi Aritmetik
-
-```rust
-use std::ops::{Add, Sub, Mul, Neg};
-
-impl Money {
-    /// Tambah dua wang
-    pub fn add(&self, other: &Money) -> Result<Money, MoneyError> {
-        if self.currency != other.currency {
-            return Err(MoneyError::CurrencyMismatch {
-                left: self.currency.code,
-                right: other.currency.code,
-            });
-        }
-        let amount = self.amount.checked_add(other.amount)
-            .ok_or(MoneyError::Overflow)?;
-        Ok(Money { amount, currency: self.currency })
-    }
-
-    /// Tolak dua wang
-    pub fn subtract(&self, other: &Money) -> Result<Money, MoneyError> {
-        if self.currency != other.currency {
-            return Err(MoneyError::CurrencyMismatch {
-                left: self.currency.code,
-                right: other.currency.code,
-            });
-        }
-        let amount = self.amount.checked_sub(other.amount)
-            .ok_or(MoneyError::Overflow)?;
-        Ok(Money { amount, currency: self.currency })
-    }
-
-    /// Darab dengan integer
-    pub fn multiply_int(&self, factor: i64) -> Result<Money, MoneyError> {
-        let amount = self.amount.checked_mul(factor)
-            .ok_or(MoneyError::Overflow)?;
-        Ok(Money { amount, currency: self.currency })
-    }
-
-    /// Darab dengan pecahan (contoh: diskaun 0.15)
-    /// Guna kadar dalam integer untuk ketepatan
-    /// `multiply_ratio(15, 100)` = darab 15/100 = 15%
-    pub fn multiply_ratio(&self, numerator: i64, denominator: i64) -> Result<Money, MoneyError> {
-        if denominator == 0 {
-            return Err(MoneyError::DivisionByZero);
-        }
-        // Guna i128 untuk elak overflow semasa kiraan
-        let amount = (self.amount as i128 * numerator as i128 / denominator as i128) as i64;
-        Ok(Money { amount, currency: self.currency })
-    }
-
-    /// Bahagi dengan integer
-    pub fn divide_int(&self, divisor: i64) -> Result<Money, MoneyError> {
-        if divisor == 0 {
-            return Err(MoneyError::DivisionByZero);
-        }
-        Ok(Money { amount: self.amount / divisor, currency: self.currency })
-    }
-
-    /// Bahagi wang kepada beberapa bahagian (untuk split bil)
-    /// Balansi akan dimasukkan ke bahagian pertama
-    pub fn split(&self, parts: usize) -> Result<Vec<Money>, MoneyError> {
-        if parts == 0 {
-            return Err(MoneyError::DivisionByZero);
-        }
-        let base = self.amount / parts as i64;
-        let remainder = self.amount % parts as i64;
-
-        let mut result = vec![Money { amount: base, currency: self.currency }; parts];
-        // Lebihan ditambah ke bahagian pertama
-        result[0].amount += remainder;
-        Ok(result)
-    }
-
-    /// Kira peratusan (contoh: GST 8%)
-    /// `percent(8)` = 8% daripada wang ini
-    pub fn percent(&self, pct: i64) -> Result<Money, MoneyError> {
-        self.multiply_ratio(pct, 100)
-    }
-}
-
-// ── Operator Overloading (untuk kemudahan) ─────────────────────
-// Nota: operator ini panic kalau mata wang berbeza
-// Untuk production, lebih baik guna method di atas yang return Result
-
-impl Add for Money {
-    type Output = Money;
-    fn add(self, other: Money) -> Money {
-        self.add(&other).expect("Mata wang mesti sama")
-    }
-}
-
-impl Sub for Money {
-    type Output = Money;
-    fn sub(self, other: Money) -> Money {
-        self.subtract(&other).expect("Mata wang mesti sama")
-    }
-}
-
-impl Neg for Money {
-    type Output = Money;
-    fn neg(self) -> Money { self.negate() }
-}
-
-impl PartialOrd for Money {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        if self.currency != other.currency { return None; }
-        Some(self.amount.cmp(&other.amount))
-    }
-}
-
-#[cfg(test)]
-mod arithmetic_tests {
-    use super::*;
-
-    #[test]
-    fn test_tambah() {
-        let a = Money::from_minor(150, USD); // $1.50
-        let b = Money::from_minor(250, USD); // $2.50
-        let c = a.add(&b).unwrap();
-        assert_eq!(c.amount, 400); // $4.00
-    }
-
-    #[test]
-    fn test_split_bil() {
-        let bil = Money::from_minor(1000, MYR); // RM10.00
-        let bahagian = bil.split(3).unwrap();
-        assert_eq!(bahagian[0].amount, 334); // RM3.34 (ada lebihan 1 sen)
-        assert_eq!(bahagian[1].amount, 333); // RM3.33
-        assert_eq!(bahagian[2].amount, 333); // RM3.33
-        // Jumlah: 334 + 333 + 333 = 1000 ✓
-        let jumlah: i64 = bahagian.iter().map(|m| m.amount).sum();
-        assert_eq!(jumlah, 1000);
-    }
-
-    #[test]
-    fn test_gst() {
-        let harga = Money::from_minor(10000, MYR); // RM100.00
-        let gst = harga.percent(8).unwrap();       // 8%
-        assert_eq!(gst.amount, 800);               // RM8.00
-    }
-
-    #[test]
-    fn test_mata_wang_berbeza() {
-        let usd = Money::from_minor(100, USD);
-        let myr = Money::from_minor(100, MYR);
-        assert!(usd.add(&myr).is_err());
-    }
-}
-```
-
----
-
-# Bahagian 4: Kadar Tukaran (ExchangeRate)
-
-```rust
-/// Kadar tukaran disimpan sebagai integer
-/// Kadar × 10^precision → integer
-///
-/// # Contoh
-/// 1 USD = 4.2356 MYR
-/// Simpan: 42356 (precision = 4)
-/// Guna: 42356 / 10000 = 4.2356
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExchangeRate {
-    /// Mata wang asas (base) — 1 unit mata wang ini
-    pub from: Currency,
-    /// Mata wang sasaran (quote)
-    pub to: Currency,
-    /// Kadar × 10^precision (simpan sebagai integer)
-    /// Contoh: 4.2356 → 42356 (precision=4)
-    pub rate_int: i64,
-    /// Bilangan decimal dalam kadar (biasanya 4 atau 6)
-    pub precision: u8,
-}
-
-impl ExchangeRate {
-    /// Buat kadar dari integer
-    /// `ExchangeRate::new(USD, MYR, 42356, 4)` = 1 USD = 4.2356 MYR
-    pub fn new(from: Currency, to: Currency, rate_int: i64, precision: u8) -> Self {
-        ExchangeRate { from, to, rate_int, precision }
-    }
-
-    /// Buat kadar dari f64
-    /// `ExchangeRate::from_f64(USD, MYR, 4.2356)` — precision auto 4
-    pub fn from_f64(from: Currency, to: Currency, rate: f64, precision: u8) -> Self {
-        let factor = 10_i64.pow(precision as u32);
-        let rate_int = (rate * factor as f64).round() as i64;
-        ExchangeRate { from, to, rate_int, precision }
-    }
-
-    /// Faktor pembahagi untuk kadar
-    /// precision=4 → 10000
-    pub fn rate_factor(&self) -> i64 {
-        10_i64.pow(self.precision as u32)
-    }
-
-    /// Kadar sebagai f64 (untuk display sahaja)
-    pub fn as_f64(&self) -> f64 {
-        self.rate_int as f64 / self.rate_factor() as f64
-    }
-
-    /// Balikkan kadar (from→to menjadi to→from)
-    /// 1 USD = 4.2356 MYR → 1 MYR = 0.2361 USD
-    pub fn inverse(&self) -> Self {
-        let factor = self.rate_factor();
-        // rate_int_baru = (factor^2) / rate_int_lama
-        // Guna i128 untuk elak overflow
-        let new_rate = (factor as i128 * factor as i128 / self.rate_int as i128) as i64;
-        ExchangeRate {
-            from:      self.to,
-            to:        self.from,
-            rate_int:  new_rate,
-            precision: self.precision,
-        }
-    }
-}
-
-impl fmt::Display for ExchangeRate {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "1 {} = {:.prec$} {}",
-            self.from.code,
-            self.as_f64(),
-            self.to.code,
-            prec = self.precision as usize
-        )
-    }
-}
-
-#[cfg(test)]
-mod rate_tests {
-    use super::*;
-
-    #[test]
-    fn test_buat_kadar() {
-        let kadar = ExchangeRate::new(USD, MYR, 42356, 4);
-        assert_eq!(kadar.as_f64(), 4.2356);
-        assert_eq!(kadar.rate_factor(), 10000);
-    }
-
-    #[test]
-    fn test_dari_f64() {
-        let kadar = ExchangeRate::from_f64(USD, MYR, 4.2356, 4);
-        assert_eq!(kadar.rate_int, 42356);
-    }
-
-    #[test]
-    fn test_inverse() {
-        let kadar = ExchangeRate::new(USD, MYR, 42356, 4);
-        let balik = kadar.inverse();
-        assert_eq!(balik.from, MYR);
-        assert_eq!(balik.to, USD);
-        // 1/4.2356 ≈ 0.2361
-        let dijangka = (10000.0_f64 * 10000.0 / 42356.0).round() as i64;
-        assert_eq!(balik.rate_int, dijangka);
-    }
-}
-```
-
----
-
-# Bahagian 5: Penukaran Mata Wang
-
-```rust
-impl Money {
-    /// Tukar wang dari satu mata wang ke mata wang lain
-    ///
-    /// # Cara Kiraan
-    /// 1. amount_from (dalam minor units)
-    /// 2. × rate_int
-    /// 3. × factor_to (decimal target)
-    /// 4. ÷ rate_factor (10^precision)
-    /// 5. ÷ factor_from (decimal source)
-    ///
-    /// # Contoh
-    /// $1.50 (USD) → MYR pada kadar 4.2356
-    /// = 150 sen × 42356 × 100 ÷ 10000 ÷ 100
-    /// = 150 × 42356 ÷ 10000
-    /// = 6353400 ÷ 10000
-    /// = 635 sen MYR
-    /// = RM6.35
-    pub fn convert(&self, rate: &ExchangeRate) -> Result<Money, MoneyError> {
-        if self.currency != rate.from {
-            return Err(MoneyError::CurrencyMismatch {
-                left: self.currency.code,
-                right: rate.from.code,
-            });
-        }
-
-        // Guna i128 untuk elak overflow semasa kiraan
-        // Formula: amount × rate_int × factor_to ÷ (rate_factor × factor_from)
-        let numerator = self.amount as i128
-            * rate.rate_int as i128
-            * rate.to.factor() as i128;
-
-        let denominator = rate.rate_factor() as i128
-            * self.currency.factor() as i128;
-
-        let converted = (numerator / denominator) as i64;
-
-        Ok(Money { amount: converted, currency: rate.to })
-    }
-}
-
-#[cfg(test)]
-mod convert_tests {
-    use super::*;
-
-    #[test]
-    fn test_usd_ke_myr() {
-        // $1.50 pada kadar 4.2356
-        let wang = Money::from_minor(150, USD);
-        let kadar = ExchangeRate::new(USD, MYR, 42356, 4);
-        let hasil = wang.convert(&kadar).unwrap();
-
-        // 150 × 42356 × 100 ÷ (10000 × 100) = 635.34 → 635 sen = RM6.35
-        assert_eq!(hasil.currency, MYR);
-        // Hasil antara 633-637 (bergantung pembulatan)
-        assert!(hasil.amount >= 630 && hasil.amount <= 640);
-    }
-
-    #[test]
-    fn test_usd_ke_jpy() {
-        // $10.00 pada kadar 149.85 (USD/JPY)
-        let wang = Money::from_minor(1000, USD); // $10.00
-        let kadar = ExchangeRate::new(USD, JPY, 1498500, 4); // 149.8500
-
-        // JPY tiada decimal (factor=1), USD decimal=2 (factor=100)
-        // 1000 × 1498500 × 1 ÷ (10000 × 100) = 1498.5 → 1498 yen
-        let hasil = wang.convert(&kadar).unwrap();
-        assert_eq!(hasil.currency, JPY);
-        assert_eq!(hasil.amount, 1498); // ¥1498
-    }
-
-    #[test]
-    fn test_kwd_ke_usd() {
-        // 1.000 KWD pada kadar 3.2650 (KWD/USD)
-        let wang = Money::from_minor(1000, KWD); // 1.000 KWD
-        let kadar = ExchangeRate::new(KWD, USD, 32650, 4); // 3.2650
-
-        // KWD factor=1000, USD factor=100
-        // 1000 × 32650 × 100 ÷ (10000 × 1000) = 326.5 → 326 sen = $3.26
-        let hasil = wang.convert(&kadar).unwrap();
-        assert_eq!(hasil.currency, USD);
-        assert_eq!(hasil.amount, 326); // $3.26
-    }
-
-    #[test]
-    fn test_kadar_salah_mata_wang() {
-        let wang = Money::from_minor(100, USD);
-        let kadar = ExchangeRate::new(EUR, MYR, 42000, 4); // EUR→MYR, bukan USD→MYR
-        assert!(wang.convert(&kadar).is_err());
-    }
-}
-```
-
----
-
-# Bahagian 6: Pembulatan (Rounding)
-
-```rust
-/// Strategi pembulatan
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RoundingMode {
-    /// Bulatkan ke atas kalau tepat setengah (standard)
-    HalfUp,
-    /// Bulatkan ke bawah kalau tepat setengah
-    HalfDown,
-    /// Bulatkan ke nombor genap kalau tepat setengah (banker's rounding)
-    HalfEven,
-    /// Sentiasa bulatkan ke atas
-    Ceiling,
-    /// Sentiasa bulatkan ke bawah
-    Floor,
-    /// Buang decimal (truncate)
-    Truncate,
-}
-
-impl Money {
-    /// Bulatkan wang ke bilangan decimal tertentu
-    pub fn round_to(&self, decimal_places: u8, mode: RoundingMode) -> Money {
-        let target_factor = 10_i64.pow(decimal_places as u32);
-        let current_factor = self.currency.factor();
-
-        if target_factor >= current_factor {
-            // Tiada perlu bulatkan — sudah lebih kasar
-            return *self;
-        }
-
-        let ratio = current_factor / target_factor;
-        let remainder = self.amount % ratio;
-        let base = self.amount - remainder;
-        let half = ratio / 2;
-
-        let rounded = match mode {
-            RoundingMode::Truncate => base,
-            RoundingMode::Floor    => if self.amount < 0 && remainder != 0 { base - ratio } else { base },
-            RoundingMode::Ceiling  => if self.amount > 0 && remainder != 0 { base + ratio } else { base },
-            RoundingMode::HalfUp   => {
-                if remainder.abs() >= half { base + if self.amount >= 0 { ratio } else { -ratio } }
-                else { base }
-            }
-            RoundingMode::HalfDown => {
-                if remainder.abs() > half { base + if self.amount >= 0 { ratio } else { -ratio } }
-                else { base }
-            }
-            RoundingMode::HalfEven => {
-                let quotient = base / ratio;
-                if remainder.abs() == half {
-                    if quotient % 2 == 0 { base } else { base + if self.amount >= 0 { ratio } else { -ratio } }
-                } else if remainder.abs() > half {
-                    base + if self.amount >= 0 { ratio } else { -ratio }
-                } else {
-                    base
-                }
-            }
-        };
-
-        Money { amount: rounded, currency: self.currency }
-    }
-}
-
-#[cfg(test)]
-mod rounding_tests {
-    use super::*;
-
-    #[test]
-    fn test_half_up() {
-        // RM1.235 → RM1.24 (bulatkan ke atas)
-        // amount = 1235 (3 decimal, guna KWD sebagai analog)
-        let wang = Money::from_minor(1235, KWD); // 1.235 KWD
-        let bulatkan = wang.round_to(2, RoundingMode::HalfUp);
-        assert_eq!(bulatkan.amount, 1240); // 1.240
-    }
-
-    #[test]
-    fn test_half_even_banker() {
-        // 1.225 → 1.220 (bulatkan ke genap)
-        let wang1 = Money::from_minor(1225, KWD);
-        assert_eq!(wang1.round_to(2, RoundingMode::HalfEven).amount, 1220);
-
-        // 1.235 → 1.240 (bulatkan ke genap)
-        let wang2 = Money::from_minor(1235, KWD);
-        assert_eq!(wang2.round_to(2, RoundingMode::HalfEven).amount, 1240);
-    }
-}
-```
-
----
-
-# Bahagian 7: Format Paparan
-
-```rust
-impl fmt::Display for Money {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let factor = self.currency.factor();
-        let major = self.amount / factor;
-        let minor = (self.amount % factor).abs();
-
-        if self.currency.decimals == 0 {
-            write!(f, "{}{}", self.currency.symbol, major)
-        } else {
-            write!(f, "{}{}.{:0>width$}",
-                self.currency.symbol,
-                major,
-                minor,
-                width = self.currency.decimals as usize
-            )
-        }
-    }
-}
-
-impl Money {
-    /// Format dengan pemisah ribuan
-    pub fn format_with_thousands(&self) -> String {
-        let factor = self.currency.factor();
-        let major = (self.amount / factor).abs();
-        let minor = (self.amount % factor).abs();
-        let negatif = if self.amount < 0 { "-" } else { "" };
-
-        // Tambah pemisah koma setiap 3 digit
-        let major_str = major.to_string();
-        let dengan_koma: String = major_str.chars().rev()
-            .enumerate()
-            .flat_map(|(i, c)| {
-                if i > 0 && i % 3 == 0 { vec![',', c] } else { vec![c] }
-            })
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect();
-
-        if self.currency.decimals == 0 {
-            format!("{}{}{}", negatif, self.currency.symbol, dengan_koma)
-        } else {
-            format!("{}{}{}.{:0>width$}",
-                negatif,
-                self.currency.symbol,
-                dengan_koma,
-                minor,
-                width = self.currency.decimals as usize
-            )
-        }
-    }
-
-    /// Format untuk JSON/API (hanya angka, tanpa simbol)
-    pub fn to_decimal_string(&self) -> String {
-        let factor = self.currency.factor();
-        let major = self.amount / factor;
-        let minor = (self.amount % factor).abs();
-
-        if self.currency.decimals == 0 {
-            major.to_string()
-        } else {
-            format!("{}.{:0>width$}", major, minor, width = self.currency.decimals as usize)
-        }
-    }
-}
-
-#[cfg(test)]
-mod format_tests {
-    use super::*;
-
-    #[test]
-    fn test_display() {
-        assert_eq!(Money::from_minor(150, USD).to_string(),   "$1.50");
-        assert_eq!(Money::from_minor(450, MYR).to_string(),   "RM4.50");
-        assert_eq!(Money::from_minor(500, JPY).to_string(),   "¥500");
-        assert_eq!(Money::from_minor(1500, KWD).to_string(), "KD1.500");
-        assert_eq!(Money::from_minor(-299, EUR).to_string(), "€-2.99");
-    }
-
-    #[test]
-    fn test_format_thousands() {
-        let wang = Money::from_minor(1234567, MYR); // RM12,345.67
-        assert_eq!(wang.format_with_thousands(), "RM12,345.67");
-
-        let besar = Money::from_minor(100000000, JPY); // ¥1,000,000
-        assert_eq!(besar.format_with_thousands(), "¥1,000,000");
-    }
-
-    #[test]
-    fn test_decimal_string() {
-        assert_eq!(Money::from_minor(150, USD).to_decimal_string(),  "1.50");
-        assert_eq!(Money::from_minor(500, JPY).to_decimal_string(),  "500");
-        assert_eq!(Money::from_minor(1500, KWD).to_decimal_string(), "1.500");
-    }
-}
-```
-
----
-
-# Bahagian 8: Serde (JSON/API)
-
-```toml
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-```
-
-```rust
-use serde::{Serialize, Deserialize, Serializer, Deserializer};
-use serde::de::{self, Visitor};
-
-/// Representasi JSON untuk Money
-/// Simpan sebagai: { "amount": 150, "currency": "USD" }
-/// ATAU: { "amount": "1.50", "currency": "USD" } (string decimal)
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct MoneyJson {
-    /// Amaun dalam minor units (integer)
-    pub amount: i64,
-    /// Kod mata wang ISO 4217
-    pub currency: String,
-}
-
-impl From<Money> for MoneyJson {
-    fn from(m: Money) -> Self {
-        MoneyJson {
-            amount:   m.amount,
-            currency: m.currency.code.to_string(),
-        }
-    }
-}
-
-/// Untuk API yang hantar decimal string (lebih selamat dari float)
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MoneyDecimalJson {
-    /// Nilai dalam decimal string: "1.50", "500", "1.500"
-    pub amount: String,
-    /// Kod mata wang
-    pub currency: String,
-}
-
-impl From<Money> for MoneyDecimalJson {
-    fn from(m: Money) -> Self {
-        MoneyDecimalJson {
-            amount:   m.to_decimal_string(),
-            currency: m.currency.code.to_string(),
-        }
-    }
-}
-
-/// Contoh struct untuk respons API harga
-#[derive(Debug, Serialize, Deserialize)]
-pub struct HargaApi {
-    pub produk_id:  u32,
-    pub nama:       String,
-    #[serde(with = "money_serde")]
-    pub harga:      Money,
-    #[serde(with = "money_serde")]
-    pub diskaun:    Money,
-}
-
-/// Module serde untuk Money ↔ { amount, currency }
-pub mod money_serde {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(money: &Money, s: S) -> Result<S::Ok, S::Error> {
-        MoneyJson::from(*money).serialize(s)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Money, D::Error> {
-        let json = MoneyJson::deserialize(d)?;
-        let currency = match json.currency.as_str() {
-            "USD" => USD, "MYR" => MYR, "EUR" => EUR, "GBP" => GBP,
-            "JPY" => JPY, "KWD" => KWD, "SGD" => SGD, "AUD" => AUD,
-            other => return Err(de::Error::custom(
-                format!("Mata wang tidak dikenali: {}", other)
-            )),
-        };
-        Ok(Money::from_minor(json.amount, currency))
-    }
-}
-
-#[cfg(test)]
-mod serde_tests {
-    use super::*;
-
-    #[test]
-    fn test_serialize_money() {
-        let wang = Money::from_minor(450, MYR);
-        let json_val = MoneyJson::from(wang);
-        let json = serde_json::to_string(&json_val).unwrap();
-        assert_eq!(json, r#"{"amount":450,"currency":"MYR"}"#);
-    }
-
-    #[test]
-    fn test_decimal_json() {
-        let wang = Money::from_minor(1500, KWD);
-        let json_val = MoneyDecimalJson::from(wang);
-        let json = serde_json::to_string(&json_val).unwrap();
-        assert_eq!(json, r#"{"amount":"1.500","currency":"KWD"}"#);
-    }
-}
-```
-
----
-
-# Bahagian 9: Kes-kes Tepi (Edge Cases)
-
-```rust
-/// Dokumentasi kes tepi yang perlu diambil kira
-
-// ── 1. Overflow ───────────────────────────────────────────────
-// i64 max = 9,223,372,036,854,775,807
-// USD sen: boleh simpan sehingga $92,233,720,368,547,758.07
-// Untuk GDP negara pun cukup! Biasanya selamat.
-// Tapi semasa penukaran mata wang, guna i128:
-let a: i128 = 150_i128 * 42356_i128 * 100_i128; // OK dalam i128
-let b = (a / (10000 * 100)) as i64;              // convert balik ke i64
-
-// ── 2. Negatif ────────────────────────────────────────────────
-// Nilai negatif = debit / refund / hutang
-let refund = Money::from_minor(-5000, MYR); // -RM50.00
-println!("{}", refund); // RM-50.00
-// major() return -50, minor() return 0 (abs)
-
-// ── 3. JPY dalam penukaran ────────────────────────────────────
-// JPY factor = 1 (tiada decimal)
-// ¥100 → USD pada kadar 0.0067
-// Kadar: 0.0067 × 10000 = 67 (rate_int)
-let yen = Money::from_minor(100, JPY);
-let kadar = ExchangeRate::new(JPY, USD, 67, 4); // 0.0067
-// 100 × 67 × 100 ÷ (10000 × 1) = 0.67 sen = $0.00
-// Untuk kecilnya ¥1 = $0.0067, 100 yen = $0.67
-// Perhatikan: pembulatan ke bawah! Guna RoundingMode yang sesuai.
-
-// ── 4. Kadar bertingkat (triangular arbitrage) ────────────────
-// USD → EUR → JPY (bukan terus USD → JPY)
-// Setiap penukaran ada ralat pembulatan kecil
-// Simpan kadar dengan precision lebih tinggi (6 decimal) untuk reduce error
-
-// ── 5. String input dari pengguna ─────────────────────────────
-/// Parse string decimal ke Money
-pub fn parse_money(input: &str, currency: Currency) -> Result<Money, String> {
-    let bersih = input.trim().replace(',', ""); // buang koma pemisah
-
-    if let Some(titik) = bersih.find('.') {
-        let bahagian_major = &bersih[..titik];
-        let bahagian_minor = &bersih[titik + 1..];
-
-        // Pastikan panjang decimal betul
-        if bahagian_minor.len() > currency.decimals as usize {
-            return Err(format!(
-                "Terlalu banyak decimal untuk {} (max {})",
-                currency.code, currency.decimals
-            ));
-        }
-
-        let major: i64 = bahagian_major.parse()
-            .map_err(|e| format!("Nilai tidak sah: {}", e))?;
-        let minor_str = format!("{:0<width$}", bahagian_minor,
-                                width = currency.decimals as usize);
-        let minor: i64 = minor_str.parse()
-            .map_err(|e| format!("Decimal tidak sah: {}", e))?;
-
-        let sign = if major < 0 { -1 } else { 1 };
-        let amount = major.abs() * currency.factor() + minor;
-        Ok(Money::from_minor(amount * sign, currency))
-    } else {
-        // Tiada titik decimal
-        let major: i64 = bersih.parse()
-            .map_err(|e| format!("Nilai tidak sah: {}", e))?;
-        Ok(Money::from_minor(major * currency.factor(), currency))
-    }
-}
-
-#[cfg(test)]
-mod edge_case_tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_money() {
-        assert_eq!(parse_money("1.50", USD).unwrap().amount,  150);
-        assert_eq!(parse_money("500", JPY).unwrap().amount,   500);
-        assert_eq!(parse_money("1.500", KWD).unwrap().amount, 1500);
-        assert_eq!(parse_money("1,234.56", USD).unwrap().amount, 123456);
-        assert!(parse_money("1.234", USD).is_err()); // USD max 2 decimal
-    }
-
-    #[test]
-    fn test_sifar() {
-        let sifar = Money::zero(USD);
-        assert!(sifar.is_zero());
-        assert!(!sifar.is_positive());
-        assert!(!sifar.is_negative());
-    }
-}
-```
-
----
-
-# Bahagian 10: Contoh Lengkap — Sistem Invois
-
-```rust,ignore
-use std::collections::HashMap;
-
-/// Item dalam invois
-#[derive(Debug, Clone)]
-pub struct ItemInvois {
-    pub nama:     String,
-    pub kuantiti: u32,
-    pub harga:    Money, // harga seunit
-}
-
-impl ItemInvois {
-    pub fn jumlah(&self) -> Result<Money, MoneyError> {
-        self.harga.multiply_int(self.kuantiti as i64)
-    }
-}
-
-/// Invois lengkap
-#[derive(Debug)]
-pub struct Invois {
-    pub no:        String,
-    pub mata_wang: Currency,
-    pub item:      Vec<ItemInvois>,
-    pub diskaun:   Option<i64>, // peratusan (contoh: 10 = 10%)
-    pub cukai:     Option<i64>, // peratusan (contoh: 8 = 8% GST)
-}
-
-#[derive(Debug)]
-pub struct RingkasanInvois {
-    pub subtotal:     Money,
-    pub diskaun:      Money,
-    pub cukai:        Money,
-    pub jumlah_bayar: Money,
-}
-
-impl Invois {
-    pub fn kira(&self) -> Result<RingkasanInvois, MoneyError> {
-        // 1. Kira subtotal
-        let mut subtotal = Money::zero(self.mata_wang);
-        for item in &self.item {
-            let jumlah = item.jumlah()?;
-            subtotal = subtotal.add(&jumlah)?;
-        }
-
-        // 2. Kira diskaun
-        let diskaun = match self.diskaun {
-            Some(pct) => subtotal.percent(pct)?,
-            None      => Money::zero(self.mata_wang),
-        };
-
-        // 3. Harga selepas diskaun
-        let selepas_diskaun = subtotal.subtract(&diskaun)?;
-
-        // 4. Kira cukai (GST/SST)
-        let cukai = match self.cukai {
-            Some(pct) => selepas_diskaun.percent(pct)?,
-            None      => Money::zero(self.mata_wang),
-        };
-
-        // 5. Jumlah akhir
-        let jumlah_bayar = selepas_diskaun.add(&cukai)?;
-
-        Ok(RingkasanInvois { subtotal, diskaun, cukai, jumlah_bayar })
-    }
-
-    pub fn cetak(&self) {
-        println!("╔══════════════════════════════════════╗");
-        println!("║  INVOIS NO: {:<26} ║", self.no);
-        println!("╠══════════════════════════════════════╣");
-        println!("║  {:<20} {:>6}  {:>8} ║", "Perkara", "Kuantiti", "Jumlah");
-        println!("╠══════════════════════════════════════╣");
-
-        for item in &self.item {
-            if let Ok(jumlah) = item.jumlah() {
-                println!("║  {:<20} {:>6}  {:>8} ║",
-                    item.nama, item.kuantiti,
-                    jumlah.format_with_thousands());
-            }
-        }
-
-        if let Ok(ringkasan) = self.kira() {
-            println!("╠══════════════════════════════════════╣");
-            println!("║  {:<28} {:>8} ║", "Subtotal:",
-                ringkasan.subtotal.format_with_thousands());
-            if ringkasan.diskaun.amount > 0 {
-                println!("║  {:<28} {:>8} ║",
-                    format!("Diskaun ({}%):", self.diskaun.unwrap_or(0)),
-                    format!("-{}", ringkasan.diskaun.format_with_thousands()));
-            }
-            if ringkasan.cukai.amount > 0 {
-                println!("║  {:<28} {:>8} ║",
-                    format!("Cukai ({}%):", self.cukai.unwrap_or(0)),
-                    ringkasan.cukai.format_with_thousands());
-            }
-            println!("╠══════════════════════════════════════╣");
-            println!("║  {:<28} {:>8} ║", "JUMLAH BAYAR:",
-                ringkasan.jumlah_bayar.format_with_thousands());
-            println!("╚══════════════════════════════════════╝");
-        }
+impl Sum for Sen {
+    fn sum<I: Iterator<Item = Sen>>(iter: I) -> Sen {
+        iter.fold(Sen(0), Add::add)
     }
 }
 
 fn main() {
-    // ── Demo 1: Invois MYR ────────────────────────────────────
-    let invois = Invois {
-        no:        "INV-2024-001".into(),
-        mata_wang: MYR,
-        item:      vec![
-            ItemInvois {
-                nama:     "Laptop Dell".into(),
-                kuantiti: 2,
-                harga:    Money::from_minor(499900, MYR), // RM4,999.00
-            },
-            ItemInvois {
-                nama:     "Mouse Logitech".into(),
-                kuantiti: 5,
-                harga:    Money::from_minor(8900, MYR), // RM89.00
-            },
-        ],
-        diskaun:   Some(10), // 10%
-        cukai:     Some(8),  // 8% SST
-    };
+    let troli = [(Sen(590), 3), (Sen(180), 2)];
+    let jumlah: Sen = troli.iter().map(|&(harga, k)| harga * k).sum();
+    println!("{jumlah:?}, baki {:?}", Sen(5000) - jumlah);
+    println!("{}", jumlah > Sen(2000));
+}
+```
 
-    invois.cetak();
+```text
+Sen(2130), baki Sen(2870)
+true
+```
 
-    // ── Demo 2: Penukaran Mata Wang ───────────────────────────
-    println!("\n=== Penukaran Mata Wang ===\n");
+Yang **tiada** sama pentingnya:
 
-    let wang_usd = Money::from_minor(10000, USD); // $100.00
-    let kadar_usd_myr = ExchangeRate::from_f64(USD, MYR, 4.2356, 4);
-    let kadar_usd_jpy = ExchangeRate::from_f64(USD, JPY, 149.85, 4);
-    let kadar_usd_kwd = ExchangeRate::from_f64(USD, KWD, 0.3082, 4);
+| Operasi | Kenapa tiada |
+|---|---|
+| `Sen * Sen` | "ringgit persegi" tidak wujud |
+| `Sen / 3` | membundarkan secara senyap: [Bab 3](#bab-3-agih-tanpa-kehilangan-) |
+| `Sen * 0.08` | membawa `f64` masuk semula: [Bab 2](#bab-2-bahagi-bermaksud-bundar-) |
+| `Sen + 100` | 100 sen, atau RM100? |
 
-    println!("Wang asal: {}", wang_usd.format_with_thousands());
-    println!("{}", kadar_usd_myr);
-    println!("{}", kadar_usd_jpy);
-    println!("{}", kadar_usd_kwd);
-    println!();
+## Adakah `i64` Cukup?
 
-    if let Ok(myr) = wang_usd.convert(&kadar_usd_myr) {
-        println!("{} = {}", wang_usd, myr.format_with_thousands());
+`i64` memegang sehingga kira-kira **RM92 ribu trilion**. Jumlah sebenar tidak akan melimpah. Tetapi `harga * kuantiti` daripada borang boleh: pengguna boleh menaip kuantiti sesuka hati, dan dalam release, `*` pada `i64` [berpusing tanpa ralat](large_numbers.md). Hadkan kuantiti semasa membaca borang, atau guna `checked_mul`.
+
+Guna `i64`, bukan `u64`. Pulangan, diskaun dan hutang ialah nombor negatif.
+
+---
+
+# BAB 2: Bahagi Bermaksud Bundar 🔪
+
+`/` pada integer membuang pecahan. 8% daripada RM9.99 ialah 79.92 sen:
+
+```rust
+/// a / b, separuh dibundarkan menjauhi sifar. `b` mesti positif.
+fn bahagi(a: i128, b: i128) -> i64 {
+    let mutlak = (a.abs() + b / 2) / b;
+    i64::try_from(mutlak * a.signum()).expect("hasil muat dalam i64")
+}
+
+/// Kadar dalam mata asas (*basis point*): 8% ialah 800, 6.5% ialah 650.
+fn peratus(sen: i64, mata_asas: i64) -> i64 {
+    bahagi(i128::from(sen) * i128::from(mata_asas), 10_000)
+}
+
+fn main() {
+    println!("999 * 8 / 100     = {}", 999 * 8 / 100);
+    println!("999 / 100 * 8     = {}", 999 / 100 * 8);
+    println!("peratus(999, 800) = {}", peratus(999, 800));
+    println!("6.5% dari RM9.99  = {}", peratus(999, 650));
+    println!("pulangan          = {}", peratus(-999, 800));
+}
+```
+
+```text
+999 * 8 / 100     = 79
+999 / 100 * 8     = 72
+peratus(999, 800) = 80
+6.5% dari RM9.99  = 65
+pulangan          = -80
+```
+
+- **Darab dahulu, bahagi kemudian.** Baris kedua membuang 99 sen sebelum mengira apa-apa.
+- **Kadar juga integer.** `650` ialah 6.5%. Tiada `0.065` di mana-mana.
+- **`i128` untuk hasil darab.** Hasilnya kembali ke `i64` selepas dibahagi.
+- **Uji nombor negatif.** Tanpa `abs` dan `signum`, `(a + b / 2) / b` memberi jawapan berlainan untuk pulangan, dan pulangan itu tidak membatalkan jualan asalnya.
+
+## Lima Cara Membundarkan
+
+```rust
+use rust_decimal::RoundingStrategy::{self, *};
+use rust_decimal_macros::dec;
+
+fn main() {
+    let cara: [(&str, RoundingStrategy); 5] = [
+        ("separuh menjauhi sifar", MidpointAwayFromZero),
+        ("separuh ke genap", MidpointNearestEven),
+        ("potong", ToZero),
+        ("lantai", ToNegativeInfinity),
+        ("siling", ToPositiveInfinity),
+    ];
+    println!("{:<24}{:>6}{:>6}{:>6}{:>6}", "", "2.5", "3.5", "-2.5", "2.6");
+    for (nama, c) in cara {
+        let n = [dec!(2.5), dec!(3.5), dec!(-2.5), dec!(2.6)].map(|d| d.round_dp_with_strategy(0, c).to_string());
+        println!("{nama:<24}{:>6}{:>6}{:>6}{:>6}", n[0], n[1], n[2], n[3]);
     }
-    if let Ok(jpy) = wang_usd.convert(&kadar_usd_jpy) {
-        println!("{} = {}", wang_usd, jpy.format_with_thousands());
+}
+```
+
+```text
+                           2.5   3.5  -2.5   2.6
+separuh menjauhi sifar       3     4    -3     3
+separuh ke genap             2     4    -2     3
+potong                       2     3    -2     2
+lantai                       2     3    -3     2
+siling                       3     4    -2     3
+```
+
+Tiada satu pun yang "betul" secara matematik. **Peraturan datang daripada undang-undang, kontrak atau akauntan anda.** Tanya, tulis jawapannya dalam satu fungsi, dan guna fungsi itu di semua tempat.
+
+*Separuh ke genap* (*banker's rounding*) mengurangkan berat sebelah apabila anda membundarkan beribu-ribu nilai: [buktinya](#berat-sebelah-separuh-ke-atas). Ia bukan pilihan "lebih serius". Jika invois pembekal menggunakan separuh ke atas, anda perlu mengikutnya.
+
+## Bila? Sekali, di Tempat yang Ditulis
+
+| Cara | 3 × RM5.90, cukai 8% |
+|---|---|
+| cukai setiap baris, kemudian tambah | 47 + 47 + 47 = **141** |
+| tambah dahulu, kemudian cukai | 1770 × 8% = 141.6 → **142** |
+
+Kedua-duanya digunakan di dunia sebenar. Pilih satu, dan guna yang sama dalam resit, lejar dan laporan. Lebih baik lagi: **kira sekali, simpan hasilnya**, dan biar semua orang membaca nombor yang disimpan.
+
+## Tunai: 5 Sen Terdekat
+
+Malaysia tidak lagi menggunakan syiling 1 sen. Jumlah bil yang dibayar secara **tunai** dibundarkan ke 5 sen terdekat:
+
+```rust
+fn tunai(sen: i64) -> i64 {
+    (sen + 2) / 5 * 5 // untuk sen >= 0
+}
+
+fn main() {
+    for sen in [1910, 1911, 1912, 1913, 1914, 1915] {
+        println!("{sen} → {} ({:+})", tunai(sen), tunai(sen) - sen);
     }
-    if let Ok(kwd) = wang_usd.convert(&kadar_usd_kwd) {
-        println!("{} = {}", wang_usd, kwd.format_with_thousands());
+}
+```
+
+```text
+1910 → 1910 (+0)
+1911 → 1910 (-1)
+1912 → 1910 (-2)
+1913 → 1915 (+2)
+1914 → 1915 (+1)
+1915 → 1915 (+0)
+```
+
+Bundarkan **jumlah akhir** sahaja, bukan setiap barang. Simpan bezanya sebagai baris sendiri ("pelarasan pembundaran"), supaya laci tunai dan lejar masih sepadan. Bayaran kad menggunakan jumlah asal.
+
+---
+
+# BAB 3: Agih Tanpa Kehilangan 🍰
+
+```rust
+/// Bahagi sama rata. Beza antara sesiapa tidak melebihi satu sen.
+fn sama_rata(sen: i64, orang: i64) -> Vec<i64> {
+    let asas = sen.div_euclid(orang);
+    let baki = sen.rem_euclid(orang); // 0..orang, walaupun `sen` negatif
+    (0..orang).map(|i| asas + i64::from(i < baki)).collect()
+}
+
+fn main() {
+    let bil = 1006; // RM10.06, tujuh orang
+
+    let hilang = vec![bil / 7; 7];
+    let mut pertama = vec![bil / 7; 7];
+    pertama[0] += bil % 7;
+
+    for (nama, b) in [("bil / 7", hilang), ("baki ke orang 1", pertama), ("sama_rata", sama_rata(bil, 7))] {
+        println!("{nama:<16} {b:?} = {}", b.iter().sum::<i64>());
     }
+    println!("{:?}", sama_rata(-1000, 3));
+}
+```
 
-    // ── Demo 3: Split bil ─────────────────────────────────────
-    println!("\n=== Split Bil ===\n");
+```text
+bil / 7          [143, 143, 143, 143, 143, 143, 143] = 1001
+baki ke orang 1  [148, 143, 143, 143, 143, 143, 143] = 1006
+sama_rata        [144, 144, 144, 144, 144, 143, 143] = 1006
+[-333, -333, -334]
+```
 
-    let bil = Money::from_minor(10000, MYR); // RM100.00
-    let bahagian = bil.split(3).unwrap();
+Baris pertama menghilangkan 5 sen. Baris kedua berjumlah betul, tetapi orang pertama membayar 5 sen lebih daripada yang lain. Untuk 7 orang itu remeh. Untuk 5,000 penerima, orang pertama boleh mendapat sehingga RM49.99 lebih.
 
-    println!("Bil {} dibahagi 3:", bil);
-    for (i, b) in bahagian.iter().enumerate() {
-        println!("  Orang {}: {}", i + 1, b);
+`orang` mesti lebih daripada sifar, kerana `div_euclid(0)` panik.
+
+Lihat baris terakhir: RM10.00 dibahagi menjadi 334, 333, 333, tetapi `-1000` menjadi -333, -333, -334. Untuk pulangan, jangan bahagi semula. Ambil bahagian yang **disimpan**, dan tukar tandanya.
+
+## Mengikut Pemberat
+
+Kongsi keuntungan 50%, 30%, 20%? Kaedah **baki terbesar**:
+
+```text
+RM100.00 mengikut 50 : 30 : 20 : 7   (jumlah pemberat 107)
+
+  4672.897…   2803.738…   1869.158…   654.205…     bahagian tepat
+  4672        2803        1869        654          potong    → 9998
+     .897        .738        .158        .205      pecahan yang dibuang
+    +1          +1                                 2 sen lagi: pecahan terbesar dahulu
+  4673        2804        1869        654          = 10000  ✓
+```
+
+Setiap orang tersasar kurang daripada satu sen, dan jumlahnya tepat. Anda akan menulisnya dalam [Makmal](#-makmal-sistem-invois).
+
+## Kira Satu, Tolak untuk Yang Lain
+
+Harga RM10.00 **sudah termasuk** cukai 8%. Berapa cukainya? Bundarkan sekali sahaja:
+
+```rust
+fn main() {
+    let harga = 1000;
+    let sebelum = (harga * 100 + 54) / 108; // 925.93 → 926
+    let cukai = harga - sebelum;            // jangan kira 8% daripada `sebelum`
+    println!("{sebelum} + {cukai} = {}", sebelum + cukai);
+}
+```
+
+```text
+926 + 74 = 1000
+```
+
+Apabila beberapa bahagian mesti berjumlah tepat, bahagian terakhir ialah **hasil tolak**, bukan hasil darab yang baharu.
+
+---
+
+# BAB 4: Mata Wang ialah Jenis 🌏
+
+"Dua tempat perpuluhan" bukan peraturan dunia. ISO 4217 menetapkan bilangannya bagi setiap mata wang:
+
+| Mata wang | Tempat perpuluhan | Nilai | Disimpan |
+|---|---|---|---|
+| MYR, USD, EUR, SGD | 2 | RM4.50 | 450 |
+| JPY, KRW, VND | 0 | ¥500 | 500 |
+| KWD, BHD, OMR | 3 | 1.500 KWD | 1500 |
+
+Bayaran ¥500 yang dihantar sebagai `50000` mengecaj pelanggan seratus kali ganda.
+
+Jika mata wang diketahui semasa menulis kod, letakkannya dalam jenis. Corak `PhantomData` ini ada dalam [Design Patterns](design_patterns.md):
+
+```rust
+use std::marker::PhantomData;
+use std::ops::Add;
+
+trait MataWang {
+    const KOD: &'static str;
+    const PERPULUHAN: u32;
+}
+#[derive(Clone, Copy)]
+struct Myr;
+#[derive(Clone, Copy)]
+struct Jpy;
+impl MataWang for Myr {
+    const KOD: &'static str = "MYR";
+    const PERPULUHAN: u32 = 2;
+}
+impl MataWang for Jpy {
+    const KOD: &'static str = "JPY";
+    const PERPULUHAN: u32 = 0;
+}
+
+#[derive(Clone, Copy)]
+struct Wang<M> {
+    unit: i64, // unit terkecil bagi M
+    _mata_wang: PhantomData<M>,
+}
+
+impl<M: MataWang> Wang<M> {
+    fn baru(unit: i64) -> Self {
+        Wang { unit, _mata_wang: PhantomData }
+    }
+    fn papar(self) -> String {
+        let tanda = if self.unit < 0 { "-" } else { "" };
+        let (besar, lebar) = (10_u64.pow(M::PERPULUHAN), M::PERPULUHAN as usize);
+        let u = self.unit.unsigned_abs();
+        match lebar {
+            0 => format!("{} {tanda}{u}", M::KOD),
+            _ => format!("{} {tanda}{}.{:0lebar$}", M::KOD, u / besar, u % besar),
+        }
     }
 }
 
-// Output dijangka:
-// ╔══════════════════════════════════════╗
-// ║  INVOIS NO: INV-2024-001              ║
-// ╠══════════════════════════════════════╣
-// ║  Perkara            Kuantiti   Jumlah ║
-// ╠══════════════════════════════════════╣
-// ║  Laptop Dell             2  RM9,998.00 ║
-// ║  Mouse Logitech          5    RM445.00 ║
-// ╠══════════════════════════════════════╣
-// ║  Subtotal:                 RM10,443.00 ║
-// ║  Diskaun (10%):           -RM1,044.30 ║
-// ║  Cukai (8%):                 RM751.89 ║
-// ╠══════════════════════════════════════╣
-// ║  JUMLAH BAYAR:             RM10,150.59 ║
-// ╚══════════════════════════════════════╝
+impl<M: MataWang> Add for Wang<M> {
+    type Output = Self;
+    fn add(self, lain: Self) -> Self {
+        Wang::baru(self.unit + lain.unit)
+    }
+}
+
+fn main() {
+    let makan = Wang::<Myr>::baru(1250) + Wang::<Myr>::baru(-1300);
+    let teksi = Wang::<Jpy>::baru(500);
+    println!("{} dan {}", makan.papar(), teksi.papar());
+    println!("{} bait", size_of::<Wang<Jpy>>());
+}
 ```
+
+```text
+MYR -0.50 dan JPY 500
+8 bait
+```
+
+`makan + teksi` [tidak compile](#ralat-3-ringgit-tambah-yen), dan label itu tidak memakan memori.
+
+Jika mata wang datang daripada pangkalan data, jenis tidak dapat mengetahuinya. Simpan sebagai enum, dan semak semasa berjalan:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MataWang {
+    Myr,
+    Usd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Wang {
+    unit: i64,
+    mata_wang: MataWang,
+}
+
+impl Wang {
+    /// `None` jika mata wang berbeza, atau jumlahnya melimpah.
+    fn tambah(self, lain: Wang) -> Option<Wang> {
+        if self.mata_wang != lain.mata_wang {
+            return None;
+        }
+        Some(Wang { unit: self.unit.checked_add(lain.unit)?, ..self })
+    }
+}
+
+fn main() {
+    let rm = Wang { unit: 100, mata_wang: MataWang::Myr };
+    let usd = Wang { unit: 100, mata_wang: MataWang::Usd };
+    println!("{:?}", rm.tambah(rm).map(|w| w.unit));
+    println!("{:?}", rm.tambah(usd));
+}
+```
+
+```text
+Some(200)
+None
+```
+
+| | `Wang<Myr>` | `Wang { mata_wang }` |
+|---|---|---|
+| Mata wang salah | tidak compile | `None` semasa berjalan |
+| Mata wang daripada pengguna atau DB | sukar | mudah |
+| `Vec` bercampur | tidak boleh | boleh |
+| Aplikasi satu mata wang | `Sen` sudah cukup | |
+
+Jangan tulis `impl Add` yang **panik** apabila mata wang berbeza. `a + b` kelihatan selamat, dan pembaca tidak akan menyemaknya.
 
 ---
 
-## Ringkasan Konsep Utama
+# BAB 5: Tukar 💱
 
+Kadar juga integer: 4.2356 disimpan sebagai `4_235_600`, iaitu × 1,000,000.
+
+```text
+           amaun  ×  kadar      ×  faktor(ke)
+hasil  =  ───────────────────────────────────      bundar SEKALI, di hujung
+              1,000,000  ×  faktor(dari)
 ```
-WANG (Money):
-  Simpan: amount: i64  (unit terkecil = sen/fils/penny)
-  $1.50   → amount = 150,  currency = USD (decimals=2)
-  ¥500    → amount = 500,  currency = JPY (decimals=0)
-  1.500KD → amount = 1500, currency = KWD (decimals=3)
 
-KADAR TUKARAN (ExchangeRate):
-  Simpan: rate_int: i64  (kadar × 10^precision)
-  4.2356 MYR/USD → rate_int = 42356, precision = 4
-  Guna:   rate_int / 10^precision = kadar sebenar
+`faktor` ialah 100 untuk MYR dan USD, 1 untuk JPY, dan 1000 untuk KWD.
 
-PENUKARAN:
-  amount_result = amount_from × rate_int × factor_to
-                  ÷ (rate_factor × factor_from)
-  Guna i128 semasa kiraan untuk elak overflow!
+```rust
+fn bahagi(a: i128, b: i128) -> i64 {
+    let mutlak = (a.abs() + b / 2) / b;
+    i64::try_from(mutlak * a.signum()).expect("hasil muat dalam i64")
+}
 
-PEMBULATAN:
-  Guna HalfUp untuk standard
-  Guna HalfEven (Banker's) untuk kewangan serius
-  Sentiasa bulatkan SELEPAS kiraan, bukan semasa
+/// Antara dua mata wang yang kedua-duanya ada 2 tempat perpuluhan.
+fn tukar(sen: i64, kadar: i64) -> i64 {
+    bahagi(i128::from(sen) * i128::from(kadar), 1_000_000)
+}
 
-JANGAN:
-  ✗ Simpan wang sebagai f64/f32
-  ✗ Bahagi sebelum darab (hilang precision)
-  ✗ Campurkan mata wang tanpa semak
-  ✗ Lupa handle overflow untuk nilai besar
+fn main() {
+    let usd = 100_000_000; // USD 1,000,000.00
+    let myr = tukar(usd, 4_235_600); // 1 USD = RM4.2356
+    println!("USD ke MYR:           {myr}");
+
+    // Kadar songsang yang dibundarkan ke 4 tempat: 0.2361
+    println!("balik dengan 0.2361:  {}", tukar(myr, 236_100));
+    // Bahagi dengan kadar ASAL
+    println!("balik dengan ÷4.2356: {}", bahagi(i128::from(myr) * 1_000_000, 4_235_600));
+}
 ```
+
+```text
+USD ke MYR:           423560000
+balik dengan 0.2361:  100002516
+balik dengan ÷4.2356: 100000000
+```
+
+USD 25 muncul daripada udara, hanya kerana kadar disongsangkan dan dibundarkan.
+
+- **Simpan kadar yang digunakan**, bersama amaun asal, amaun hasil dan masanya. Kadar esok berbeza. Resit lama tidak patut berubah.
+- **Kadar beli dan kadar jual ialah dua nombor.** Bank tidak menukar pergi dan balik pada kadar yang sama.
+- **Semak arahnya.** "USD/MYR 4.2356" bermaksud satu dolar ialah RM4.2356. Letakkan `dari` dan `ke` dalam nama medan.
+- **Jangan jumlahkan amaun yang sudah ditukar** jika anda boleh menjumlahkan amaun asal dahulu. Itu pembundaran setiap baris sekali lagi.
 
 ---
 
-*Simpan integer, papar decimal.
-Ketepatan kewangan bergantung pada disiplin ini.* 🦀
+# BAB 6: Baca dan Papar ✍️
+
+## Tanda Tolak yang Hilang
+
+```rust
+use std::fmt;
+use std::str::FromStr;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sen(i64);
+
+impl fmt::Display for Sen {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let tanda = if self.0 < 0 { "-" } else { "" };
+        let u = self.0.unsigned_abs();
+        write!(f, "{tanda}RM{}.{:02}", u / 100, u % 100)
+    }
+}
+
+impl FromStr for Sen {
+    type Err = String;
+
+    fn from_str(teks: &str) -> Result<Sen, String> {
+        let salah = || format!("bukan amaun: {teks:?}");
+        let digit = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+
+        let (tanda, angka) = match teks.trim().strip_prefix('-') {
+            Some(baki) => (-1, baki),
+            None => (1, teks.trim()),
+        };
+        let (ringgit, sen) = angka.split_once('.').unwrap_or((angka, "00"));
+        if !digit(ringgit) || !digit(sen) || sen.len() != 2 {
+            return Err(salah());
+        }
+        let unit: i64 = format!("{ringgit}{sen}").parse().map_err(|_| salah())?;
+        Ok(Sen(tanda * unit))
+    }
+}
+
+fn main() {
+    let hutang = Sen(-50);
+    println!("salah: RM{}.{:02}", hutang.0 / 100, (hutang.0 % 100).abs());
+    println!("betul: {hutang}");
+
+    for teks in ["12.50", "7", "-0.50", "1.234", "1.-5", "3,50", ".50", "99999999999999999999"] {
+        match teks.parse::<Sen>() {
+            Ok(sen) => println!("{teks:<8} → {sen}"),
+            Err(e) => println!("{e}"),
+        }
+    }
+}
+```
+
+```text
+salah: RM0.50
+betul: -RM0.50
+12.50    → RM12.50
+7        → RM7.00
+-0.50    → -RM0.50
+bukan amaun: "1.234"
+bukan amaun: "1.-5"
+bukan amaun: "3,50"
+bukan amaun: ".50"
+bukan amaun: "99999999999999999999"
+```
+
+`-50 / 100` ialah `0`, dan sifar tiada tanda. Ambil tanda itu **sebelum** membahagi, dalam kedua-dua arah. `"-0.50"` mempunyai perangkap yang sama: `"-0"` menjadi `0`.
+
+- `"3,50"` ditolak. Ia RM3.50 di Jerman, dan mungkin RM350 bagi orang lain. Jangan teka.
+- `FromStr` tidak pernah menyentuh `f64`. Digitnya disambung, dan dibaca sebagai integer.
+- `Display` ialah untuk **manusia**. Jangan baca semula teks itu untuk mengira.
+
+---
+
+# BAB 7: Decimal, JSON dan MySQL 🗄️
+
+Asas `Decimal` ada dalam [Nombor Besar](large_numbers.md#bab-6-decimal-). Mana satu untuk wang?
+
+| | `i64` dalam sen | `rust_decimal::Decimal` |
+|---|---|---|
+| Harga, baki, jumlah | ✅ | ✅ |
+| Kadar, peratus, harga per gram | perlu skala sendiri | ✅ semula jadi |
+| Bila ia membundarkan? | setiap `/` memotong | hanya apabila anda minta, atau selepas kira-kira 28 digit |
+| Terlupa membundarkan | mustahil: tiada pecahan sen | RM141.6 boleh sampai ke resit |
+| MySQL | `BIGINT` | `DECIMAL(19,4)` |
+| Saiz | 8 bait | 16 bait |
+
+```rust
+use rust_decimal::prelude::*;
+use rust_decimal_macros::dec;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Bil {
+    jumlah: Decimal,
+}
+
+fn main() {
+    let cukai = dec!(9.99) * dec!(0.065);
+    println!("{cukai}");
+    let cukai = cukai.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+    println!("{cukai}, dalam sen {:?}", (cukai * dec!(100)).to_i64());
+
+    println!("{}", serde_json::to_string(&Bil { jumlah: dec!(12.50) }).unwrap());
+    println!("{:?}", serde_json::from_str::<Bil>(r#"{"jumlah":"12.50"}"#));
+    println!("{:?}", serde_json::from_str::<Bil>(r#"{"jumlah":0.1}"#));
+}
+```
+
+```text
+0.64935
+0.65, dalam sen Some(65)
+{"jumlah":"12.50"}
+Ok(Bil { jumlah: 12.50 })
+Ok(Bil { jumlah: 0.1 })
+```
+
+**JSON.** Dua bentuk yang selamat: `{"sen":1250,"mata_wang":"MYR"}`, atau `{"jumlah":"12.50","mata_wang":"MYR"}`. Nombor `12.50` tanpa petikan akan dibaca sebagai `f64` oleh JavaScript dan kebanyakan bahasa lain. Namakan medan itu `sen`, bukan `jumlah`, jika isinya sen.
+
+**MySQL.** Guna `BIGINT` atau `DECIMAL`. Jangan guna `FLOAT` atau `DOUBLE`. `sqlx` membaca `DECIMAL` ke dalam `Decimal` dengan ciri `rust_decimal`. Jika anda menyimpan lebih banyak tempat perpuluhan daripada lajur itu, MySQL **membundarkannya tanpa ralat**. Bundarkan dalam Rust dahulu, supaya hanya ada satu peraturan.
+
+---
+# 🔬 Di Bawah Tabir
+
+## Berat Sebelah Separuh ke Atas
+
+Bundarkan 10,000 amaun yang semuanya berakhir dengan tepat setengah sen:
+
+```rust
+fn main() {
+    // Dalam persepuluh sen: 5, 15, 25, … = 0.5, 1.5, 2.5 sen
+    let amaun: Vec<i64> = (0..10_000).map(|i| i * 10 + 5).collect();
+    let tepat: i64 = amaun.iter().sum::<i64>() / 10;
+
+    let ke_atas: i64 = amaun.iter().map(|a| (a + 5) / 10).sum();
+    let ke_genap: i64 = amaun
+        .iter()
+        .map(|a| {
+            let bawah = a / 10;
+            bawah + bawah % 2 // tepat separuh: ganjil naik, genap kekal
+        })
+        .sum();
+
+    println!("ke atas:  {:+} sen", ke_atas - tepat);
+    println!("ke genap: {:+} sen", ke_genap - tepat);
+}
+```
+
+```text
+ke atas:  +5000 sen
+ke genap: +0 sen
+```
+
+Setiap separuh yang dibundarkan ke atas menambah setengah sen. Dengan *ke genap*, separuh naik dan separuh turun. Ini kes yang paling teruk. Dalam data biasa, hanya sebahagian kecil amaun jatuh tepat pada separuh.
+
+## Kenapa Bukan `f64`?
+
+`f64` menyimpan integer dengan tepat sehingga 2⁵³. Jadi "sen dalam `f64`" pun tepat, untuk menambah. Masalahnya bermula apabila nilai itu **ringgit**: 0.10 tiada bentuk yang tepat dalam binari.
+
+```rust
+fn main() {
+    let harga = 19.99_f64;
+    println!("{}", (harga * 100.0) as i64);
+    println!("{}", (harga * 100.0).round() as i64);
+
+    let syiling: f64 = std::iter::repeat_n(0.10, 1_000).sum();
+    println!("{syiling} {}", syiling == 100.0);
+}
+```
+
+```text
+1998
+1999
+99.9999999999986 false
+```
+
+`.round()` menyelamatkan baris kedua. Ia tidak menyelamatkan `==` dalam baris terakhir, dan pengaudit akan bertanya tentang `==`.
+
+## Kos Satu Jenis
+
+`Sen(i64)` dan `Wang<Myr>` ialah 8 bait, sama seperti `i64`. `Option<Sen>` pula 16 bait, kerana setiap corak bit `i64` ialah amaun yang sah, dan [tiada nilai kosong](option_result.md) untuk `None`.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Darab dengan 0.08
+
+```rust,compile_fail,E0308
+use std::ops::Mul;
+
+#[derive(Debug, Clone, Copy)]
+struct Sen(i64);
+
+impl Mul<i64> for Sen {
+    type Output = Sen;
+    fn mul(self, kuantiti: i64) -> Sen {
+        Sen(self.0 * kuantiti)
+    }
+}
+
+fn main() {
+    println!("{:?}", Sen(999) * 0.08);
+}
+```
+
+```text
+error[E0308]: mismatched types
+  --> src\main.rs:14:33
+   |
+14 |     println!("{:?}", Sen(999) * 0.08);
+   |                                 ^^^^ expected `i64`, found floating-point number
+```
+
+**Kenapa:** hanya `Mul<i64>` wujud. Itu disengajakan.
+
+**Betulkan:** `peratus(sen, 800)`. Jangan tambah `impl Mul<f64>`: ia mengembalikan pembundaran yang tidak kelihatan.
+
+## Ralat 2: Tambah 100… Apa?
+
+```rust,compile_fail,E0308
+use std::ops::Add;
+
+#[derive(Debug, Clone, Copy)]
+struct Sen(i64);
+
+impl Add for Sen {
+    type Output = Sen;
+    fn add(self, lain: Sen) -> Sen {
+        Sen(self.0 + lain.0)
+    }
+}
+
+fn main() {
+    println!("{:?}", Sen(999) + 100);
+}
+```
+
+```text
+error[E0308]: mismatched types
+  --> src\main.rs:14:33
+   |
+14 |     println!("{:?}", Sen(999) + 100);
+   |                      --------   ^^^ expected `Sen`, found integer
+   |                      |
+   |                      expected because this is `Sen`
+   |
+help: try wrapping the expression in `Sen`
+   |
+14 |     println!("{:?}", Sen(999) + Sen(100));
+   |                                 ++++   +
+```
+
+**Kenapa:** `100` boleh bermaksud RM1.00 atau RM100. Pengkompil memaksa anda menulisnya.
+
+**Betulkan:** `Sen(999) + Sen(100)`.
+
+## Ralat 3: Ringgit Tambah Yen
+
+```rust,compile_fail,E0308
+use std::marker::PhantomData;
+use std::ops::Add;
+
+struct Myr;
+struct Jpy;
+struct Wang<M>(i64, PhantomData<M>);
+
+impl<M> Add for Wang<M> {
+    type Output = Self;
+    fn add(self, lain: Self) -> Self {
+        Wang(self.0 + lain.0, PhantomData)
+    }
+}
+
+fn main() {
+    let makan: Wang<Myr> = Wang(1250, PhantomData);
+    let teksi: Wang<Jpy> = Wang(500, PhantomData);
+    println!("{}", (makan + teksi).0);
+}
+```
+
+```text
+error[E0308]: mismatched types
+  --> src\main.rs:18:29
+   |
+18 |     println!("{}", (makan + teksi).0);
+   |                             ^^^^^ expected `Wang<Myr>`, found `Wang<Jpy>`
+   |
+   = note: expected struct `Wang<Myr>`
+              found struct `Wang<Jpy>`
+```
+
+**Betulkan:** tukar dahulu dengan kadar, kemudian tambah. Tiada jalan pintas, kerana memang tiada jawapan tanpa kadar.
+
+## Ralat 4: `sum()` Tidak Kenal `Sen`
+
+```rust,compile_fail,E0277
+#[derive(Debug, Clone, Copy)]
+struct Sen(i64);
+
+fn main() {
+    let troli = [Sen(590), Sen(180)];
+    let jumlah: Sen = troli.iter().copied().sum();
+    println!("{jumlah:?}");
+}
+```
+
+```text
+error[E0277]: a value of type `Sen` cannot be made by summing an iterator over elements of type `Sen`
+    --> src\main.rs:6:45
+     |
+   6 |     let jumlah: Sen = troli.iter().copied().sum();
+     |                                             ^^^ value of type `Sen` cannot be made by summing a `std::iter::Iterator<Item=Sen>`
+     |
+help: the trait `Sum` is not implemented for `Sen`
+    --> src\main.rs:2:1
+     |
+   2 | struct Sen(i64);
+     | ^^^^^^^^^^
+     = help: the following other types implement trait `Sum<A>`:
+```
+
+**Kenapa:** `Add` sahaja tidak memberi `sum()`. Iterator kosong memerlukan nilai permulaan, dan hanya `Sum` menyatakannya.
+
+**Betulkan:** `impl Sum for Sen`, seperti dalam [Bab 1](#bab-1-sen-dalam-kotak-).
+
+## Ralat 5: `Eq` untuk Harga `f64`
+
+```rust,compile_fail,E0277
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct Harga {
+    ringgit: f64,
+}
+
+fn main() {
+    println!("{:?}", Harga { ringgit: 19.99 });
+}
+```
+
+```text
+error[E0277]: the trait bound `f64: Eq` is not satisfied
+   --> src\main.rs:3:5
+    |
+  1 | #[derive(Debug, PartialEq, Eq, Hash)]
+    |                            -- in this derive macro expansion
+  2 | struct Harga {
+  3 |     ringgit: f64,
+    |     ^^^^^^^^^^^^ the trait `Eq` is not implemented for `f64`
+```
+
+**Kenapa:** `f64` mempunyai `NaN`, dan `NaN != NaN`. Ia tidak boleh menjanjikan `Eq`, atau menjadi kunci `HashMap`.
+
+**Betulkan:** jangan buang `Eq`. Tukar medan itu kepada `sen: i64`. Mesej ini ialah pengkompil memberitahu anda bahawa jenis itu salah untuk wang.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Soalan | Jawapan |
+|---|---|
+| …diskaun 10% kemudian 5%? | Bukan 15%. RM100 → RM90 → RM85.50. Tulis susunannya dalam ujian. |
+| …saya mengira cukai sebelum diskaun? | Jumlahnya lain. Peraturan cukai menentukan susunan, bukan pengaturcara. |
+| …pelanggan memulangkan satu daripada tiga barang? | Pulangkan bahagian cukai yang **disimpan** untuk baris itu. Jika anda mengira semula, jumlahnya mungkin tidak sepadan. |
+| …harga seunit lebih kecil daripada satu sen (minyak, data)? | Simpan harga dalam unit yang lebih kecil, atau `Decimal`. Bundarkan jumlah barisnya. |
+| …saya guna `u64` untuk baki? | `baki - harga` yang negatif akan panik dalam debug, dan menjadi nombor gergasi dalam release. |
+| …mata wang baharu ditambah pada enum? | Setiap `match` tanpa `_` akan gagal compile sehingga anda mengisinya. Sebab itu jangan tulis `_ => 100`. |
+
+---
+
+# 🏗️ Makmal: Sistem Invois
+
+Restoran dari senario tadi membuka cawangan di Tokyo dan Kuwait. Enam fungsi ini semuanya compile, semuanya menggunakan integer, dan semuanya kehilangan sen.
+
+## Kod Permulaan
+
+`cargo new invois`, kemudian `src/main.rs`:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MataWang {
+    Myr,
+    Usd,
+    Jpy,
+    Kwd,
+}
+
+impl MataWang {
+    /// Berapa unit terkecil dalam satu ringgit, dolar, yen, dinar?
+    fn faktor(self) -> i64 {
+        match self {
+            MataWang::Myr | MataWang::Usd => 100,
+            MataWang::Jpy => 1,
+            MataWang::Kwd => 1000,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Ringkasan {
+    subtotal: i64,
+    diskaun: i64,
+    cukai: i64,
+    jumlah: i64,
+}
+
+/// `123456` → `RM1,234.56`
+fn papar(sen: i64) -> String {
+    format!("RM{}.{:02}", sen / 100, (sen % 100).abs())
+}
+
+/// Kadar dalam mata asas: 8% ialah 800. Separuh sen dibundarkan menjauhi sifar.
+fn peratus(sen: i64, mata_asas: i64) -> i64 {
+    sen * mata_asas / 10_000
+}
+
+/// Diskaun atas subtotal, kemudian cukai atas baki. Setiap baris: (harga, kuantiti).
+fn invois(baris: &[(i64, i64)], diskaun: i64, cukai: i64) -> Ringkasan {
+    let subtotal = baris.iter().map(|(h, k)| h * k).sum();
+    let d = baris.iter().map(|(h, k)| peratus(h * k, diskaun)).sum();
+    let c = baris.iter().map(|(h, k)| peratus(h * k, cukai)).sum();
+    Ringkasan { subtotal, diskaun: d, cukai: c, jumlah: subtotal - d + c }
+}
+
+/// Bahagikan mengikut pemberat. `None` jika jumlah pemberat sifar.
+fn agih(jumlah: i64, pemberat: &[u32]) -> Option<Vec<i64>> {
+    let semua: i64 = pemberat.iter().map(|&p| i64::from(p)).sum();
+    if semua == 0 {
+        return None;
+    }
+    Some(pemberat.iter().map(|&p| jumlah * i64::from(p) / semua).collect())
+}
+
+/// Bayaran tunai: 5 sen terdekat.
+fn tunai(sen: i64) -> i64 {
+    sen / 5 * 5
+}
+
+/// `kadar`: berapa `ke` bagi satu `dari`, didarab 1,000,000.
+fn tukar(amaun: i64, dari: MataWang, ke: MataWang, kadar: i64) -> i64 {
+    let _ = (dari.faktor(), ke.faktor());
+    amaun * kadar / 1_000_000
+}
+
+fn main() {
+    use MataWang::*;
+    let nasi = invois(&[(590, 1), (590, 1), (590, 1)], 0, 800);
+    let besar = invois(&[(499_900, 2), (8_900, 5)], 1_000, 800);
+    let adil = |jumlah: i64, p: &[u32]| {
+        let semua: i64 = p.iter().map(|&x| i64::from(x)).sum();
+        agih(jumlah, p).is_some_and(|b| {
+            b.len() == p.len()
+                && b.iter().sum::<i64>() == jumlah
+                && b.iter().zip(p).all(|(&s, &x)| (s * semua - jumlah * i64::from(x)).abs() < semua)
+        })
+    };
+    let semakan = [
+        (
+            "paparan, termasuk hutang 50 sen",
+            papar(5) == "RM0.05"
+                && papar(99_999) == "RM999.99"
+                && papar(123_456_789) == "RM1,234,567.89"
+                && papar(-50) == "-RM0.50"
+                && papar(-100_000) == "-RM1,000.00",
+        ),
+        (
+            "peratus dibundarkan, besar dan negatif",
+            peratus(999, 800) == 80
+                && peratus(125, 1_000) == 13
+                && peratus(-125, 1_000) == -13
+                && peratus(90_000_000_000_000_000, 800) == 7_200_000_000_000_000,
+        ),
+        (
+            "invois: diskaun, kemudian cukai, sekali",
+            nasi == Ringkasan { subtotal: 1_770, diskaun: 0, cukai: 142, jumlah: 1_912 }
+                && besar
+                    == Ringkasan {
+                        subtotal: 1_044_300,
+                        diskaun: 104_430,
+                        cukai: 75_190,
+                        jumlah: 1_015_060,
+                    },
+        ),
+        (
+            "agihan: tiada sen hilang, tiada yang teraniaya",
+            adil(1_000, &[1, 1, 1])
+                && adil(1_006, &[1; 7])
+                && adil(-1_000, &[1, 1, 1])
+                && adil(10_000, &[50, 30, 20, 0, 7])
+                && agih(500, &[0, 0]).is_none(),
+        ),
+        (
+            "tunai: 5 sen terdekat",
+            [1_912, 1_913, 1_917, 1_918, 1_920, -1_913].map(tunai)
+                == [1_910, 1_915, 1_915, 1_920, 1_920, -1_915],
+        ),
+        (
+            "tukar antara mata wang dengan 0, 2 dan 3 tempat perpuluhan",
+            tukar(10_000, Usd, Myr, 4_235_600) == 42_356
+                && tukar(1_000, Usd, Jpy, 149_850_000) == 1_499
+                && tukar(100, Jpy, Usd, 6_700) == 67
+                && tukar(1_000, Kwd, Usd, 3_265_000) == 327,
+        ),
+    ];
+    for (nama, ok) in semakan {
+        println!("[{}] {nama}", if ok { 'x' } else { ' ' });
+    }
+    println!("{}/{} lulus", semakan.iter().filter(|(_, ok)| *ok).count(), semakan.len());
+}
+```
+
+```text
+[ ] paparan, termasuk hutang 50 sen
+[ ] peratus dibundarkan, besar dan negatif
+[ ] invois: diskaun, kemudian cukai, sekali
+[ ] agihan: tiada sen hilang, tiada yang teraniaya
+[ ] tunai: 5 sen terdekat
+[ ] tukar antara mata wang dengan 0, 2 dan 3 tempat perpuluhan
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah enam fungsi itu. Tambah fungsi pembantu jika perlu. Jangan ubah pemeriksa.
+
+1. **`papar`**: pemisah ribuan, dan tanda untuk hutang 50 sen.
+2. **`peratus`**: bundarkan, dan tahan amaun yang besar.
+3. **`invois`**: diskaun atas subtotal, cukai atas baki. Setiap satu dibundarkan sekali.
+4. **`agih`**: jumlahnya tepat, dan setiap orang tersasar kurang daripada satu sen.
+5. **`tunai`**: 5 sen **terdekat**, termasuk untuk pulangan.
+6. **`tukar`**: ambil kira tempat perpuluhan kedua-dua mata wang.
+
+<details>
+<summary>💡 Petunjuk 1: satu fungsi untuk empat tugasan</summary>
+
+Tugasan 2, 3, 5 dan 6 semuanya memerlukan `bahagi(a, b)` dari [Bab 2](#bab-2-bahagi-bermaksud-bundar-). Bagi tugasan 5, `b` ialah 5.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: agih</summary>
+
+Potong dahulu, kemudian kira berapa sen yang tinggal. Bilangannya sentiasa kurang daripada bilangan orang. Susun **indeks** mengikut baki `%`, terbesar dahulu, dan beri satu sen setiap seorang. Untuk jumlah negatif, `signum()` memberi `-1`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: pemisah ribuan</summary>
+
+Tukar bahagian ringgit kepada teks. Letak koma sebelum digit ke-`i` jika bilangan digit yang tinggal boleh dibahagi 3, kecuali di permulaan.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan enam fungsi itu:
+
+```rust,ignore
+/// a / b, separuh dibundarkan menjauhi sifar. `b` mesti positif.
+fn bahagi(a: i128, b: i128) -> i64 {
+    let mutlak = (a.abs() + b / 2) / b;
+    i64::try_from(mutlak * a.signum()).expect("hasil muat dalam i64")
+}
+
+/// `123456` → `RM1,234.56`
+fn papar(sen: i64) -> String {
+    let tanda = if sen < 0 { "-" } else { "" };
+    let mutlak = sen.unsigned_abs();
+    let digit = (mutlak / 100).to_string();
+    let mut ribu = String::new();
+    for (i, c) in digit.chars().enumerate() {
+        if i > 0 && (digit.len() - i).is_multiple_of(3) {
+            ribu.push(',');
+        }
+        ribu.push(c);
+    }
+    format!("{tanda}RM{ribu}.{:02}", mutlak % 100)
+}
+
+/// Kadar dalam mata asas: 8% ialah 800. Separuh sen dibundarkan menjauhi sifar.
+fn peratus(sen: i64, mata_asas: i64) -> i64 {
+    bahagi(i128::from(sen) * i128::from(mata_asas), 10_000)
+}
+
+/// Diskaun atas subtotal, kemudian cukai atas baki. Setiap baris: (harga, kuantiti).
+fn invois(baris: &[(i64, i64)], diskaun: i64, cukai: i64) -> Ringkasan {
+    let subtotal: i64 = baris.iter().map(|(h, k)| h * k).sum();
+    let diskaun = peratus(subtotal, diskaun);
+    let bersih = subtotal - diskaun;
+    let cukai = peratus(bersih, cukai);
+    Ringkasan { subtotal, diskaun, cukai, jumlah: bersih + cukai }
+}
+
+/// Bahagikan mengikut pemberat. `None` jika jumlah pemberat sifar.
+fn agih(jumlah: i64, pemberat: &[u32]) -> Option<Vec<i64>> {
+    let semua: i128 = pemberat.iter().map(|&p| i128::from(p)).sum();
+    if semua == 0 {
+        return None;
+    }
+    let penuh = |i: usize| i128::from(jumlah) * i128::from(pemberat[i]);
+    let mut bahagian: Vec<i64> = (0..pemberat.len()).map(|i| (penuh(i) / semua) as i64).collect();
+
+    // Sen yang tinggal pergi kepada yang paling banyak kehilangan pecahan
+    let baki = jumlah - bahagian.iter().sum::<i64>();
+    let mut giliran: Vec<usize> = (0..pemberat.len()).collect();
+    giliran.sort_by_key(|&i| std::cmp::Reverse((penuh(i) % semua).abs()));
+    for &i in giliran.iter().take(baki.unsigned_abs() as usize) {
+        bahagian[i] += baki.signum();
+    }
+    Some(bahagian)
+}
+
+/// Bayaran tunai: 5 sen terdekat.
+fn tunai(sen: i64) -> i64 {
+    bahagi(i128::from(sen), 5) * 5
+}
+
+/// `kadar`: berapa `ke` bagi satu `dari`, didarab 1,000,000.
+fn tukar(amaun: i64, dari: MataWang, ke: MataWang, kadar: i64) -> i64 {
+    let atas = i128::from(amaun) * i128::from(kadar) * i128::from(ke.faktor());
+    bahagi(atas, 1_000_000 * i128::from(dari.faktor()))
+}
+```
+
+```text
+[x] paparan, termasuk hutang 50 sen
+[x] peratus dibundarkan, besar dan negatif
+[x] invois: diskaun, kemudian cukai, sekali
+[x] agihan: tiada sen hilang, tiada yang teraniaya
+[x] tunai: 5 sen terdekat
+[x] tukar antara mata wang dengan 0, 2 dan 3 tempat perpuluhan
+6/6 lulus
+```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **Hanya satu `/` yang membundarkan wang**, iaitu dalam `bahagi`. Apabila akauntan menukar peraturan, anda mengubah satu fungsi.
+- **`agih` menyemak dirinya sendiri** jika anda menulis satu ujian: jumlah bahagian sama dengan jumlah asal. Ujian itu berguna untuk apa-apa nombor, tanpa anda tahu jawapannya.
+- **`jumlah` ialah `bersih + cukai`**, bukan pengiraan ketiga. Sebab itu keempat-empat baris invois sentiasa bersetuju.
+- **`match` dalam `faktor` tiada `_`.** Tambah `Idr`, dan pengkompil membawa anda ke situ.
+
+## 🏆 Cabaran
+
+1. Bungkus `i64` itu dalam `Sen`, dan lihat berapa banyak tandatangan fungsi menjadi lebih jelas.
+2. Agihkan diskaun invois kepada setiap baris dengan `agih`, supaya setiap baris boleh dipulangkan berasingan.
+3. Tambah baris "pelarasan pembundaran" bagi bayaran tunai.
+4. Baca kadar tukaran seperti `"4.2356"` ke dalam `i64` × 1,000,000, tanpa `f64`.
+5. Tulis ujian dengan 1,000 set pemberat rawak bagi `agih`: [Unit Testing](unit_testing.md).
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Ramal output.** `println!("{}", 1999 * 6 / 100);`
+
+<details><summary>Jawapan</summary>
+
+`119`. Jawapan tepatnya 119.94. `/` memotong, tidak membundarkan.
+</details>
+
+**2. Pilihan berganda.** Tempat paling selamat untuk membundarkan cukai?
+
+- A) setiap kali dipaparkan  B) sekali, kemudian simpan hasilnya  C) dalam pertanyaan SQL laporan  D) tidak perlu
+
+<details><summary>Jawapan</summary>
+
+**B.** Dengan A dan C, dua tempat mengira nombor yang sama, dan lambat-laun salah satunya berubah.
+</details>
+
+**3. Cari bug.** `let seorang = bil / orang; let kutipan = seorang * orang;`
+
+<details><summary>Jawapan</summary>
+
+`kutipan` kurang daripada `bil` sehingga `orang - 1` sen. Agihkan bakinya.
+</details>
+
+**4. Betulkan.** API menghantar `{"amount": 1250}`. Rakan anda memaparkan RM1,250.00.
+
+<details><summary>Jawapan</summary>
+
+Unitnya tidak dinyatakan. Guna `{"sen":1250,"mata_wang":"MYR"}`, atau teks `"12.50"`.
+</details>
+
+**5. Terangkan.** Kenapa `faktor` tidak patut ada `_ => 100`?
+
+<details><summary>Jawapan</summary>
+
+Mata wang baharu akan senyap-senyap mendapat dua tempat perpuluhan. Untuk yen, setiap amaun tersasar seratus kali. Tanpa `_`, pengkompil bertanya kepada anda.
+</details>
+
+**6. Senario.** Pembekal menghantar invois dengan cukai RM1.41. Sistem anda mengira RM1.42. Kedua-duanya "betul". Apa yang anda buat?
+
+<details><summary>Jawapan</summary>
+
+Simpan nombor **pada invois itu**: ia dokumen yang sah. Guna pengiraan anda untuk menyemak sahaja, dengan toleransi yang ditulis (contohnya satu sen setiap baris). Jangan ubah nombor orang lain supaya sepadan dengan kod anda.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Integer menjadikan penambahan tepat. Pembahagian masih memerlukan keputusan.
+- Darab dahulu dalam `i128`, bundarkan sekali, simpan hasilnya.
+- Peraturan pembundaran datang daripada undang-undang dan kontrak. Tulis dalam satu fungsi.
+- Agih baki sesen demi sesen. Bahagian terakhir ialah hasil tolak.
+- Yen tiada sen, dan dinar ada tiga digit.
+- Simpan kadar yang digunakan. Jangan songsangkan kadar yang sudah dibundarkan.
+- Ambil tanda tolak sebelum membahagi.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Networking](network_programming.md) | **Seterusnya:** hantar nilai ini ke komputer lain |
+| [Nombor Besar](large_numbers.md) | overflow, `f64` dan asas `Decimal` |
+| [Type Conversions](type_conversions.md) | `FromStr` dan `TryFrom` |
+| [Serde](serde.md) | tolak amaun negatif semasa membaca JSON |
+| [CSV](csv_manipulation.md) | amaun daripada Excel |
+| [Advanced Traits](advanced_traits.md) | `impl Add` dan rakan-rakannya |
+| [Unit Testing](unit_testing.md) | uji sifat "jumlah tidak berubah" |
+
+---
+
+# 📋 Rujukan Pantas: Wang
+
+| Mahu | Tulis |
+|---|---|
+| simpan | `struct Sen(i64)` |
+| a ÷ b, bundar separuh | `(a.abs() + b / 2) / b * a.signum()` |
+| 8% | `peratus(sen, 800)` |
+| tunai Malaysia | `bahagi(sen, 5) * 5` |
+| bahagi sama rata | `div_euclid`, `rem_euclid`, satu sen lebih untuk `baki` orang pertama |
+| cukai dalam harga | `harga - bundar(harga × 100 ÷ 108)` |
+| tukar | `amaun × kadar × faktor(ke) ÷ (skala × faktor(dari))` |
+| papar | tanda dahulu, kemudian `unsigned_abs()` |
+| `Decimal` ke 2 tempat | `d.round_dp_with_strategy(2, MidpointAwayFromZero)` |
+| MySQL | `BIGINT` atau `DECIMAL(19,4)` |
+
+---
+
+*Tiga pinggan nasi ayam. Resit kata 142, dan lejar membaca nombor yang sama. Ia dikira sekali sahaja.* 🦀

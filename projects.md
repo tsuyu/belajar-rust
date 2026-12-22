@@ -23,8 +23,7 @@ aplikasi web production:
 | 8 | [CRUD Axum + SQLx + Askama › Makmal: CRUD Diuji Tanpa MySQL](crud.md#-makmal-crud-diuji-tanpa-mysql) | SQLx, template | 7 |
 | 9 | [Lapisan Cache Pekerja › Makmal: Lapisan Cache Pekerja](redis_integration.md#-makmal-lapisan-cache-pekerja) | Redis, cache | 7 |
 | 10 | [Log Masuk yang Selamat › Makmal: Log Masuk yang Selamat](web_security.md#-makmal-log-masuk-yang-selamat) | auth, hash, rate limit | 7–9 |
-| 11 | [Sistem Audit › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit | 7–10 |
-
+| 11 | [Sistem Audit › Makmal: Siapa Ubah Gaji](audit_trail_logging.md#-makmal-siapa-ubah-gaji) | tracing, audit | 7–10 |
 | 12 | [Pelayan yang Berhenti dengan Sopan › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | health check, graceful shutdown, deploy | 7, 11 |
 
 
@@ -100,18 +99,20 @@ aplikasi web production:
 | Peti Dokumen | [File Operations › Makmal: Peti Dokumen](file_operations.md#-makmal-peti-dokumen) | `create_new`, tulisan atom, nama fail jahat, `read_dir` |
 | Kaunter Kedai | [Serde (JSON/TOML) › Makmal: Kaunter Kedai](serde.md#-makmal-kaunter-kedai) | `deny_unknown_fields`, enum bertag, `try_from`, dua jenis untuk rahsia |
 | Pemuat Config | [Configuration Management › Makmal: Pemuat Config yang Mengumpul Semua Ralat](config_management.md#-makmal-pemuat-config-yang-mengumpul-semua-ralat) | env, validasi, rahsia, ujian tanpa `set_var` |
-| Sistem Laporan Gaji | [CSV Manipulation › BAHAGIAN 10: Mini Project  Sistem Laporan Gaji](csv_manipulation.md#bahagian-10-mini-project--sistem-laporan-gaji-) | CSV + serde |
-| Sistem Jadual | [DateTime & Timezone › BAHAGIAN 10: Mini Project  Sistem Jadual KADA](datetime_timezone.md#bahagian-10-mini-project--sistem-jadual-kada-) | chrono, zon waktu |
-| Sistem Invois | [Currency Handling › Bahagian 10: Contoh Lengkap  Sistem Invois](currency_handling_rust.md#bahagian-10-contoh-lengkap--sistem-invois) | wang integer, rounding |
-| API Server (TCP → HTTP) | [Networking › BAHAGIAN 10: Mini Project  KADA API Server](network_programming.md#bahagian-10-mini-project--kada-api-server-) | Tokio, axum |
+| Import Gaji | [CSV Manipulation › Makmal: Import Gaji](csv_manipulation.md#-makmal-import-gaji) | `csv`, `try_from`, nombor baris, pusing balik |
+| Kalender Pejabat | [DateTime & Timezone › Makmal: Kalender Pejabat](datetime_timezone.md#-makmal-kalender-pejabat) | `chrono`, zon waktu, bulan, hari bekerja |
+| Sistem Invois | [Currency Handling › Makmal: Sistem Invois](currency_handling_rust.md#-makmal-sistem-invois) | wang integer, pembundaran, agihan |
+| Pelayan Kaunter (TCP) | [Networking › Makmal: Pelayan Kaunter](network_programming.md#-makmal-pelayan-kaunter) | framing, had masa, `thread::spawn`, cuba semula |
 | REST API Pekerja (Axum) | [Axum Guide › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | router, extractor, `AppError`, `oneshot` |
-| Web Portal (Askama) | [Askama Templating › BAHAGIAN 10: Mini Project  KADA Web Portal](askama_guide.md#bahagian-10-mini-project--kada-web-portal-) | template, Axum |
-| REST API (Actix-web) | [Actix Web Guide › BAHAGIAN 10: Mini Project  KADA REST API](actix_web_guide.md#bahagian-10-mini-project--kada-rest-api-) | Actix |
+| Portal Staf (Askama) | [Askama Templating › Makmal: Portal Staf](askama_guide.md#-makmal-portal-staf) | template, escape, penapis |
+| Mesin Giliran (Actix) | [Actix Web Guide › Makmal: Mesin Giliran](actix_web_guide.md#-makmal-mesin-giliran) | `web::Data`, `ResponseError`, `FromRequest` |
+| Halaman Staf (MySQLi → SQLx) | [Prepared Statement (MySQLi → SQLx) › Makmal: Halaman Staf](ps.md#-makmal-halaman-staf) | `LIKE`, `IN`, `NULL`, `SUM`, transaksi |
 | CRUD Axum + SQLx + Askama | [CRUD › Makmal: CRUD Diuji Tanpa MySQL](crud.md#-makmal-crud-diuji-tanpa-mysql) | PRG, validasi 422, padam POST, `oneshot` |
 | Lapisan Cache Pekerja | [Redis Integration › Makmal: Lapisan Cache Pekerja](redis_integration.md#-makmal-lapisan-cache-pekerja) | cache-aside, had kadar atomik, Lua, `SCAN` |
 | Log Masuk yang Selamat | [Web Security › Makmal: Log Masuk yang Selamat](web_security.md#-makmal-log-masuk-yang-selamat) | Argon2id, polisi NIST, kunci akaun bertempoh |
 | Login, Profil, Logout (sesi) | [Session Management › Makmal: Login, Profil, Logout  Diuji Tanpa Rangkaian](session_management.md#-makmal-login-profil-logout--diuji-tanpa-rangkaian) | tower-sessions, `cycle_id`, `flush`, `oneshot` |
-| Sistem Audit | [Audit Trail & Logging › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit middleware |
+| Sistem Audit | [Audit Trail & Logging › Makmal: Siapa Ubah Gaji](audit_trail_logging.md#-makmal-siapa-ubah-gaji) | audit dalam transaksi, `#[instrument]`, kegagalan yang disengajakan |
+| Tempahan Bilik (dua pintu) | [Struktur Aplikasi › Makmal: Dua Pintu, Satu Peraturan](struktur_aplikasi.md#-makmal-dua-pintu-satu-peraturan) | lapisan, ralat perniagaan lawan status HTTP, import |
 | Pelayan yang Berhenti dengan Sopan | [Deployment, CI/CD & Troubleshooting › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | liveness/readiness, graceful shutdown |
 | Borang Pesanan (port PHP) | [Cara Berfikir Rust (dari PHP) › Makmal: Borang Pesanan](thinking_in_rust_from_php.md#-makmal-borang-pesanan) | `Option` lawan `Result`, tiada lawan rosak, ujian |
 | Tukar Syif (alat harian) | [Tooling: Editor, fmt, clippy › Makmal: Tukar Syif](tooling.md#-makmal-tukar-syif) | `fmt`, `clippy --fix`, naik edition |

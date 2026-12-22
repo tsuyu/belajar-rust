@@ -1,1649 +1,1286 @@
-# 📊 CSV Manipulation dalam Rust — Panduan Lengkap
+# 📊 CSV: Teks yang Berpura-pura Menjadi Jadual
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Serde (JSON/TOML)](serde.md), [File Operations](file_operations.md)
 >
 > 🎯 **Anda akan boleh:**
-> - baca dan tulis CSV dengan crate `csv` + serde
-> - proses fail CSV besar secara streaming
+> - baca CSV ke dalam struct tanpa `split(',')`
+> - laporkan baris yang rosak dengan nombor barisnya
+> - tolak fail yang salah bentuk sebelum membaca data
+> - tulis CSV yang boleh dibaca semula
+> - kendalikan fail daripada Excel, dan formula yang menyamar
+> - cantum dua fail tanpa kehilangan baris
+> - proses fail besar dengan memori yang tetap
+> - baca dan betulkan 5 ralat `csv`
 >
 > ➡️ **Seterusnya:** [DateTime & Timezone](datetime_timezone.md) · 🔗 **Berkaitan:** [Serde (JSON/TOML)](serde.md), [File Operations](file_operations.md)
 <!-- meta:end -->
 
-> Semua tentang CSV: baca, tulis, filter, transform, aggregate,
-> join, dan export. Dari asas hingga pemprosesan data besar.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi CSV: baca, tulis, data kotor, Excel dan fail besar.
+> `#[serde(…)]` → [Serde](serde.md). Buka dan simpan fail → [File Operations](file_operations.md). Kumpul dan kira → [HashMap](hashmap.md) dan [Array Techniques](array_techniques.md). Wang → [Currency](currency_handling_rust.md).
+>
+> Output daripada rustc 1.100.1, edition 2024, `csv` 1.4.0. Setiap program dijalankan pada Windows 11 dan pada Ubuntu. Ralat pengkompil ialah petikan.
 
 ---
 
-## Kenapa CSV?
+## 🎬 Senario: Dua Orang yang Tidak Dibayar
 
+HR menghantar `gaji.csv`. Program anda membacanya dan mencetak jumlah untuk akaun. Tiada ralat. Akaun membayar.
+
+Esoknya, dua orang datang ke kaunter. Gaji mereka tidak masuk.
+
+```rust
+const GAJI: &str = "\
+no,nama,gaji
+1,Siti,4500.00
+2,\"Ahmad, bin Ali\",3500.00
+3,Hadi,\"RM 4,200.00\"
+4,Zara,3800.00
+";
+
+fn main() {
+    let gaji: Vec<f64> = GAJI
+        .lines()
+        .skip(1)
+        .filter_map(|baris| baris.split(',').nth(2)?.parse().ok()) // 😱
+        .collect();
+
+    println!("{} orang, jumlah RM{:.2}", gaji.len(), gaji.iter().sum::<f64>());
+}
 ```
-CSV = Comma-Separated Values
 
-Format paling universal untuk data tabular:
-  ✔ Boleh buka dengan Excel, Google Sheets
-  ✔ Semua database boleh import/export CSV
-  ✔ Simple, human-readable
-  ✔ Kecil (berbanding JSON/XML untuk data besar)
-  ✔ Standard de facto untuk data interchange
-
-Guna kes:
-  - Import data pekerja dari HR system
-  - Export laporan untuk akaun
-  - Data migration antara sistem
-  - Analytics dan reporting
-  - ETL (Extract, Transform, Load)
+```text
+2 orang, jumlah RM8300.00
 ```
+
+Empat orang dalam fail. Dua dibayar.
+
+- `split(',')` memotong `"Ahmad, bin Ali"` kepada dua. Medan ketiga kini ialah ` bin Ali"`, bukan gaji.
+- `"RM 4,200.00"` sah bagi manusia, dan bukan `f64`.
+- `.ok()` membuang kedua-dua ralat itu.
+
+Tiada satu pun baris yang panik. Itulah masalahnya.
+
+CSV kelihatan seperti jadual. Ia sebenarnya **teks**: tiada jenis, tiada janji, dan ditulis oleh orang atau Excel. Bab ini mengajar dua perkara: biar crate `csv` memotong teks itu, dan jangan sesekali membuang baris tanpa memberitahu seseorang.
+
+> 🐘 **Dari PHP:** `explode(',', $baris)` ada bug yang sama. `fgetcsv` ialah jawapan PHP; `csv::Reader` ialah jawapan Rust.
+
+## 🤔 Fikir Dulu
+
+1. Berapa baris teks dalam CSV yang ada satu baris tajuk dan satu rekod?
+2. Kolum `emel` disalah eja dalam fail sebagai `email`. Struct anda ada `emel: Option<String>`. Apa yang anda dapat?
+3. Anda mengeksport senarai yang kosong dengan `serialize`. Apa isi failnya?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Dua, atau lebih. Medan dalam tanda petik boleh mengandungi baris baharu. [Di Bawah Tabir](#mesin-yang-membaca-tanda-petik).
+2. `None` bagi semua orang, tanpa ralat. [Bab 3](#lajur-yang-hilang).
+3. Tiada apa-apa, malah tiada baris tajuk. [Bab 2](#dua-kejutan-serialize).
+</details>
+
+## 🗺️ Visual: Tiga Lapisan
+
+```text
+ bait dalam fail         rekod                   struct anda            keputusan
+
+ 2,"Ahmad, bin Ali",…    ["2",                   Pekerja {              sah    → simpan
+                          "Ahmad, bin Ali",        no: 2,               rosak  → baris 7: sebab
+        │                 "3500.00"]               nama, gaji }
+        └── csv ────────────┘ └──── serde ──────────┘ └──── anda ──────────┘
+     koma, petik, baris     teks → jenis            apa yang patut berlaku
+```
+
+Dua lapisan pertama sudah ditulis orang. Lapisan ketiga ialah kerja anda.
+
+## 📌 Analogi: Kaunter Terima Barang
+
+| Gudang | CSV |
+|---|---|
+| Buka kotak ikut pelekat, bukan ikut agakan | crate `csv`, bukan `split(',')` |
+| Semak setiap barang terhadap pesanan | `deserialize` ke dalam struct |
+| Barang rosak: catat nombor kotak dan sebabnya | `Err` dengan nombor baris |
+| Barang rosak: campak ke tong, tanpa catatan | `.ok()`, `.flatten()` |
+| Lori datang tanpa invois: jangan terima langsung | tajuk lajur yang salah |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → Setup & Baca CSV Asas
-Bahagian 2  → Tulis CSV
-Bahagian 3  → CSV dengan Serde
-Bahagian 4  → Filter & Cari
-Bahagian 5  → Transform & Modify
-Bahagian 6  → Aggregate & Statistik
-Bahagian 7  → Join Pelbagai CSV
-Bahagian 8  → CSV Besar & Streaming
-Bahagian 9  → Ralat & Data Kotor
-Bahagian 10 → Mini Project: Sistem Laporan Gaji
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Bagaimana membacanya dengan betul? |
+| 2 | Bagaimana menulisnya? |
+| 3 | Apa yang perlu dibuat dengan baris yang rosak? |
+| 4 | Kenapa Excel merosakkan fail saya? |
+| 5 | Bagaimana menapis, mengumpul dan mencantum? |
+| 6 | Bagaimana dengan fail 5 GB? |
 
 ---
 
-# BAHAGIAN 1: Setup & Baca CSV Asas 📖
+# BAB 1: Baca CSV 📖
 
-## Cargo.toml
-
-```toml
-[dependencies]
-csv           = "1"
-serde         = { version = "1", features = ["derive"] }
+```bash
+cargo add csv
+cargo add serde --features derive
 ```
 
-## Baca CSV Paling Mudah
-
 ```rust
-use std::error::Error;
-use csv::Reader;
+use serde::Deserialize;
 
-fn main() -> Result<(), Box<dyn Error>> {
-    // Contoh CSV dalam string
-    let data = "nama,umur,bandar\nAli,25,KL\nSiti,30,JB\nAmin,22,KB";
+const DATA: &str = "\
+no,nama,gaji,emel
+1,\"Ahmad, bin Ali\",3500,ahmad@example.com
+2,Siti,4500,
+";
 
-    let mut pembaca = Reader::from_reader(data.as_bytes());
+#[derive(Debug, Deserialize)]
+struct Pekerja {
+    no: u32,
+    nama: String,
+    gaji: u32,
+    emel: Option<String>, // medan kosong → None
+}
 
-    // Baca header
-    println!("Header: {:?}", pembaca.headers()?);
-
-    // Iterate rekod
+fn main() -> Result<(), csv::Error> {
+    // 1. Rekod mentah: senarai teks
+    let mut pembaca = csv::Reader::from_reader(DATA.as_bytes());
+    println!("{:?}", pembaca.headers()?);
     for rekod in pembaca.records() {
         let rekod = rekod?;
-        println!("{:?}", rekod);
-        // akses field dengan indeks
-        println!("Nama: {}, Umur: {}", &rekod[0], &rekod[1]);
+        println!("{} medan, nama = {:?}", rekod.len(), &rekod[1]);
     }
 
+    // 2. Terus ke struct
+    let mut pembaca = csv::Reader::from_reader(DATA.as_bytes());
+    for pekerja in pembaca.deserialize() {
+        let p: Pekerja = pekerja?;
+        println!("{} {} RM{} {:?}", p.no, p.nama, p.gaji, p.emel);
+    }
     Ok(())
 }
 ```
 
+```text
+StringRecord(["no", "nama", "gaji", "emel"])
+4 medan, nama = "Ahmad, bin Ali"
+4 medan, nama = "Siti"
+1 Ahmad, bin Ali RM3500 Some("ahmad@example.com")
+2 Siti RM4500 None
+```
+
+Dari fail, guna `csv::Reader::from_path("gaji.csv")?`. `csv` sudah mempunyai buffer sendiri. Anda tidak perlu `BufReader`.
+
+| Cara | Bila |
+|---|---|
+| `deserialize::<Pekerja>()` | anda tahu lajurnya. **Pilihan biasa.** |
+| `records()` | lajurnya hanya diketahui semasa berjalan |
+| `byte_records()` | anda mahu bait mentah, tanpa semakan UTF-8 |
+
+Struct dipadankan mengikut **nama** lajur. Jika HR mengalihkan lajur `gaji` ke hadapan, kod ini masih betul. `rekod[2]` tidak.
+
+Padanannya tepat: `gaji` tidak sama dengan `Gaji`, dan tidak sama dengan ` gaji`. Untuk tajuk seperti `Gaji Asas`, tulis `#[serde(rename = "Gaji Asas")]`.
+
+| Tetapan `ReaderBuilder` | Kesan |
+|---|---|
+| `delimiter(b';')`, `delimiter(b'\t')` | pemisah lain |
+| `trim(csv::Trim::All)` | buang ruang di tepi tajuk dan medan |
+| `has_headers(false)` | baris pertama ialah data. Struct dipadankan ikut **susunan** |
+| `comment(Some(b'#'))` | langkau baris yang bermula dengan `#` |
+| `flexible(true)` | terima bilangan medan yang berbeza. [Hati-hati](#flexible-menyembunyikan-anjakan) |
+
 ---
 
-## Baca dari Fail
+# BAB 2: Tulis CSV ✍️
 
 ```rust
-use csv::Reader;
-use std::error::Error;
+use serde::Serialize;
 
-fn main() -> Result<(), Box<dyn Error>> {
-    // ── Baca dari fail ────────────────────────────────────────
-    let mut pembaca = Reader::from_path("pekerja.csv")?;
+#[derive(Serialize)]
+struct Baris<'a> {
+    nama: &'a str,
+    nota: &'a str,
+    gaji: Option<u32>,
+}
 
-    // Header
-    let header = pembaca.headers()?.clone();
-    println!("Kolum: {:?}", header);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut penulis = csv::Writer::from_writer(vec![]);
+    penulis.serialize(Baris { nama: "Ahmad, bin Ali", nota: "kata \"ok\"", gaji: Some(3500) })?;
+    penulis.serialize(Baris { nama: "Siti", nota: "baris satu\nbaris dua", gaji: None })?;
 
-    // Iterate semua rekod
-    for (no, rekod) in pembaca.records().enumerate() {
-        let rekod = rekod?;
-        println!("Baris {}: {:?}", no + 1, rekod);
-    }
-
-    // ── Dengan konfigurasi ────────────────────────────────────
-    let mut pembaca = csv::ReaderBuilder::new()
-        .delimiter(b',')           // separator (default: ,)
-        .has_headers(true)         // ada header (default: true)
-        .flexible(false)           // semua baris sama bilangan field
-        .trim(csv::Trim::All)      // trim whitespace
-        .comment(Some(b'#'))       // baris bermula # = comment
-        .from_path("data.csv")?;
-
-    // ── CSV dengan delimiter lain ─────────────────────────────
-    let mut tsv_pembaca = csv::ReaderBuilder::new()
-        .delimiter(b'\t')          // tab-separated
-        .from_path("data.tsv")?;
-
-    let mut semicolon_pembaca = csv::ReaderBuilder::new()
-        .delimiter(b';')           // semicolon (Excel European format)
-        .from_path("data.csv")?;
-
+    print!("{}", String::from_utf8(penulis.into_inner()?)?);
     Ok(())
 }
 ```
 
----
+```text
+nama,nota,gaji
+"Ahmad, bin Ali","kata ""ok""",3500
+Siti,"baris satu
+baris dua",
+```
 
-## Akses Field
+`csv` menambah tanda petik hanya apabila perlu, dan menggandakan `"` di dalamnya. `format!("{nama},{nota}")` tidak melakukan kedua-duanya.
+
+Untuk fail: `csv::Writer::from_path("laporan.csv")?`, dan **`flush()?`** pada akhirnya. Tanpanya, `Writer` masih menulis semasa drop, tetapi ralat seperti cakera penuh [ditelan](drop_lifecycle.md#bab-5-file-handle--bila-ia-ditutup-).
+
+## Dua Kejutan `serialize`
 
 ```rust
-use csv::{Reader, StringRecord};
-use std::error::Error;
+use serde::Serialize;
 
-fn demo_akses_field() -> Result<(), Box<dyn Error>> {
-    let data = "no_pekerja,nama,bahagian,gaji,aktif\n\
-                KADA001,Ali Ahmad,ICT,4500.00,true\n\
-                KADA002,Siti Hawa,HR,3800.00,true\n\
-                KADA003,Amin Razak,Kewangan,4200.00,false";
+#[derive(Serialize)]
+struct Alamat {
+    bandar: String,
+}
 
-    let mut pembaca = Reader::from_reader(data.as_bytes());
+#[derive(Serialize)]
+struct Pekerja {
+    nama: String,
+    alamat: Alamat, // struct di dalam struct
+}
 
-    // Simpan header untuk reference
-    let header = pembaca.headers()?.clone();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let kosong: Vec<Pekerja> = vec![];
+    let mut penulis = csv::Writer::from_writer(vec![]);
+    for p in &kosong {
+        penulis.serialize(p)?;
+    }
+    println!("senarai kosong: {:?}", String::from_utf8(penulis.into_inner()?)?);
 
-    for rekod in pembaca.records() {
-        let rekod = rekod?;
+    let mut penulis = csv::Writer::from_writer(vec![]);
+    let p = Pekerja { nama: "Siti".into(), alamat: Alamat { bandar: "Ipoh".into() } };
+    println!("{}", penulis.serialize(p).unwrap_err());
+    Ok(())
+}
+```
 
-        // Cara 1: Akses dengan indeks
-        let nama = &rekod[1];
-        let gaji_str = &rekod[3];
+```text
+senarai kosong: ""
+CSV write error: cannot serialize Alamat container inside struct when writing headers from structs
+```
 
-        // Cara 2: Akses dengan nama kolum (cari indeks dulu)
-        let idx_gaji = header.iter().position(|h| h == "gaji").unwrap();
-        let gaji: f64 = rekod[idx_gaji].parse()?;
+1. **Tajuk ditulis bersama rekod pertama.** Tiada rekod, tiada tajuk. Penerima mendapat fail kosong, dan mungkin menyangka eksport gagal. Tulis tajuk sendiri dengan `write_record`, dan guna `has_headers(false)` jika anda masih memanggil `serialize` selepas itu.
+2. **Jadual itu rata.** Struct di dalam struct dan `Vec` ditolak **semasa berjalan**. Buat satu struct rata untuk eksport.
 
-        // Cara 3: Iterate semua field
-        for (nama_kolum, nilai) in header.iter().zip(rekod.iter()) {
-            println!("  {}: {}", nama_kolum, nilai);
+## Tambah pada Fail yang Ada
+
+`Writer` baharu tidak tahu fail itu sudah ada tajuk. Tanpa tetapan, tajuk muncul semula di tengah-tengah fail:
+
+```rust
+use std::fs::{self, File, OpenOptions};
+use std::io;
+
+fn tambah(rekod: (u32, &str)) -> Result<(), Box<dyn std::error::Error>> {
+    // create_new berjaya sekali sahaja, jadi hanya seorang menulis tajuk
+    let (fail, baharu) = match File::create_new("log.csv") {
+        Ok(f) => (f, true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (OpenOptions::new().append(true).open("log.csv")?, false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut penulis = csv::Writer::from_writer(fail);
+    if baharu {
+        penulis.write_record(["no", "tindakan"])?;
+    }
+    penulis.serialize(rekod)?;
+    penulis.flush()?;
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tambah((1, "log masuk"))?;
+    tambah((2, "log keluar"))?;
+    print!("{}", fs::read_to_string("log.csv")?);
+    fs::remove_file("log.csv")?;
+    Ok(())
+}
+```
+
+```text
+no,tindakan
+1,log masuk
+2,log keluar
+```
+
+Tuple tiada nama medan, jadi `serialize` tidak menulis tajuk untuknya.
+
+---
+
+# BAB 3: Data Kotor 🧹
+
+## Setiap Baris ialah `Result`
+
+```rust
+use serde::Deserialize;
+
+const DATA: &str = "\
+no,nama,gaji
+1,\"Ali
+Ahmad\",3500
+2,Siti,TIGA RIBU
+3,Zara
+4,Hadi,4200
+";
+
+#[derive(Deserialize)]
+struct Pekerja {
+    no: u32,
+    nama: String,
+    gaji: u32,
+}
+
+fn main() {
+    let mut pembaca = csv::Reader::from_reader(DATA.as_bytes());
+    let mut jumlah = 0;
+    let mut ralat = vec![];
+
+    for baris in pembaca.deserialize::<Pekerja>() {
+        match baris {
+            Ok(p) => {
+                println!("sah: {} {:?} RM{}", p.no, p.nama, p.gaji);
+                jumlah += p.gaji;
+            }
+            Err(e) => ralat.push(e),
         }
-
-        // Cara 4: Tukar ke HashMap
-        let peta: std::collections::HashMap<&str, &str> =
-            header.iter().zip(rekod.iter()).collect();
-        println!("Nama: {}", peta["nama"]);
-
-        // Parse ke type tertentu
-        let gaji: f64 = rekod[3].parse()?;
-        let aktif: bool = rekod[4].parse()?;
-        println!("{} - RM{:.2} - {}", nama, gaji, aktif);
     }
 
+    println!("jumlah RM{jumlah}, {} baris ditolak:", ralat.len());
+    for e in &ralat {
+        println!("  {e}");
+    }
+}
+```
+
+```text
+sah: 1 "Ali\nAhmad" RM3500
+sah: 4 "Hadi" RM4200
+jumlah RM7700, 2 baris ditolak:
+  CSV deserialize error: record 2 (line: 4, byte: 32): field 2: invalid digit found in string
+  CSV error: record 3 (line: 5, byte: 49): found record with 2 fields, but the previous record has 3 fields
+```
+
+Pembacaan **diteruskan** selepas ralat, dan setiap ralat tahu barisnya. `line: 4` ialah nombor baris dalam **fail**. `record 2` ialah nombor rekod. Kedua-duanya berbeza kerana nama Ali mengandungi baris baharu. Jadi jangan kira sendiri dengan `enumerate()`: guna `e.position()`.
+
+`field 2` dikira dari **0**: lajur ketiga.
+
+## Apa yang Perlu Dibuat dengan Ralat?
+
+| Dasar | Kod | Sesuai untuk |
+|---|---|---|
+| Semua atau tiada | `collect::<Result<Vec<_>, _>>()?` | gaji, pembayaran, import ke pangkalan data |
+| Ambil yang sah, **laporkan** yang lain | seperti di atas | muat naik oleh pengguna |
+| Berhenti jika terlalu banyak | kira ralat, kemudian berhenti | data luar yang selalu kotor |
+| Buang senyap-senyap | `.ok()`, `.flatten()` | **tiada** |
+
+## Lajur yang Hilang
+
+```rust
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Pekerja {
+    nama: String,
+    emel: Option<String>,
+}
+
+fn baca(teks: &str) -> Result<Vec<Pekerja>, csv::Error> {
+    csv::Reader::from_reader(teks.as_bytes()).deserialize().collect()
+}
+
+fn main() {
+    // Tajuk salah eja
+    for p in baca("nama,email\nSiti,siti@example.com\n").unwrap() {
+        println!("{} → {:?}", p.nama, p.emel);
+    }
+    // Fail Excel dengan `;`
+    println!("{:?}", baca("nama;emel\nSiti;siti@example.com\n").map(|v| v.len()).map_err(|e| e.to_string()));
+    // Fail kosong
+    println!("{:?}", baca("").map(|v| v.len()).map_err(|e| e.to_string()));
+}
+```
+
+```text
+Siti → None
+Err("CSV deserialize error: record 1 (line: 2, byte: 10): missing field `nama`")
+Ok(0)
+```
+
+- **`Option` dengan tajuk yang salah eja** menjadi `None` bagi semua orang.
+- **Pemisah yang salah** memberi `missing field`, dan bukan "pemisah salah".
+- **Fail kosong** ialah kejayaan dengan sifar rekod.
+
+Ketiga-tiganya masalah **fail**, bukan masalah baris. Semak tajuk sekali, sebelum membaca baris pertama:
+
+```rust
+fn semak_tajuk(teks: &str, perlu: &[&str]) -> Result<(), String> {
+    let mut pembaca = csv::Reader::from_reader(teks.as_bytes());
+    let ada = pembaca.headers().map_err(|e| e.to_string())?;
+    match perlu.iter().find(|p| !ada.iter().any(|a| a == **p)) {
+        Some(tiada) => Err(format!("lajur `{tiada}` tiada. Yang ada: {ada:?}")),
+        None => Ok(()),
+    }
+}
+
+fn main() {
+    println!("{:?}", semak_tajuk("nama,emel\n", &["nama", "emel"]));
+    println!("{}", semak_tajuk("nama,email\n", &["nama", "emel"]).unwrap_err());
+    println!("{}", semak_tajuk("", &["nama", "emel"]).unwrap_err());
+}
+```
+
+```text
+Ok(())
+lajur `emel` tiada. Yang ada: StringRecord(["nama", "email"])
+lajur `nama` tiada. Yang ada: StringRecord([])
+```
+
+Mesej ini memberitahu pengguna apa yang **ada**. Mereka terus nampak salah ejaannya.
+
+## `flexible` Menyembunyikan Anjakan
+
+Nota tanpa tanda petik, `Siti,cuti, sakit,5`, mempunyai satu medan lebih. Secara lalai, itu ralat. Dengan `flexible(true)`:
+
+```rust
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Cuti {
+    nama: String,
+    nota: String,
+    hari: Option<String>,
+}
+
+fn main() {
+    let data = "nama,nota,hari\nSiti,cuti, sakit,5\n";
+
+    let mut ketat = csv::Reader::from_reader(data.as_bytes());
+    println!("{}", ketat.deserialize::<Cuti>().next().unwrap().unwrap_err());
+
+    let mut longgar = csv::ReaderBuilder::new().flexible(true).from_reader(data.as_bytes());
+    let c = longgar.deserialize::<Cuti>().next().unwrap().unwrap();
+    println!("{} | {} | {:?}", c.nama, c.nota, c.hari);
+}
+```
+
+```text
+CSV error: record 1 (line: 2, byte: 15): found record with 4 fields, but the previous record has 3 fields
+Siti | cuti | Some(" sakit")
+```
+
+Bilangan hari kini `" sakit"`, dan `5` dibuang. `flexible` sesuai untuk memeriksa fail yang rosak, bukan untuk mengimportnya.
+
+## Wang dalam CSV
+
+`"RM 3,500.00"`, `3500.5` dan `3500` semuanya mungkin muncul dalam satu fail. Buang `RM` dan koma, kemudian darab dengan 100? Dua perangkap:
+
+- `(19.99_f64 * 100.0) as u64` ialah **1998**.
+- `3,50` ialah tiga ringgit lima puluh bagi sesetengah negara. Dengan koma dibuang, ia menjadi RM350.
+
+[Makmal](#-makmal-import-gaji) menulis penghurai yang menolak apa yang ia tidak faham. Cara `rust_decimal` ada dalam [Currency](currency_handling_rust.md).
+
+---
+
+# BAB 4: Excel Masuk ke Bilik 📗
+
+Kebanyakan CSV datang daripada Excel, atau akan dibuka di sana. Excel ada pendapatnya sendiri.
+
+| Apa yang berlaku | Kenapa | Apa yang perlu dibuat |
+|---|---|---|
+| Fail ada `;`, bukan `,` | tetapan wilayah yang menggunakan koma perpuluhan | `delimiter(b';')`. Jangan teka: tanya pengguna, atau baca tajuk |
+| `é` menjadi `�`, atau `invalid utf-8` | "CSV" biasa disimpan dalam kod aksara Windows | [baca sebagai bait](#huruf-yang-rosak), atau minta "CSV UTF-8" |
+| Tajuk pertama bermula dengan `\u{feff}` | BOM daripada "CSV UTF-8" | tiada: crate `csv` membuangnya |
+| `0123456789` menjadi `123456789` | Excel menyangka ia nombor | simpan sebagai `String` dalam Rust, dan jangan "Save" semula dari Excel |
+| Nombor kad pengenalan menjadi `8.50101E+11` | sama | sama. Digit yang hilang **tidak boleh** dipulihkan |
+
+Peraturan mudah: jika anda tidak akan menambah atau mendarabnya, ia **bukan nombor**. No. telefon, poskod dan no. akaun ialah `String`.
+
+## Huruf yang Rosak
+
+```rust
+fn main() -> Result<(), csv::Error> {
+    let fail: &[u8] = b"nama\nRen\xE9e\n"; // Windows-1252
+
+    let mut pembaca = csv::Reader::from_reader(fail);
+    println!("records(): {}", pembaca.records().next().unwrap().is_err());
+
+    let (teks, _, _) = encoding_rs::WINDOWS_1252.decode(fail); // tukar semuanya dahulu
+    for rekod in csv::Reader::from_reader(teks.as_bytes()).records() {
+        println!("{}", &rekod?[0]);
+    }
     Ok(())
 }
 ```
 
+```text
+records(): true
+Renée
+```
+
+Bait itu sendiri tidak memberitahu kod aksaranya. `encoding_rs` menukar mengikut apa yang **anda** nyatakan, jadi tanya penghantar. Untuk fail besar, crate `encoding_rs_io` menukar sambil membaca.
+
+## Formula yang Menyamar
+
+Pengguna mendaftar dengan nama `=HYPERLINK("http://jahat.example.com","Klik")`. Anda mengeksport senarai pengguna. Admin membukanya dalam Excel, dan Excel **menjalankannya**. Tanda petik CSV tidak membantu: Excel membuangnya dahulu.
+
+Medan yang bermula dengan `=`, `+`, `-`, `@`, tab atau `\r` mungkin dibaca sebagai formula. OWASP mencadangkan satu tanda petik tunggal di hadapan:
+
+```rust
+use std::borrow::Cow;
+
+/// Untuk fail yang akan dibuka MANUSIA dalam Excel. Bukan untuk fail yang dibaca program.
+fn untuk_excel(medan: &str) -> Cow<'_, str> {
+    if medan.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        Cow::Owned(format!("'{medan}"))
+    } else {
+        Cow::Borrowed(medan)
+    }
+}
+
+fn main() {
+    for medan in ["Siti", "=1+1", "@SUM(A1)", "-5"] {
+        println!("{}", untuk_excel(medan));
+    }
+}
+```
+
+```text
+Siti
+'=1+1
+'@SUM(A1)
+'-5
+```
+
+Harganya: data itu berubah, dan `-5` menjadi teks. Jadi lakukannya hanya pada medan yang ditaip **pengguna**, dan hanya untuk fail yang dibuka manusia.
+
 ---
 
-## 🧠 Brain Teaser #1
+# BAB 5: Tapis, Kumpul, Cantum 🔎
 
-Apa perbezaan antara `records()` dan `byte_records()` dalam crate csv?
+Sebaik sahaja data berada dalam struct, CSV sudah selesai. Yang tinggal ialah [iterator](closures_iterators.md) dan [HashMap](hashmap.md) biasa.
+
+```rust
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Deserialize)]
+struct Pekerja {
+    nama: String,
+    jabatan: u32,
+    gaji: u32,
+}
+
+#[derive(Deserialize)]
+struct Jabatan {
+    id: u32,
+    nama: String,
+}
+
+const PEKERJA: &str = "nama,jabatan,gaji\nSiti,10,4500\nAli,20,3500\nZara,10,3800\nHadi,99,4200\n";
+const JABATAN: &str = "id,nama\n10,ICT\n20,Akaun\n";
+
+fn main() -> Result<(), csv::Error> {
+    let jabatan: HashMap<u32, String> = csv::Reader::from_reader(JABATAN.as_bytes())
+        .deserialize()
+        .map(|j| j.map(|j: Jabatan| (j.id, j.nama)))
+        .collect::<Result<_, _>>()?;
+
+    let mut jumlah: BTreeMap<&str, u32> = BTreeMap::new(); // BTreeMap: susunan tetap
+    let mut yatim = vec![];
+    for p in csv::Reader::from_reader(PEKERJA.as_bytes()).deserialize() {
+        let p: Pekerja = p?;
+        match jabatan.get(&p.jabatan) {
+            Some(nama) => *jumlah.entry(nama).or_default() += p.gaji,
+            None => yatim.push(p.nama), // jangan `continue` sahaja
+        }
+    }
+
+    for (nama, gaji) in &jumlah {
+        println!("{nama:<6} RM{gaji}");
+    }
+    println!("jabatan tidak dijumpai: {yatim:?}");
+    Ok(())
+}
+```
+
+```text
+Akaun  RM3500
+ICT    RM8300
+jabatan tidak dijumpai: ["Hadi"]
+```
+
+Mencantum dua fail ialah satu `HashMap` dan satu gelung. Baris yang **tiada pasangan** ialah tempat ralat bersembunyi: Hadi akan hilang daripada laporan jika anda hanya menulis `if let Some(…)`.
+
+| Mahu | Lihat |
+|---|---|
+| kumpul ikut kunci | [HashMap](hashmap.md) |
+| tapis, isih, pilih lajur | [Array Techniques](array_techniques.md) |
+| 10 teratas daripada fail besar | [BinaryHeap](binaryheap.md) |
+| buang pendua | [HashSet](hashsets.md) |
+
+---
+
+# BAB 6: Fail Besar 🌊
+
+`deserialize()` ialah iterator. Ia membaca satu rekod, memberikannya kepada anda, dan melupakannya. Jangan `collect()` melainkan anda perlu semuanya serentak:
+
+```rust
+use serde::Deserialize;
+use std::io::Read;
+
+#[derive(Deserialize)]
+struct Transaksi {
+    kategori: String,
+    sen: u64,
+}
+
+fn jumlah_makanan(sumber: impl Read) -> Result<u64, csv::Error> {
+    let mut jumlah = 0;
+    for t in csv::Reader::from_reader(sumber).deserialize() {
+        let t: Transaksi = t?;
+        if t.kategori == "makanan" {
+            jumlah += t.sen;
+        }
+    }
+    Ok(jumlah)
+}
+
+fn main() -> Result<(), csv::Error> {
+    // `impl Read`: fail, soket, atau teks dalam ujian
+    println!("{} sen", jumlah_makanan("kategori,sen\nmakanan,1250\ntol,300\nmakanan,800\n".as_bytes())?);
+    Ok(())
+}
+```
+
+```text
+2050 sen
+```
+
+Kami membaca 100,000 rekod kecil dengan empat cara, dan mengira memori:
+
+| Cara | Memori puncak | Peruntukan |
+|---|---|---|
+| `collect::<Vec<Transaksi>>()` | 8.1 MB | 100,035 |
+| gelung `deserialize()` | 9 KB | 100,019 |
+| gelung `records()` | 9 KB | 300,015 |
+| `read_record(&mut rekod)`, dan medan `&str` | 9 KB | **19** |
+
+Cara kedua cukup untuk hampir semua kerja: memorinya tidak bertambah dengan saiz fail. Cara keempat menggunakan semula satu rekod, dan struct meminjam daripadanya:
+
+```rust
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Transaksi<'a> {
+    kategori: &'a str, // meminjam daripada `rekod`
+    sen: u64,
+}
+
+fn main() -> Result<(), csv::Error> {
+    let mut pembaca = csv::Reader::from_reader("kategori,sen\nmakanan,1250\ntol,300\n".as_bytes());
+    let tajuk = pembaca.headers()?.clone();
+    let mut rekod = csv::StringRecord::new();
+
+    while pembaca.read_record(&mut rekod)? {
+        let t: Transaksi = rekod.deserialize(Some(&tajuk))?;
+        println!("{} {}", t.kategori, t.sen);
+    }
+    Ok(())
+}
+```
+
+```text
+makanan 1250
+tol 300
+```
+
+> ⚠️ **Jangan potong fail CSV dengan `lines()` untuk memprosesnya selari.** Baris baharu dalam tanda petik bukan akhir rekod. Baca rekod dengan satu thread, dan hantar **rekod** kepada thread lain.
+
+---
+
+# 🔬 Di Bawah Tabir
+
+## Mesin yang Membaca Tanda Petik
+
+Koma tidak bermaksud apa-apa sehingga anda tahu sama ada anda berada **di dalam** tanda petik. Jadi penghurai CSV perlu mengingat satu perkara, iaitu keadaannya:
+
+```rust
+fn pecah(teks: &str) -> Vec<Vec<String>> {
+    let (mut rekod, mut medan, mut dalam_petik) = (vec![vec![]], String::new(), false);
+    let mut huruf = teks.chars().peekable();
+
+    while let Some(h) = huruf.next() {
+        match (dalam_petik, h) {
+            (true, '"') if huruf.peek() == Some(&'"') => {
+                huruf.next(); // "" di dalam petik ialah satu "
+                medan.push('"');
+            }
+            (_, '"') => dalam_petik = !dalam_petik,
+            (false, ',') => rekod.last_mut().unwrap().push(std::mem::take(&mut medan)),
+            (false, '\n') => {
+                rekod.last_mut().unwrap().push(std::mem::take(&mut medan));
+                rekod.push(vec![]);
+            }
+            (_, biasa) => medan.push(biasa), // termasuk , dan \n di dalam petik
+        }
+    }
+    rekod.pop();
+    rekod
+}
+
+fn main() {
+    for r in pecah("1,\"Ahmad, bin Ali\",\"kata \"\"ok\"\"\"\n2,\"dua\nbaris\",x\n") {
+        println!("{r:?}");
+    }
+}
+```
+
+```text
+["1", "Ahmad, bin Ali", "kata \"ok\""]
+["2", "dua\nbaris", "x"]
+```
+
+Itulah idea sepenuhnya. Crate `csv` menambah `\r\n`, bait, buffer dan pemisah lain, dan menggunakan jadual keadaan yang laju. Jangan guna versi mainan ini: ia untuk difahami.
+
+Mesin ini juga menerangkan bencana yang paling pelik. **Satu `"` yang tidak ditutup** membuat mesin itu kekal di dalam petik. Ia menelan semua baris sehingga `"` yang seterusnya, atau hujung fail:
+
+```rust
+fn main() {
+    let data = "no,nama\n1,\"Ali\n2,Siti\n3,Zara\n"; // " sebelum Ali tidak ditutup
+    let rekod: Vec<_> = csv::Reader::from_reader(data.as_bytes()).into_records().collect();
+    println!("{} rekod: {:?}", rekod.len(), rekod[0]);
+}
+```
+
+```text
+1 rekod: Ok(StringRecord(["1", "Ali\n2,Siti\n3,Zara\n"]))
+```
+
+Tiga orang menjadi satu, tanpa ralat. Itulah sebabnya laporan import mesti menyebut **bilangan** rekod yang diterima. Manusia akan perasan "1 daripada 3".
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Jenis Rekod Tidak Diketahui
+
+```rust,compile_fail,E0283
+fn main() {
+    let mut pembaca = csv::Reader::from_reader("no\n1\n".as_bytes());
+    for baris in pembaca.deserialize() {
+        println!("{:?}", baris.unwrap());
+    }
+}
+```
+
+```text
+error[E0283]: type annotations needed
+    --> src\main.rs:3:26
+     |
+   3 |     for baris in pembaca.deserialize() {
+     |                          ^^^^^^^^^^^ cannot infer type of the type parameter `D` declared on the method `deserialize`
+```
+
+**Betulkan:** `pembaca.deserialize::<Pekerja>()`, atau `let p: Pekerja = baris?;` di dalam gelung.
+
+## Ralat 2: Tajuk di Dalam Gelung
+
+```rust,compile_fail,E0499
+fn main() {
+    let mut pembaca = csv::Reader::from_reader("no\n1\n".as_bytes());
+    for rekod in pembaca.records() {
+        println!("{:?} {:?}", pembaca.headers(), rekod);
+    }
+}
+```
+
+```text
+error[E0499]: cannot borrow `pembaca` as mutable more than once at a time
+ --> src\main.rs:4:31
+  |
+3 |       for rekod in pembaca.records() {
+  |       -            -----------------
+  |       |            |
+  |       |            first mutable borrow occurs here
+  |  _____|            first borrow later used here
+  | |
+4 | |         println!("{:?} {:?}", pembaca.headers(), rekod);
+  | |                               ^^^^^^^ second mutable borrow occurs here
+5 | |     }
+  | |_____- this for loop borrows `pembaca` mutably, preventing mutation within its body
+```
+
+**Kenapa:** `headers()` memerlukan `&mut`, kerana ia mungkin perlu membaca baris pertama. Gelung itu sudah memegang `&mut` yang sama.
+
+**Betulkan:** `let tajuk = pembaca.headers()?.clone();` **sebelum** gelung.
+
+## Ralat 3: Menyimpan Pinjaman daripada Rekod
+
+```rust,compile_fail,E0597
+fn main() {
+    let mut pembaca = csv::Reader::from_reader("nama\nSiti\n".as_bytes());
+    let mut nama: Vec<&str> = vec![];
+    for rekod in pembaca.records() {
+        let rekod = rekod.unwrap();
+        nama.push(&rekod[0]);
+    }
+    println!("{nama:?}");
+}
+```
+
+```text
+error[E0597]: `rekod` does not live long enough
+ --> src\main.rs:6:20
+  |
+3 |     let mut nama: Vec<&str> = vec![];
+  |         -------- variable `nama` declared here
+4 |     for rekod in pembaca.records() {
+5 |         let rekod = rekod.unwrap();
+  |             ----- binding `rekod` declared here
+6 |         nama.push(&rekod[0]);
+  |         ----       ^^^^^ borrowed value does not live long enough
+  |         |
+  |         borrow later used here
+7 |     }
+  |     - `rekod` dropped here while still borrowed
+  |
+  = note: `nama` is a collection that stores borrowed references, but `rekod` does not live long enough to be stored in it
+```
+
+**Kenapa:** setiap `rekod` dibuang pada hujung pusingannya, bersama teksnya.
+
+**Betulkan:** `Vec<String>`, dan `nama.push(rekod[0].to_string())`.
+
+## Ralat 4: Teks dan Nombor dalam Satu Array
+
+```rust,compile_fail,E0308
+fn main() {
+    let mut penulis = csv::Writer::from_writer(vec![]);
+    penulis.write_record(["Siti", 25]).unwrap();
+    println!("{:?}", penulis.into_inner().unwrap());
+}
+```
+
+```text
+error[E0308]: mismatched types
+ --> src\main.rs:3:35
+  |
+3 |     penulis.write_record(["Siti", 25]).unwrap();
+  |                                   ^^ expected `&str`, found integer
+help: replace the comma with a semicolon to create an array
+3 -     penulis.write_record(["Siti", 25]).unwrap();
+3 +     penulis.write_record(["Siti"; 25]).unwrap();
+```
+
+**Kenapa:** semua elemen array mesti jenis yang sama.
+
+⚠️ Cadangan pengkompil di sini **salah** untuk anda: `["Siti"; 25]` ialah 25 salinan `"Siti"`.
+
+**Betulkan:** `penulis.serialize(("Siti", 25))`. Tuple boleh mencampurkan jenis.
+
+## Ralat 5: `?` dengan Dua Jenis Ralat
+
+```rust,compile_fail,E0277
+fn jumlah(teks: &str) -> Result<u32, csv::Error> {
+    let mut jumlah = 0;
+    for rekod in csv::Reader::from_reader(teks.as_bytes()).records() {
+        jumlah += rekod?[0].parse::<u32>()?;
+    }
+    Ok(jumlah)
+}
+
+fn main() {
+    println!("{:?}", jumlah("gaji\n10\n"));
+}
+```
+
+```text
+error[E0277]: `?` couldn't convert the error to `csv::Error`
+   --> src\main.rs:4:43
+    |
+  1 | fn jumlah(teks: &str) -> Result<u32, csv::Error> {
+    |                          ----------------------- expected `csv::Error` because of this
+...
+  4 |         jumlah += rekod?[0].parse::<u32>()?;
+    |                             --------------^ the trait `From<ParseIntError>` is not implemented for `csv::Error`
+    |                             |
+    |                             this can't be annotated with `?` because it has type `Result<_, ParseIntError>`
+    |
+```
+
+**Kenapa:** `parse` memberi `ParseIntError`, dan `csv::Error` tidak boleh dibina daripadanya.
+
+**Betulkan:** biar serde melakukan `parse`: `deserialize::<(u32,)>()`. Ralatnya kemudian ialah `csv::Error`, dan ia tahu nombor baris. Atau tulis enum ralat anda sendiri: [Error Handling](error_handling.md).
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Soalan | Jawapan |
+|---|---|
+| …ada baris kosong dalam fail? | Diabaikan. |
+| …medan nombor kosong? | Ralat, melainkan jenisnya `Option`. |
+| …medan `Option<u32>` mengandungi satu ruang? | Ralat: `" "` bukan kosong. Guna `trim(Trim::All)`. |
+| …medan `f64` mengandungi `NaN` atau `inf`? | **Diterima.** Satu NaN merosakkan setiap jumlah. |
+| …dua lajur bernama sama? | `duplicate field`, jika struct anda menggunakannya. |
+| …ada lajur tambahan? | Diabaikan, melainkan `#[serde(deny_unknown_fields)]`. |
+| …Windows menulis `\r\n`? | Dikendalikan. `\r` tidak masuk ke dalam medan terakhir. |
+| …saya perlukan `f64` dua tempat perpuluhan dalam eksport? | `1.0` ditulis sebagai `1.0`. Bentukkan teksnya sendiri: `format!("{:.2}")`. |
+
+---
+
+# 🏗️ Makmal: Import Gaji
+
+HR menghantar fail gaji setiap bulan. Kod ini compile, dan berfungsi untuk fail contoh yang kemas. Pemeriksanya menghantar fail yang HR benar-benar hantar.
+
+## Kod Permulaan
+
+`cargo new gaji`, kemudian:
+
+```bash
+cargo add csv
+cargo add serde --features derive
+```
+
+`src/main.rs`:
+
+```rust
+//! Import gaji: fail daripada HR masuk, senarai pekerja keluar.
+
+#[derive(Debug, PartialEq)]
+struct Pekerja {
+    no: String,
+    nama: String,
+    sen: u64,
+}
+
+#[derive(Debug)]
+struct Import {
+    sah: Vec<Pekerja>,
+    ralat: Vec<(u64, String)>, // (nombor baris dalam fail, sebab)
+}
+
+/// `Err` jika fail itu sendiri tidak boleh digunakan.
+fn import(teks: &str) -> Result<Import, String> {
+    let mut sah = Vec::new();
+    for baris in teks.lines().skip(1) {
+        let medan: Vec<&str> = baris.split(',').collect();
+        let [no, nama, gaji, ..] = medan[..] else { continue };
+        let Ok(gaji) = gaji.parse::<f64>() else { continue };
+        sah.push(Pekerja { no: no.into(), nama: nama.into(), sen: (gaji * 100.0) as u64 });
+    }
+    Ok(Import { sah, ralat: vec![] })
+}
+
+/// Lajur: no, nama, gaji. Gaji dalam ringgit, dua tempat perpuluhan.
+fn eksport(senarai: &[Pekerja]) -> Result<String, String> {
+    let mut keluar = String::from("no,nama,gaji\n");
+    for p in senarai {
+        keluar += &format!("{},{},{}.{:02}\n", p.no, p.nama, p.sen / 100, p.sen % 100);
+    }
+    Ok(keluar)
+}
+
+// ─── Pemeriksa: jangan ubah ───────────────────────────────────
+
+fn sen(gaji: &str) -> Option<u64> {
+    let hasil = import(&format!("no,nama,gaji\n1,Ali,\"{gaji}\"\n")).ok()?;
+    hasil.sah.first().map(|p| p.sen)
+}
+
+fn main() {
+    let koma = import("no,nama,gaji\n1,\"Ahmad, bin Ali\",3500\n");
+    let koma = koma.is_ok_and(|i| i.sah == [Pekerja { no: "1".into(), nama: "Ahmad, bin Ali".into(), sen: 350_000 }]);
+
+    let betul = [("19.99", 1999), ("RM 3,500.00", 350_000), ("RM1,234,567.8", 123_456_780), ("0.05", 5)];
+    let salah = ["TIGA RIBU", "", "-5", "3.500,00", "3,50", "1.234", "NaN", "1e3"];
+    let wang = betul.iter().all(|(g, s)| sen(g) == Some(*s)) && salah.iter().all(|g| sen(g).is_none());
+
+    // Nama pertama mengandungi baris baharu, jadi rekod ketiga ada pada baris 5
+    let rosak = import("no,nama,gaji\n1,\"Ali\nAhmad\",10\n2,Siti,20\n3,Amin,xx\n4,Zara\n5,Hadi,50\n");
+    let rosak = rosak.is_ok_and(|i| {
+        let baris: Vec<u64> = i.ralat.iter().map(|r| r.0).collect();
+        i.sah.len() == 3 && baris == [5, 6]
+    });
+
+    let susunan = import("gaji,jawatan,nama,no\n3800,Kerani,Siti,7\n");
+    let susunan = susunan.is_ok_and(|i| i.sah == [Pekerja { no: "7".into(), nama: "Siti".into(), sen: 380_000 }]);
+
+    let bentuk = ["", "no,nama\n1,Ali\n", "no;nama;gaji\n1;Ali;10\n"].iter().all(|f| import(f).is_err());
+
+    let asal = vec![
+        Pekerja { no: "007".into(), nama: "Siti \"Hawa\", JB\nCawangan 2".into(), sen: 5 },
+        Pekerja { no: "8".into(), nama: "Ali".into(), sen: 123_456 },
+    ];
+    let balik = eksport(&asal).and_then(|t| import(&t)).is_ok_and(|i| i.sah == asal && i.ralat.is_empty());
+    let kosong = eksport(&[]).is_ok_and(|t| t.trim_end() == "no,nama,gaji");
+
+    let semakan = [
+        ("nama yang ada koma", koma),
+        ("gaji tepat hingga sen", wang),
+        ("baris rosak dilaporkan, baris lain selamat", rosak),
+        ("lajur ikut nama, bukan kedudukan", susunan),
+        ("fail yang salah bentuk ditolak", bentuk),
+        ("eksport boleh diimport semula", balik && kosong),
+    ];
+    for (nama, lulus) in &semakan {
+        println!("[{}] {nama}", if *lulus { "x" } else { " " });
+    }
+    println!("{}/{} lulus", semakan.iter().filter(|(_, l)| *l).count(), semakan.len());
+}
+```
+
+```text
+[ ] nama yang ada koma
+[ ] gaji tepat hingga sen
+[ ] baris rosak dilaporkan, baris lain selamat
+[ ] lajur ikut nama, bukan kedudukan
+[ ] fail yang salah bentuk ditolak
+[ ] eksport boleh diimport semula
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah `import` dan `eksport`. Tambah jenis dan fungsi pembantu. Jangan ubah `Pekerja`, `Import` atau pemeriksa.
+
+1. **Koma dalam nama.** `"Ahmad, bin Ali"` ialah satu orang.
+2. **Gaji tepat.** Terima `19.99`, `3500.5` dan `RM 3,500.00`. Tolak apa-apa yang kabur, seperti `3,50` dan `3.500,00`. Simpan sebagai sen, tanpa `f64`.
+3. **Baris rosak** masuk ke `ralat`, dengan nombor baris **dalam fail**. Baris lain diteruskan.
+4. **Lajur ikut nama.** HR suka menyusun semula lajur, dan menambah lajur baharu.
+5. **Fail salah bentuk.** Lajur wajib yang tiada, pemisah yang salah, atau fail kosong memberi `Err`, bukan "0 pekerja".
+6. **Pusing balik.** Apa yang dieksport mesti boleh diimport semula. Senarai kosong masih menulis tajuk.
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1: siapa membuat apa?</summary>
 
+Tulis struct `Baris` yang mempunyai `#[derive(Deserialize)]`, dan biar `csv` memotong. `Pekerja` kekal seperti sedia ada.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: wang</summary>
+
+`struct Wang(u64)` dengan `#[serde(try_from = "String")]`, seperti dalam [Serde](serde.md#bab-5-nilai-yang-tidak-masuk-akal-). Pecahkan pada `.` dahulu, kemudian semak kumpulan di antara koma.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: nombor baris</summary>
+
+`enumerate()` memberi nombor rekod. Nama Ali mengandungi baris baharu, jadi ia tersasar. `e.position()` memberi yang sebenar.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan semuanya di antara baris pertama dan pemeriksa:
+
+```rust,ignore
+use serde::Deserialize;
+
+#[derive(Debug, PartialEq)]
+struct Pekerja {
+    no: String,
+    nama: String,
+    sen: u64,
+}
+
+#[derive(Debug)]
+struct Import {
+    sah: Vec<Pekerja>,
+    ralat: Vec<(u64, String)>, // (nombor baris dalam fail, sebab)
+}
+
+const LAJUR: [&str; 3] = ["no", "nama", "gaji"];
+
+/// Satu baris, seperti yang tertulis dalam fail.
+#[derive(Deserialize)]
+struct Baris {
+    no: String,
+    nama: String,
+    gaji: Wang,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct Wang(u64);
+
+impl TryFrom<String> for Wang {
+    type Error = String;
+
+    /// "3500", "3500.5", "RM 3,500.00". Tiada `f64`, jadi tiada sen yang hilang.
+    fn try_from(teks: String) -> Result<Self, String> {
+        baca_sen(&teks).map(Wang).ok_or_else(|| format!("bukan jumlah wang: {teks:?}"))
+    }
+}
+
+fn baca_sen(teks: &str) -> Option<u64> {
+    let teks = teks.trim();
+    let teks = teks.strip_prefix("RM").unwrap_or(teks).trim_start();
+    let (ringgit, sen) = teks.split_once('.').unwrap_or((teks, "00"));
+
+    // Koma hanya sah sebagai pemisah ribu: "3,500", bukan "3,50"
+    let kumpulan: Vec<&str> = ringgit.split(',').collect();
+    let ribu_sah = kumpulan.len() == 1 || (kumpulan[0].len() <= 3 && kumpulan[1..].iter().all(|k| k.len() == 3));
+    let digit = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    if !ribu_sah || !kumpulan.iter().all(|k| digit(k)) || !digit(sen) || sen.len() > 2 {
+        return None;
+    }
+
+    let ringgit: u64 = kumpulan.concat().parse().ok()?;
+    let sen: u64 = format!("{sen:0<2}").parse().ok()?; // "5" → "50"
+    ringgit.checked_mul(100)?.checked_add(sen)
+}
+
+/// `Err` jika fail itu sendiri tidak boleh digunakan.
+fn import(teks: &str) -> Result<Import, String> {
+    let mut pembaca = csv::Reader::from_reader(teks.as_bytes());
+
+    // Lajur yang tiada ialah masalah FAIL, bukan masalah setiap baris
+    let kepala = pembaca.headers().map_err(|e| e.to_string())?;
+    if let Some(tiada) = LAJUR.iter().find(|l| !kepala.iter().any(|k| k == **l)) {
+        return Err(format!("lajur `{tiada}` tiada. Yang ada: {kepala:?}"));
+    }
+
+    let mut hasil = Import { sah: vec![], ralat: vec![] };
+    for baris in pembaca.deserialize::<Baris>() {
+        match baris {
+            Ok(b) => hasil.sah.push(Pekerja { no: b.no, nama: b.nama, sen: b.gaji.0 }),
+            Err(e) => hasil.ralat.push((e.position().map_or(0, |p| p.line()), e.to_string())),
+        }
+    }
+    Ok(hasil)
+}
+
+/// Lajur: no, nama, gaji. Gaji dalam ringgit, dua tempat perpuluhan.
+fn eksport(senarai: &[Pekerja]) -> Result<String, String> {
+    let mut penulis = csv::Writer::from_writer(vec![]);
+    penulis.write_record(LAJUR).map_err(|e| e.to_string())?; // walaupun senarai kosong
+    for p in senarai {
+        let gaji = format!("{}.{:02}", p.sen / 100, p.sen % 100);
+        penulis.write_record([&p.no, &p.nama, &gaji]).map_err(|e| e.to_string())?;
+    }
+    let bait = penulis.into_inner().map_err(|e| e.to_string())?;
+    String::from_utf8(bait).map_err(|e| e.to_string())
+}
 ```
-records() → Iterator<Item = Result<StringRecord>>
-  - Return StringRecord (String/&str)
-  - Validate UTF-8 untuk setiap field
-  - Lebih mudah digunakan
-  - Sedikit lebih lambat (UTF-8 validation)
-  - Guna bila data adalah teks biasa
 
-byte_records() → Iterator<Item = Result<ByteRecord>>
-  - Return ByteRecord (&[u8])
-  - TIDAK validate UTF-8
-  - Lebih laju
-  - Perlu manual tukar ke string bila perlu
-  - Guna bila:
-    • Data mungkin bukan UTF-8 (encoding lain)
-    • Performance kritikal (fail besar)
-    • Binary data dalam CSV
-
-Contoh:
-  // records() — mudah, selamat
-  for rekod in pembaca.records() {
-      let nama: &str = &rekod?[0];  // sudah String
-  }
-
-  // byte_records() — laju
-  for rekod in pembaca.byte_records() {
-      let rekod = rekod?;
-      let nama = std::str::from_utf8(&rekod[0])?;  // manual convert
-  }
+```text
+[x] nama yang ada koma
+[x] gaji tepat hingga sen
+[x] baris rosak dilaporkan, baris lain selamat
+[x] lajur ikut nama, bukan kedudukan
+[x] fail yang salah bentuk ditolak
+[x] eksport boleh diimport semula
+6/6 lulus
 ```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **`import` memulangkan dua jenis kegagalan.** `Err` untuk fail, dan `ralat` untuk baris. Pengguna perlu melakukan perkara yang berbeza bagi setiap satu.
+- **Kod permulaan tidak pernah panik.** Setiap `else { continue }` ialah gaji seseorang.
+- **Penghurai wang lebih panjang daripada pembaca CSV.** Itu biasa. Formatnya mudah; maksudnya sukar.
+
+## 🏆 Cabaran
+
+1. Tolak nombor pekerja yang muncul dua kali. Laporkan **kedua-dua** barisnya.
+2. Terima `;` dan `,`. Tentukan pemisah daripada baris tajuk sahaja.
+3. Tulis `ralat.csv` dengan lajur `baris`, `sebab` dan `asal`, supaya HR boleh membetulkannya dan menghantar semula.
+4. Bandingkan gaji bulan ini dengan bulan lepas: siapa baharu, siapa keluar, dan gaji siapa berubah?
+5. Jadikan `import` menerima `impl Read`, dan uji dengan fail satu juta baris. Adakah memorinya bertambah? Kenapa?
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Pengguna memuat naik 500 baris, dan tiga daripadanya rosak. Apakah yang terbaik?
+
+- A) `.flatten()`  B) `unwrap()`  C) simpan 497, dan tunjukkan nombor baris serta sebab bagi tiga yang lain  D) `flexible(true)`
+
+<details><summary>Jawapan</summary>
+
+**C**, atau tolak semuanya dengan senarai ralat yang sama. A menyembunyikan tiga orang. B menjatuhkan pelayan. D menyembunyikan anjakan lajur.
+</details>
+
+**2. Ramal output.** `"a,\"b,c\",d".split(',').count()`
+
+<details><summary>Jawapan</summary>
+
+`4`. CSV yang sama mempunyai **3** medan.
+</details>
+
+**3. Cari bug.** `#[derive(Deserialize)] struct Ahli { nama: String, telefon: u64 }`
+
+<details><summary>Jawapan</summary>
+
+`0123456789` menjadi `123456789`. Sifar di hadapan hilang. Nombor telefon ialah `String`.
+</details>
+
+**4. Betulkan.** Fail log mempunyai baris `no,tindakan` berulang kali di tengah-tengah data.
+
+<details><summary>Jawapan</summary>
+
+Setiap `Writer` baharu menulis tajuk bersama struct pertamanya. Tulis tajuk hanya apabila fail itu baru dicipta, dan guna `has_headers(false)` untuk `Writer`.
+</details>
+
+**5. Terangkan.** Kenapa `e.position()` lebih baik daripada `enumerate()`?
+
+<details><summary>Jawapan</summary>
+
+Satu rekod boleh meliputi beberapa baris, dan baris kosong dilangkau. `enumerate()` mengira rekod. Pengguna mencari **baris** dalam editor.
+</details>
+
+**6. Senario.** Program anda mengira jumlah 2 GB CSV, dan mati kerana kehabisan memori. Kodnya: `let semua: Vec<T> = r.deserialize().collect::<Result<_, _>>()?;`
+
+<details><summary>Jawapan</summary>
+
+Ganti `collect` dengan gelung yang menambah jumlah. Memorinya menjadi beberapa kilobait, tanpa mengira saiz fail.
 </details>
 
 ---
 
-# BAHAGIAN 2: Tulis CSV ✍️
+# 📌 Intipati
 
-## Tulis CSV Asas
+- CSV ialah teks. Jangan `split(',')`: guna crate `csv`.
+- Setiap baris ialah `Result`. Baris yang dibuang mesti dilaporkan, dengan nombor barisnya.
+- Semak tajuk sebelum baris pertama. Lajur yang hilang ialah masalah fail.
+- Jika anda tidak akan mengiranya, ia `String`: telefon, poskod, no. akaun.
+- `serialize` menulis tajuk bersama rekod pertama, dan hanya menerima struct yang rata.
+- `deserialize()` ialah strim. Jangan `collect` tanpa sebab.
+- Laporkan bilangan yang diterima. Manusia menangkap apa yang program tidak nampak.
 
-```rust
-use csv::Writer;
-use std::error::Error;
+# 🔗 Sambung Pengetahuan
 
-fn main() -> Result<(), Box<dyn Error>> {
-    // ── Tulis ke fail ─────────────────────────────────────────
-    let mut penulis = Writer::from_path("output.csv")?;
-
-    // Tulis header
-    penulis.write_record(&["no_pekerja", "nama", "bahagian", "gaji"])?;
-
-    // Tulis data
-    penulis.write_record(&["KADA001", "Ali Ahmad", "ICT", "4500.00"])?;
-    penulis.write_record(&["KADA002", "Siti Hawa", "HR", "3800.00"])?;
-
-    penulis.flush()?;  // penting! pastikan semua ditulis ke disk
-    println!("CSV ditulis!");
-
-    // ── Tulis ke String (tidak ke fail) ───────────────────────
-    let mut penulis = Writer::from_writer(vec![]);  // tulis ke Vec<u8>
-
-    penulis.write_record(&["nama", "skor"])?;
-    penulis.write_record(&["Ali", "85.5"])?;
-    penulis.write_record(&["Siti", "92.0"])?;
-    penulis.flush()?;
-
-    let output = String::from_utf8(penulis.into_inner()?)?;
-    println!("CSV:\n{}", output);
-
-    // ── Dengan konfigurasi ────────────────────────────────────
-    let mut penulis = csv::WriterBuilder::new()
-        .delimiter(b',')
-        .has_headers(true)
-        .quote_style(csv::QuoteStyle::Necessary)  // quote bila perlu sahaja
-        .from_path("data.csv")?;
-
-    // ── Tulis Vec<String> ─────────────────────────────────────
-    let rekod: Vec<String> = vec![
-        "KADA003".into(),
-        "Amin Razak".into(),
-        "4200.00".into()
-    ];
-    penulis.write_record(&rekod)?;
-
-    // ── Field dengan koma/newline (auto-quoted) ───────────────
-    penulis.write_record(&[
-        "KADA004",
-        "Ahmad, bin Salleh",     // koma dalam nama → auto-quoted!
-        "\"Pejabat\" Kemubu",   // quote dalam nilai → auto-escaped
-        "3800.00"
-    ])?;
-
-    penulis.flush()?;
-    std::fs::remove_file("data.csv")?;
-    std::fs::remove_file("output.csv")?;
-
-    Ok(())
-}
-```
+| Bab | Bila |
+|---|---|
+| [DateTime & Timezone](datetime_timezone.md) | **Seterusnya:** lajur tarikh |
+| [Serde](serde.md) | attribute dan `try_from` |
+| [Currency](currency_handling_rust.md) | wang dengan `rust_decimal` |
+| [HashMap](hashmap.md) | kumpul dan cantum |
+| [File Operations](file_operations.md) | simpan laporan tanpa fail separuh siap |
+| [Web Security](web_security.md) | muat naik daripada pengguna |
 
 ---
 
-## Append ke Fail CSV
+# 📋 Rujukan Pantas: CSV
 
-```rust
-use std::fs::OpenOptions;
-use csv::Writer;
-use std::error::Error;
-
-fn tambah_rekod(
-    laluan: &str,
-    rekod: &[&str],
-) -> Result<(), Box<dyn Error>> {
-    // Semak sama ada fail baru atau sudah ada
-    let fail_baru = !std::path::Path::new(laluan).exists();
-
-    // Buka dalam mod append
-    let fail = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .append(true)
-        .open(laluan)?;
-
-    let mut penulis = Writer::from_writer(fail);
-
-    // Tulis header hanya kalau fail baru
-    if fail_baru {
-        penulis.write_record(&["tarikh", "nama", "tindakan"])?;
-    }
-
-    penulis.write_record(rekod)?;
-    penulis.flush()?;
-
-    Ok(())
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let fail_log = "log_aktiviti.csv";
-
-    tambah_rekod(fail_log, &["2024-01-15", "Ali Ahmad", "Log masuk"])?;
-    tambah_rekod(fail_log, &["2024-01-15", "Siti Hawa", "Log masuk"])?;
-    tambah_rekod(fail_log, &["2024-01-15", "Ali Ahmad", "Log keluar"])?;
-
-    println!("Log dikemas kini!");
-
-    // Baca semula untuk verify
-    let mut pembaca = csv::Reader::from_path(fail_log)?;
-    for rekod in pembaca.records() {
-        println!("{:?}", rekod?);
-    }
-
-    std::fs::remove_file(fail_log)?;
-    Ok(())
-}
-```
+| Mahu | Tulis |
+|---|---|
+| baca fail | `csv::Reader::from_path(p)?` |
+| baca teks atau `Read` | `csv::Reader::from_reader(teks.as_bytes())` |
+| ke struct | `for x in r.deserialize::<T>() { let x = x?; }` |
+| semua, atau ralat pertama | `r.deserialize().collect::<Result<Vec<T>, _>>()?` |
+| nombor baris bagi ralat | `e.position().map(\|p\| p.line())` |
+| tajuk | `r.headers()?.clone()` |
+| pemisah `;` | `csv::ReaderBuilder::new().delimiter(b';')` |
+| buang ruang | `.trim(csv::Trim::All)` |
+| tulis fail | `csv::Writer::from_path(p)?`, dan `flush()?` pada akhirnya |
+| tulis ke `String` | `Writer::from_writer(vec![])`, kemudian `String::from_utf8(w.into_inner()?)?` |
+| tulis struct | `w.serialize(&x)?` |
+| tulis teks | `w.write_record(["a", "b"])?` |
+| tanpa tajuk automatik | `csv::WriterBuilder::new().has_headers(false)` |
 
 ---
 
-# BAHAGIAN 3: CSV dengan Serde 🔄
-
-## Deserialize CSV → Struct
-
-```rust
-use csv::Reader;
-use serde::{Serialize, Deserialize};
-use std::error::Error;
-
-// ── Struct biasa ──────────────────────────────────────────────
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct Pekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-    aktif:      bool,
-}
-
-// ── Dengan rename dan skip ────────────────────────────────────
-#[derive(Debug, Serialize, Deserialize)]
-struct PekerjaAPI {
-    #[serde(rename = "Employee ID")]    // nama kolum dalam CSV
-    id:       String,
-    #[serde(rename = "Full Name")]
-    nama:     String,
-    #[serde(rename = "Department")]
-    bahagian: String,
-    #[serde(rename = "Salary")]
-    gaji:     f64,
-    #[serde(skip_deserializing)]        // skip — tidak dalam CSV
-    hash:     String,
-}
-
-// ── Dengan Option untuk field optional ───────────────────────
-#[derive(Debug, Deserialize)]
-struct PekerjaOpt {
-    nama:     String,
-    bahagian: String,
-    gaji:     f64,
-    emel:     Option<String>,           // mungkin kosong dalam CSV
-    no_tel:   Option<String>,
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let csv_data = "no_pekerja,nama,bahagian,gaji,aktif\n\
-                    KADA001,Ali Ahmad,ICT,4500.00,true\n\
-                    KADA002,Siti Hawa,HR,3800.00,true\n\
-                    KADA003,Amin Razak,Kewangan,4200.00,false";
-
-    let mut pembaca = Reader::from_reader(csv_data.as_bytes());
-
-    // Deserialize terus ke struct!
-    let mut pekerja_list: Vec<Pekerja> = Vec::new();
-    for rekod in pembaca.deserialize() {
-        let pekerja: Pekerja = rekod?;
-        println!("{:#?}", pekerja);
-        pekerja_list.push(pekerja);
-    }
-
-    // Atau collect sekaligus
-    let mut pembaca = Reader::from_reader(csv_data.as_bytes());
-    let semua: Vec<Pekerja> = pembaca.deserialize()
-        .collect::<Result<Vec<_>, _>>()?;
-
-    println!("\nJumlah: {} pekerja", semua.len());
-
-    Ok(())
-}
-```
-
----
-
-## Serialize Struct → CSV
-
-```rust
-use csv::{Reader, Writer};
-use serde::{Serialize, Deserialize};
-use std::error::Error;
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct LaporanGaji {
-    no_pekerja: String,
-    nama:       String,
-    gaji_asas:  f64,
-    elaun:      f64,
-    potongan:   f64,
-    gaji_bersih: f64,
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let laporan = vec![
-        LaporanGaji {
-            no_pekerja:  "KADA001".into(),
-            nama:        "Ali Ahmad".into(),
-            gaji_asas:   4500.00,
-            elaun:       500.00,
-            potongan:    300.00,
-            gaji_bersih: 4700.00,
-        },
-        LaporanGaji {
-            no_pekerja:  "KADA002".into(),
-            nama:        "Siti Hawa".into(),
-            gaji_asas:   3800.00,
-            elaun:       300.00,
-            potongan:    250.00,
-            gaji_bersih: 3850.00,
-        },
-    ];
-
-    // Serialize Vec<Struct> ke CSV
-    let mut penulis = Writer::from_path("laporan_gaji.csv")?;
-
-    for rekod in &laporan {
-        penulis.serialize(rekod)?;  // auto-include header!
-    }
-
-    penulis.flush()?;
-    println!("Laporan gaji ditulis!");
-
-    // Baca semula untuk verify
-    let mut pembaca = Reader::from_path("laporan_gaji.csv")?;
-    for rekod in pembaca.deserialize::<LaporanGaji>() {
-        let r = rekod?;
-        println!("{}: RM{:.2}", r.nama, r.gaji_bersih);
-    }
-
-    std::fs::remove_file("laporan_gaji.csv")?;
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 4: Filter & Cari 🔍
-
-## Filter Rekod
-
-```rust
-use csv::{Reader, Writer};
-use serde::{Serialize, Deserialize};
-use std::error::Error;
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct Pekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-    aktif:      bool,
-}
-
-fn filter_pekerja<F>(
-    laluan_masuk: &str,
-    laluan_keluar: &str,
-    predikat: F,
-) -> Result<usize, Box<dyn Error>>
-where
-    F: Fn(&Pekerja) -> bool,
-{
-    let mut pembaca = Reader::from_path(laluan_masuk)?;
-    let mut penulis = Writer::from_path(laluan_keluar)?;
-    let mut kiraan = 0;
-
-    for rekod in pembaca.deserialize::<Pekerja>() {
-        let pekerja = rekod?;
-        if predikat(&pekerja) {
-            penulis.serialize(&pekerja)?;
-            kiraan += 1;
-        }
-    }
-
-    penulis.flush()?;
-    Ok(kiraan)
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let csv_data = "no_pekerja,nama,bahagian,gaji,aktif\n\
-                    KADA001,Ali Ahmad,ICT,4500.00,true\n\
-                    KADA002,Siti Hawa,HR,3800.00,true\n\
-                    KADA003,Amin Razak,ICT,5000.00,true\n\
-                    KADA004,Zara Lina,Kewangan,4200.00,false\n\
-                    KADA005,Razi Mahir,HR,3500.00,false";
-
-    // Tulis fail ujian
-    std::fs::write("pekerja.csv", csv_data)?;
-
-    // ── Filter 1: Pekerja aktif sahaja ────────────────────────
-    let n = filter_pekerja(
-        "pekerja.csv",
-        "pekerja_aktif.csv",
-        |p| p.aktif
-    )?;
-    println!("Pekerja aktif: {}", n);
-
-    // ── Filter 2: Bahagian tertentu ───────────────────────────
-    let n = filter_pekerja(
-        "pekerja.csv",
-        "pekerja_ict.csv",
-        |p| p.bahagian == "ICT"
-    )?;
-    println!("Pekerja ICT: {}", n);
-
-    // ── Filter 3: Gaji dalam julat ────────────────────────────
-    let n = filter_pekerja(
-        "pekerja.csv",
-        "gaji_tinggi.csv",
-        |p| p.gaji >= 4000.0 && p.gaji <= 5000.0
-    )?;
-    println!("Gaji 4000-5000: {}", n);
-
-    // ── Cari rekod tertentu ───────────────────────────────────
-    let mut pembaca = Reader::from_path("pekerja.csv")?;
-    let hasil: Vec<Pekerja> = pembaca.deserialize::<Pekerja>()
-        .filter_map(|r| r.ok())
-        .filter(|p| p.nama.to_lowercase().contains("ali"))
-        .collect();
-
-    println!("\nCarian 'ali': {} keputusan", hasil.len());
-    for p in &hasil {
-        println!("  {} — {}", p.no_pekerja, p.nama);
-    }
-
-    // Bersihkan
-    for f in &["pekerja.csv", "pekerja_aktif.csv", "pekerja_ict.csv",
-               "gaji_tinggi.csv"] {
-        let _ = std::fs::remove_file(f);
-    }
-
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 5: Transform & Modify 🔧
-
-## Transform Data CSV
-
-```rust
-use csv::{Reader, Writer, StringRecord};
-use serde::{Serialize, Deserialize};
-use std::error::Error;
-
-#[derive(Debug, Deserialize)]
-struct PekerjaRaw {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-    tarikh_join: String,
-}
-
-#[derive(Debug, Serialize)]
-struct PekerjaTransformed {
-    id:           String,
-    nama_penuh:   String,
-    jabatan:      String,
-    gaji_rm:      String,           // format dengan RM
-    gaji_bersih:  f64,              // selepas potongan
-    tahun_khidmat: u32,
-    kategori_gaji: String,
-}
-
-fn transform_pekerja(raw: PekerjaRaw) -> PekerjaTransformed {
-    // Kira tahun khidmat
-    let tahun_join: u32 = raw.tarikh_join
-        .split('-')
-        .next()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(2024);
-    let tahun_khidmat = 2024_u32.saturating_sub(tahun_join);
-
-    // Kategori gaji
-    let kategori = match raw.gaji as u32 {
-        g if g >= 7000 => "Pengurusan Atasan",
-        g if g >= 5000 => "Pengurusan",
-        g if g >= 3500 => "Staf Senior",
-        _              => "Staf",
-    };
-
-    // Gaji bersih (simulasi: tolak 11% KWSP + cukai)
-    let gaji_bersih = raw.gaji * 0.89;
-
-    PekerjaTransformed {
-        id:           raw.no_pekerja.to_uppercase(),
-        nama_penuh:   raw.nama.trim().to_string(),
-        jabatan:      raw.bahagian.clone(),
-        gaji_rm:      format!("RM{:.2}", raw.gaji), // Rust tiada pemisah ribu `{:,}` seperti Python
-        gaji_bersih:  (gaji_bersih * 100.0).round() / 100.0,
-        tahun_khidmat,
-        kategori_gaji: kategori.into(),
-    }
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let data = "no_pekerja,nama,bahagian,gaji,tarikh_join\n\
-                KADA001, Ali Ahmad ,ICT,4500.00,2018-03-15\n\
-                KADA002,Siti Hawa,HR,3800.00,2020-07-01\n\
-                KADA003,Amin Razak,ICT,5500.00,2015-01-10";
-
-    let mut pembaca = Reader::from_reader(data.as_bytes());
-    let mut penulis = Writer::from_writer(vec![]);
-
-    for rekod in pembaca.deserialize::<PekerjaRaw>() {
-        let raw = rekod?;
-        let transformed = transform_pekerja(raw);
-        penulis.serialize(&transformed)?;
-    }
-
-    penulis.flush()?;
-    let output = String::from_utf8(penulis.into_inner()?)?;
-    println!("{}", output);
-
-    Ok(())
-}
-```
-
----
-
-## Tambah, Buang, Susun Semula Kolum
-
-```rust
-use csv::{Reader, Writer, ByteRecord};
-use std::error::Error;
-
-// Pilih kolum tertentu sahaja (projection)
-fn pilih_kolum(
-    laluan_masuk: &str,
-    kolum_pilih:  &[&str],
-    laluan_keluar: &str,
-) -> Result<(), Box<dyn Error>> {
-    let mut pembaca = Reader::from_path(laluan_masuk)?;
-    let header = pembaca.headers()?.clone();
-
-    // Cari indeks kolum yang dikehendaki
-    let indeks: Vec<usize> = kolum_pilih.iter()
-        .filter_map(|k| header.iter().position(|h| h == *k))
-        .collect();
-
-    let mut penulis = Writer::from_path(laluan_keluar)?;
-
-    // Tulis header baru
-    penulis.write_record(kolum_pilih)?;
-
-    for rekod in pembaca.records() {
-        let rekod = rekod?;
-        let baris: Vec<&str> = indeks.iter()
-            .map(|&i| &rekod[i])
-            .collect();
-        penulis.write_record(&baris)?;
-    }
-
-    penulis.flush()?;
-    Ok(())
-}
-
-// Tambah kolum baru
-fn tambah_kolum<F>(
-    laluan_masuk:  &str,
-    nama_kolum:    &str,
-    nilai_fn:      F,
-    laluan_keluar: &str,
-) -> Result<(), Box<dyn Error>>
-where
-    F: Fn(&csv::StringRecord) -> String,
-{
-    let mut pembaca = Reader::from_path(laluan_masuk)?;
-    let header = pembaca.headers()?.clone();
-    let mut penulis = Writer::from_path(laluan_keluar)?;
-
-    // Header baru dengan kolum tambahan
-    let mut header_baru: Vec<String> = header.iter().map(|s| s.to_string()).collect();
-    header_baru.push(nama_kolum.to_string());
-    penulis.write_record(&header_baru)?;
-
-    for rekod in pembaca.records() {
-        let rekod = rekod?;
-        let nilai_baru = nilai_fn(&rekod);
-        let mut baris: Vec<String> = rekod.iter().map(|s| s.to_string()).collect();
-        baris.push(nilai_baru);
-        penulis.write_record(&baris)?;
-    }
-
-    penulis.flush()?;
-    Ok(())
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let data = "no_pekerja,nama,bahagian,gaji,aktif\n\
-                KADA001,Ali Ahmad,ICT,4500.00,true\n\
-                KADA002,Siti Hawa,HR,3800.00,true";
-
-    std::fs::write("input.csv", data)?;
-
-    // Pilih kolum tertentu sahaja
-    pilih_kolum("input.csv", &["no_pekerja", "nama", "gaji"], "output_pilih.csv")?;
-
-    // Tambah kolum gaji_bersih
-    tambah_kolum(
-        "input.csv",
-        "gaji_bersih",
-        |rekod| {
-            let gaji: f64 = rekod[3].parse().unwrap_or(0.0);
-            format!("{:.2}", gaji * 0.89)
-        },
-        "output_tambah.csv",
-    )?;
-
-    // Papar hasil
-    println!("Kolum terpilih:");
-    let mut r = Reader::from_path("output_pilih.csv")?;
-    for rekod in r.records() { println!("  {:?}", rekod?); }
-
-    println!("\nDengan kolum baru:");
-    let mut r = Reader::from_path("output_tambah.csv")?;
-    for rekod in r.records() { println!("  {:?}", rekod?); }
-
-    // Bersihkan
-    for f in &["input.csv", "output_pilih.csv", "output_tambah.csv"] {
-        let _ = std::fs::remove_file(f);
-    }
-
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 6: Aggregate & Statistik 📈
-
-## Kira Statistik dari CSV
-
-```rust
-use csv::Reader;
-use serde::Deserialize;
-use std::collections::HashMap;
-use std::error::Error;
-
-#[derive(Debug, Deserialize)]
-struct Pekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-    aktif:      bool,
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let data = "no_pekerja,nama,bahagian,gaji,aktif\n\
-                KADA001,Ali Ahmad,ICT,4500.00,true\n\
-                KADA002,Siti Hawa,HR,3800.00,true\n\
-                KADA003,Amin Razak,ICT,5000.00,true\n\
-                KADA004,Zara Lina,Kewangan,4200.00,false\n\
-                KADA005,Razi Mahir,HR,3500.00,true\n\
-                KADA006,Nora Hashim,ICT,6000.00,true\n\
-                KADA007,Hadi Jamil,Kewangan,4800.00,true";
-
-    let mut pembaca = Reader::from_reader(data.as_bytes());
-    let pekerja_list: Vec<Pekerja> = pembaca.deserialize()
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // ── Aggregate asas ────────────────────────────────────────
-    let jumlah = pekerja_list.len();
-    let jumlah_aktif = pekerja_list.iter().filter(|p| p.aktif).count();
-
-    let gaji_jumlah: f64 = pekerja_list.iter().map(|p| p.gaji).sum();
-    let gaji_purata = gaji_jumlah / jumlah as f64;
-    let gaji_max = pekerja_list.iter().map(|p| p.gaji).fold(f64::NEG_INFINITY, f64::max);
-    let gaji_min = pekerja_list.iter().map(|p| p.gaji).fold(f64::INFINITY, f64::min);
-
-    println!("=== Statistik Pekerja ===");
-    println!("Jumlah pekerja:  {}", jumlah);
-    println!("Pekerja aktif:   {}", jumlah_aktif);
-    println!("Gaji purata:     RM{:.2}", gaji_purata);
-    println!("Gaji tertinggi:  RM{:.2}", gaji_max);
-    println!("Gaji terendah:   RM{:.2}", gaji_min);
-    println!("Jumlah gaji:     RM{:.2}", gaji_jumlah);
-
-    // ── Group by bahagian ─────────────────────────────────────
-    let mut ikut_bahagian: HashMap<&str, Vec<&Pekerja>> = HashMap::new();
-    for p in &pekerja_list {
-        ikut_bahagian.entry(&p.bahagian).or_default().push(p);
-    }
-
-    println!("\n=== Mengikut Bahagian ===");
-    let mut bahagian_list: Vec<&str> = ikut_bahagian.keys().copied().collect();
-    bahagian_list.sort();
-
-    for bahagian in &bahagian_list {
-        let kumpulan = &ikut_bahagian[bahagian];
-        let jumlah_bah = kumpulan.len();
-        let gaji_bah: f64 = kumpulan.iter().map(|p| p.gaji).sum();
-        let purata_bah = gaji_bah / jumlah_bah as f64;
-
-        println!("  {:<12} {:>3} orang  RM{:>8.2} purata  RM{:>10.2} jumlah",
-            bahagian, jumlah_bah, purata_bah, gaji_bah);
-    }
-
-    // ── Distribusi gaji ───────────────────────────────────────
-    println!("\n=== Distribusi Gaji ===");
-    let julat = [
-        (0.0_f64, 3500.0, "< RM3,500"),
-        (3500.0, 4500.0,  "RM3,500 - RM4,500"),
-        (4500.0, 6000.0,  "RM4,500 - RM6,000"),
-        (6000.0, f64::MAX,"≥ RM6,000"),
-    ];
-
-    for (min, max, label) in &julat {
-        let kiraan = pekerja_list.iter()
-            .filter(|p| p.gaji >= *min && p.gaji < *max)
-            .count();
-        let bar = "█".repeat(kiraan * 5);
-        println!("  {:20} {:>2} {}", label, kiraan, bar);
-    }
-
-    // ── Peratus per bahagian ──────────────────────────────────
-    println!("\n=== Peratus Bahagian ===");
-    for bahagian in &bahagian_list {
-        let kiraan = ikut_bahagian[bahagian].len();
-        let peratus = kiraan as f64 / jumlah as f64 * 100.0;
-        let bar = "▓".repeat((peratus / 5.0) as usize);
-        println!("  {:12} {:>5.1}% {}", bahagian, peratus, bar);
-    }
-
-    Ok(())
-}
-```
-
----
-
-## Sorted & Top-N
-
-```rust
-use serde::Deserialize;
-use std::error::Error;
-
-#[derive(Debug, Deserialize, Clone)]
-struct Pekerja {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    gaji:       f64,
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let data = "no_pekerja,nama,bahagian,gaji\n\
-                KADA001,Ali Ahmad,ICT,4500.00\n\
-                KADA002,Siti Hawa,HR,3800.00\n\
-                KADA003,Amin Razak,ICT,5000.00\n\
-                KADA004,Zara Lina,Kewangan,4200.00\n\
-                KADA005,Razi Mahir,HR,3500.00";
-
-    let mut pembaca = csv::Reader::from_reader(data.as_bytes());
-    let mut pekerja: Vec<Pekerja> = pembaca.deserialize()
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // ── Sort mengikut gaji (descending) ───────────────────────
-    pekerja.sort_by(|a, b| b.gaji.partial_cmp(&a.gaji).unwrap());
-    println!("Top 3 gaji tertinggi:");
-    for (i, p) in pekerja.iter().take(3).enumerate() {
-        println!("  {}. {} — RM{:.2}", i + 1, p.nama, p.gaji);
-    }
-
-    // ── Sort mengikut nama (ascending) ────────────────────────
-    pekerja.sort_by(|a, b| a.nama.cmp(&b.nama));
-    println!("\nMengikut nama (A-Z):");
-    for p in &pekerja { println!("  {}", p.nama); }
-
-    // ── Sort pelbagai kriteria ─────────────────────────────────
-    pekerja.sort_by(|a, b| {
-        a.bahagian.cmp(&b.bahagian)
-            .then(b.gaji.partial_cmp(&a.gaji).unwrap())
-    });
-    println!("\nMengikut bahagian kemudian gaji:");
-    for p in &pekerja {
-        println!("  {:12} {} — RM{:.2}", p.bahagian, p.nama, p.gaji);
-    }
-
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 7: Join Pelbagai CSV 🔗
-
-## Inner Join
-
-```rust
-use csv::Reader;
-use serde::Deserialize;
-use std::collections::HashMap;
-use std::error::Error;
-
-#[derive(Debug, Deserialize, Clone)]
-struct Pekerja {
-    id:       u32,
-    nama:     String,
-    jabatan_id: u32,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-struct Jabatan {
-    id:   u32,
-    nama: String,
-    kod:  String,
-}
-
-#[derive(Debug)]
-struct PekerjaJabatan {
-    id_pekerja:   u32,
-    nama_pekerja: String,
-    jabatan:      String,
-    kod_jabatan:  String,
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let csv_pekerja = "id,nama,jabatan_id\n\
-                       1,Ali Ahmad,10\n\
-                       2,Siti Hawa,20\n\
-                       3,Amin Razak,10\n\
-                       4,Zara Lina,30";
-
-    let csv_jabatan = "id,nama,kod\n\
-                       10,ICT,ICT001\n\
-                       20,HR,HR001\n\
-                       30,Kewangan,KEW001";
-
-    // Baca jabatan ke HashMap (lookup table)
-    let mut pembaca_jab = Reader::from_reader(csv_jabatan.as_bytes());
-    let jabatan_map: HashMap<u32, Jabatan> = pembaca_jab
-        .deserialize::<Jabatan>()
-        .filter_map(|r| r.ok())
-        .map(|j| (j.id, j))
-        .collect();
-
-    // Join dengan pekerja
-    let mut pembaca_pek = Reader::from_reader(csv_pekerja.as_bytes());
-    let mut hasil = Vec::new();
-
-    for rekod in pembaca_pek.deserialize::<Pekerja>() {
-        let pekerja = rekod?;
-        // Inner join — skip kalau jabatan tidak jumpa
-        if let Some(jabatan) = jabatan_map.get(&pekerja.jabatan_id) {
-            hasil.push(PekerjaJabatan {
-                id_pekerja:   pekerja.id,
-                nama_pekerja: pekerja.nama,
-                jabatan:      jabatan.nama.clone(),
-                kod_jabatan:  jabatan.kod.clone(),
-            });
-        }
-    }
-
-    println!("Hasil JOIN:");
-    for h in &hasil {
-        println!("  {} ({}) — {} [{}]",
-            h.nama_pekerja, h.id_pekerja,
-            h.jabatan, h.kod_jabatan);
-    }
-
-    Ok(())
-}
-```
-
----
-
-## Merge CSV (UNION)
-
-```rust
-use csv::{Reader, Writer};
-use std::error::Error;
-use std::collections::HashSet;
-
-// Gabung dua CSV — buang duplikat berdasarkan kolum kunci
-fn union_csv(
-    fail1:          &str,
-    fail2:          &str,
-    laluan_keluar:  &str,
-    kolum_kunci:    usize,    // indeks kolum kunci untuk dedup
-) -> Result<usize, Box<dyn Error>> {
-    let mut penulis = Writer::from_path(laluan_keluar)?;
-    let mut kunci_set: HashSet<String> = HashSet::new();
-    let mut kiraan = 0;
-    let mut header_ditulis = false;
-
-    for laluan in &[fail1, fail2] {
-        let mut pembaca = Reader::from_path(laluan)?;
-
-        // Tulis header dari fail pertama sahaja
-        if !header_ditulis {
-            let header = pembaca.headers()?.clone();
-            penulis.write_record(&header)?;
-            header_ditulis = true;
-        } else {
-            // Skip header fail kedua
-            let _ = pembaca.headers()?;
-        }
-
-        for rekod in pembaca.records() {
-            let rekod = rekod?;
-            let kunci = rekod[kolum_kunci].to_string();
-
-            if kunci_set.insert(kunci) {
-                // Baru — belum ada, tulis
-                penulis.write_record(&rekod)?;
-                kiraan += 1;
-            }
-            // Duplikat — skip
-        }
-    }
-
-    penulis.flush()?;
-    Ok(kiraan)
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    let data1 = "id,nama,gaji\n1,Ali,4500\n2,Siti,3800";
-    let data2 = "id,nama,gaji\n2,Siti,3800\n3,Amin,4200";  // Siti adalah duplikat
-
-    std::fs::write("csv1.csv", data1)?;
-    std::fs::write("csv2.csv", data2)?;
-
-    let kiraan = union_csv("csv1.csv", "csv2.csv", "gabung.csv", 0)?;
-    println!("Rekod unik: {}", kiraan);  // 3 (Siti dikira sekali)
-
-    let mut r = Reader::from_path("gabung.csv")?;
-    for rekod in r.records() { println!("{:?}", rekod?); }
-
-    for f in &["csv1.csv", "csv2.csv", "gabung.csv"] {
-        let _ = std::fs::remove_file(f);
-    }
-
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 8: CSV Besar & Streaming 🌊
-
-## Proses Fail Besar Tanpa Load ke Memory
-
-```rust
-use csv::{Reader, Writer};
-use serde::{Serialize, Deserialize};
-use std::error::Error;
-use std::io::BufReader;
-use std::fs::File;
-
-#[derive(Deserialize)]
-struct TransaksiBesar {
-    id:       u64,
-    amaun:    f64,
-    kategori: String,
-    status:   String,
-}
-
-#[derive(Serialize)]
-struct RingkasanKategori {
-    kategori:      String,
-    jumlah_rekod:  u64,
-    jumlah_amaun:  f64,
-    amaun_purata:  f64,
-}
-
-fn proses_streaming(
-    laluan_masuk:  &str,
-    laluan_keluar: &str,
-) -> Result<(), Box<dyn Error>> {
-    // Reader dengan buffer besar untuk fail besar
-    let fail = File::open(laluan_masuk)?;
-    let buf = BufReader::with_capacity(1024 * 1024, fail);  // 1MB buffer
-
-    let mut pembaca = csv::ReaderBuilder::new()
-        .buffer_capacity(1024 * 1024)
-        .from_reader(buf);
-
-    let mut kategori_data: std::collections::HashMap<String, (u64, f64)> =
-        std::collections::HashMap::new();
-
-    let mut kiraan_rekod = 0u64;
-
-    // Proses SATU rekod pada satu masa — tiada load semua ke memory!
-    for rekod in pembaca.deserialize::<TransaksiBesar>() {
-        let t = rekod?;
-        kiraan_rekod += 1;
-
-        if t.status == "selesai" {
-            let entry = kategori_data.entry(t.kategori).or_insert((0, 0.0));
-            entry.0 += 1;
-            entry.1 += t.amaun;
-        }
-
-        // Laporan kemajuan setiap 100,000 rekod
-        if kiraan_rekod % 100_000 == 0 {
-            print!("\rDiproses: {} rekod", kiraan_rekod);
-            std::io::Write::flush(&mut std::io::stdout())?;
-        }
-    }
-
-    println!("\nSelesai: {} rekod diproses", kiraan_rekod);
-
-    // Tulis ringkasan
-    let mut penulis = Writer::from_path(laluan_keluar)?;
-    let mut ringkasan: Vec<RingkasanKategori> = kategori_data
-        .into_iter()
-        .map(|(kategori, (kiraan, jumlah))| RingkasanKategori {
-            kategori,
-            jumlah_rekod: kiraan,
-            jumlah_amaun: jumlah,
-            amaun_purata: jumlah / kiraan as f64,
-        })
-        .collect();
-
-    ringkasan.sort_by(|a, b| b.jumlah_amaun.partial_cmp(&a.jumlah_amaun).unwrap());
-
-    for r in &ringkasan {
-        penulis.serialize(r)?;
-    }
-
-    penulis.flush()?;
-    Ok(())
-}
-
-// Proses CSV selari dengan rayon
-fn proses_selari(laluan: &str) -> Result<f64, Box<dyn Error>> {
-    let kandungan = std::fs::read_to_string(laluan)?;
-    let baris: Vec<&str> = kandungan.lines().skip(1).collect();  // skip header
-
-    use rayon::prelude::*;
-    let jumlah: f64 = baris.par_iter()
-        .filter_map(|baris| {
-            let bahagian: Vec<&str> = baris.split(',').collect();
-            bahagian.get(1)?.parse::<f64>().ok()
-        })
-        .sum();
-
-    Ok(jumlah)
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    // Demo dengan fail kecil
-    println!("Pemprosesan streaming CSV besar...");
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 9: Ralat & Data Kotor 🧹
-
-## Handle Data Tidak Seragam
-
-```rust
-use csv::{Reader, ReaderBuilder, Trim};
-use serde::Deserialize;
-use std::error::Error;
-
-#[derive(Debug, Deserialize)]
-struct RekodKotor {
-    id:       Option<String>,    // mungkin kosong
-    nama:     Option<String>,
-    gaji:     Option<String>,    // mungkin bukan nombor
-    umur:     Option<String>,    // mungkin negatif atau sangat besar
-}
-
-#[derive(Debug)]
-struct RekodBersih {
-    id:   u32,
-    nama: String,
-    gaji: f64,
-    umur: u8,
-}
-
-#[derive(Debug)]
-enum RalatData {
-    IdTiada,
-    NamaTiada,
-    GajiTidakSah(String),
-    UmurTidakSah(String),
-    UmurLuarJulat(u32),
-}
-
-fn bersihkan_rekod(kotor: RekodKotor) -> Result<RekodBersih, RalatData> {
-    let id_str = kotor.id.filter(|s| !s.trim().is_empty())
-        .ok_or(RalatData::IdTiada)?;
-    let id: u32 = id_str.trim().parse()
-        .map_err(|_| RalatData::GajiTidakSah(id_str.clone()))?;
-
-    let nama = kotor.nama
-        .map(|n| n.trim().to_string())
-        .filter(|n| !n.is_empty())
-        .ok_or(RalatData::NamaTiada)?;
-
-    let gaji_str = kotor.gaji.unwrap_or_default();
-    let gaji: f64 = gaji_str.trim()
-        .replace(',', "")  // buang koma (1,500.00 → 1500.00)
-        .replace("RM", "")
-        .trim()
-        .parse()
-        .map_err(|_| RalatData::GajiTidakSah(gaji_str.clone()))?;
-
-    let umur_str = kotor.umur.unwrap_or_default();
-    let umur_u32: u32 = umur_str.trim().parse()
-        .map_err(|_| RalatData::UmurTidakSah(umur_str.clone()))?;
-
-    if umur_u32 < 18 || umur_u32 > 70 {
-        return Err(RalatData::UmurLuarJulat(umur_u32));
-    }
-
-    Ok(RekodBersih {
-        id,
-        nama,
-        gaji,
-        umur: umur_u32 as u8,
-    })
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
-    // Data dengan pelbagai masalah
-    let data_kotor = "id,nama,gaji,umur\n\
-                      1,Ali Ahmad,4500.00,28\n\
-                      2, ,3800.00,30\n\
-                      3,Amin,TIGA RIBU,22\n\
-                      4,Zara,4200.00,200\n\
-                      5,Razi,\"RM 3,500.00\",35\n\
-                      ,Hadi,4800.00,40";
-
-    let mut pembaca = ReaderBuilder::new()
-        .trim(Trim::All)           // trim semua whitespace
-        .flexible(true)            // biar field tidak sama bilangan
-        .from_reader(data_kotor.as_bytes());
-
-    let mut bersih = Vec::new();
-    let mut ralat = Vec::new();
-
-    for (no, rekod) in pembaca.deserialize::<RekodKotor>().enumerate() {
-        match rekod {
-            Ok(kotor) => {
-                match bersihkan_rekod(kotor) {
-                    Ok(r)  => { println!("✔ Baris {}: {:?}", no + 2, r); bersih.push(r); }
-                    Err(e) => { println!("✗ Baris {}: {:?}", no + 2, e); ralat.push((no + 2, e)); }
-                }
-            }
-            Err(e) => {
-                println!("✗ Baris {}: CSV parse error: {}", no + 2, e);
-            }
-        }
-    }
-
-    println!("\nRingkasan:");
-    println!("  Berjaya: {} rekod", bersih.len());
-    println!("  Ralat:   {} rekod", ralat.len());
-
-    Ok(())
-}
-```
-
----
-
-# BAHAGIAN 10: Mini Project — Sistem Laporan Gaji 💰
-
-```rust
-use csv::{Reader, Writer, ReaderBuilder, Trim};
-use serde::{Serialize, Deserialize};
-use std::collections::HashMap;
-use std::error::Error;
-use std::io::Write;
-
-// ─── Structs ──────────────────────────────────────────────────
-
-#[derive(Debug, Deserialize, Clone)]
-struct PekerjaMaster {
-    no_pekerja: String,
-    nama:       String,
-    bahagian:   String,
-    jawatan:    String,
-    gaji_asas:  f64,
-    tarikh_join: String,
-}
-
-#[derive(Debug, Deserialize, Clone)]
-struct DataKehadiran {
-    no_pekerja:  String,
-    hari_hadir:  u32,
-    hari_kerja:  u32,
-    ot_jam:      f64,
-}
-
-#[derive(Debug, Serialize)]
-struct LaporanGajiBulanan {
-    no_pekerja:   String,
-    nama:         String,
-    bahagian:     String,
-    gaji_asas:    f64,
-    elaun_ot:     f64,
-    elaun_kehadiran: f64,
-    potongan_cuti: f64,
-    potongan_kwsp: f64,
-    potongan_socso: f64,
-    gaji_kasar:   f64,
-    gaji_bersih:  f64,
-    status_bayar: String,
-}
-
-#[derive(Debug, Serialize)]
-struct RingkasanBahagian {
-    bahagian:     String,
-    jumlah_staf:  usize,
-    jumlah_gaji:  f64,
-    gaji_purata:  f64,
-    gaji_tertinggi: f64,
-    gaji_terendah:  f64,
-}
-
-// ─── Pengiraan ────────────────────────────────────────────────
-
-fn kira_laporan_gaji(
-    pekerja: &PekerjaMaster,
-    kehadiran: &DataKehadiran,
-) -> LaporanGajiBulanan {
-    let kadar_harian = pekerja.gaji_asas / kehadiran.hari_kerja as f64;
-
-    // Elaun overtime (1.5x kadar sejam, andai 8 jam sehari)
-    let kadar_sejam = pekerja.gaji_asas / (kehadiran.hari_kerja as f64 * 8.0);
-    let elaun_ot = kehadiran.ot_jam * kadar_sejam * 1.5;
-
-    // Elaun kehadiran penuh (RM200 kalau hadir semua hari)
-    let elaun_kehadiran = if kehadiran.hari_hadir == kehadiran.hari_kerja {
-        200.0
-    } else {
-        0.0
-    };
-
-    // Potongan cuti tanpa gaji
-    let hari_cuti = kehadiran.hari_kerja.saturating_sub(kehadiran.hari_hadir) as f64;
-    let potongan_cuti = hari_cuti * kadar_harian;
-
-    let gaji_kasar = pekerja.gaji_asas + elaun_ot + elaun_kehadiran;
-
-    // Potongan wajib
-    let potongan_kwsp  = gaji_kasar * 0.11;   // 11% KWSP pekerja
-    let potongan_socso = gaji_kasar.min(4000.0) * 0.005; // 0.5% SOCSO
-
-    let gaji_bersih = gaji_kasar - potongan_cuti - potongan_kwsp - potongan_socso;
-
-    LaporanGajiBulanan {
-        no_pekerja:      pekerja.no_pekerja.clone(),
-        nama:            pekerja.nama.clone(),
-        bahagian:        pekerja.bahagian.clone(),
-        gaji_asas:       (pekerja.gaji_asas * 100.0).round() / 100.0,
-        elaun_ot:        (elaun_ot * 100.0).round() / 100.0,
-        elaun_kehadiran,
-        potongan_cuti:   (potongan_cuti * 100.0).round() / 100.0,
-        potongan_kwsp:   (potongan_kwsp * 100.0).round() / 100.0,
-        potongan_socso:  (potongan_socso * 100.0).round() / 100.0,
-        gaji_kasar:      (gaji_kasar * 100.0).round() / 100.0,
-        gaji_bersih:     (gaji_bersih * 100.0).round() / 100.0,
-        status_bayar:    "Belum Bayar".into(),
-    }
-}
-
-// ─── Main ──────────────────────────────────────────────────────
-
-fn main() -> Result<(), Box<dyn Error>> {
-    // Data master pekerja
-    let csv_master = "no_pekerja,nama,bahagian,jawatan,gaji_asas,tarikh_join\n\
-        KADA001,Ali Ahmad,ICT,Pengaturcara,4500.00,2018-03-15\n\
-        KADA002,Siti Hawa,HR,Pegawai HR,3800.00,2020-07-01\n\
-        KADA003,Amin Razak,ICT,Penganalisis,5500.00,2015-01-10\n\
-        KADA004,Zara Lina,Kewangan,Akauntan,4200.00,2019-06-20\n\
-        KADA005,Razi Mahir,HR,Penolong HR,3500.00,2022-02-14";
-
-    // Data kehadiran bulan ini
-    let csv_kehadiran = "no_pekerja,hari_hadir,hari_kerja,ot_jam\n\
-        KADA001,22,22,5.0\n\
-        KADA002,20,22,0.0\n\
-        KADA003,22,22,8.5\n\
-        KADA004,19,22,2.0\n\
-        KADA005,22,22,0.0";
-
-    println!("{}", "═".repeat(70));
-    println!("{:^70}", "SISTEM LAPORAN GAJI KADA — JAN 2024");
-    println!("{}", "═".repeat(70));
-
-    // ── 1. Baca kedua-dua CSV ──────────────────────────────────
-    let mut r_master = ReaderBuilder::new().trim(Trim::All)
-        .from_reader(csv_master.as_bytes());
-    let pekerja_list: Vec<PekerjaMaster> = r_master.deserialize()
-        .collect::<Result<_, _>>()?;
-
-    let mut r_hadir = ReaderBuilder::new().trim(Trim::All)
-        .from_reader(csv_kehadiran.as_bytes());
-    let hadir_map: HashMap<String, DataKehadiran> = r_hadir
-        .deserialize::<DataKehadiran>()
-        .filter_map(|r| r.ok())
-        .map(|k| (k.no_pekerja.clone(), k))
-        .collect();
-
-    // ── 2. Kira laporan gaji setiap pekerja ───────────────────
-    let mut laporan_list: Vec<LaporanGajiBulanan> = Vec::new();
-
-    for pekerja in &pekerja_list {
-        if let Some(kehadiran) = hadir_map.get(&pekerja.no_pekerja) {
-            let laporan = kira_laporan_gaji(pekerja, kehadiran);
-            laporan_list.push(laporan);
-        }
-    }
-
-    // ── 3. Papar laporan ──────────────────────────────────────
-    println!("\n{:<10} {:<16} {:<12} {:>10} {:>10} {:>10}",
-        "No", "Nama", "Bahagian", "Gaji Asas", "Gaji Kasar", "Gaji Bersih");
-    println!("{}", "-".repeat(70));
-
-    let mut jumlah_bersih = 0.0f64;
-    for l in &laporan_list {
-        println!("{:<10} {:<16} {:<12} RM{:>8.2} RM{:>8.2} RM{:>8.2}",
-            l.no_pekerja, l.nama, l.bahagian,
-            l.gaji_asas, l.gaji_kasar, l.gaji_bersih);
-        jumlah_bersih += l.gaji_bersih;
-    }
-
-    println!("{}", "=".repeat(70));
-    println!("{:>52} RM{:>8.2}", "JUMLAH PERLU DIBAYAR:", jumlah_bersih);
-
-    // ── 4. Ringkasan mengikut bahagian ────────────────────────
-    println!("\n=== Ringkasan Mengikut Bahagian ===");
-    let mut ikut_bahagian: HashMap<&str, Vec<&LaporanGajiBulanan>> = HashMap::new();
-    for l in &laporan_list {
-        ikut_bahagian.entry(&l.bahagian).or_default().push(l);
-    }
-
-    let mut ringkasan_list: Vec<RingkasanBahagian> = ikut_bahagian.iter()
-        .map(|(&bahagian, senarai)| {
-            let jumlah: f64 = senarai.iter().map(|l| l.gaji_bersih).sum();
-            let purata = jumlah / senarai.len() as f64;
-            let tertinggi = senarai.iter().map(|l| l.gaji_bersih).fold(f64::NEG_INFINITY, f64::max);
-            let terendah  = senarai.iter().map(|l| l.gaji_bersih).fold(f64::INFINITY, f64::min);
-
-            RingkasanBahagian {
-                bahagian:       bahagian.into(),
-                jumlah_staf:    senarai.len(),
-                jumlah_gaji:    (jumlah * 100.0).round() / 100.0,
-                gaji_purata:    (purata * 100.0).round() / 100.0,
-                gaji_tertinggi: (tertinggi * 100.0).round() / 100.0,
-                gaji_terendah:  (terendah * 100.0).round() / 100.0,
-            }
-        })
-        .collect();
-
-    ringkasan_list.sort_by(|a, b| b.jumlah_gaji.partial_cmp(&a.jumlah_gaji).unwrap());
-
-    for r in &ringkasan_list {
-        println!("  {:<12} {:>2} staf  RM{:>10.2} jumlah  RM{:>8.2} purata",
-            r.bahagian, r.jumlah_staf, r.jumlah_gaji, r.gaji_purata);
-    }
-
-    // ── 5. Export ke CSV ─────────────────────────────────────
-    let mut penulis_laporan = Writer::from_path("laporan_gaji_jan2024.csv")?;
-    for l in &laporan_list {
-        penulis_laporan.serialize(l)?;
-    }
-    penulis_laporan.flush()?;
-
-    let mut penulis_ring = Writer::from_path("ringkasan_bahagian.csv")?;
-    for r in &ringkasan_list {
-        penulis_ring.serialize(r)?;
-    }
-    penulis_ring.flush()?;
-
-    println!("\n✔ Laporan diekspot:");
-    println!("  - laporan_gaji_jan2024.csv");
-    println!("  - ringkasan_bahagian.csv");
-
-    // Bersihkan
-    let _ = std::fs::remove_file("laporan_gaji_jan2024.csv");
-    let _ = std::fs::remove_file("ringkasan_bahagian.csv");
-
-    println!("{}", "═".repeat(70));
-    Ok(())
-}
-```
-
----
-
-# 📋 Rujukan Pantas — CSV Cheat Sheet
-
-## Setup
-
-```toml
-csv   = "1"
-serde = { version = "1", features = ["derive"] }
-```
-
-## Baca CSV
-
-```rust
-// Mudah
-let mut r = Reader::from_path("fail.csv")?;
-let mut r = Reader::from_reader(data.as_bytes());
-
-// Konfigurasi
-let mut r = ReaderBuilder::new()
-    .delimiter(b',')       // atau b';', b'\t'
-    .has_headers(true)
-    .trim(Trim::All)
-    .flexible(true)        // field tidak sama bilangan
-    .from_path("fail.csv")?;
-
-// Iterate
-for rekod in r.records() {        // StringRecord
-    let rekod = rekod?;
-    let nilai = &rekod[0];
-}
-
-for rekod in r.deserialize::<MyStruct>() { // serde
-    let item: MyStruct = rekod?;
-}
-
-// Header
-let header = r.headers()?.clone();
-```
-
-## Tulis CSV
-
-```rust
-let mut w = Writer::from_path("output.csv")?;
-let mut w = Writer::from_writer(vec![]);   // ke Vec<u8>
-
-// Tulis
-w.write_record(&["a", "b", "c"])?;
-w.write_record(&rekod)?;
-w.serialize(&struct_item)?;    // dengan serde
-
-w.flush()?;  // PENTING!
-
-// Keluar String (untuk from_writer(vec![]))
-let output = String::from_utf8(w.into_inner()?)?;
-```
-
-## Serde Attributes
-
-```rust
-#[derive(Deserialize, Serialize)]
-struct Data {
-    #[serde(rename = "Column Name")]    // nama dalam CSV
-    field: String,
-    #[serde(skip_deserializing)]        // tidak dalam CSV
-    computed: f64,
-}
-```
-
-## Pattern Penting
-
-```rust
-// Baca semua ke Vec
-let semua: Vec<T> = r.deserialize().collect::<Result<_, _>>()?;
-
-// Filter semasa baca
-let aktif: Vec<T> = r.deserialize::<T>()
-    .filter_map(|r| r.ok())
-    .filter(|x| x.aktif)
-    .collect();
-
-// Group by
-let mut kumpulan: HashMap<String, Vec<T>> = HashMap::new();
-for item in senarai {
-    kumpulan.entry(item.kunci.clone()).or_default().push(item);
-}
-
-// Sort
-senarai.sort_by(|a, b| b.nilai.partial_cmp(&a.nilai).unwrap());
-
-// Statistik
-let purata = senarai.iter().map(|x| x.nilai).sum::<f64>() / senarai.len() as f64;
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **Deduplikator CSV** — cari dan buang baris duplikat berdasarkan kolum kunci
-2. **CSV Diff** — bandingkan dua versi CSV, tunjukkan baris yang berubah, ditambah, atau dipadam
-3. **CSV Validator** — validate data CSV terhadap rules (required, type, range, regex)
-4. **CSV ke JSON** — converter dengan type detection automatik (nombor, boolean, tarikh)
-5. **Laporan Pivot** — gabungkan data dari pelbagai CSV, jana pivot table
-
----
-
-*CSV dalam Rust — laju, selamat, dan type-checked.*
-*Serde memastikan data CSV dan struct Rust sentiasa konsisten.* 🦀
+*Bulan depan, HR menghantar fail itu lagi. Program menjawab: "498 diterima. Baris 212: bukan jumlah wang: `TIGA RIBU`." HR membetulkannya sebelum makan tengah hari, dan semua orang dibayar.* 🦀

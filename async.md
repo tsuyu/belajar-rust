@@ -1074,7 +1074,7 @@ async fn jalankan_client() -> Result<(), Box<dyn std::error::Error>> {
 ```toml
 [dependencies]
 tokio  = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", features = ["json"] }
 serde  = { version = "1", features = ["derive"] }
 ```
 
@@ -1940,7 +1940,7 @@ async fn main() {
 ```toml
 [dependencies]
 tokio   = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.13", features = ["json"] }
 serde   = { version = "1", features = ["derive"] }
 thiserror = "2"
 futures = "0.3"
@@ -2387,7 +2387,7 @@ Arc<T>                 — shared ownership merentasi tasks
 ```toml
 tokio      = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
-reqwest    = { version = "0.12", features = ["json"] }
+reqwest    = { version = "0.13", features = ["json"] }
 thiserror  = "2"
 ```
 

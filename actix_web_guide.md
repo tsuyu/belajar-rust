@@ -1,1541 +1,1138 @@
-# ⚡ Actix-web — Web Framework Rust Terpantas
+# ⚡ Actix Web: Satu Program, Banyak App
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Async/Await Asas](async.md), [Serde (JSON/TOML)](serde.md)
 >
 > 🎯 **Anda akan boleh:**
-> - bina REST API dengan Actix-web
-> - bandingkan Actix dengan Axum
+> - terangkan kenapa `HttpServer::new` menerima kilang, bukan `App`
+> - kongsi keadaan dengan `web::Data` merentasi semua pekerja
+> - susun laluan dan `scope` supaya semuanya boleh dicapai
+> - tukar ralat kepada respons dengan `ResponseError`
+> - pindahkan kerja berat ke `web::block`
+> - tulis middleware dengan `from_fn` dan extractor sendiri
+> - pilih antara Actix dan Axum dengan sebab yang jelas
+> - baca dan betulkan 5 ralat Actix
 >
 > ➡️ **Seterusnya:** [Prepared Statement (MySQLi → SQLx)](ps.md) · 🔗 **Berkaitan:** [Axum Guide](axum_guide.md)
 <!-- meta:end -->
 
-> Panduan lengkap Actix-web: routing, extractors, middleware,
-> state management, dan cara bina REST API yang production-ready.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi Actix Web 4: apa yang **berbeza** daripada Axum, dan perangkapnya.
+> Reka bentuk REST, extractor dan `AppError` secara umum → [Axum](axum_guide.md). HTML → [Askama](askama_guide.md). Pangkalan data → [Prepared Statement](ps.md). CSRF, CORS dan muat naik yang selamat → [Web Security](web_security.md).
+>
+> Output daripada rustc 1.100.1, edition 2024, `actix-web` 4. Setiap program dijalankan pada Windows 11 dan pada Ubuntu. Ralat pengkompil ialah petikan.
+>
+> **Projek baharu?** Buku ini menggunakan Axum. Baca bab ini jika anda menyelenggara projek Actix, atau sedang memilih.
 
 ---
 
-## Kenapa Actix-web?
+## 🎬 Senario: Kaunter yang Tidak Pandai Mengira
 
+Mesin nombor giliran sebuah pejabat. Ujian di komputer anda: 1, 2, 3. Pada hari pertama, dua orang memegang nombor 1.
+
+```rust
+use actix_web::{App, HttpServer, web};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::Mutex;
+
+async fn ambil(kaunter: web::Data<Mutex<u32>>) -> String {
+    let mut no = kaunter.lock().unwrap();
+    *no += 1;
+    no.to_string()
+}
+
+/// Seorang pelawat: satu sambungan, satu permintaan.
+fn pelawat(alamat: SocketAddr) -> String {
+    let mut strim = TcpStream::connect(alamat).unwrap();
+    strim.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    let mut balas = String::new();
+    strim.read_to_string(&mut balas).unwrap();
+    balas.lines().last().unwrap().to_string()
+}
+
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    let pelayan = HttpServer::new(|| {
+        App::new()
+            .app_data(web::Data::new(Mutex::new(0_u32))) // kaunter bermula dari 0
+            .route("/", web::get().to(ambil))
+    })
+    .workers(4)
+    .bind("127.0.0.1:0")?;
+    let alamat = pelayan.addrs()[0];
+    let pelayan = pelayan.run();
+    let kawalan = pelayan.handle();
+    actix_web::rt::spawn(pelayan);
+
+    let mut nombor = web::block(move || (0..8).map(|_| pelawat(alamat)).collect::<Vec<_>>()).await.unwrap();
+    nombor.sort();
+    println!("{}", nombor.join(" "));
+    kawalan.stop(true).await;
+    Ok(())
+}
 ```
-Actix-web adalah antara framework web TERPANTAS di dunia:
-  ✔ Consistently top dalam TechEmpower benchmarks
-  ✔ Lebih laju dari Express (Node.js), FastAPI (Python), Spring (Java)
-  ✔ Type-safe extractors
-  ✔ Actor model (dari crate `actix`)
-  ✔ WebSocket support
-  ✔ Multipart/streaming support
 
-Perbandingan dengan Axum:
-  Axum:       Dari team Tokio, API lebih baru, guna Tower middleware
-  Actix-web:  Lebih lama, ekosistem lebih besar, sedikit lebih laju
-  Pilih mana? Kedua-dua excellent. Axum = newer API. Actix = battle-tested.
+```text
+1 1 1 1 2 2 2 2
 ```
 
----
+Ada `Mutex`. Ada `Data`, yang sebenarnya `Arc`. Tiada *data race*. Tetapi ada **empat kaunter**.
 
-## Setup
+Closure yang diberi kepada `HttpServer::new` ialah **kilang**. Actix memanggilnya sekali bagi setiap pekerja, dan setiap pekerja mendapat `App` sendiri. Apa-apa yang dibuat **di dalam** closure itu tidak dikongsi. Komputer dengan 16 teras membuat 16 kaunter. Ujian yang menggunakan satu `App` tidak akan menemuinya.
 
-```toml
-[dependencies]
-actix-web     = "4"
-actix-rt      = "2"           # tokio runtime untuk actix
-tokio         = { version = "1", features = ["full"] }
-serde         = { version = "1", features = ["derive"] }
-serde_json    = "1"
-actix-cors    = "0.7"
-actix-files   = "0.6"         # serve static files
-actix-session = { version = "0.9", features = ["cookie-session"] }
-actix-web-httpauth = "0.8"    # JWT/Basic auth helpers
+Bab ini tentang satu idea itu, dan semua yang datang bersamanya.
 
-# Optional (guna dengan SQLx)
-sqlx          = { version = "0.9", features = ["mysql", "runtime-tokio", "tls-rustls"] }
+> 🐘 **Dari PHP:** PHP-FPM pun mempunyai banyak pekerja, tetapi setiap permintaan bermula dari kosong, jadi anda tidak pernah menyimpan kaunter dalam memori. Actix menyimpan memori antara permintaan. Itu kekuatan dan perangkapnya.
+
+## 🤔 Fikir Dulu
+
+1. Anda terlupa `.app_data(…)`. Bila anda mengetahuinya: semasa compile, semasa mula, atau semasa permintaan pertama?
+2. `/giliran/{no}` didaftarkan sebelum `/giliran/terkini`. Apa jawapan kepada `GET /giliran/terkini`?
+3. `thread::sleep(500 ms)` di dalam satu handler. Siapa yang menunggu?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Semasa permintaan pertama, sebagai 500. [Bab 3](#bab-3-keadaan-yang-dikongsi-).
+2. 404. Laluan pertama yang sepadan menang. [Bab 2](#bab-2-laluan-yang-pertama-menang-).
+3. Semua orang yang berada pada pekerja yang sama. [Bab 5](#bab-5-jangan-sekat-pekerja-).
+</details>
+
+## 🗺️ Visual: Kilang dan Pekerja
+
+```text
+  main()                                     HttpServer
+  ──────                                     ──────────
+  let kaunter = Data::new(…);   ◄── SATU     ┌─ pekerja 1 ─ App ─ kaunter.clone() ─┐
+                                             ├─ pekerja 2 ─ App ─ kaunter.clone() ─┤
+  HttpServer::new(move || {     ─ kilang ──► ├─ pekerja 3 ─ App ─ kaunter.clone() ─┼─► nilai yang SAMA
+      App::new()                 dipanggil   └─ pekerja 4 ─ App ─ kaunter.clone() ─┘
+          .app_data(kaunter.clone())
+  })                                         dibuat DI DALAM closure? empat nilai berasingan
 ```
+
+## 📌 Analogi: Rantaian Kedai Kopi
+
+| Kedai | Actix |
+|---|---|
+| Buku panduan membuka cawangan | closure `HttpServer::new(\|\| …)` |
+| Setiap cawangan | satu pekerja, satu *thread*, satu `App` |
+| Tabung derma di setiap kaunter | nilai yang dibuat di dalam closure |
+| Akaun bank syarikat | `web::Data` yang dibuat **di luar** |
+| Barista yang memasak nasi, dan barisan berhenti | kerja yang menyekat |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → Hello World & Routing Asas
-Bahagian 2  → Extractors — Baca Request
-Bahagian 3  → Response — Hantar Balas
-Bahagian 4  → App State — Data Kongsi
-Bahagian 5  → Middleware
-Bahagian 6  → Error Handling
-Bahagian 7  → Route Grouping & Scope
-Bahagian 8  → File Upload & Static Files
-Bahagian 9  → WebSocket
-Bahagian 10 → Mini Project: KADA REST API
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Bagaimana bentuk satu aplikasi Actix? |
+| 2 | Laluan mana yang menang? |
+| 3 | Bagaimana berkongsi keadaan? |
+| 4 | Bagaimana ralat menjadi respons? |
+| 5 | Apa yang tidak boleh dibuat di dalam handler? |
+| 6 | Bagaimana menulis middleware? |
+| 7 | Fail statik dan muat naik? |
+| 8 | Actix atau Axum? |
 
 ---
 
-# BAHAGIAN 1: Hello World & Routing Asas 🚀
+# BAB 1: Satu Aplikasi 🚀
 
-## Server Paling Mudah
+```bash
+cargo add actix-web
+cargo add serde --features derive
+```
+
+Tulis laluan dalam satu fungsi. Pelayan sebenar dan ujian menggunakan fungsi yang sama:
 
 ```rust
-use actix_web::{web, App, HttpServer, HttpResponse, Responder};
+use actix_web::{App, HttpResponse, Responder, test, web};
+use serde::{Deserialize, Serialize};
 
-// Handler — fungsi yang terima request dan return response
-async fn salam() -> impl Responder {
-    HttpResponse::Ok().body("Halo dari Actix-web! ⚡")
+#[derive(Serialize)]
+struct Pekerja {
+    id: u32,
+    nama: String,
 }
 
-async fn salam_nama(path: web::Path<String>) -> impl Responder {
-    let nama = path.into_inner();
-    format!("Halo, {}!", nama)
+#[derive(Deserialize)]
+struct Tapis {
+    bahagian: Option<String>,
 }
 
-#[actix_web::main]  // macro setup Tokio runtime
-async fn main() -> std::io::Result<()> {
-    println!("Server pada http://localhost:8080");
+async fn satu(id: web::Path<u32>) -> web::Json<Pekerja> {
+    web::Json(Pekerja { id: id.into_inner(), nama: "Siti".into() })
+}
 
-    HttpServer::new(|| {
+async fn senarai(tapis: web::Query<Tapis>) -> impl Responder {
+    let bahagian = tapis.bahagian.as_deref().unwrap_or("semua");
+    HttpResponse::Ok().insert_header(("x-jumlah", "0")).body(format!("bahagian: {bahagian}"))
+}
+
+fn laluan(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/api/pekerja")
+            .route("", web::get().to(senarai))
+            .route("/{id}", web::get().to(satu)),
+    );
+}
+
+#[actix_web::main]
+async fn main() {
+    // Pelayan: HttpServer::new(|| App::new().configure(laluan)).bind("127.0.0.1:8080")?.run().await
+    let app = test::init_service(App::new().configure(laluan)).await;
+    for uri in ["/api/pekerja/7", "/api/pekerja?bahagian=ICT", "/api/pekerja/tujuh", "/api/pekerja/"] {
+        let r = test::call_service(&app, test::TestRequest::get().uri(uri).to_request()).await;
+        let status = r.status().as_u16();
+        println!("{status} {uri} → {:?}", test::read_body(r).await);
+    }
+}
+```
+
+```text
+200 /api/pekerja/7 → b"{\"id\":7,\"nama\":\"Siti\"}"
+200 /api/pekerja?bahagian=ICT → b"bahagian: ICT"
+404 /api/pekerja/tujuh → b"can not parse \"tujuh\" to a u32"
+404 /api/pekerja/ → b""
+```
+
+| Extractor | Membaca |
+|---|---|
+| `web::Path<T>` | `{id}`. Gagal menghurai memberi **404** (Axum memberi 400) |
+| `web::Query<T>` | `?bahagian=ICT` |
+| `web::Json<T>` | badan JSON, sehingga 2 MB. Perlu `content-type` yang betul |
+| `web::Form<T>` | borang HTML |
+| `web::Data<T>` | keadaan yang dikongsi |
+| `HttpRequest` | segala-galanya yang lain: header, alamat |
+
+`/api/pekerja/` dan `/api/pekerja` ialah dua laluan berlainan. `middleware::NormalizePath::trim()` menyamakannya.
+
+---
+
+# BAB 2: Laluan: Yang Pertama Menang 🚦
+
+```rust
+use actix_web::{App, test, web};
+
+#[actix_web::main]
+async fn main() {
+    let app = test::init_service(
         App::new()
-            .route("/",           web::get().to(salam))
-            .route("/salam/{nama}", web::get().to(salam_nama))
-    })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
+            .route("/giliran/{no}", web::get().to(|no: web::Path<u32>| async move { format!("tiket {no}") }))
+            .route("/giliran/terkini", web::get().to(|| async { "terkini" }))
+            .service(web::scope("/api").route("/staf", web::get().to(|| async { "staf" })))
+            .service(web::scope("/api").route("/cuti", web::get().to(|| async { "cuti" }))),
+    )
+    .await;
+    for uri in ["/giliran/3", "/giliran/terkini", "/api/staf", "/api/cuti"] {
+        let r = test::call_service(&app, test::TestRequest::get().uri(uri).to_request()).await;
+        println!("{} {uri}", r.status().as_u16());
+    }
 }
 ```
 
+```text
+200 /giliran/3
+404 /giliran/terkini
+200 /api/staf
+404 /api/cuti
+```
+
+Dua laluan yang didaftarkan dengan betul, dan tidak pernah dicapai:
+
+- **`{no}` menelan `terkini`.** Actix mencuba mengikut susunan pendaftaran. Axum pula sentiasa mengutamakan teks tetap. Daftarkan yang khusus dahulu, atau hadkan corak: `/giliran/{no:\d+}`.
+- **Dua `scope` dengan awalan yang sama.** Yang pertama memiliki seluruh `/api`. Letakkan semuanya dalam satu `scope`, dan pecahkan dengan `.configure(…)`.
+
+Tiada amaran untuk kedua-duanya. Uji setiap laluan sekali.
+
 ---
 
-## Semua HTTP Methods
+# BAB 3: Keadaan yang Dikongsi 🏛️
+
+Pembetulan bagi mesin giliran itu ialah **satu baris yang berpindah**:
+
+```rust,ignore
+let kaunter = web::Data::new(Mutex::new(0_u32)); // di luar: sekali
+
+HttpServer::new(move || {
+    App::new()
+        .app_data(kaunter.clone())              // di dalam: salin Arc
+        .route("/", web::get().to(ambil))
+})
+```
+
+| Di dalam kilang | Di luar kilang |
+|---|---|
+| laluan, middleware, `JsonConfig` | kaunter, cache, had kadar |
+| | kolam pangkalan data. Jika di dalam, 16 pekerja membuka 16 kolam |
+
+**`web::Data<T>` sudah mengandungi `Arc`.** `Data<Arc<T>>` membungkus dua kali. Jika anda sudah memegang `Arc<T>`, guna `web::Data::from(arc)`.
+
+## Terlupa `app_data`
 
 ```rust
-use actix_web::{web, App, HttpServer, HttpResponse};
+use actix_web::{App, test, web};
 
-async fn get_handler()    -> HttpResponse { HttpResponse::Ok().body("GET") }
-async fn post_handler()   -> HttpResponse { HttpResponse::Created().body("POST") }
-async fn put_handler()    -> HttpResponse { HttpResponse::Ok().body("PUT") }
-async fn delete_handler() -> HttpResponse { HttpResponse::NoContent().finish() }
-async fn patch_handler()  -> HttpResponse { HttpResponse::Ok().body("PATCH") }
+struct Tetapan {
+    nama: &'static str,
+}
+
+async fn utama(t: web::Data<Tetapan>) -> &'static str {
+    t.nama
+}
+
+#[actix_web::main]
+async fn main() {
+    // Bukan Data<Tetapan>: jenisnya mesti sama tepat
+    let app = test::init_service(
+        App::new().app_data(Tetapan { nama: "Portal" }).route("/", web::get().to(utama)),
+    )
+    .await;
+    let r = test::call_service(&app, test::TestRequest::get().uri("/").to_request()).await;
+    println!("{}", r.status());
+    println!("{:?}", test::read_body(r).await);
+}
+```
+
+```text
+500 Internal Server Error
+b"Requested application data is not configured correctly. View/enable debug logs for more details."
+```
+
+Ia compile, dan pelayan bermula seperti biasa. Axum menangkap kesilapan yang sama **semasa compile**, kerana jenis `State` ialah sebahagian daripada jenis `Router`. Dalam Actix, satu ujian yang memanggil setiap laluan ialah penggantinya.
+
+> Kami sendiri terkena semasa menulis senario bab ini. `Mutex::new(0)` ialah `Mutex<i32>`. Handler meminta `Data<Mutex<u32>>`, dan semua lapan pelawat menerima 500. Sebab itu contoh tadi menulis `0_u32`.
+
+---
+
+# BAB 4: Ralat Menjadi Respons 🚨
+
+Laksanakan `ResponseError`, dan `?` berfungsi dalam handler:
+
+```rust
+use actix_web::http::StatusCode;
+use actix_web::{App, HttpResponse, ResponseError, test, web};
+use std::fmt;
+
+#[derive(Debug)]
+enum Ralat {
+    Tiada(u32),
+    Dalaman(std::io::Error),
+}
+
+impl fmt::Display for Ralat {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Ralat::Tiada(id) => write!(f, "pekerja {id} tiada"),
+            Ralat::Dalaman(_) => write!(f, "ralat dalaman"), // butiran ke log sahaja
+        }
+    }
+}
+
+impl From<std::io::Error> for Ralat {
+    fn from(e: std::io::Error) -> Self {
+        Ralat::Dalaman(e)
+    }
+}
+
+impl ResponseError for Ralat {
+    fn status_code(&self) -> StatusCode {
+        match self {
+            Ralat::Tiada(_) => StatusCode::NOT_FOUND,
+            Ralat::Dalaman(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+    fn error_response(&self) -> HttpResponse {
+        if let Ralat::Dalaman(e) = self {
+            println!("LOG: {:?}", e.kind());
+        }
+        HttpResponse::build(self.status_code()).json(serde_json::json!({ "ralat": self.to_string() }))
+    }
+}
+
+async fn cari(id: web::Path<u32>) -> Result<String, Ralat> {
+    match id.into_inner() {
+        1 => Ok(std::fs::read_to_string("tiada-fail-ini.txt")?),
+        id => Err(Ralat::Tiada(id)),
+    }
+}
+
+#[actix_web::main]
+async fn main() {
+    let app = test::init_service(App::new().route("/{id}", web::get().to(cari))).await;
+    for uri in ["/9", "/1"] {
+        let r = test::call_service(&app, test::TestRequest::get().uri(uri).to_request()).await;
+        println!("{} {:?}", r.status().as_u16(), test::read_body(r).await);
+    }
+}
+```
+
+```text
+404 b"{\"ralat\":\"pekerja 9 tiada\"}"
+LOG: NotFound
+500 b"{\"ralat\":\"ralat dalaman\"}"
+```
+
+**Dua kaedah, dua tugas.** Jika anda menulis `error_response` sahaja, `status_code()` kekal 500 secara lalai. Log dan middleware yang membaca `status_code()` akan melaporkan nombor yang salah.
+
+## Extractor Pun Boleh Gagal
+
+JSON yang rosak ditolak **sebelum** handler anda, dengan teks biasa dan bukan JSON. `JsonConfig` menukarnya:
+
+```rust,ignore
+.app_data(web::JsonConfig::default()
+    .limit(64 * 1024)
+    .error_handler(|e, _permintaan| Ralat::Json(e.to_string()).into()))
+```
+
+`QueryConfig`, `PathConfig` dan `FormConfig` ada juga. Tanpa ketiga-tiganya, klien API anda menerima dua bentuk ralat.
+
+---
+
+# BAB 5: Jangan Sekat Pekerja 🐌
+
+Satu pekerja ialah **satu *thread***. Selagi handler anda tidak sampai ke `.await`, tiada permintaan lain pada pekerja itu bergerak.
+
+```rust
+use actix_web::{App, HttpServer, web};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+const LAMA: Duration = Duration::from_millis(500);
+
+fn minta(alamat: SocketAddr, laluan: &str) {
+    let mut s = TcpStream::connect(alamat).unwrap();
+    write!(s, "GET {laluan} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+    s.read_to_end(&mut Vec::new()).unwrap();
+}
+
+/// Seorang meminta laporan. 100 ms kemudian, orang lain membuka halaman utama.
+fn ukur(alamat: SocketAddr, laporan: &'static str) -> bool {
+    let lain = std::thread::spawn(move || minta(alamat, laporan));
+    std::thread::sleep(Duration::from_millis(100));
+    let mula = Instant::now();
+    minta(alamat, "/");
+    let tersekat = mula.elapsed() > Duration::from_millis(250);
+    lain.join().unwrap();
+    tersekat
+}
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    HttpServer::new(|| {
+    let pelayan = HttpServer::new(|| {
         App::new()
-            // Cara 1: .route() — explicit method
-            .route("/api/item",     web::get().to(get_handler))
-            .route("/api/item",     web::post().to(post_handler))
-            .route("/api/item/{id}", web::put().to(put_handler))
-            .route("/api/item/{id}", web::delete().to(delete_handler))
-            .route("/api/item/{id}", web::patch().to(patch_handler))
-
-            // Cara 2: service() dengan web::resource() — lebih clean
-            .service(
-                web::resource("/api/pekerja")
-                    .route(web::get().to(get_handler))
-                    .route(web::post().to(post_handler))
-            )
-            .service(
-                web::resource("/api/pekerja/{id}")
-                    .route(web::get().to(get_handler))
-                    .route(web::put().to(put_handler))
-                    .route(web::delete().to(delete_handler))
-            )
-    })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
-}
-```
-
----
-
-## Pattern Route Lanjutan
-
-```rust
-use actix_web::{web, App, HttpServer, HttpResponse, guard};
-
-async fn handler() -> HttpResponse { HttpResponse::Ok().finish() }
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    HttpServer::new(|| {
-        App::new()
-            // Path parameter
-            .route("/pekerja/{id}", web::get().to(handler))
-
-            // Multiple parameters
-            .route("/org/{org_id}/pekerja/{id}", web::get().to(handler))
-
-            // Wildcard
-            .route("/fail/{laluan:.*}", web::get().to(handler))
-
-            // Dengan guard — syarat tambahan
-            .route("/api",
-                web::get()
-                    .guard(guard::Header("Accept", "application/json"))
-                    .to(handler)
-            )
-
-            // Custom 404
-            .default_service(web::route().to(|| async {
-                HttpResponse::NotFound().json(serde_json::json!({
-                    "ralat": "Halaman tidak dijumpai"
-                }))
+            .route("/", web::get().to(|| async { "utama" }))
+            .route("/salah", web::get().to(|| async {
+                std::thread::sleep(LAMA); // kerja berat, terus dalam handler
+                "siap"
+            }))
+            .route("/betul", web::get().to(|| async {
+                web::block(|| std::thread::sleep(LAMA)).await.unwrap(); // pada kolam lain
+                "siap"
             }))
     })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
+    .workers(1)
+    .bind("127.0.0.1:0")?;
+    let alamat = pelayan.addrs()[0];
+    let pelayan = pelayan.run();
+    let kawalan = pelayan.handle();
+    actix_web::rt::spawn(pelayan);
+
+    for laporan in ["/salah", "/betul"] {
+        let tersekat = web::block(move || ukur(alamat, laporan)).await.unwrap();
+        println!("{laporan}: halaman utama tersekat? {tersekat}");
+    }
+    kawalan.stop(true).await;
+    Ok(())
 }
 ```
 
+```text
+/salah: halaman utama tersekat? true
+/betul: halaman utama tersekat? false
+```
+
+`web::block` untuk: *hash* kata laluan, membaca fail besar dengan `std::fs`, mengecilkan gambar, dan pustaka pangkalan data yang bukan `async`. `sqlx` tidak memerlukannya.
+
+## `Send` Tidak Diperlukan, dan Itu Dua Mata
+
+Tugas Actix tidak berpindah *thread*. Jadi `Rc` boleh digunakan merentasi `.await`. Tetapi begitu juga `std::sync::MutexGuard`: Axum menolaknya semasa compile, dan Actix **menerimanya**.
+
+```rust,ignore
+let mut no = kaunter.lock().unwrap();
+simpan_ke_db(*no).await;     // ❌ kunci masih dipegang. Permintaan lain menyekat thread ini,
+*no += 1;                    //    dan tugas pertama tidak dapat disambung. Beku.
+```
+
+Tutup skop kunci sebelum `.await`. Clippy menangkapnya: `await_holding_lock`.
+
 ---
 
-## 🧠 Brain Teaser #1
+# BAB 6: Middleware 🧅
 
-Apakah perbezaan antara `web::get().to(handler)` dan `.route("/path", web::get().to(handler))`?
+```rust
+use actix_web::body::MessageBody;
+use actix_web::dev::{ServiceRequest, ServiceResponse};
+use actix_web::middleware::{Next, from_fn};
+use actix_web::{App, Error, HttpResponse, test, web};
+
+async fn catat(
+    lapisan: &'static str,
+    req: ServiceRequest,
+    next: Next<impl MessageBody>,
+) -> Result<ServiceResponse<impl MessageBody>, Error> {
+    println!("  → {lapisan}");
+    let r = next.call(req).await?;
+    println!("  ← {lapisan} {}", r.status().as_u16());
+    Ok(r)
+}
+
+/// Berhenti di sini, atau teruskan ke dalam.
+async fn perlu_kunci(
+    req: ServiceRequest,
+    next: Next<impl MessageBody + 'static>,
+) -> Result<ServiceResponse<impl MessageBody>, Error> {
+    if req.headers().contains_key("x-kunci") {
+        Ok(next.call(req).await?.map_into_boxed_body())
+    } else {
+        Ok(req.into_response(HttpResponse::Unauthorized().finish()))
+    }
+}
+
+#[actix_web::main]
+async fn main() {
+    let app = test::init_service(
+        App::new()
+            .wrap(from_fn(|r, n| catat("didaftar pertama", r, n)))
+            .wrap(from_fn(|r, n| catat("didaftar kedua", r, n)))
+            .service(
+                web::scope("/admin").wrap(from_fn(perlu_kunci)).route("", web::get().to(|| async { "ok" })),
+            )
+            .route("/", web::get().to(|| async { "utama" })),
+    )
+    .await;
+    for uri in ["/", "/admin"] {
+        println!("{uri}");
+        test::call_service(&app, test::TestRequest::get().uri(uri).to_request()).await;
+    }
+}
+```
+
+```text
+/
+  → didaftar kedua
+  → didaftar pertama
+  ← didaftar pertama 200
+  ← didaftar kedua 200
+/admin
+  → didaftar kedua
+  → didaftar pertama
+  ← didaftar pertama 401
+  ← didaftar kedua 401
+```
+
+**Yang didaftarkan terakhir berjalan dahulu.** Setiap `wrap` membungkus apa yang sudah ada, seperti lapisan bawang.
+
+- `middleware::Logger`, `Compress`, `DefaultHeaders` dan `NormalizePath` sudah tersedia.
+- `from_fn` (sejak 4.9) menggantikan `Transform` dan `Service` yang panjang dalam tutorial lama.
+- Untuk "handler ini memerlukan pengguna", **extractor** selalunya lebih baik daripada middleware: tandatangan fungsi menunjukkannya, dan anda tidak boleh terlupa. Makmal menggunakan cara itu.
+
+---
+
+# BAB 7: Fail Statik dan Muat Naik 📁
+
+`actix-files` menghantar satu folder:
+
+```rust,ignore
+.service(actix_files::Files::new("/static", "static").use_last_modified(true))
+```
+
+Kami mencuba `/static/../rahsia.txt` dan versi yang di-*encode*. Semuanya ditolak. Tetapi **jangan tambah `.show_files_listing()`** dalam production: ia memaparkan setiap nama fail. Dan daftarkan `Files::new("/", …)` **selepas** semua laluan lain, kerana ia menelan semuanya.
+
+Muat naik (`actix-multipart`) mempunyai perangkap yang jauh lebih besar:
+
+```rust,ignore
+let nama = field.content_disposition().get_filename().unwrap();
+let laluan = format!("uploads/{nama}");   // ❌ nama = "../../portal.exe"
+```
+
+Nama itu ditulis oleh **penyerang**. Jangan gunakannya sebagai laluan. Jana nama sendiri, hadkan saiz semasa membaca, dan semak isi fail: [Web Security](web_security.md).
+
+---
+
+# BAB 8: Actix atau Axum? ⚖️
+
+| | Actix Web | Axum |
+|---|---|---|
+| Terlupa keadaan | 500 semasa berjalan | tidak compile |
+| Susunan laluan | penting | teks tetap menang |
+| *Future* mesti `Send` | tidak | ya |
+| Middleware | sistem sendiri | Tower, dikongsi dengan pustaka lain |
+| Berhenti dengan sopan | terbina: Ctrl+C dan SIGTERM | anda tulis `with_graceful_shutdown` |
+| Pekerja | satu `App` setiap *thread* | satu `Router` dikongsi |
+| Ralat | `ResponseError` | `IntoResponse` |
+
+**Prestasi bukan sebabnya.** Dalam aplikasi yang bercakap dengan pangkalan data, masa framework jauh lebih kecil daripada masa satu pertanyaan. Ukur aplikasi **anda** jika ragu: [Benchmarking](benchmarking.md).
+
+Pilih yang sudah diketahui oleh pasukan anda. Untuk projek baharu tanpa sejarah, buku ini mencadangkan Axum, kerana lebih banyak kesilapan ditangkap semasa compile.
+
+---
+# 🔬 Di Bawah Tabir
+
+```text
+          ┌─ pekerja 1: thread + runtime Tokio sendiri (satu thread) ─ App
+ accept ──┼─ pekerja 2:                    "                         ─ App
+ (thread  ├─ pekerja 3:                    "                         ─ App
+ berasingan) └─ …  bilangan lalai = bilangan teras
+```
+
+1. Satu *thread* menerima sambungan, dan mengagihkannya kepada pekerja.
+2. Sambungan itu **kekal** pada pekerja yang sama sehingga ditutup. Klien `keep-alive` sentiasa bertemu kaunter yang sama. Itulah sebabnya pepijat senario tadi sukar dilihat dengan pelayar.
+3. Setiap pekerja mempunyai runtime sendiri, jadi `App` tidak perlu `Send`. Kilang itu pula mesti `Send + Clone`, kerana ia dihantar ke setiap *thread*.
+4. `Data<T>` mencari nilainya mengikut **jenis** (`TypeId`) dalam sebuah peta semasa permintaan tiba. Sebab itu jenis yang salah ialah ralat masa larian.
+
+`#[actix_web::main]` memulakan runtime itu. `#[tokio::main]` juga berfungsi untuk `HttpServer`, tetapi `actix_web::rt::spawn` dan tugas yang tidak `Send` memerlukan yang pertama.
+
+Actix Web 4 tidak menggunakan *actor*. Nama itu tinggal daripada versi awal. Untuk WebSocket, guna `actix-ws`, bukan `actix-web-actors`.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Memindahkan Keadaan Keluar dari Kilang
+
+```rust,compile_fail,E0507
+use actix_web::{App, HttpServer, web};
+use std::sync::Mutex;
+
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    let kaunter = web::Data::new(Mutex::new(0));
+    HttpServer::new(move || App::new().app_data(kaunter)).bind("127.0.0.1:0")?.run().await
+}
+```
+
+```text
+error[E0507]: cannot move out of `kaunter`, a captured variable in an `Fn` closure
+   --> src\main.rs:7:49
+    |
+  6 |     let kaunter = web::Data::new(Mutex::new(0));
+    |         -------   ----------------------------- move occurs because `kaunter` has type `Data<std::sync::Mutex<i32>>`, which does not implement the `Copy` trait
+    |         |
+  7 |     HttpServer::new(move || App::new().app_data(kaunter)).bind("127.0.0.1:0")?.run().await
+    |                     -------                     ^^^^^^^ `kaunter` is moved here
+    |                     |
+    |                     captured by this `Fn` closure
+```
+
+**Kenapa:** kilang dipanggil berkali-kali (`Fn`), dan `kaunter` hanya boleh dipindahkan sekali.
+
+**Betulkan:** `.app_data(kaunter.clone())`. Jangan "betulkan" dengan membuat `Data::new(…)` di dalam closure. Itulah senario kita.
+
+## Ralat 2: Memulangkan Struct Biasa
+
+```rust,compile_fail,E0277
+use actix_web::{App, web};
+
+#[derive(serde::Serialize)]
+struct Pekerja {
+    nama: String,
+}
+
+async fn satu() -> Pekerja {
+    Pekerja { nama: "Siti".into() }
+}
+
+fn main() {
+    let _ = App::new().route("/", web::get().to(satu));
+}
+```
+
+```text
+error[E0277]: the trait bound `Pekerja: Responder` is not satisfied
+   --> src\main.rs:13:49
+    |
+ 13 |     let _ = App::new().route("/", web::get().to(satu));
+    |                                              -- ^^^^ unsatisfied trait bound
+    |                                              |
+    |                                              required by a bound introduced by this call
+    |
+help: the trait `Responder` is not implemented for `Pekerja`
+```
+
+**Betulkan:** `web::Json<Pekerja>`, atau `HttpResponse::Ok().json(…)`.
+
+## Ralat 3: Parameter yang Bukan Extractor
+
+```rust,compile_fail,E0277
+use actix_web::{App, web};
+
+#[derive(serde::Deserialize)]
+struct Baharu {
+    nama: String,
+}
+
+async fn cipta(baharu: Baharu) -> String {
+    baharu.nama
+}
+
+fn main() {
+    let _ = App::new().route("/", web::post().to(cipta));
+}
+```
+
+```text
+error[E0277]: the trait bound `Baharu: FromRequest` is not satisfied
+   --> src\main.rs:13:47
+    |
+ 13 |     let _ = App::new().route("/", web::post().to(cipta));
+    |                                               ^^ unsatisfied trait bound
+    |
+help: the trait `FromRequest` is not implemented for `Baharu`
+   --> src\main.rs:4:1
+```
+
+**Kenapa:** setiap parameter handler mesti tahu cara membaca dirinya daripada permintaan. `Deserialize` sahaja tidak menyatakan **dari mana**: JSON, borang, atau pertanyaan?
+
+**Betulkan:** `baharu: web::Json<Baharu>`.
+
+## Ralat 4: `?` Tanpa `ResponseError`
+
+```rust,compile_fail,E0277
+use actix_web::HttpResponse;
+
+async fn baca() -> Result<HttpResponse, actix_web::Error> {
+    let n: u32 = "abc".parse()?;
+    Ok(HttpResponse::Ok().body(n.to_string()))
+}
+
+fn main() {
+    let _ = baca;
+}
+```
+
+```text
+error[E0277]: `?` couldn't convert the error: `ParseIntError: ResponseError` is not satisfied
+ --> src\main.rs:4:31
+  |
+4 |     let n: u32 = "abc".parse()?;
+  |                        -------^ the trait `ResponseError` is not implemented for `ParseIntError`
+  = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+```
+
+**Kenapa:** Actix tidak tahu status apa untuk `ParseIntError`. **Betulkan:** `.map_err(actix_web::error::ErrorBadRequest)?`, atau `enum` ralat anda sendiri. `Box<dyn Error>` diterima juga, tetapi ia sentiasa menjadi 500.
+
+## Ralat 5: Gaya Axum untuk Dua Kaedah
+
+```rust,compile_fail,E0599
+use actix_web::web;
+
+fn main() {
+    let _ = web::get().to(|| async { "senarai" }).post(|| async { "cipta" });
+}
+```
+
+```text
+error[E0599]: no method named `post` found for struct `Route` in the current scope
+ --> src\main.rs:4:51
+  |
+4 |     let _ = web::get().to(|| async { "senarai" }).post(|| async { "cipta" });
+  |                                                   ^^^^ method not found in `Route`
+```
+
+**Betulkan:** daftarkan dua kali, atau `web::resource("/pekerja").route(web::get().to(a)).route(web::post().to(b))`.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Soalan | Jawapan |
+|---|---|
+| …`DELETE` pada laluan yang hanya ada `GET`? | 405 |
+| …klien menghantar JSON tanpa `content-type`? | 415 |
+| …badan JSON melebihi 2 MB? | 413. Ubah dengan `JsonConfig::limit` |
+| …satu handler panik? | Sambungan itu terputus. Pekerja terus hidup, tetapi `Mutex` yang dipegangnya menjadi [*poisoned*](multithreading.md). |
+| …saya menekan Ctrl+C? | Actix berhenti menerima, dan menunggu permintaan yang sedang berjalan (lalai 30 saat). |
+| …saya menjalankan dua proses di belakang load balancer? | Kaunter dalam memori berpecah semula. Guna [Redis](redis_integration.md) atau pangkalan data. |
+
+---
+
+# 🏗️ Makmal: Mesin Giliran
+
+Mesin yang sama, kini dengan carian tiket dan butang kosongkan. Pemeriksa membuat **dua pekerja**, seperti `HttpServer`.
+
+## Kod Permulaan
+
+`cargo new giliran`, `cargo add actix-web serde_json`, `cargo add serde --features derive`, kemudian `src/main.rs`:
+
+```rust
+use actix_web::http::StatusCode;
+use actix_web::web::{Data, Json, Path, ServiceConfig};
+use actix_web::{App, HttpResponse, test, web};
+use serde::{Deserialize, Serialize};
+use std::sync::Mutex;
+
+/// Tiket ke-1 berada pada indeks 0.
+#[derive(Default)]
+struct Kaunter {
+    tiket: Mutex<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct Tiket {
+    no: usize,
+    nama: String,
+}
+
+#[derive(Deserialize)]
+struct Baharu {
+    nama: String,
+}
+
+async fn ambil(kaunter: Data<Kaunter>, baharu: Json<Baharu>) -> HttpResponse {
+    let nama = baharu.into_inner().nama;
+    let mut tiket = kaunter.tiket.lock().unwrap();
+    tiket.push(nama.clone());
+    HttpResponse::Created().json(Tiket { no: tiket.len(), nama })
+}
+
+async fn terkini(kaunter: Data<Kaunter>) -> HttpResponse {
+    let no = kaunter.tiket.lock().unwrap().len();
+    HttpResponse::Ok().json(serde_json::json!({ "no": no }))
+}
+
+async fn cari(kaunter: Data<Kaunter>, no: Path<usize>) -> HttpResponse {
+    let no = no.into_inner();
+    let tiket = kaunter.tiket.lock().unwrap();
+    let nama = tiket.get(no.wrapping_sub(1)).cloned().unwrap_or_default();
+    HttpResponse::Ok().json(Tiket { no, nama })
+}
+
+async fn kosongkan(kaunter: Data<Kaunter>) -> HttpResponse {
+    kaunter.tiket.lock().unwrap().clear();
+    HttpResponse::NoContent().finish()
+}
+
+fn laluan(cfg: &mut ServiceConfig, _kaunter: Data<Kaunter>) {
+    cfg.app_data(Data::new(Kaunter::default()))
+        .route("/giliran", web::post().to(ambil))
+        .route("/giliran/{no}", web::get().to(cari))
+        .route("/giliran/terkini", web::get().to(terkini))
+        .route("/admin/giliran", web::delete().to(kosongkan));
+}
+
+#[actix_web::main]
+async fn main() {
+    // Dua pekerja, seperti yang dibuat oleh HttpServer: kilang dipanggil dua kali
+    let kaunter = Data::new(Kaunter::default());
+    let a = test::init_service(App::new().configure(|c| laluan(c, kaunter.clone()))).await;
+    let b = test::init_service(App::new().configure(|c| laluan(c, kaunter.clone()))).await;
+
+    // Hantar satu permintaan. Pulangkan status dan JSON (Null jika bukan JSON)
+    macro_rules! minta {
+        ($app:expr, $kaedah:ident $uri:expr $(, $badan:expr)? $(; $kunci:expr)?) => {{
+            let req = test::TestRequest::$kaedah().uri($uri);
+            $(let req = req.insert_header(("content-type", "application/json")).set_payload($badan);)?
+            $(let req = req.insert_header(("x-kunci", $kunci));)?
+            let r = test::call_service($app, req.to_request()).await;
+            let status = r.status();
+            (status, serde_json::from_slice(&test::read_body(r).await).unwrap_or(serde_json::Value::Null))
+        }};
+    }
+    let ada_ralat = |r: &(StatusCode, serde_json::Value), s: StatusCode| r.0 == s && r.1["ralat"].is_string();
+
+    let satu = minta!(&a, post "/giliran", r#"{"nama":"Siti"}"#);
+    let dua = minta!(&b, post "/giliran", r#"{"nama":"Ali"}"#);
+    let terkini = minta!(&a, get "/giliran/terkini");
+    let (sifar, sembilan) = (minta!(&a, get "/giliran/0"), minta!(&a, get "/giliran/9"));
+    let ada = minta!(&a, get "/giliran/1");
+    let rosak = minta!(&a, post "/giliran", r#"{"nama":"#);
+    let kosong = minta!(&a, post "/giliran", r#"{"nama":"  "}"#);
+    let selepas_kosong = minta!(&a, get "/giliran/terkini");
+    let (tanpa, salah) = (minta!(&a, delete "/admin/giliran"), minta!(&a, delete "/admin/giliran"; "cuba"));
+    let betul = minta!(&a, delete "/admin/giliran"; "kunci-makmal");
+    let selepas_padam = minta!(&b, get "/giliran/terkini");
+
+    let semakan = [
+        ("dua pekerja, satu kaunter", satu.1["no"] == 1 && dua.1["no"] == 2 && dua.0 == StatusCode::CREATED),
+        ("/giliran/terkini dijumpai", terkini.0 == StatusCode::OK && terkini.1["no"].is_u64()),
+        (
+            "tiket yang tiada: 404 dengan JSON",
+            ada_ralat(&sifar, StatusCode::NOT_FOUND)
+                && ada_ralat(&sembilan, StatusCode::NOT_FOUND)
+                && ada.1["nama"] == "Siti",
+        ),
+        ("JSON rosak: 400 dengan JSON", ada_ralat(&rosak, StatusCode::BAD_REQUEST)),
+        (
+            "nama kosong: 422, tiada tiket digunakan",
+            ada_ralat(&kosong, StatusCode::UNPROCESSABLE_ENTITY) && selepas_kosong.1 == terkini.1,
+        ),
+        (
+            "kosongkan: pentadbir sahaja",
+            ada_ralat(&tanpa, StatusCode::UNAUTHORIZED)
+                && ada_ralat(&salah, StatusCode::UNAUTHORIZED)
+                && betul.0 == StatusCode::NO_CONTENT
+                && selepas_padam.1["no"] == 0,
+        ),
+    ];
+    for (nama, ok) in semakan {
+        println!("[{}] {nama}", if ok { 'x' } else { ' ' });
+    }
+    println!("{}/{} lulus", semakan.iter().filter(|(_, ok)| *ok).count(), semakan.len());
+}
+```
+
+```text
+[ ] dua pekerja, satu kaunter
+[ ] /giliran/terkini dijumpai
+[ ] tiket yang tiada: 404 dengan JSON
+[ ] JSON rosak: 400 dengan JSON
+[ ] nama kosong: 422, tiada tiket digunakan
+[ ] kosongkan: pentadbir sahaja
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah handler dan `laluan`. Setiap ralat berbentuk `{"ralat": "…"}`. Jangan ubah pemeriksa.
+
+1. Kedua-dua pekerja berkongsi satu kaunter.
+2. `GET /giliran/terkini` berfungsi.
+3. Tiket yang tiada, termasuk `0`: 404.
+4. JSON yang rosak: 400, dalam bentuk yang sama.
+5. Nama kosong atau ruang sahaja: 422, dan tiada nombor digunakan.
+6. `DELETE /admin/giliran` memerlukan header `x-kunci: kunci-makmal`. Tanpanya: 401.
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1: kaunter</summary>
 
+`laluan` sudah menerima `kaunter` yang betul. Ia hanya tidak digunakan.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: ralat</summary>
+
+Satu `enum Ralat` dengan `Display` dan `ResponseError`. Handler memulangkan `Result<_, Ralat>`. Untuk JSON, `web::JsonConfig::default().error_handler(|e, _| Ralat::Json(e.to_string()).into())`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: kunci</summary>
+
+`struct Admin;` dengan `impl FromRequest`. `type Future = std::future::Ready<Result<Admin, Ralat>>`. Kemudian `async fn kosongkan(_: Admin, …)`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan semuanya di antara `struct Baharu` dan pemeriksa:
+
+```rust,ignore
+#[derive(Debug)]
+enum Ralat {
+    TiadaTiket(usize),
+    NamaKosong,
+    PerluKunci,
+    Json(String),
+}
+
+impl std::fmt::Display for Ralat {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Ralat::TiadaTiket(no) => write!(f, "tiket {no} tiada"),
+            Ralat::NamaKosong => write!(f, "nama diperlukan"),
+            Ralat::PerluKunci => write!(f, "kunci pentadbir diperlukan"),
+            Ralat::Json(sebab) => write!(f, "JSON tidak sah: {sebab}"),
+        }
+    }
+}
+
+impl actix_web::ResponseError for Ralat {
+    fn status_code(&self) -> StatusCode {
+        match self {
+            Ralat::TiadaTiket(_) => StatusCode::NOT_FOUND,
+            Ralat::NamaKosong => StatusCode::UNPROCESSABLE_ENTITY,
+            Ralat::PerluKunci => StatusCode::UNAUTHORIZED,
+            Ralat::Json(_) => StatusCode::BAD_REQUEST,
+        }
+    }
+    fn error_response(&self) -> HttpResponse {
+        HttpResponse::build(self.status_code()).json(serde_json::json!({ "ralat": self.to_string() }))
+    }
+}
+
+/// Handler yang meminta `Admin` tidak akan dipanggil tanpa kunci.
+struct Admin;
+
+impl actix_web::FromRequest for Admin {
+    type Error = Ralat;
+    type Future = std::future::Ready<Result<Admin, Ralat>>;
+
+    fn from_request(req: &actix_web::HttpRequest, _: &mut actix_web::dev::Payload) -> Self::Future {
+        let betul = req.headers().get("x-kunci").is_some_and(|k| k == "kunci-makmal");
+        std::future::ready(if betul { Ok(Admin) } else { Err(Ralat::PerluKunci) })
+    }
+}
+
+async fn ambil(kaunter: Data<Kaunter>, baharu: Json<Baharu>) -> Result<HttpResponse, Ralat> {
+    let nama = baharu.nama.trim().to_string();
+    if nama.is_empty() {
+        return Err(Ralat::NamaKosong);
+    }
+    let mut tiket = kaunter.tiket.lock().unwrap();
+    tiket.push(nama.clone());
+    Ok(HttpResponse::Created().json(Tiket { no: tiket.len(), nama }))
+}
+
+async fn terkini(kaunter: Data<Kaunter>) -> HttpResponse {
+    let no = kaunter.tiket.lock().unwrap().len();
+    HttpResponse::Ok().json(serde_json::json!({ "no": no }))
+}
+
+async fn cari(kaunter: Data<Kaunter>, no: Path<usize>) -> Result<Json<Tiket>, Ralat> {
+    let no = no.into_inner();
+    let tiket = kaunter.tiket.lock().unwrap();
+    let nama = no.checked_sub(1).and_then(|i| tiket.get(i)).ok_or(Ralat::TiadaTiket(no))?;
+    Ok(Json(Tiket { no, nama: nama.clone() }))
+}
+
+async fn kosongkan(_: Admin, kaunter: Data<Kaunter>) -> HttpResponse {
+    kaunter.tiket.lock().unwrap().clear();
+    HttpResponse::NoContent().finish()
+}
+
+fn laluan(cfg: &mut ServiceConfig, kaunter: Data<Kaunter>) {
+    cfg.app_data(kaunter) // yang DIBERI: dikongsi oleh semua pekerja
+        .app_data(web::JsonConfig::default().error_handler(|e, _| Ralat::Json(e.to_string()).into()))
+        .route("/giliran", web::post().to(ambil))
+        .route("/giliran/terkini", web::get().to(terkini)) // sebelum {no}
+        .route("/giliran/{no}", web::get().to(cari))
+        .route("/admin/giliran", web::delete().to(kosongkan));
+}
 ```
-web::get().to(handler):
-  - Route factory — buat konfigurasi route
-  - Belum terikat kepada path
-  - Digunakan DALAM .route() atau .service()
 
-.route("/path", web::get().to(handler)):
-  - Shortcut — terus daftar route dengan path
-  - Equivalent kepada:
-    .service(web::resource("/path").route(web::get().to(handler)))
-
-.service(web::resource("/path")...):
-  - Lebih flexible
-  - Boleh tambah multiple methods untuk satu resource
-  - Boleh tambah guards dan middleware pada resource
-  - Recommended untuk production
-
-Contoh equivalent:
-  // Cara ringkas:
-  .route("/pekerja", web::get().to(senarai))
-
-  // Cara penuh (sama hasil):
-  .service(
-      web::resource("/pekerja")
-          .route(web::get().to(senarai))
-  )
-
-  // Multiple methods:
-  .service(
-      web::resource("/pekerja")
-          .route(web::get().to(senarai))
-          .route(web::post().to(buat))
-  )
+```text
+[x] dua pekerja, satu kaunter
+[x] /giliran/terkini dijumpai
+[x] tiket yang tiada: 404 dengan JSON
+[x] JSON rosak: 400 dengan JSON
+[x] nama kosong: 422, tiada tiket digunakan
+[x] kosongkan: pentadbir sahaja
+6/6 lulus
 ```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **Tugasan 1 memadam kod.** Bukan `Mutex` atau `Arc` yang kurang. Hanya tempat ia dibuat.
+- **`_: Admin` tidak boleh dilupakan secara senyap.** Tandatangan fungsi memberitahu pembaca siapa yang boleh memanggilnya.
+- **Tiada pelayan dijalankan.** `test::init_service` memanggil laluan terus, jadi ujian ini pantas dan tidak memerlukan port.
+- Kunci tetap dalam kod hanya untuk makmal. Dalam projek sebenar, ambil dari [tetapan](config_management.md), dan bandingkan dalam masa yang tetap: [Web Security](web_security.md).
+
+## 🏆 Cabaran
+
+1. Tulis `main` yang sebenar dengan `HttpServer`, dan buktikan dengan `curl` bahawa nombor tidak berulang.
+2. Tambah `GET /giliran?halaman=2`, dengan had 20 setiap halaman.
+3. Tambah middleware yang mencatat kaedah, laluan, status dan tempoh.
+4. Simpan tiket dalam SQLite dengan `sqlx`. Di mana kolam itu patut dibuat?
+5. Pindahkan makmal ini ke Axum. Tugasan mana yang hilang dengan sendirinya?
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Ramal output.** `workers(3)`, dan setiap pekerja membuat `Data::new(Mutex::new(0))` sendiri. Enam sambungan baharu, seorang demi seorang. Nombor apa yang keluar?
+
+<details><summary>Jawapan</summary>
+
+`1 1 1 2 2 2`, jika sambungan diagihkan sama rata. Sepatutnya 1 hingga 6.
+</details>
+
+**2. Pilihan berganda.** Di mana kolam `sqlx` patut dibuat?
+
+- A) dalam setiap handler  B) dalam closure `HttpServer::new`  C) dalam `main`, sebelum `HttpServer::new`  D) dalam middleware
+
+<details><summary>Jawapan</summary>
+
+**C.** Dengan B, bilangan sambungan didarab dengan bilangan pekerja, dan MySQL menolak sambungan pada waktu sibuk.
+</details>
+
+**3. Cari bug.** `.app_data(Tetapan::baca())`, dengan handler yang menerima `web::Data<Tetapan>`.
+
+<details><summary>Jawapan</summary>
+
+Jenisnya berbeza. Setiap permintaan memberi 500. Tulis `.app_data(web::Data::new(Tetapan::baca()))`, dengan `Data` itu dibuat di luar kilang.
+</details>
+
+**4. Betulkan.** Log masuk mengambil 300 ms kerana Argon2, dan seluruh laman terasa perlahan pada pukul 8 pagi.
+
+<details><summary>Jawapan</summary>
+
+`web::block(move || sahkan(&kata, &hash)).await`. Tanpanya, setiap log masuk membekukan satu pekerja.
+</details>
+
+**5. Terangkan.** Kenapa `curl` berkali-kali menunjukkan pepijat kaunter, tetapi menekan "muat semula" dalam pelayar mungkin tidak?
+
+<details><summary>Jawapan</summary>
+
+Setiap `curl` membuka sambungan baharu, yang mungkin pergi ke pekerja lain. Pelayar mengekalkan sambungan, jadi ia sentiasa bertemu pekerja yang sama.
+</details>
+
+**6. Senario.** Projek lama anda dalam Actix berfungsi dengan baik. Seseorang mencadangkan menulis semula dalam Axum "supaya moden". Apa jawapan anda?
+
+<details><summary>Jawapan</summary>
+
+Tanya masalah apa yang diselesaikan. Logik perniagaan sepatutnya tidak bergantung pada framework: [Struktur Aplikasi](struktur_aplikasi.md). Jika ia sudah terpisah, pertukaran itu murah, dan boleh ditangguhkan. Jika belum, pisahkan dahulu.
 </details>
 
 ---
 
-# BAHAGIAN 2: Extractors — Baca Request 📥
+# 📌 Intipati
 
-## Path, Query, JSON, Form
+- Closure `HttpServer::new` ialah kilang. Ia dipanggil sekali bagi setiap pekerja.
+- Buat keadaan **di luar**, dan `clone` di dalam.
+- `Data` yang tertinggal ialah 500, bukan ralat compile. Uji setiap laluan.
+- Laluan pertama yang sepadan menang. Satu awalan, satu `scope`.
+- Kerja berat pergi ke `web::block`.
+- `wrap` terakhir berjalan dahulu.
+- Nama fail yang dimuat naik ialah input penyerang.
 
-```rust
-use actix_web::{web, HttpRequest, HttpResponse};
-use serde::{Serialize, Deserialize};
+# 🔗 Sambung Pengetahuan
 
-// ── Path Extractor ─────────────────────────────────────────────
-async fn dengan_path(path: web::Path<u32>) -> HttpResponse {
-    let id = path.into_inner();
-    HttpResponse::Ok().body(format!("ID: {}", id))
-}
-
-// Multiple path params
-async fn banyak_param(path: web::Path<(String, u32)>) -> HttpResponse {
-    let (bahagian, id) = path.into_inner();
-    HttpResponse::Ok().body(format!("{}/{}", bahagian, id))
-}
-
-// Menggunakan struct
-#[derive(Deserialize)]
-struct InfoJalur {
-    id:       u32,
-    bahagian: String,
-}
-
-async fn path_struct(info: web::Path<InfoJalur>) -> HttpResponse {
-    HttpResponse::Ok().body(format!("{}: {}", info.bahagian, info.id))
-}
-
-// ── Query String Extractor ─────────────────────────────────────
-#[derive(Deserialize)]
-struct QuerySaring {
-    cari:     Option<String>,
-    halaman:  Option<u32>,
-    saiz:     Option<u32>,
-    aktif:    Option<bool>,
-}
-
-async fn dengan_query(query: web::Query<QuerySaring>) -> HttpResponse {
-    let saring = query.into_inner();
-    HttpResponse::Ok().json(serde_json::json!({
-        "cari":    saring.cari,
-        "halaman": saring.halaman.unwrap_or(1),
-        "saiz":    saring.saiz.unwrap_or(20),
-    }))
-}
-
-// ── JSON Body Extractor ───────────────────────────────────────
-#[derive(Deserialize, Debug)]
-struct BuatPekerja {
-    nama:     String,
-    bahagian: String,
-    gaji:     f64,
-}
-
-async fn dari_json(body: web::Json<BuatPekerja>) -> HttpResponse {
-    let p = body.into_inner();
-    HttpResponse::Created().json(serde_json::json!({
-        "mesej": format!("Pekerja {} dicipta", p.nama),
-        "gaji":  p.gaji,
-    }))
-}
-
-// ── Form Data Extractor ───────────────────────────────────────
-#[derive(Deserialize)]
-struct FormLogin {
-    username: String,
-    password: String,
-}
-
-async fn dari_form(form: web::Form<FormLogin>) -> HttpResponse {
-    let data = form.into_inner();
-    if data.username == "admin" && data.password == "rahsia" {
-        HttpResponse::Ok().body("Login berjaya!")
-    } else {
-        HttpResponse::Unauthorized().body("Credentials tidak sah")
-    }
-}
-
-// ── Headers ───────────────────────────────────────────────────
-async fn dengan_header(req: HttpRequest) -> HttpResponse {
-    let ua = req.headers()
-        .get("User-Agent")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("Unknown");
-
-    let auth = req.headers()
-        .get("Authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "user_agent": ua,
-        "ada_token": auth.is_some(),
-    }))
-}
-
-// ── Raw Body ──────────────────────────────────────────────────
-async fn raw_body(body: web::Bytes) -> HttpResponse {
-    println!("Body: {} bytes", body.len());
-    HttpResponse::Ok().body(format!("Terima {} bytes", body.len()))
-}
-```
+| Bab | Bila |
+|---|---|
+| [Prepared Statement](ps.md) | **Seterusnya:** simpan tiket dalam pangkalan data |
+| [Axum](axum_guide.md) | idea yang sama, dengan semakan compile |
+| [Multithreading](multithreading.md) | `Arc`, `Mutex` dan *poison* |
+| [Async](async.md) | kenapa menyekat itu mahal |
+| [Unit Testing](unit_testing.md) | ujian integrasi |
+| [Deployment](deployment.md) | jalankan sebagai servis |
 
 ---
 
-## Custom Extractor
+# 📋 Rujukan Pantas: Actix Web
 
-```rust
-use actix_web::{web, FromRequest, HttpRequest, dev::Payload, Error};
-use futures::future::{ready, Ready};
-use std::future::Future;
-
-// Custom extractor untuk ambil user dari JWT
-#[derive(Debug, Clone)]
-struct PenggunaSemasa {
-    id:       u32,
-    nama:     String,
-    peranan:  Vec<String>,
-}
-
-impl FromRequest for PenggunaSemasa {
-    type Error = actix_web::Error;
-    type Future = Ready<Result<Self, Self::Error>>;
-
-    fn from_request(req: &HttpRequest, _: &mut Payload) -> Self::Future {
-        let token = req.headers()
-            .get("Authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.strip_prefix("Bearer "));
-
-        match token {
-            Some("token-sah-contoh") => ready(Ok(PenggunaSemasa {
-                id:      1,
-                nama:    "Ali Ahmad".into(),
-                peranan: vec!["admin".into()],
-            })),
-            _ => ready(Err(actix_web::error::ErrorUnauthorized("Token tidak sah"))),
-        }
-    }
-}
-
-// Guna dalam handler — jika token tidak sah, auto 401!
-async fn profil(pengguna: PenggunaSemasa) -> HttpResponse {
-    HttpResponse::Ok().json(serde_json::json!({
-        "id":   pengguna.id,
-        "nama": pengguna.nama,
-    }))
-}
-```
+| Mahu | Tulis |
+|---|---|
+| pelayan | `HttpServer::new(move \|\| App::new().app_data(d.clone()).configure(laluan)).bind("127.0.0.1:8080")?.run().await` |
+| laluan | `.route("/x/{id}", web::get().to(f))` |
+| kumpulan | `web::scope("/api").configure(laluan)` |
+| dua kaedah | `web::resource("/x").route(web::get().to(a)).route(web::post().to(b))` |
+| nilai laluan | `id: web::Path<u32>`, `id.into_inner()` |
+| JSON masuk / keluar | `web::Json<T>` |
+| keadaan | `web::Data<T>` |
+| status | `HttpResponse::Created().json(x)` |
+| ubah hala | `HttpResponse::SeeOther().insert_header(("location", "/")).finish()` |
+| ralat | `impl ResponseError`: `status_code` dan `error_response` |
+| 404 sendiri | `.default_service(web::to(tiada))` |
+| middleware | `.wrap(from_fn(f))` |
+| kerja berat | `web::block(\|\| …).await` |
+| ujian | `test::init_service(App::new().configure(laluan)).await` |
 
 ---
 
-# BAHAGIAN 3: Response — Hantar Balas 📤
-
-## Cara Hantar Berbagai Response
-
-```rust
-use actix_web::{HttpResponse, web, Responder};
-use serde::Serialize;
-
-// ── HttpResponse builder ──────────────────────────────────────
-async fn contoh_responses() -> HttpResponse {
-    // Status sahaja
-    HttpResponse::Ok().finish()          // 200 kosong
-    HttpResponse::Created().finish()     // 201 kosong
-    HttpResponse::NoContent().finish()   // 204
-
-    // Text
-    HttpResponse::Ok().body("Teks biasa")
-
-    // JSON
-    HttpResponse::Ok().json(serde_json::json!({
-        "berjaya": true,
-        "data":    "nilai"
-    }))
-
-    // HTML
-    HttpResponse::Ok()
-        .content_type("text/html")
-        .body("<h1>Hello!</h1>")
-}
-
-// ── Struct yang serialize ke JSON ─────────────────────────────
-#[derive(Serialize)]
-struct ApiResponse<T: Serialize> {
-    berjaya: bool,
-    data:    Option<T>,
-    mesej:   Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    fn ok(data: T) -> Self {
-        ApiResponse { berjaya: true, data: Some(data), mesej: None }
-    }
-}
-
-impl ApiResponse<()> {
-    fn mesej(m: &str) -> Self {
-        ApiResponse { berjaya: true, data: None, mesej: Some(m.into()) }
-    }
-    fn ralat(m: &str) -> Self {
-        ApiResponse { berjaya: false, data: None, mesej: Some(m.into()) }
-    }
-}
-
-#[derive(Serialize)]
-struct Pekerja { id: u32, nama: String, gaji: f64 }
-
-async fn senarai_pekerja() -> impl Responder {
-    let senarai = vec![
-        Pekerja { id: 1, nama: "Ali".into(), gaji: 4500.0 },
-        Pekerja { id: 2, nama: "Siti".into(), gaji: 3800.0 },
-    ];
-    HttpResponse::Ok().json(ApiResponse::ok(senarai))
-}
-
-// ── Custom headers ────────────────────────────────────────────
-async fn dengan_headers() -> HttpResponse {
-    HttpResponse::Ok()
-        .insert_header(("X-Custom-Header", "nilai-saya"))
-        .insert_header(("Cache-Control", "no-cache"))
-        .json(serde_json::json!({"mesej": "ok"}))
-}
-
-// ── Redirect ─────────────────────────────────────────────────
-async fn redirect() -> HttpResponse {
-    HttpResponse::Found()
-        .insert_header(("Location", "/halaman-baru"))
-        .finish()
-}
-
-// ── Streaming response ────────────────────────────────────────
-use actix_web::body::BodyStream;
-use futures::stream;
-use bytes::Bytes;
-
-async fn stream_besar() -> HttpResponse {
-    let data_stream = stream::iter(vec![
-        Ok::<Bytes, std::io::Error>(Bytes::from("Bahagian 1...")),
-        Ok(Bytes::from("Bahagian 2...")),
-        Ok(Bytes::from("Bahagian 3...")),
-    ]);
-
-    HttpResponse::Ok()
-        .content_type("text/plain")
-        .streaming(data_stream)
-}
-```
-
----
-
-# BAHAGIAN 4: App State — Data Kongsi 🏛️
-
-## Shared State dengan web::Data
-
-```rust
-use actix_web::{web, App, HttpServer, HttpResponse};
-use std::sync::{Arc, Mutex};
-use std::collections::HashMap;
-use serde::{Serialize, Deserialize};
-
-// App state struct
-#[derive(Clone)]
-struct AppState {
-    nama_app:  String,
-    versi:     String,
-    db_pool:   Arc<sqlx::MySqlPool>, // production — guna pool
-    cache:     Arc<Mutex<HashMap<u32, Pekerja>>>,
-}
-
-#[derive(Clone, Serialize, Deserialize, Debug)]
-struct Pekerja {
-    id:   u32,
-    nama: String,
-    gaji: f64,
-}
-
-// Handler menggunakan state
-async fn sihat(data: web::Data<AppState>) -> HttpResponse {
-    HttpResponse::Ok().json(serde_json::json!({
-        "app":    data.nama_app,
-        "versi":  data.versi,
-        "status": "OK",
-    }))
-}
-
-async fn senarai(state: web::Data<AppState>) -> HttpResponse {
-    let cache = state.cache.lock().unwrap();
-    let senarai: Vec<&Pekerja> = cache.values().collect();
-    HttpResponse::Ok().json(senarai)
-}
-
-async fn dapatkan(
-    state: web::Data<AppState>,
-    path:  web::Path<u32>,
-) -> HttpResponse {
-    let id = path.into_inner();
-    let cache = state.cache.lock().unwrap();
-    match cache.get(&id) {
-        Some(p) => HttpResponse::Ok().json(p),
-        None    => HttpResponse::NotFound().json(serde_json::json!({
-            "ralat": format!("Pekerja {} tidak dijumpai", id)
-        })),
-    }
-}
-
-async fn buat(
-    state: web::Data<AppState>,
-    body:  web::Json<Pekerja>,
-) -> HttpResponse {
-    let p = body.into_inner();
-    let id = p.id;
-    state.cache.lock().unwrap().insert(id, p);
-    HttpResponse::Created().json(serde_json::json!({
-        "mesej": format!("Pekerja {} dicipta", id)
-    }))
-}
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    // Inisialisasi state
-    let mut cache_awal = HashMap::new();
-    cache_awal.insert(1, Pekerja { id: 1, nama: "Ali".into(), gaji: 4500.0 });
-    cache_awal.insert(2, Pekerja { id: 2, nama: "Siti".into(), gaji: 3800.0 });
-
-    let state = web::Data::new(AppState {
-        nama_app: "KADA API".into(),
-        versi:    "1.0.0".into(),
-        db_pool:  Arc::new(sqlx::MySqlPool::connect("mysql://localhost/db").await.unwrap()),
-        cache:    Arc::new(Mutex::new(cache_awal)),
-    });
-
-    HttpServer::new(move || {
-        App::new()
-            .app_data(state.clone())  // inject state
-            .route("/sihat", web::get().to(sihat))
-            // Satu path, dua method → guna web::resource (Route tiada .post())
-            .service(
-                web::resource("/pekerja")
-                    .route(web::get().to(senarai))
-                    .route(web::post().to(buat)),
-            )
-            .route("/pekerja/{id}", web::get().to(dapatkan))
-    })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
-}
-```
-
----
-
-## State dengan RwLock (lebih cekap untuk read-heavy)
-
-```rust
-use std::sync::RwLock;
-
-struct StateCekap {
-    // RwLock: banyak pembaca ATAU satu penulis
-    // Lebih cekap daripada Mutex kalau banyak read
-    pekerja: RwLock<HashMap<u32, Pekerja>>,
-}
-
-async fn baca_cepat(state: web::Data<StateCekap>) -> HttpResponse {
-    let pekerja = state.pekerja.read().unwrap(); // banyak boleh baca serentak!
-    let senarai: Vec<&Pekerja> = pekerja.values().collect();
-    HttpResponse::Ok().json(senarai)
-}
-
-async fn tulis_lambat(
-    state: web::Data<StateCekap>,
-    body:  web::Json<Pekerja>,
-) -> HttpResponse {
-    let p = body.into_inner();
-    let id = p.id;
-    state.pekerja.write().unwrap().insert(id, p); // satu sahaja boleh tulis
-    HttpResponse::Created().json(serde_json::json!({"id": id}))
-}
-```
-
----
-
-# BAHAGIAN 5: Middleware ⚙️
-
-## Middleware dengan wrap_fn
-
-```rust
-use actix_web::{
-    web, App, HttpServer, HttpResponse,
-    dev::{ServiceRequest, ServiceResponse, Service, Transform},
-    Error,
-};
-use actix_web::middleware::{Logger, NormalizePath};
-use futures::future::{ok, Ready, LocalBoxFuture};
-use std::time::Instant;
-
-// ── Logger built-in ───────────────────────────────────────────
-// actix-web ada Logger middleware yang sangat berguna!
-
-fn bina_app() -> App<
-    impl actix_web::dev::ServiceFactory<
-        actix_web::dev::ServiceRequest,
-        Config = (),
-        Response = actix_web::dev::ServiceResponse<impl actix_web::body::MessageBody>, // body berubah bila .wrap()
-        Error = actix_web::Error,
-        InitError = (),
-    >,
-> {
-    App::new()
-        // Logger: format boleh customise
-        .wrap(Logger::default())
-        // atau custom format:
-        .wrap(Logger::new("%r %s %b %T"))
-        // Normalize trailing slash
-        .wrap(NormalizePath::trim())
-        .route("/", web::get().to(|| async { "OK" }))
-}
-
-// ── Custom middleware ─────────────────────────────────────────
-
-pub struct MiddlewareMasa;
-
-impl<S, B> Transform<S, ServiceRequest> for MiddlewareMasa
-where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error>,
-    S::Future: 'static,
-    B: 'static,
-{
-    type Response  = ServiceResponse<B>;
-    type Error     = Error;
-    type InitError = ();
-    type Transform = MiddlewareMasaDalaman<S>;
-    type Future    = Ready<Result<Self::Transform, Self::InitError>>;
-
-    fn new_transform(&self, service: S) -> Self::Future {
-        ok(MiddlewareMasaDalaman { service })
-    }
-}
-
-pub struct MiddlewareMasaDalaman<S> {
-    service: S,
-}
-
-impl<S, B> Service<ServiceRequest> for MiddlewareMasaDalaman<S>
-where
-    S: Service<ServiceRequest, Response = ServiceResponse<B>, Error = Error>,
-    S::Future: 'static,
-    B: 'static,
-{
-    type Response = ServiceResponse<B>;
-    type Error    = Error;
-    type Future   = LocalBoxFuture<'static, Result<Self::Response, Self::Error>>;
-
-    actix_web::dev::forward_ready!(service);
-
-    fn call(&self, req: ServiceRequest) -> Self::Future {
-        let mula = Instant::now();
-        let kaedah = req.method().to_string();
-        let uri    = req.uri().to_string();
-
-        let fut = self.service.call(req);
-
-        Box::pin(async move {
-            let resp = fut.await?;
-            println!("[{}ms] {} {}", mula.elapsed().as_millis(), kaedah, uri);
-            Ok(resp)
-        })
-    }
-}
-
-// ── Middleware mudah dengan from_fn (actix-web 4.9+) ──────────
-// Cara lebih mudah untuk middleware simple! Daftar: .wrap(from_fn(nama_fungsi))
-use actix_web::dev::forward_ready;
-
-async fn tambah_header_keselamatan(
-    req: ServiceRequest,
-    next: actix_web::middleware::Next<impl actix_web::body::MessageBody>,
-) -> Result<ServiceResponse<impl actix_web::body::MessageBody>, Error> {
-    // Proses sebelum handler
-    let mut resp = next.call(req).await?;
-    // Proses selepas handler
-    resp.headers_mut().insert(
-        actix_web::http::header::HeaderName::from_static("x-frame-options"),
-        actix_web::http::header::HeaderValue::from_static("DENY"),
-    );
-    Ok(resp)
-}
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    // Edition 2024: set_var ialah `unsafe` (tidak thread-safe). Selamat di sini sebab
-    // dipanggil di awal main sebelum thread lain wujud. Lebih baik: set RUST_LOG dalam .env/shell.
-    unsafe { std::env::set_var("RUST_LOG", "actix_web=info"); }
-    env_logger::init();
-
-    HttpServer::new(|| {
-        App::new()
-            .wrap(Logger::default())         // log semua request
-            .wrap(MiddlewareMasa)             // ukur masa
-            .wrap(actix_web::middleware::from_fn(tambah_header_keselamatan))
-            .wrap_fn(|req, srv| {
-                // Middleware ringkas inline
-                println!("Request: {}", req.path());
-                let fut = srv.call(req);
-                async move {
-                    let resp = fut.await?;
-                    println!("Response: {}", resp.status());
-                    Ok(resp)
-                }
-            })
-            .route("/", web::get().to(|| async { "OK" }))
-    })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
-}
-```
-
----
-
-# BAHAGIAN 6: Error Handling 🚨
-
-## Custom Error Types
-
-```rust
-use actix_web::{HttpResponse, ResponseError};
-use thiserror::Error;
-use serde::Serialize;
-
-// Custom error type
-#[derive(Debug, Error)]
-pub enum AppError {
-    #[error("Tidak dijumpai: {0}")]
-    TidakJumpai(String),
-
-    #[error("Input tidak sah: {0}")]
-    InputTidakSah(String),
-
-    #[error("Tidak dibenarkan")]
-    TidakDibenarkan,
-
-    #[error("Dilarang: {0}")]
-    Dilarang(String),
-
-    #[error("Database error: {0}")]
-    Database(#[from] sqlx::Error),
-
-    #[error("Ralat dalaman")]
-    Dalaman(#[source] Box<dyn std::error::Error + Send + Sync>),
-}
-
-// Implement ResponseError — auto convert AppError ke HttpResponse!
-impl ResponseError for AppError {
-    fn error_response(&self) -> HttpResponse {
-        let (status, mesej) = match self {
-            AppError::TidakJumpai(m)   => (actix_web::http::StatusCode::NOT_FOUND, m.clone()),
-            AppError::InputTidakSah(m) => (actix_web::http::StatusCode::UNPROCESSABLE_ENTITY, m.clone()),
-            AppError::TidakDibenarkan  => (actix_web::http::StatusCode::UNAUTHORIZED, "Tidak dibenarkan".into()),
-            AppError::Dilarang(m)      => (actix_web::http::StatusCode::FORBIDDEN, m.clone()),
-            AppError::Database(_)      => (actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, "Ralat pangkalan data".into()),
-            AppError::Dalaman(_)       => (actix_web::http::StatusCode::INTERNAL_SERVER_ERROR, "Ralat dalaman".into()),
-        };
-
-        HttpResponse::build(status).json(serde_json::json!({
-            "berjaya": false,
-            "ralat":   mesej,
-            "kod":     status.as_u16(),
-        }))
-    }
-}
-
-// Handler yang return Result dengan AppError
-async fn dapatkan_pekerja_db(
-    state: web::Data<AppState>,
-    path:  web::Path<u32>,
-) -> Result<HttpResponse, AppError> {
-    let id = path.into_inner();
-
-    if id == 0 {
-        return Err(AppError::InputTidakSah("ID tidak boleh sifar".into()));
-    }
-
-    let cache = state.cache.lock().unwrap();
-    let pekerja = cache.get(&id)
-        .ok_or_else(|| AppError::TidakJumpai(format!("Pekerja {}", id)))?;
-
-    Ok(HttpResponse::Ok().json(pekerja))
-}
-
-// Validation dengan error yang berguna
-use validator::Validate;
-
-#[derive(Deserialize, Validate)]
-struct InputBaru {
-    #[validate(length(min = 2, max = 100))]
-    nama: String,
-
-    #[validate(email)]
-    emel: String,
-
-    #[validate(range(min = 0.0))]
-    gaji: f64,
-}
-
-async fn buat_dengan_validasi(
-    body: web::Json<InputBaru>,
-) -> Result<HttpResponse, AppError> {
-    body.validate().map_err(|e| AppError::InputTidakSah(e.to_string()))?;
-
-    // proses...
-    Ok(HttpResponse::Created().json(serde_json::json!({"mesej": "Berjaya"})))
-}
-```
-
----
-
-# BAHAGIAN 7: Route Grouping & Scope 📁
-
-## Scope dan Konfigurasi Modular
-
-```rust
-use actix_web::{web, App, HttpServer, HttpResponse};
-
-// Handler terpisah untuk setiap resource
-mod handlers {
-    pub mod pekerja {
-        use actix_web::{web, HttpResponse};
-        use serde::{Serialize, Deserialize};
-
-        #[derive(Serialize, Deserialize, Clone)]
-        pub struct Pekerja { pub id: u32, pub nama: String }
-
-        pub async fn senarai() -> HttpResponse {
-            HttpResponse::Ok().json(vec![
-                Pekerja { id: 1, nama: "Ali".into() }
-            ])
-        }
-        pub async fn dapatkan(path: web::Path<u32>) -> HttpResponse {
-            HttpResponse::Ok().json(Pekerja { id: path.into_inner(), nama: "Ali".into() })
-        }
-        pub async fn buat(body: web::Json<Pekerja>) -> HttpResponse {
-            HttpResponse::Created().json(body.into_inner())
-        }
-        pub async fn kemaskini(path: web::Path<u32>, body: web::Json<Pekerja>) -> HttpResponse {
-            let mut p = body.into_inner();
-            p.id = path.into_inner();
-            HttpResponse::Ok().json(p)
-        }
-        pub async fn padam(path: web::Path<u32>) -> HttpResponse {
-            let id = path.into_inner();
-            HttpResponse::Ok().json(serde_json::json!({"dipadamkan": id}))
-        }
-
-        pub fn skop(cfg: &mut web::ServiceConfig) {
-            cfg.service(
-                web::resource("")
-                    .route(web::get().to(senarai))
-                    .route(web::post().to(buat))
-            )
-            .service(
-                web::resource("/{id}")
-                    .route(web::get().to(dapatkan))
-                    .route(web::put().to(kemaskini))
-                    .route(web::delete().to(padam))
-            );
-        }
-    }
-
-    pub mod kehadiran {
-        use actix_web::{web, HttpResponse};
-
-        pub async fn senarai() -> HttpResponse {
-            HttpResponse::Ok().json(serde_json::json!({"data": []}))
-        }
-        pub async fn daftar_masuk() -> HttpResponse {
-            HttpResponse::Created().json(serde_json::json!({"status": "masuk"}))
-        }
-
-        pub fn skop(cfg: &mut web::ServiceConfig) {
-            cfg.service(
-                web::resource("")
-                    .route(web::get().to(senarai))
-                    .route(web::post().to(daftar_masuk))
-            );
-        }
-    }
-}
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    HttpServer::new(|| {
-        App::new()
-            .route("/sihat", web::get().to(|| async { "OK" }))
-
-            // API v1
-            .service(
-                web::scope("/api/v1")
-                    .configure(|cfg| {
-                        cfg.service(web::scope("/pekerja").configure(handlers::pekerja::skop))
-                           .service(web::scope("/kehadiran").configure(handlers::kehadiran::skop));
-                    })
-            )
-
-            // API v2 (contoh versioning)
-            .service(
-                web::scope("/api/v2")
-                    .service(web::scope("/pekerja").configure(handlers::pekerja::skop))
-            )
-    })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
-}
-```
-
----
-
-# BAHAGIAN 8: File Upload & Static Files 📁
-
-## Multipart & Static
-
-```toml
-actix-multipart = "0.6"
-actix-files     = "0.6"
-```
-
-```rust
-use actix_web::{web, App, HttpServer, HttpResponse};
-use actix_multipart::Multipart;
-use actix_files as fs;
-use futures::StreamExt;
-use std::io::Write;
-
-// Serve static files
-async fn setup_static() {
-    // Serve direktori "static/" di bawah "/static/"
-    // Guna dalam App::new():
-    // .service(fs::Files::new("/static", "static/").show_files_listing())
-    // .service(fs::Files::new("/", "frontend/dist/").index_file("index.html"))
-}
-
-// File upload
-async fn muat_naik(mut payload: Multipart) -> HttpResponse {
-    let mut nama_fail = String::new();
-    let mut saiz_total = 0usize;
-
-    while let Some(item) = payload.next().await {
-        let mut field = match item {
-            Ok(f)  => f,
-            Err(e) => return HttpResponse::BadRequest().body(e.to_string()),
-        };
-
-        let content_type = field.content_disposition();
-        let nama = content_type.get_filename()
-            .map(String::from)
-            .unwrap_or_else(|| "tidak_bernama".into());
-
-        nama_fail = nama.clone();
-
-        // Buat fail untuk simpan
-        let laluan = format!("uploads/{}", nama);
-        let mut fail = match std::fs::File::create(&laluan) {
-            Ok(f)  => f,
-            Err(e) => return HttpResponse::InternalServerError().body(e.to_string()),
-        };
-
-        while let Some(chunk) = field.next().await {
-            let data = match chunk {
-                Ok(d)  => d,
-                Err(e) => return HttpResponse::BadRequest().body(e.to_string()),
-            };
-            saiz_total += data.len();
-            if let Err(e) = fail.write_all(&data) {
-                return HttpResponse::InternalServerError().body(e.to_string());
-            }
-        }
-    }
-
-    HttpResponse::Ok().json(serde_json::json!({
-        "fail":  nama_fail,
-        "saiz":  saiz_total,
-        "mesej": "Muat naik berjaya"
-    }))
-}
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    std::fs::create_dir_all("uploads").ok();
-
-    HttpServer::new(|| {
-        App::new()
-            .route("/muat-naik", web::post().to(muat_naik))
-
-            // Serve fail statik
-            .service(fs::Files::new("/static", "static/")
-                .show_files_listing()
-                .use_last_modified(true)
-            )
-
-            // SPA fallback
-            .service(fs::Files::new("/", "frontend/dist/")
-                .index_file("index.html")
-            )
-    })
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
-}
-```
-
----
-
-# BAHAGIAN 9: WebSocket ⚡
-
-## WebSocket dengan actix-web
-
-```toml
-actix-ws = "0.2"
-```
-
-```rust
-use actix_web::{web, App, HttpServer, HttpRequest, HttpResponse};
-use actix_ws::Message;
-
-// WebSocket handler
-async fn ws_handler(
-    req:     HttpRequest,
-    stream:  web::Payload,
-) -> Result<HttpResponse, actix_web::Error> {
-    let (resp, mut sesi, mut msg_strim) = actix_ws::handle(&req, stream)?;
-
-    // Spawn task untuk tangani mesej
-    actix_web::rt::spawn(async move {
-        // Hantar selamat datang
-        sesi.text("Selamat datang ke KADA WebSocket!").await.ok();
-
-        // Loop terima mesej
-        while let Some(Ok(msg)) = msg_strim.recv().await {
-            match msg {
-                Message::Text(teks) => {
-                    println!("WS terima: {}", teks);
-                    // Echo balik dengan prefix
-                    sesi.text(format!("Echo: {}", teks)).await.ok();
-                }
-                Message::Binary(data) => {
-                    println!("Binary: {} bytes", data.len());
-                    sesi.binary(data).await.ok();
-                }
-                Message::Ping(data) => {
-                    sesi.pong(&data).await.ok();
-                }
-                Message::Close(sebab) => {
-                    println!("WS tutup: {:?}", sebab);
-                    break;
-                }
-                _ => {}
-            }
-        }
-    });
-
-    Ok(resp)
-}
-
-// ── Broadcast WebSocket (chat room) ──────────────────────────
-use std::sync::Mutex;
-use actix_ws::Session;
-
-struct BilikanChatState {
-    peserta: Mutex<Vec<Session>>,
-}
-
-async fn ws_chat(
-    req:     HttpRequest,
-    stream:  web::Payload,
-    state:   web::Data<BilikanChatState>,
-) -> Result<HttpResponse, actix_web::Error> {
-    let (resp, sesi, mut msg_strim) = actix_ws::handle(&req, stream)?;
-
-    // Tambah peserta baru
-    state.peserta.lock().unwrap().push(sesi);
-    let idx = state.peserta.lock().unwrap().len() - 1;
-
-    let state_klon = state.clone();
-
-    actix_web::rt::spawn(async move {
-        while let Some(Ok(msg)) = msg_strim.recv().await {
-            if let Message::Text(teks) = msg {
-                // Broadcast ke semua peserta
-                let mut peserta = state_klon.peserta.lock().unwrap();
-                let mesej = format!("Peserta {}: {}", idx + 1, teks);
-                peserta.retain_mut(|s| {
-                    actix_web::rt::block_on(s.text(mesej.clone())).is_ok()
-                });
-            }
-        }
-    });
-
-    Ok(resp)
-}
-```
-
----
-
-# BAHAGIAN 10: Mini Project — KADA REST API 🏗️
-
-```rust
-use actix_web::{
-    web, App, HttpServer, HttpResponse,
-    middleware::Logger,
-};
-use serde::{Serialize, Deserialize};
-use std::sync::RwLock;
-use std::collections::HashMap;
-use std::sync::Arc;
-use uuid::Uuid;
-use chrono::Utc;
-use thiserror::Error;
-use validator::Validate;
-
-// ─── Models ────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Pekerja {
-    id:          String,
-    no_pekerja:  String,
-    nama:        String,
-    bahagian:    String,
-    gaji:        f64,
-    aktif:       bool,
-    dicipta_pada: String,
-}
-
-#[derive(Debug, Deserialize, Validate, Clone)]
-struct BuatPekerja {
-    #[validate(length(min = 4, max = 20, message = "No pekerja 4-20 aksara"))]
-    no_pekerja: String,
-
-    #[validate(length(min = 2, max = 100, message = "Nama 2-100 aksara"))]
-    nama: String,
-
-    #[validate(length(min = 1, message = "Bahagian diperlukan"))]
-    bahagian: String,
-
-    #[validate(range(min = 0.0, message = "Gaji tidak boleh negatif"))]
-    gaji: f64,
-}
-
-#[derive(Debug, Deserialize, Validate)]
-struct KemaskiniPekerja {
-    nama:     Option<String>,
-    bahagian: Option<String>,
-    gaji:     Option<f64>,
-    aktif:    Option<bool>,
-}
-
-#[derive(Debug, Deserialize, Default)]
-struct QuerySaring {
-    bahagian: Option<String>,
-    aktif:    Option<bool>,
-    cari:     Option<String>,
-}
-
-// ─── Response Types ────────────────────────────────────────────
-
-#[derive(Serialize)]
-struct ApiResponse<T: Serialize> {
-    berjaya: bool,
-    data:    Option<T>,
-    mesej:   Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    fn ok(data: T) -> Self { ApiResponse { berjaya: true, data: Some(data), mesej: None } }
-}
-
-impl ApiResponse<()> {
-    fn mesej(m: &str) -> Self { ApiResponse { berjaya: true, data: None, mesej: Some(m.into()) } }
-    fn ralat(m: &str) -> Self { ApiResponse { berjaya: false, data: None, mesej: Some(m.into()) } }
-}
-
-// ─── Error ─────────────────────────────────────────────────────
-
-#[derive(Debug, Error)]
-enum AppError {
-    #[error("Tidak dijumpai: {0}")]
-    TidakJumpai(String),
-    #[error("Konflik: {0}")]
-    Konflik(String),
-    #[error("Input tidak sah: {0}")]
-    Input(String),
-}
-
-impl actix_web::ResponseError for AppError {
-    fn error_response(&self) -> HttpResponse {
-        let (status, mesej) = match self {
-            AppError::TidakJumpai(m) => (actix_web::http::StatusCode::NOT_FOUND, m.clone()),
-            AppError::Konflik(m)     => (actix_web::http::StatusCode::CONFLICT, m.clone()),
-            AppError::Input(m)       => (actix_web::http::StatusCode::UNPROCESSABLE_ENTITY, m.clone()),
-        };
-        HttpResponse::build(status).json(ApiResponse::<()>::ralat(&mesej))
-    }
-}
-
-// ─── State ─────────────────────────────────────────────────────
-
-#[derive(Clone)]
-struct AppState {
-    pekerja: Arc<RwLock<HashMap<String, Pekerja>>>,
-}
-
-impl AppState {
-    fn baru() -> Self {
-        let mut peta = HashMap::new();
-        for (no, nama, bah, gaji) in [
-            ("KADA001", "Ali Ahmad",  "ICT",      4500.0),
-            ("KADA002", "Siti Hawa",  "HR",        3800.0),
-            ("KADA003", "Amin Razak", "ICT",       5000.0),
-        ] {
-            let id = Uuid::new_v4().to_string();
-            peta.insert(id.clone(), Pekerja {
-                id, no_pekerja: no.into(), nama: nama.into(),
-                bahagian: bah.into(), gaji, aktif: true,
-                dicipta_pada: Utc::now().to_rfc3339(),
-            });
-        }
-        AppState { pekerja: Arc::new(RwLock::new(peta)) }
-    }
-}
-
-// ─── Handlers ──────────────────────────────────────────────────
-
-async fn sihat(state: web::Data<AppState>) -> HttpResponse {
-    let bil = state.pekerja.read().unwrap().len();
-    HttpResponse::Ok().json(serde_json::json!({
-        "status":          "OK",
-        "servis":          "KADA API",
-        "versi":           "2.0.0",
-        "jumlah_pekerja":  bil,
-    }))
-}
-
-async fn senarai_pekerja(
-    state:  web::Data<AppState>,
-    query:  web::Query<QuerySaring>,
-) -> HttpResponse {
-    let saring = query.into_inner();
-    let peta = state.pekerja.read().unwrap();
-    let mut senarai: Vec<Pekerja> = peta.values().cloned().collect();
-
-    if let Some(ref bah) = saring.bahagian {
-        senarai.retain(|p| p.bahagian.to_lowercase() == bah.to_lowercase());
-    }
-    if let Some(aktif) = saring.aktif {
-        senarai.retain(|p| p.aktif == aktif);
-    }
-    if let Some(ref cari) = saring.cari {
-        let cari_l = cari.to_lowercase();
-        senarai.retain(|p| p.nama.to_lowercase().contains(&cari_l)
-            || p.no_pekerja.to_lowercase().contains(&cari_l));
-    }
-
-    senarai.sort_by(|a, b| a.nama.cmp(&b.nama));
-    HttpResponse::Ok().json(ApiResponse::ok(senarai))
-}
-
-async fn dapatkan_pekerja(
-    state: web::Data<AppState>,
-    path:  web::Path<String>,
-) -> Result<HttpResponse, AppError> {
-    let id = path.into_inner();
-    let peta = state.pekerja.read().unwrap();
-    let p = peta.get(&id)
-        .cloned()
-        .ok_or_else(|| AppError::TidakJumpai(format!("Pekerja '{}' tidak dijumpai", id)))?;
-    Ok(HttpResponse::Ok().json(ApiResponse::ok(p)))
-}
-
-async fn buat_pekerja(
-    state: web::Data<AppState>,
-    body:  web::Json<BuatPekerja>,
-) -> Result<HttpResponse, AppError> {
-    let baru = body.into_inner();
-
-    baru.validate().map_err(|e| AppError::Input(e.to_string()))?;
-
-    let mut peta = state.pekerja.write().unwrap();
-
-    if peta.values().any(|p| p.no_pekerja == baru.no_pekerja) {
-        return Err(AppError::Konflik(
-            format!("No pekerja '{}' sudah wujud", baru.no_pekerja)
-        ));
-    }
-
-    let id = Uuid::new_v4().to_string();
-    let pekerja = Pekerja {
-        id:          id.clone(),
-        no_pekerja:  baru.no_pekerja,
-        nama:        baru.nama,
-        bahagian:    baru.bahagian,
-        gaji:        baru.gaji,
-        aktif:       true,
-        dicipta_pada: Utc::now().to_rfc3339(),
-    };
-
-    peta.insert(id, pekerja.clone());
-    Ok(HttpResponse::Created().json(ApiResponse::ok(pekerja)))
-}
-
-async fn kemaskini_pekerja(
-    state: web::Data<AppState>,
-    path:  web::Path<String>,
-    body:  web::Json<KemaskiniPekerja>,
-) -> Result<HttpResponse, AppError> {
-    let id  = path.into_inner();
-    let ubah = body.into_inner();
-    let mut peta = state.pekerja.write().unwrap();
-
-    let pekerja = peta.get_mut(&id)
-        .ok_or_else(|| AppError::TidakJumpai(format!("Pekerja '{}' tidak dijumpai", id)))?;
-
-    if let Some(nama)     = ubah.nama     { pekerja.nama     = nama; }
-    if let Some(bahagian) = ubah.bahagian { pekerja.bahagian = bahagian; }
-    if let Some(gaji)     = ubah.gaji     { pekerja.gaji     = gaji; }
-    if let Some(aktif)    = ubah.aktif    { pekerja.aktif    = aktif; }
-
-    Ok(HttpResponse::Ok().json(ApiResponse::ok(pekerja.clone())))
-}
-
-async fn padam_pekerja(
-    state: web::Data<AppState>,
-    path:  web::Path<String>,
-) -> Result<HttpResponse, AppError> {
-    let id = path.into_inner();
-    let mut peta = state.pekerja.write().unwrap();
-
-    peta.remove(&id)
-        .ok_or_else(|| AppError::TidakJumpai(format!("Pekerja '{}' tidak dijumpai", id)))?;
-
-    Ok(HttpResponse::Ok().json(ApiResponse::<()>::mesej("Pekerja berjaya dipadam")))
-}
-
-// ─── Main ──────────────────────────────────────────────────────
-
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    unsafe { std::env::set_var("RUST_LOG", "actix_web=info,info"); } // edition 2024: unsafe
-    env_logger::init();
-
-    let state = web::Data::new(AppState::baru());
-
-    println!("{}", "═".repeat(55));
-    println!("{:^55}", "KADA REST API — Actix-web");
-    println!("{}", "═".repeat(55));
-    println!("  http://localhost:8080");
-    println!();
-    println!("  GET    /sihat");
-    println!("  GET    /api/v1/pekerja");
-    println!("  POST   /api/v1/pekerja");
-    println!("  GET    /api/v1/pekerja/:id");
-    println!("  PUT    /api/v1/pekerja/:id");
-    println!("  DELETE /api/v1/pekerja/:id");
-    println!("{}", "═".repeat(55));
-
-    HttpServer::new(move || {
-        let cors = actix_cors::Cors::default()
-            .allowed_origin("http://localhost:3000")
-            .allowed_methods(vec!["GET", "POST", "PUT", "DELETE"])
-            .allowed_headers(vec![
-                actix_web::http::header::CONTENT_TYPE,
-                actix_web::http::header::AUTHORIZATION,
-            ])
-            .max_age(3600);
-
-        App::new()
-            .app_data(state.clone())
-            .app_data(web::JsonConfig::default()
-                .error_handler(|err, _| {
-                    let mesej = format!("JSON tidak sah: {}", err);
-                    actix_web::error::InternalError::from_response(
-                        err,
-                        HttpResponse::BadRequest().json(ApiResponse::<()>::ralat(&mesej))
-                    ).into()
-                })
-            )
-            .wrap(Logger::new("%r %s %b %T"))
-            .wrap(cors)
-            .route("/sihat", web::get().to(sihat))
-            .service(
-                web::scope("/api/v1")
-                    .service(
-                        web::resource("/pekerja")
-                            .route(web::get().to(senarai_pekerja))
-                            .route(web::post().to(buat_pekerja))
-                    )
-                    .service(
-                        web::resource("/pekerja/{id}")
-                            .route(web::get().to(dapatkan_pekerja))
-                            .route(web::put().to(kemaskini_pekerja))
-                            .route(web::delete().to(padam_pekerja))
-                    )
-            )
-            .default_service(web::route().to(|| async {
-                HttpResponse::NotFound().json(ApiResponse::<()>::ralat("Endpoint tidak wujud"))
-            }))
-    })
-    .workers(4)              // bilangan worker threads
-    .bind("0.0.0.0:8080")?
-    .run()
-    .await
-}
-```
-
----
-
-# 📋 Rujukan Pantas — Actix-web Cheat Sheet
-
-## Setup
-
-```toml
-actix-web  = "4"
-actix-cors = "0.7"
-```
-
-## Routing
-
-```rust
-App::new()
-    .route("/path",     web::get().to(handler))
-    .route("/path",     web::post().to(handler))
-    .route("/path/{id}", web::get().to(handler))
-    .service(web::resource("/path")
-        .route(web::get().to(handler))
-        .route(web::post().to(handler)))
-    .service(web::scope("/api")
-        .service(...))
-    .configure(config_fn)
-    .default_service(web::route().to(not_found))
-```
-
-## Extractors
-
-```rust
-path:  web::Path<u32>          // /path/{id}
-path:  web::Path<(u32, String)> // /path/{id}/{name}
-query: web::Query<MyStruct>    // ?key=val
-body:  web::Json<MyStruct>     // JSON body
-form:  web::Form<MyStruct>     // form data
-bytes: web::Bytes              // raw body
-req:   HttpRequest             // full request
-state: web::Data<AppState>     // shared state
-```
-
-## Response
-
-```rust
-HttpResponse::Ok().finish()
-HttpResponse::Ok().body("text")
-HttpResponse::Ok().json(data)
-HttpResponse::Created().json(data)
-HttpResponse::NotFound().json(error)
-HttpResponse::Found().insert_header(("Location", "/")).finish()
-```
-
-## Actix vs Axum — Ringkas
-
-```
-Actix-web:
-  ✔ Lebih laju (sedikit)
-  ✔ Ekosistem lama, lebih banyak crate
-  ✔ ResponseError trait untuk error handling
-  ✔ actix-cors, actix-session, actix-files
-  ✗ API lebih "magic" — sukar debug
-  ✗ HttpServer, App, App::new() struktur unik
-
-Axum:
-  ✔ API lebih explicit, Tower ecosystem
-  ✔ Lebih easy untuk reasoning
-  ✔ Dari team Tokio — first-class async support
-  ✗ Sedikit lebih lambat (tiada perbezaan dalam praktik)
-  ✗ Lebih baru — sedikit less battle-tested
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu dengan Actix-web:
-
-1. **Auth Middleware** — JWT verification, extract claims, role-based access
-2. **Rate Limiter** — had request per IP menggunakan `actix-limitation`
-3. **WebSocket Chat** — broadcast mesej ke semua klien yang connected
-4. **File Server** — upload gambar, serve dengan resize on-the-fly
-5. **GraphQL API** — guna `async-graphql` dengan Actix-web
-
----
-
-*Actix-web = kelajuan + keselamatan + ergonomics.*
-*Antara framework web terpantas di dunia — dibina dengan Rust.* 🦀
+*Pelawat kelapan menekan butang. Pekerja ketiga menjawab: nombor 8.* 🦀
