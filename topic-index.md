@@ -206,7 +206,11 @@ menerangkan semula dari awal.
 | Direktori, `read_dir`, `walkdir` | [File Operations › BAB 5: Direktori](file_operations.md#bab-5-direktori-) | — |
 | Nama fail daripada pengguna (path traversal) | [File Operations › Nama Fail daripada Pengguna](file_operations.md#nama-fail-daripada-pengguna) | [Web Security › Sanitize Input](web_security.md#sanitize-input) |
 | Semak kemudian guna (TOCTOU) pada fail | [File Operations › BAB 6: Semak Kemudian Guna](file_operations.md#bab-6-semak-kemudian-guna-) | [Data Race Detection › Race di Luar Program](data_race_detection.md#race-di-luar-program) |
-| JSON dengan serde | [Serde (JSON/TOML)](serde.md) | — |
+| JSON dengan serde | [Serde (JSON/TOML)](serde.md) | [Derive](derive_guide.md), [Axum Guide](axum_guide.md) |
+| Kunci yang salah eja diabaikan (`deny_unknown_fields`) | [Serde (JSON/TOML) › Diterima Tanpa Bising](serde.md#diterima-tanpa-bising) | [Configuration Management](config_management.md) |
+| Enum dalam JSON (`tag`, `untagged`) | [Serde (JSON/TOML) › BAB 4: Enum  Salah Satu daripada Ini](serde.md#bab-4-enum--salah-satu-daripada-ini-) | — |
+| Semak nilai semasa deserialize (`try_from`) | [Serde (JSON/TOML) › BAB 5: Nilai yang Tidak Masuk Akal](serde.md#bab-5-nilai-yang-tidak-masuk-akal-) | [Type Conversions](type_conversions.md) |
+| Medan rahsia yang bocor dalam jawapan JSON | [Serde (JSON/TOML) › Rahsia: Dua Jenis, Bukan Satu Attribute](serde.md#rahsia-dua-jenis-bukan-satu-attribute) | [Web Security](web_security.md) |
 | Konfigurasi (env, `.env`, config berlapis) | [Configuration Management](config_management.md) | [Serde (JSON/TOML) › TOML  Konfigurasi](serde.md#toml--konfigurasi), [Struktur Aplikasi › Konvensyen Fail .env](struktur_aplikasi.md#konvensyen-fail-env) |
 | Rahsia dalam config (`secrecy`, `Debug` disorok) | [Configuration Management › BAB 4: Rahsia](config_management.md#bab-4-rahsia-) | [Web Security](web_security.md) |
 | CSV | [CSV Manipulation](csv_manipulation.md) | — |

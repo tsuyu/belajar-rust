@@ -16,7 +16,7 @@ aplikasi web production:
 | 1 | [CLI Todo App › Makmal: Todo CLI](head-first.md#-makmal-todo-cli) | struct, enum, `Vec`, `match` | — |
 | 2 | [Kredit Kantin › Makmal: Kredit Kantin](hashmap.md#-makmal-kredit-kantin) | `HashMap`, Entry API | 1 |
 | 3 | [File Config Reader › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `?`, fail | 1–2 |
-| 4 | [Config & API › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde, konfigurasi | 3 |
+| 4 | [Kaunter Kedai › Makmal: Kaunter Kedai](serde.md#-makmal-kaunter-kedai) | serde, konfigurasi | 3 |
 | 5 | [Dokumen yang Hilang › Makmal: Dokumen yang Hilang](multithreading.md#-makmal-dokumen-yang-hilang) | thread, `Mutex`, panic | 3 |
 | 6 | [Pemproses Pesanan Serentak › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | async, `spawn`, Semaphore, timeout | 4–5 |
 | 7 | [REST API Pekerja (Axum) › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | Axum, state, error HTTP | 4, 6 |
@@ -98,7 +98,7 @@ aplikasi web production:
 | Projek | Di mana | Konsep yang digabung |
 |---|---|---|
 | Peti Dokumen | [File Operations › Makmal: Peti Dokumen](file_operations.md#-makmal-peti-dokumen) | `create_new`, tulisan atom, nama fail jahat, `read_dir` |
-| Config & API | [Serde (JSON/TOML) › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde JSON/TOML |
+| Kaunter Kedai | [Serde (JSON/TOML) › Makmal: Kaunter Kedai](serde.md#-makmal-kaunter-kedai) | `deny_unknown_fields`, enum bertag, `try_from`, dua jenis untuk rahsia |
 | Pemuat Config | [Configuration Management › Makmal: Pemuat Config yang Mengumpul Semua Ralat](config_management.md#-makmal-pemuat-config-yang-mengumpul-semua-ralat) | env, validasi, rahsia, ujian tanpa `set_var` |
 | Sistem Laporan Gaji | [CSV Manipulation › BAHAGIAN 10: Mini Project  Sistem Laporan Gaji](csv_manipulation.md#bahagian-10-mini-project--sistem-laporan-gaji-) | CSV + serde |
 | Sistem Jadual | [DateTime & Timezone › BAHAGIAN 10: Mini Project  Sistem Jadual KADA](datetime_timezone.md#bahagian-10-mini-project--sistem-jadual-kada-) | chrono, zon waktu |

@@ -1,4 +1,4 @@
-# 📦 Serde dalam Rust — Beginner to Advanced
+# 📦 Serde: Jenis Anda ialah Senarai Semak
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
@@ -6,1712 +6,1737 @@
 > 📋 **Prasyarat:** [Derive](derive_guide.md), [Error Handling](error_handling.md)
 >
 > 🎯 **Anda akan boleh:**
-> - serialize dan deserialize JSON/TOML dengan derive
-> - ubah tingkah laku dengan atribut `#[serde]`
+> - tukar JSON dan TOML kepada struct, dan sebaliknya
+> - ramal data yang diterima **tanpa ralat**, dan menutupnya apabila perlu
+> - pilih antara ketat dan bertolak ansur dengan sebab
+> - tulis "salah satu daripada" sebagai enum bertag
+> - letakkan peraturan nilai dalam jenis dengan `try_from`
+> - asingkan bentuk storan daripada bentuk jawapan
+> - beri ralat yang menyebut tempatnya
+> - baca dan betulkan 5 ralat serde
 >
-> ➡️ **Seterusnya:** [CSV Manipulation](csv_manipulation.md) · 🔗 **Berkaitan:** [CSV Manipulation](csv_manipulation.md), [Axum Guide](axum_guide.md)
+> ➡️ **Seterusnya:** [CSV Manipulation](csv_manipulation.md) · 🔗 **Berkaitan:** [CSV Manipulation](csv_manipulation.md), [Axum Guide](axum_guide.md), [Configuration Management](config_management.md)
 <!-- meta:end -->
 
-> Panduan lengkap serde: Serialize, Deserialize, JSON, TOML, custom dan lebih.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi `serde`: JSON dan TOML kepada struct, dan sebaliknya.
+> `null` dan medan yang tiada → [Null vs Rust](null_vs_rust.md#json-tiada-atau-null). ID besar dalam JSON → [Nombor Besar](large_numbers.md). Wang → [Currency](currency_handling_rust.md). Tarikh → [DateTime](datetime_timezone.md). CSV → [CSV](csv_manipulation.md). `.env`, rahsia dan lapisan tetapan → [Config](config_management.md). JSON dalam handler → [axum](axum_guide.md).
+>
+> Output daripada rustc 1.100.1, edition 2024, `serde` 1.0.230, `serde_json` 1.0.157 dan `toml` 1.2.3. Setiap program dijalankan pada Windows 11 dan pada Ubuntu. Ralat pengkompil ialah petikan.
 
 ---
 
-## Apa Itu Serde?
+## 🎬 Senario: Had 50 MB yang Tidak Pernah Berlaku
 
+Pelanggan merungut: muat naik 20 MB ditolak. Anda membuka `tetapan.toml`, menaikkan had kepada 50, dan memulakan semula pelayan. Tiada ralat. Log bersih.
+
+Pelanggan merungut lagi.
+
+```rust
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct Tetapan {
+    port: u16,
+    had_mb: u32,
+}
+
+impl Default for Tetapan {
+    fn default() -> Self {
+        Tetapan { port: 8080, had_mb: 5 }
+    }
+}
+
+fn main() {
+    let fail = "port = 8080\nhad_mbb = 50\n"; // isi tetapan.toml
+
+    let t: Tetapan = toml::from_str(fail).expect("tetapan.toml mesti sah");
+    println!("port {}, had muat naik {} MB", t.port, t.had_mb);
+}
 ```
-Serde = SERialization DEserialization
 
-Serialization:   Rust struct/enum → format lain (JSON, TOML, YAML, ...)
-Deserialization: Format lain → Rust struct/enum
-
-Tanpa Serde:                 Dengan Serde:
-  fn ke_json(p: &Pengguna)    #[derive(Serialize, Deserialize)]
-      -> String {             struct Pengguna { ... }
-    format!(r#"              
-      {{"nama":"{}",          serde_json::to_string(&p)?
-       "umur":{}}}"#,         serde_json::from_str(&json)?
-      p.nama, p.umur)
-  }
-  // Menulis sendiri = lambat, mudah salah!
+```text
+port 8080, had muat naik 5 MB
 ```
 
----
+Nampak? `had_mbb`, dengan dua `b`. Serde tidak mengenali kunci itu, jadi ia mengabaikannya. `had_mb` pula tiada dalam fail, jadi ia mendapat nilai lalai. Kedua-duanya ialah tingkah laku yang **didokumenkan**.
 
-## Kenapa Serde Sangat Popular?
+Satu perkataan menukar ceritanya:
 
+```rust
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)] // ← di sini
+struct Tetapan {
+    port: u16,
+    had_mb: u32,
+}
+
+impl Default for Tetapan {
+    fn default() -> Self {
+        Tetapan { port: 8080, had_mb: 5 }
+    }
+}
+
+fn main() {
+    match toml::from_str::<Tetapan>("port = 8080\nhad_mbb = 50\n") {
+        Ok(t) => println!("port {}, had {}", t.port, t.had_mb),
+        Err(e) => println!("{e}"),
+    }
+}
 ```
-✔ Zero-cost abstraction — tiada overhead runtime
-✔ Type-safe — compiler check semasa compile
-✔ Flexible — sokong 30+ format!
-✔ Ergonomic — #[derive] mudah
-✔ Widely used — hampir semua crate Rust guna serde
 
-Format yang disokong:
-  serde_json   → JSON  (API, config)
-  toml         → TOML  (Cargo.toml, config)
-  serde_yaml   → YAML  (Kubernetes, config) — ⚠️ deprecated sejak 2024, lihat nota di bawah
-  bincode      → Binary (fast, compact)
-  csv          → CSV   (spreadsheet, data)
-  postcard     → no_std binary
-  ron          → Rusty Object Notation
-  ...dan banyak lagi!
+```text
+TOML parse error at line 2, column 1
+  |
+2 | had_mbb = 50
+  | ^^^^^^^
+unknown field `had_mbb`, expected `port` or `had_mb`
 ```
+
+Baris, lajur, dan ejaan yang betul.
+
+Serde tidak meneka niat anda. **Ia menyemak apa yang jenis anda tulis, dan tidak lebih.** Bab ini tentang menulis jenis yang menyemak apa yang anda maksudkan.
+
+> 🐘 **Dari PHP:** `json_decode($teks, true)` menerima apa-apa JSON yang sah, dan anda menyemak `$data['had_mb'] ?? 5` di seluruh kod. Serde menyemak sekali, di pintu masuk. Tetapi `?? 5` dan `#[serde(default)]` menyembunyikan salah ejaan dengan cara yang sama.
+
+## 🤔 Fikir Dulu
+
+1. `struct Pesanan { nota: Option<String> }`. JSON-nya `{"notaa": "pagi"}`. Ralat, atau tidak?
+2. Medan `kata_laluan` ditanda `#[serde(skip)]` supaya tidak bocor. Apa nilainya selepas struct itu dibaca semula daripada JSON?
+3. `f64::NAN` ditulis sebagai JSON. Apa yang keluar?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Tiada ralat. `nota` menjadi `None`. [Bab 2](#diterima-tanpa-bising).
+2. `""`, walaupun JSON itu mengandungi kata laluan. [Bab 6](#rahsia-dua-jenis-bukan-satu-attribute).
+3. `null`, tanpa ralat. [Bab 6](#nilai-yang-berubah-semasa-keluar).
+</details>
+
+## 🗺️ Visual: Dua Pihak yang Tidak Saling Kenal
+
+```text
+   jenis anda                  model data serde               format
+
+ struct Pesanan  ──Serialize──►  "struct, 2 medan"  ──►  serde_json  ──►  {"id":7,…}
+ enum Bayaran                    "nombor u32"             toml
+ Vec, Option     ◄─Deserialize─  "teks", "senarai"  ◄──  serde_json  ◄──  {"id":7,…}
+```
+
+`serde` tidak tahu apa itu JSON. `serde_json` tidak tahu apa itu `Pesanan`. Mereka bertemu di tengah. Sebab itu satu `derive` berfungsi untuk JSON, TOML dan format lain.
+
+## 📌 Analogi: Pegawai Kaunter
+
+| Pegawai kaunter | Serde |
+|---|---|
+| Menyemak borang mengikut **senarai semak** anda | jenis dan attribute anda |
+| Ruang wajib yang kosong: borang ditolak | `missing field` |
+| Ruang "jika ada" yang kosong: diterima | `Option`, `#[serde(default)]` |
+| Lampiran yang tiada dalam senarai: dibuang ke dalam tong, tanpa memberitahu | medan yang tidak dikenali |
+| "Tolak borang yang ada lampiran tambahan" | `deny_unknown_fields` |
+| "Umur 300?" "Ruang itu nombor, dan 300 ialah nombor." | anda belum menulis peraturannya: `try_from` |
+
+Pegawai itu tidak malas. Dia mengikut arahan.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Setup & Derive Asas
-Bab 2  → Serialize — Rust → JSON
-Bab 3  → Deserialize — JSON → Rust
-Bab 4  → Attribute — Customize Tingkah Laku
-Bab 5  → Option, Vec & Nested Types
-Bab 6  → Enum Serialization
-Bab 7  → Custom Serialization
-Bab 8  → TOML & Format Lain
-Bab 9  → Pattern Lanjutan
-Bab 10 → Mini Project: KADA Config & API
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Bagaimana ia bermula? |
+| 2 | Masuk: apa yang ditolak, dan apa yang diterima **tanpa bising**? |
+| 3 | Bagaimana jika nama dan bentuknya berbeza? |
+| 4 | Bagaimana menulis "salah satu daripada ini"? |
+| 5 | Bagaimana menolak nilai yang tidak masuk akal? |
+| 6 | Keluar: apa yang tidak sepatutnya keluar? |
+| 7 | Bagaimana dengan fail tetapan? |
+| 8 | Bagaimana jika semua itu tidak cukup? |
 
 ---
 
-# BAB 1: Setup & Derive Asas ⚙️
+# BAB 1: Satu Derive, Dua Arah 🔁
 
-## Cargo.toml
-
-```toml
-[dependencies]
-serde      = { version = "1", features = ["derive"] }
-serde_json = "1"
-
-# Format lain (optional):
-# toml       = { version = "0.8", features = ["parse", "display"] }
-# serde_yaml = "0.9"
-# csv        = "1"
-# bincode    = "1"
+```bash
+cargo add serde --features derive
+cargo add serde_json toml
 ```
 
-> ⚠️ **serde_yaml sudah deprecated** (pemilik arkibkan repo pada 2024; versi terakhir `0.9.34+deprecated`). Ia masih berfungsi untuk projek lama, tapi untuk projek baru pilih crate pengganti yang aktif (contoh `serde-saphyr`) — semak status terkini di crates.io sebelum pilih. Contoh `serde_yaml` dalam bab ini dikekalkan sebab API-nya (`from_str` / `to_string`) hampir sama dengan pengganti.
-
----
-
-## Derive Pertama
+Tanpa `--features derive`, `#[derive(Serialize)]` tidak wujud.
 
 ```rust
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
-// Derive KEDUA-DUA sekaligus — paling biasa
 #[derive(Debug, Serialize, Deserialize)]
-struct Pekerja {
-    nama:     String,
-    id:       u32,
-    gaji:     f64,
-    aktif:    bool,
+struct Pesanan {
+    id: u32,
+    pelanggan: String,
+    barang: Vec<String>,
+    nota: Option<String>,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let p = Pesanan { id: 7, pelanggan: "Siti".into(), barang: vec!["kopi".into(), "roti".into()], nota: None };
+
+    let teks = serde_json::to_string(&p)?;
+    println!("{teks}");
+
+    let balik: Pesanan = serde_json::from_str(&teks)?;
+    println!("{balik:?}");
+
+    println!("{}", serde_json::to_string_pretty(&balik.barang)?);
+    Ok(())
+}
+```
+
+```text
+{"id":7,"pelanggan":"Siti","barang":["kopi","roti"],"nota":null}
+Pesanan { id: 7, pelanggan: "Siti", barang: ["kopi", "roti"], nota: None }
+[
+  "kopi",
+  "roti"
+]
+```
+
+`from_str` perlu tahu jenis sasaran. Beritahu melalui `let balik: Pesanan`, melalui `from_str::<Pesanan>`, atau melalui jenis pulangan fungsi.
+
+| Data anda | Fungsi |
+|---|---|
+| `&str` | `serde_json::from_str` |
+| `&[u8]` (badan HTTP) | `serde_json::from_slice` |
+| fail atau soket | `serde_json::from_reader(BufReader::new(f))` |
+| ke `String` | `to_string`, `to_string_pretty` |
+| ke fail | `to_writer(BufWriter::new(f), &p)`, kemudian `flush()` |
+
+Jangan lupa `BufReader`. Tanpanya, `from_reader` meminta satu bait setiap kali. [File Operations](file_operations.md#bufreader--bufwriter-kurangkan-perjalanan) mengukur harganya.
+
+Untuk satu struct, anda jarang memerlukan kedua-dua derive. Badan permintaan hanya memerlukan `Deserialize`. Jawapan hanya memerlukan `Serialize`. [Bab 6](#rahsia-dua-jenis-bukan-satu-attribute) menunjukkan kenapa itu penting.
+
+---
+
+# BAB 2: Masuk — Apa yang Ditolak 🚪
+
+```rust
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Barang {
+    kuantiti: u8,
 }
 
 fn main() {
-    let p = Pekerja {
-        nama:  "Ali Ahmad".into(),
-        id:    1001,
-        gaji:  4500.0,
-        aktif: true,
-    };
-
-    // Serialize → JSON string
-    let json = serde_json::to_string(&p).unwrap();
-    println!("JSON: {}", json);
-    // {"nama":"Ali Ahmad","id":1001,"gaji":4500.0,"aktif":true}
-
-    // Pretty-print JSON
-    let json_cantik = serde_json::to_string_pretty(&p).unwrap();
-    println!("{}", json_cantik);
-    // {
-    //   "nama": "Ali Ahmad",
-    //   "id": 1001,
-    //   "gaji": 4500.0,
-    //   "aktif": true
-    // }
-
-    // Deserialize ← JSON string
-    let json2 = r#"{"nama":"Siti Hawa","id":1002,"gaji":3800.0,"aktif":false}"#;
-    let siti: Pekerja = serde_json::from_str(json2).unwrap();
-    println!("{:?}", siti);
+    let cubaan = [
+        r#"{"kuantiti": 3}"#,
+        r#"{"kuantiti": 300}"#,
+        r#"{"kuantiti": "3"}"#,
+        r#"{"kuantiti": 3.0}"#,
+        r#"{"kuantiti": null}"#,
+        r#"{"kuantti": 3}"#,
+        r#"{"kuantiti": 3, "kuantiti": 4}"#,
+        r#"{"kuantiti": 3,}"#,
+        r#"{"kuantiti": 3"#,
+        "",
+    ];
+    for teks in cubaan {
+        match serde_json::from_str::<Barang>(teks) {
+            Ok(b) => println!("ok     {}", b.kuantiti),
+            Err(e) => println!("{:<6} {e}", format!("{:?}", e.classify())),
+        }
+    }
 }
 ```
 
+```text
+ok     3
+Data   invalid value: integer `300`, expected u8 at line 1 column 16
+Data   invalid type: string "3", expected u8 at line 1 column 16
+Data   invalid type: floating point `3.0`, expected u8 at line 1 column 16
+Data   invalid type: null, expected u8 at line 1 column 17
+Data   missing field `kuantiti` at line 1 column 14
+Data   duplicate field `kuantiti` at line 1 column 26
+Syntax trailing comma at line 1 column 16
+Eof    EOF while parsing an object at line 1 column 14
+Eof    EOF while parsing a value at line 1 column 0
+```
+
+| `classify()` | Maksud | Siapa salah? |
+|---|---|---|
+| `Syntax` | bukan JSON | penghantar, atau fail rosak |
+| `Eof` | JSON terputus di tengah | talian, atau fail separuh ditulis |
+| `Data` | JSON sah, tetapi bukan bentuk anda | penghantar, atau **jenis anda** |
+| `Io` | `from_reader` gagal membaca | cakera atau rangkaian |
+
+Baris `""` ialah yang paling kerap mengelirukan orang. `EOF while parsing a value at line 1 column 0` hampir selalu bermaksud badan permintaan atau failnya **kosong**.
+
+Teks `"3"` tidak menjadi nombor, dan `3.0` tidak menjadi `u8`. Arah sebaliknya lebih longgar: `3` diterima untuk medan `f64`.
+
+## Di Mana Ralatnya?
+
+"line 1 column 58" kurang membantu dalam JSON satu baris. `serde_path_to_error` memberi laluannya:
+
+```rust
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Kedai {
+    pesanan: Vec<Pesanan>,
+}
+
+#[derive(Deserialize)]
+struct Pesanan {
+    barang: Vec<Barang>,
+}
+
+#[derive(Deserialize)]
+struct Barang {
+    kod: String,
+}
+
+fn baca(teks: &str) -> Result<Kedai, String> {
+    let mut d = serde_json::Deserializer::from_str(teks);
+    let kedai = serde_path_to_error::deserialize(&mut d).map_err(|e| e.to_string())?;
+    d.end().map_err(|e| e.to_string())?; // tiada sampah selepas JSON
+    Ok(kedai)
+}
+
+fn main() {
+    let teks = r#"{"pesanan":[{"barang":[{"kod":"A1"}]},{"barang":[{"kod":"B1"},{"kod":22}]}]}"#;
+
+    println!("{}", serde_json::from_str::<Kedai>(teks).err().unwrap());
+    println!("{}", baca(teks).err().unwrap());
+    println!("{}", baca(r#"{"pesanan":[]} sampah"#).err().unwrap());
+
+    let sah = baca(r#"{"pesanan":[{"barang":[{"kod":"A1"}]}]}"#).unwrap();
+    println!("{}", sah.pesanan[0].barang[0].kod);
+}
+```
+
+```text
+invalid type: integer `22`, expected a string at line 1 column 71
+pesanan[1].barang[1].kod: invalid type: integer `22`, expected a string at line 1 column 71
+trailing characters at line 1 column 16
+A1
+```
+
+`d.end()` perlu ditulis sendiri. `from_str` melakukannya untuk anda. `Deserializer` tidak.
+
+## Diterima Tanpa Bising
+
+Senarai yang lebih penting. Semua ini memberi `Ok`:
+
+| Data | Jenis anda | Hasil | Penawar |
+|---|---|---|---|
+| kunci yang tidak dikenali | mana-mana struct | diabaikan | `deny_unknown_fields` |
+| `Option` yang salah eja, `{"notaa": …}` | `nota: Option<String>` | `None` | `deny_unknown_fields` |
+| medan lain yang salah eja | `#[serde(default)]` | nilai lalai | `deny_unknown_fields` |
+| `[]` (PHP: `json_encode([])`) | struct dengan `#[serde(default)]` | semua nilai lalai | semak di pihak penghantar |
+| `[3]` | `struct Barang { kuantiti: u8 }` | `kuantiti` = 3 | jarang penting |
+| `{"a":1,"a":2}` | `serde_json::Value` | yang terakhir menang | guna struct, yang menolaknya |
+| sebarang nilai | medan `#[serde(skip)]` | nilai `Default` | [Bab 6](#rahsia-dua-jenis-bukan-satu-attribute) |
+| kunci tambahan pada varian tanpa medan, `{"jenis":"tunai","no":"4242"}` | enum `tag`, **walaupun** dengan `deny_unknown_fields` | diabaikan | tulis varian itu sebagai `Tunai {}` |
+| jenis yang salah | `#[serde(flatten)]` pada `Option<T>` | `None` | [Bab 3](#flatten) |
+| varian pertama gagal | `#[serde(untagged)]` | varian lain | [Bab 4](#untagged-meneka-ikut-susunan) |
+
+Baris `[]` mengejutkan ramai orang yang datang dari PHP. Array PHP yang kosong menjadi `[]`, bukan `{}`. Struct yang ada `#[serde(default)]` menerimanya. Struct biasa menolaknya dengan `invalid length 0`.
+
+## Bila Perlu Ketat?
+
+`deny_unknown_fields` bukan untuk semua tempat.
+
+| Siapa menulis data itu? | Ketat? | Sebab |
+|---|---|---|
+| manusia: `tetapan.toml` | **ya** | salah ejaan ialah ralat yang paling biasa |
+| pelayar atau aplikasi anda | terpulang | ketat menangkap bug, tetapi klien baharu mesti menunggu pelayan baharu |
+| API orang lain | **tidak** | mereka akan menambah medan tanpa memberitahu anda |
+| storan anda sendiri | **tidak** | versi lama mesti boleh membaca rekod versi baharu jika anda perlu berundur |
+
 ---
 
-## Value API — JSON Tanpa Struct
+# BAB 3: Nama dan Bentuk yang Berbeza 🏷️
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pelanggan {
+    nama_penuh: String,
+
+    #[serde(alias = "noTel")] // nama lama, masih diterima
+    telefon: String,
+
+    #[serde(rename = "type")] // `type` ialah kata kunci Rust
+    jenis: String,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    label: Vec<String>,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let lama = r#"{"namaPenuh":"Siti","noTel":"012","type":"runcit"}"#;
+    let p: Pelanggan = serde_json::from_str(lama)?;
+    println!("{p:?}");
+    println!("{}", serde_json::to_string(&p)?);
+    Ok(())
+}
+```
+
+```text
+Pelanggan { nama_penuh: "Siti", telefon: "012", jenis: "runcit", label: [] }
+{"namaPenuh":"Siti","telefon":"012","type":"runcit"}
+```
+
+`alias` hanya untuk **masuk**: klien lama yang *menghantar* `noTel` terus berfungsi. Yang keluar ialah nama baharu, jadi klien lama yang *membaca* `noTel` akan rosak. Untuk mereka, tukar nama secara berperingkat: terima kedua-dua nama dahulu, dan tukar nama yang keluar hanya selepas semua pembaca dikemas kini.
+
+| Attribute | Pada | Kesan |
+|---|---|---|
+| `rename_all = "camelCase"` | struct | semua medan (pada enum: [varian](#rename_all-pada-enum-menamakan-varian)). Juga `kebab-case`, `PascalCase`, `SCREAMING_SNAKE_CASE` |
+| `rename = "x"` | medan, varian | satu nama, dua arah |
+| `alias = "x"` | medan, varian | nama tambahan, masuk sahaja |
+| `default` | medan | tiada → `Default::default()` |
+| `default = "fungsi"` | medan | tiada → `fungsi()` |
+| `default` | struct | tiada → medan daripada `Default` **struct itu** |
+| `skip_serializing_if = "f"` | medan | tidak ditulis apabila `f(&nilai)` ialah `true` |
+| `deny_unknown_fields` | struct, enum | kunci asing ialah ralat ([kecuali pada varian tanpa medan](#diterima-tanpa-bising)) |
+| `flatten` | medan | medan dalamannya naik satu aras |
+
+## `default`: Lalai Siapa?
+
+```rust
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct A {
+    #[serde(default)]
+    had_mb: u32,
+}
+
+#[derive(Deserialize)]
+struct B {
+    #[serde(default = "lima")]
+    had_mb: u32,
+}
+
+fn lima() -> u32 {
+    5
+}
+
+fn main() -> Result<(), toml::de::Error> {
+    println!("A: {}", toml::from_str::<A>("")?.had_mb);
+    println!("B: {}", toml::from_str::<B>("")?.had_mb);
+    Ok(())
+}
+```
+
+```text
+A: 0
+B: 5
+```
+
+`#[serde(default)]` pada medan memberi lalai **jenis** itu: 0, `""`, `false`. Had muat naik 0 MB menolak semua orang. Untuk beberapa medan, tulis `impl Default` pada struct, dan letakkan `#[serde(default)]` pada struct itu, seperti dalam senario.
+
+## Attribute Salah Eja Ditangkap
+
+```rust,compile_fail
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Tetapan {
+    #[serde(defualt)]
+    had_mb: u32,
+}
+
+fn main() {
+    println!("{}", toml::from_str::<Tetapan>("").unwrap().had_mb);
+}
+```
+
+```text
+error: unknown serde field attribute `defualt`
+ --> src\main.rs:5:13
+  |
+5 |     #[serde(defualt)]
+  |             ^^^^^^^
+```
+
+Attribute ialah kod, jadi pengkompil menyemaknya. Kunci dalam `tetapan.toml` ialah **data**. Hanya `deny_unknown_fields` menyemaknya.
+
+## `flatten`
+
+`flatten` menaikkan medan sebuah struct ke aras luar. Dengan map, ia menangkap semua kunci yang tinggal:
+
+```rust
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Serialize, Deserialize)]
+struct Rekod {
+    nama: String,
+    #[serde(flatten)]
+    lain: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Alamat {
+    poskod: u32,
+}
+
+#[derive(Deserialize)]
+struct Hantar {
+    #[serde(flatten)]
+    alamat: Option<Alamat>,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let r: Rekod = serde_json::from_str(r#"{"nama":"Ali","telefon":"012","umur":30}"#)?;
+    println!("{} + {:?}", r.nama, r.lain.keys().collect::<Vec<_>>());
+    println!("{}", serde_json::to_string(&r)?); // tiada yang hilang
+
+    // Poskod ialah teks, bukan nombor. Ke mana ralatnya?
+    for teks in [r#"{"poskod":31400}"#, r#"{"poskod":"31400"}"#] {
+        let h: Hantar = serde_json::from_str(teks)?;
+        println!("{:?}", h.alamat.map(|a| a.poskod));
+    }
+    Ok(())
+}
+```
+
+```text
+Ali + ["telefon", "umur"]
+{"nama":"Ali","telefon":"012","umur":30}
+Some(31400)
+None
+```
+
+Dua perangkap:
+
+- **`flatten` pada `Option` menelan ralat.** Poskod yang salah jenis menjadi "tiada alamat".
+- **`flatten` tidak disokong bersama `deny_unknown_fields`**, di luar atau di dalam. Dokumentasi serde menyatakannya. Tiada ralat compile: dalam ujian kami, `deny_unknown_fields` pada struct dalaman langsung tidak berkesan.
+
+---
+
+# BAB 4: Enum — Salah Satu daripada Ini 🔀
+
+JSON tiada enum. Serde memberi empat cara menulisnya:
+
+```rust
+use serde::Serialize;
+
+#[derive(Serialize)]
+enum Luaran {
+    Tunai,
+    Kad { akhir: String },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "jenis")]
+enum Dalaman {
+    Tunai,
+    Kad { akhir: String },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "jenis", content = "data")]
+enum Bersebelahan {
+    Tunai,
+    Kad { akhir: String },
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum TanpaTag {
+    Tunai,
+    Kad { akhir: String },
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let akhir = || "4242".to_string();
+    println!("{}", serde_json::to_string(&[Luaran::Tunai, Luaran::Kad { akhir: akhir() }])?);
+    println!("{}", serde_json::to_string(&[Dalaman::Tunai, Dalaman::Kad { akhir: akhir() }])?);
+    println!("{}", serde_json::to_string(&[Bersebelahan::Tunai, Bersebelahan::Kad { akhir: akhir() }])?);
+    println!("{}", serde_json::to_string(&[TanpaTag::Tunai, TanpaTag::Kad { akhir: akhir() }])?);
+    Ok(())
+}
+```
+
+```text
+["Tunai",{"Kad":{"akhir":"4242"}}]
+[{"jenis":"Tunai"},{"jenis":"Kad","akhir":"4242"}]
+[{"jenis":"Tunai"},{"jenis":"Kad","data":{"akhir":"4242"}}]
+[null,{"akhir":"4242"}]
+```
+
+| Bentuk | Bila | Had |
+|---|---|---|
+| luaran (lalai) | dua program Rust bercakap sesama sendiri | bentuk yang janggal bagi JavaScript |
+| `tag = "jenis"` | **API JSON biasa** | lihat di bawah |
+| `tag` + `content` | varian membawa teks, nombor atau senarai | satu aras tambahan |
+| `untagged` | data orang lain, yang memang tiada tag | [meneka](#untagged-meneka-ikut-susunan) |
+
+Had bagi `tag = "jenis"`:
+
+| Varian | Hasil |
+|---|---|
+| `Tunai`, `Kad { akhir: String }` | berfungsi |
+| `Kad(MaklumatKad)`, dengan `MaklumatKad` sebuah struct | berfungsi: medannya duduk di sebelah tag |
+| `Kad(String, u32)` | [tidak compile](#ralat-4-varian-tuple-dalam-enum-bertag) |
+| `Kad(String)` | compile, dan gagal **semasa berjalan**: `cannot serialize tagged newtype variant` |
+
+Baris terakhir ialah perangkapnya. Tulis satu ujian yang menukar setiap varian kepada JSON.
+
+Kenapa enum, dan bukan struct dengan `jenis: String` dan dua `Option`? Kerana struct itu menerima `{"jenis":"kad"}` tanpa nombor, dan `{"jenis":"bitcoin"}`. Enum menolak kedua-duanya, dan `match` anda tidak memerlukan cabang "mustahil berlaku".
+
+## `rename_all` pada Enum Menamakan Varian
+
+```rust
+use serde::Serialize;
+
+#[derive(Serialize)]
+#[serde(tag = "jenis", rename_all = "camelCase")]
+enum A {
+    KadKredit { no_akhir: String },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "jenis", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum B {
+    KadKredit { no_akhir: String },
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    println!("{}", serde_json::to_string(&A::KadKredit { no_akhir: "4242".into() })?);
+    println!("{}", serde_json::to_string(&B::KadKredit { no_akhir: "4242".into() })?);
+    Ok(())
+}
+```
+
+```text
+{"jenis":"kadKredit","no_akhir":"4242"}
+{"jenis":"kadKredit","noAkhir":"4242"}
+```
+
+Pada struct, `rename_all` menukar medan. Pada enum, ia menukar varian sahaja. Medan di dalam varian memerlukan `rename_all_fields`.
+
+## `untagged` Meneka Ikut Susunan
+
+```rust
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Orang {
+    Lengkap { nama: String, umur: u8 },
+    Ringkas { nama: String },
+}
+
+fn main() {
+    for teks in [
+        r#"{"nama":"Siti","umur":30}"#,
+        r#"{"nama":"Siti","umur":300}"#,
+        r#"{"umur":30}"#,
+    ] {
+        match serde_json::from_str::<Orang>(teks) {
+            Ok(Orang::Lengkap { nama, umur }) => println!("lengkap: {nama}, {umur}"),
+            Ok(Orang::Ringkas { nama }) => println!("ringkas: {nama}"),
+            Err(e) => println!("{e}"),
+        }
+    }
+}
+```
+
+```text
+lengkap: Siti, 30
+ringkas: Siti
+data did not match any variant of untagged enum Orang
+```
+
+Serde mencuba setiap varian dari atas, dan mengambil yang **pertama** berjaya. Umur 300 tidak muat dalam `u8`, jadi varian pertama gagal, dan varian kedua mengabaikan `umur`. Ralat menjadi data yang salah.
+
+Apabila semuanya gagal, mesejnya tidak menyebut sebabnya. `#[serde(untagged, expecting = "nombor atau teks")]` sekurang-kurangnya memberi ayat anda sendiri.
+
+## Nilai yang Belum Anda Kenal
+
+Rakan niaga menambah status `"dipulangkan"`. Satu nilai baharu tidak sepatutnya menjatuhkan seluruh senarai:
+
+```rust
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    DalamProses,
+    Dihantar,
+    #[serde(other)]
+    BelumDikenali,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let semua: Vec<Status> = serde_json::from_str(r#"["dalam_proses","dihantar","dipulangkan"]"#)?;
+    println!("{semua:?}");
+    Ok(())
+}
+```
+
+```text
+[DalamProses, Dihantar, BelumDikenali]
+```
+
+Harganya: teks asal hilang. Jika anda perlu menyimpannya semula, jangan guna `other`.
+
+---
+
+# BAB 5: Nilai yang Tidak Masuk Akal 🛂
+
+`u8` menerima 0 hingga 255. Perniagaan anda mungkin menerima 1 hingga 99. Peraturan itu perlu tinggal dalam **jenis**, supaya tiada sesiapa boleh terlupa memanggil `validate()`:
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(try_from = "u32")]
+struct Kuantiti(u32);
+
+impl TryFrom<u32> for Kuantiti {
+    type Error = String;
+
+    fn try_from(n: u32) -> Result<Self, String> {
+        match n {
+            1..=99 => Ok(Kuantiti(n)),
+            _ => Err(format!("kuantiti {n}, sepatutnya 1 hingga 99")),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Pesanan {
+    kuantiti: Kuantiti,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let p: Pesanan = serde_json::from_str(r#"{"kuantiti": 3}"#)?;
+    println!("{p:?} → {}", serde_json::to_string(&p)?);
+
+    println!("{}", serde_json::from_str::<Pesanan>(r#"{"kuantiti": 0}"#).unwrap_err());
+    println!("{}", toml::from_str::<Pesanan>("kuantiti = 500").unwrap_err());
+    Ok(())
+}
+```
+
+```text
+Pesanan { kuantiti: Kuantiti(3) } → {"kuantiti":3}
+kuantiti 0, sepatutnya 1 hingga 99 at line 1 column 15
+TOML parse error at line 1, column 12
+  |
+1 | kuantiti = 500
+  |            ^^^
+kuantiti 500, sepatutnya 1 hingga 99
+```
+
+Serde membaca `u32` dahulu, kemudian memanggil `try_from`. Semakan anda muncul sebagai ralat serde biasa, dengan tempatnya. Semasa keluar, struct dengan satu medan tanpa nama ditulis sebagai nilainya sahaja: `3`, bukan `[3]`.
+
+Letakkan `Kuantiti` dalam modulnya sendiri, dengan medan yang peribadi. Jika tidak, kod lain masih boleh menulis `Kuantiti(500)`. [Type Conversions](type_conversions.md) menerangkannya.
+
+## Peraturan Antara Dua Medan
+
+Teknik yang sama, dengan satu struct "mentah":
+
+```rust
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct JulatMentah {
+    mula: u32,
+    tamat: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "JulatMentah")]
+struct Julat {
+    mula: u32,
+    tamat: u32,
+}
+
+impl TryFrom<JulatMentah> for Julat {
+    type Error = String;
+
+    fn try_from(j: JulatMentah) -> Result<Self, String> {
+        if j.mula >= j.tamat {
+            return Err(format!("mula ({}) mesti sebelum tamat ({})", j.mula, j.tamat));
+        }
+        Ok(Julat { mula: j.mula, tamat: j.tamat })
+    }
+}
+
+fn main() {
+    for teks in [r#"{"mula":9,"tamat":17}"#, r#"{"mula":17,"tamat":9}"#] {
+        match serde_json::from_str::<Julat>(teks) {
+            Ok(j) => println!("{} jam", j.tamat - j.mula), // tidak boleh melimpah
+            Err(e) => println!("{e}"),
+        }
+    }
+}
+```
+
+```text
+8 jam
+mula (17) mesti sebelum tamat (9)
+```
+
+> ⚠️ Serde berhenti pada ralat **pertama**. Untuk borang yang menunjukkan semua ralat sekali gus, baca struct mentah dahulu, kemudian kumpulkan ralatnya sendiri.
+
+---
+
+# BAB 6: Keluar — Apa yang Tidak Sepatutnya Keluar 📤
+
+`#[derive(Serialize)]` menulis **setiap** medan. Medan yang anda tambah esok pun sama.
+
+## Rahsia: Dua Jenis, Bukan Satu Attribute
+
+```rust
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+struct Pengguna {
+    nama: String,
+    #[serde(skip)]
+    hash: String,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let p = Pengguna { nama: "Siti".into(), hash: "$argon2id$x".into() };
+    let teks = serde_json::to_string(&p)?;
+    println!("{teks}");
+
+    // Disimpan dalam cache, kemudian dibaca semula
+    let balik: Pengguna = serde_json::from_str(&teks)?;
+    println!("hash selepas dibaca semula: {:?}", balik.hash);
+    Ok(())
+}
+```
+
+```text
+{"nama":"Siti"}
+hash selepas dibaca semula: ""
+```
+
+Tiada kebocoran. Tetapi hash itu juga hilang, tanpa ralat, dan Siti tidak boleh log masuk lagi.
+
+`skip` ialah jawapan bagi satu arah, dipakai pada dua arah. `skip_serializing` membaiki arah masuk sahaja: `Pengguna` masih tidak boleh disimpan. Masalah sebenar ialah satu struct melakukan dua kerja. Pisahkan:
+
+```rust,ignore
+#[derive(Serialize, Deserialize)]
+struct Pengguna { nama: String, hash: String }   // storan kita
+
+#[derive(Serialize)]
+struct PenggunaAwam<'a> { nama: &'a str }        // jawapan kepada pelayar
+```
+
+Medan baharu dalam `Pengguna` kini **tidak** keluar sehingga anda menambahnya pada `PenggunaAwam`. Terlupa bermaksud maklumat kurang, bukan maklumat bocor.
+
+`Debug` ialah pintu kedua. `println!("{p:?}")` dalam log masih mencetak hash. [Config](config_management.md) menunjukkan cara menyembunyikan rahsia daripada `Debug`.
+
+## Nilai yang Berubah Semasa Keluar
+
+```rust
+use std::collections::{BTreeMap, HashMap};
+
+fn main() {
+    println!("{}", serde_json::to_string(&[1.5, f64::NAN, f64::INFINITY]).unwrap());
+    println!("{}", serde_json::from_str::<f64>("null").unwrap_err());
+
+    // Kunci objek JSON mesti teks. Nombor ditukar, tuple tidak boleh.
+    println!("{}", serde_json::to_string(&BTreeMap::from([(1, "a")])).unwrap());
+    println!("{}", serde_json::to_string(&HashMap::from([((1, 2), "a")])).unwrap_err());
+
+    // Vec<u8> ialah senarai nombor, bukan teks
+    println!("{}", serde_json::to_string(&b"RM5".to_vec()).unwrap());
+}
+```
+
+```text
+[1.5,null,null]
+invalid type: null, expected f64 at line 1 column 4
+{"1":"a"}
+key must be a string
+[82,77,53]
+```
+
+- **NaN dan tak terhingga menjadi `null`**, dan `null` tidak boleh dibaca semula sebagai `f64`. Semak `is_finite()` sebelum menghantar.
+- **`HashMap` tiada susunan tetap.** JSON yang sama boleh keluar dengan susunan kunci yang berbeza pada larian seterusnya. Guna `BTreeMap` jika anda membandingkan teksnya, mengira tandatangannya, atau menyimpannya dalam git.
+- **Wang bukan `f64`.** Hantar sen sebagai integer, atau perpuluhan sebagai teks: [Currency](currency_handling_rust.md).
+- **ID melebihi 2⁵³** rosak dalam JavaScript: [Nombor Besar](large_numbers.md).
+
+---
+
+# BAB 7: Fail Tetapan ⚙️
+
+## TOML — Konfigurasi
+
+```rust
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tetapan {
+    nama: String,
+    pelayan: Pelayan,
+    #[serde(default)]
+    cermin: Vec<Cermin>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)] // setiap struct memerlukannya sendiri
+struct Pelayan {
+    port: u16,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cermin {
+    hos: String,
+}
+
+const BAIK: &str = r#"
+nama = "Kedai"
+
+[pelayan]
+port = 8080
+
+[[cermin]]
+hos = "satu.example.com"
+
+[[cermin]]
+hos = "dua.example.com"
+"#;
+
+const TERSALAH_TEMPAT: &str = r#"
+[pelayan]
+port = 8080
+nama = "Kedai"
+"#;
+
+fn main() {
+    let t: Tetapan = toml::from_str(BAIK).unwrap();
+    let hos: Vec<_> = t.cermin.iter().map(|c| c.hos.as_str()).collect();
+    println!("{} di port {}, cermin {hos:?}\n", t.nama, t.pelayan.port);
+
+    println!("{}", toml::from_str::<Tetapan>(&BAIK.replace("8080", "\"8080\"")).unwrap_err());
+    println!("{}", toml::from_str::<Tetapan>(TERSALAH_TEMPAT).unwrap_err());
+}
+```
+
+```text
+Kedai di port 8080, cermin ["satu.example.com", "dua.example.com"]
+
+TOML parse error at line 5, column 8
+  |
+5 | port = "8080"
+  |        ^^^^^^
+invalid type: string "8080", expected u16
+
+TOML parse error at line 4, column 1
+  |
+4 | nama = "Kedai"
+  | ^^^^
+unknown field `nama`, expected `port`
+```
+
+Ralat terakhir ialah perangkap TOML yang paling biasa. `nama` duduk **selepas** `[pelayan]`, jadi ia milik `pelayan`. Kunci aras atas mesti datang sebelum tajuk `[…]` yang pertama. Tanpa `deny_unknown_fields`, anda hanya mendapat `missing field nama`, yang menunjuk ke permulaan fail dan bukan ke baris itu.
+
+Amalan untuk fail tetapan:
+
+1. `deny_unknown_fields` pada **setiap** struct. Ia tidak diwarisi.
+2. Baca sekali semasa mula, dan **berhenti** jika salah. Jangan `unwrap_or_default()`: ia menukar fail yang rosak kepada tetapan lalai.
+3. Sebut nama fail dalam ralat. `toml` hanya nampak teks.
+4. Kata laluan tidak duduk dalam fail yang masuk git: [Config](config_management.md).
+
+## Format Lain
+
+| Format | Crate | Nota |
+|---|---|---|
+| JSON | `serde_json` | API, storan |
+| TOML | `toml` | tetapan. Tiada `null`: `None` tidak ditulis |
+| YAML | `serde-saphyr` | `serde_yaml` sudah ditanda *deprecated* |
+| CSV | `csv` | [bab sendiri](csv_manipulation.md) |
+| binari | `postcard` | `bincode` tidak lagi diselenggara, dan versi 3.0.0 sengaja tidak compile |
+
+---
+
+# BAB 8: Apabila Derive Tidak Cukup 🔧
+
+Cuba dahulu mengikut susunan ini: attribute, kemudian `try_from`, kemudian modul `with`. `impl Deserialize` dengan `Visitor` sendiri jarang diperlukan.
+
+## Modul `with`
+
+Sistem lama menghantar `"Y"` dan `"T"` sebagai ganti `true` dan `false`:
+
+```rust
+use serde::{Deserialize, Serialize};
+
+mod ya_tidak {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(nilai: &bool, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(if *nilai { "Y" } else { "T" })
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "Y" => Ok(true),
+            "T" => Ok(false),
+            lain => Err(D::Error::custom(format!("{lain:?}, sepatutnya \"Y\" atau \"T\""))),
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Ahli {
+    #[serde(with = "ya_tidak")]
+    aktif: bool,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let a: Ahli = serde_json::from_str(r#"{"aktif":"Y"}"#)?;
+    println!("{a:?} → {}", serde_json::to_string(&a)?);
+    println!("{}", serde_json::from_str::<Ahli>(r#"{"aktif":"ya"}"#).unwrap_err());
+    Ok(())
+}
+```
+
+```text
+Ahli { aktif: true } → {"aktif":"Y"}
+"ya", sepatutnya "Y" atau "T" at line 1 column 14
+```
+
+`with` juga berguna bagi jenis daripada crate lain yang tidak menyokong serde: [Orphan Rule](orphan_rule.md).
+
+> ⚠️ `Option` dengan `with` atau `deserialize_with` menjadi medan **wajib**. Tambah `default` untuk mendapatkan semula tingkah laku biasa.
+
+## `Value`: Bentuk yang Tidak Diketahui
 
 ```rust
 use serde_json::{Value, json};
 
+fn main() -> Result<(), serde_json::Error> {
+    let v: Value = serde_json::from_str(r#"{"pengguna":{"nama":"Siti","tel":["012","013"]}}"#)?;
+
+    println!("{:?}", v.pointer("/pengguna/tel/1").and_then(Value::as_str));
+    println!("{}", v["pengguna"]["nama"]); // masih ada tanda petik
+    println!("{}", v["penguna"]["nama"]); // salah eja: tiada panic, tiada ralat
+
+    println!("{}", json!({ "ok": true, "jumlah": 2 }));
+    Ok(())
+}
+```
+
+```text
+Some("013")
+"Siti"
+null
+{"jumlah":2,"ok":true}
+```
+
+`v["penguna"]` memberi `Value::Null`. `get()` memberi `None`, yang lebih jujur. `Value` sesuai apabila bentuknya memang tidak diketahui. Jika anda tahu medannya, tulis struct. Untuk menjelajah `Value` secara rekursif, lihat [Array Techniques](array_techniques.md).
+
+## Meminjam daripada Teks
+
+Medan `&str` boleh menunjuk terus ke dalam JSON, tanpa salinan. Tetapi tidak selalu:
+
+```rust
+use serde::Deserialize;
+use std::borrow::Cow;
+
+#[derive(Deserialize)]
+struct Pinjam<'a> {
+    nota: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Fleksibel<'a> {
+    #[serde(borrow)]
+    nota: Cow<'a, str>,
+}
+
 fn main() {
-    // json! macro — buat JSON value terus
-    let data = json!({
-        "nama":  "Ali",
-        "umur":  25,
-        "hobi":  ["membaca", "mendaki", "memasak"],
-        "alamat": {
-            "bandar": "Kuala Lumpur",
-            "negeri": "Selangor"
+    for teks in [r#"{"nota":"pagi"}"#, r#"{"nota":"pagi\nesok"}"#] {
+        match serde_json::from_str::<Pinjam>(teks) {
+            Ok(p) => println!("&str: {:?}", p.nota),
+            Err(e) => println!("&str: {e}"),
         }
-    });
-
-    println!("{}", data);
-    println!("{}", data["nama"]);           // "Ali"
-    println!("{}", data["hobi"][0]);        // "membaca"
-    println!("{}", data["alamat"]["bandar"]); // "Kuala Lumpur"
-
-    // Navigasi dengan .get()
-    if let Some(nama) = data.get("nama") {
-        println!("Nama: {}", nama);
-    }
-
-    // Parse JSON string ke Value
-    let json_str = r#"{"x": 10, "y": 20}"#;
-    let v: Value = serde_json::from_str(json_str).unwrap();
-    println!("x = {}, y = {}", v["x"], v["y"]);
-}
-```
-
----
-
-## 🧠 Brain Teaser #1
-
-Apa yang `#[derive(Serialize)]` buat di belakang tabir?
-
-```rust
-#[derive(Serialize)]
-struct Titik { x: f64, y: f64 }
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-`#[derive(Serialize)]` adalah **proc macro** yang generate kod Rust secara automatik. Kod yang dihasilkan lebih kurang:
-
-```rust
-impl serde::Serialize for Titik {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("Titik", 2)?;
-        state.serialize_field("x", &self.x)?;
-        state.serialize_field("y", &self.y)?;
-        state.end()
+        let f: Fleksibel = serde_json::from_str(teks).unwrap();
+        println!("Cow:  {:?}, dipinjam: {}", f.nota, matches!(f.nota, Cow::Borrowed(_)));
     }
 }
 ```
 
-Serde memisahkan **data model** (Serialize/Deserialize trait) dari **format** (JSON, TOML, dll). Struct kita hanya perlu implement trait — format-specific code ada dalam crate format (serde_json, toml, dll).
-
-Ini sebab struct yang sama boleh di-serialize ke **JSON, TOML, YAML** tanpa tukar apa-apa dalam struct!
-</details>
-
----
-
-# BAB 2: Serialize — Rust → JSON 📤
-
-## to_string, to_vec, to_writer
-
-```rust
-use serde::Serialize;
-use serde_json;
-use std::fs::File;
-
-#[derive(Serialize, Debug)]
-struct Produk {
-    nama:     String,
-    harga:    f64,
-    kategori: String,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let produk = vec![
-        Produk { nama: "Beras 5kg".into(), harga: 12.90, kategori: "Makanan".into() },
-        Produk { nama: "Minyak 1L".into(), harga: 6.50,  kategori: "Makanan".into() },
-        Produk { nama: "Sabun".into(),     harga: 2.50,  kategori: "Kebersihan".into() },
-    ];
-
-    // to_string — hasilkan String
-    let json_str: String = serde_json::to_string(&produk)?;
-    println!("String: {}", json_str);
-
-    // to_string_pretty — dengan indent
-    let json_cantik = serde_json::to_string_pretty(&produk)?;
-    println!("Pretty:\n{}", json_cantik);
-
-    // to_vec — hasilkan Vec<u8> (bytes)
-    let json_bytes: Vec<u8> = serde_json::to_vec(&produk)?;
-    println!("Bytes: {} bytes", json_bytes.len());
-
-    // to_writer — tulis terus ke Writer (fail, socket, dll)
-    let fail = File::create("produk.json")?;
-    serde_json::to_writer_pretty(fail, &produk)?;
-    println!("Disimpan ke produk.json");
-
-    // Cleanup
-    std::fs::remove_file("produk.json")?;
-    Ok(())
-}
+```text
+&str: "pagi"
+Cow:  "pagi", dipinjam: true
+&str: invalid type: string "pagi\nesok", expected a borrowed string at line 1 column 20
+Cow:  "pagi\nesok", dipinjam: false
 ```
 
+`\n` dalam JSON ialah dua aksara. Dalam memori ia satu. Teks itu tidak wujud di mana-mana untuk dipinjam, jadi `&str` gagal **semasa berjalan**. `Cow` meminjam apabila boleh, dan menyalin apabila perlu. Tanpa `#[serde(borrow)]`, `Cow` sentiasa menyalin.
+
+Mula dengan `String`. Tukar hanya selepas anda mengukur.
+
 ---
 
-## Serialize ke Map/Object
+# 🔬 Di Bawah Tabir
 
-```rust
-use serde::Serialize;
-use std::collections::HashMap;
+## Apa yang Derive Tulis
 
-#[derive(Serialize)]
-struct Statistik {
-    jumlah:  u32,
-    min:     f64,
-    max:     f64,
-    purata:  f64,
-}
+`#[derive(Deserialize)]` menulis satu `Visitor`: objek yang tahu cara mengisi struct anda. Dipendekkan:
 
-fn main() {
-    // Struct → JSON object
-    let stat = Statistik { jumlah: 100, min: 1.0, max: 99.0, purata: 50.0 };
-    println!("{}", serde_json::to_string_pretty(&stat).unwrap());
-    // {
-    //   "jumlah": 100,
-    //   "min": 1.0,
-    //   "max": 99.0,
-    //   "purata": 50.0
-    // }
-
-    // HashMap → JSON object
-    let mut m: HashMap<&str, i32> = HashMap::new();
-    m.insert("epal",   5);
-    m.insert("mangga", 3);
-    m.insert("pisang", 8);
-    println!("{}", serde_json::to_string(&m).unwrap());
-    // {"epal":5,"mangga":3,"pisang":8}
-
-    // Vec → JSON array
-    let v = vec!["satu", "dua", "tiga"];
-    println!("{}", serde_json::to_string(&v).unwrap());
-    // ["satu","dua","tiga"]
-
-    // Tuple → JSON array
-    let t = (1, "hello", true, 3.14);
-    println!("{}", serde_json::to_string(&t).unwrap());
-    // [1,"hello",true,3.14]
-}
+```text
+visit_map  (format memberi objek)              visit_seq  (format memberi senarai)
+  kuantiti = kosong                              kuantiti = item pertama
+  bagi setiap kunci:                                 tiada? → "invalid length 0"
+    "kuantiti" → sudah ada? "duplicate field"
+                 belum?     baca u8
+    lain       → abaikan   ◄── deny_unknown_fields menukar baris ini
+  kosong lagi? → "missing field `kuantiti`"  ◄── default menukar baris ini
 ```
 
----
+Tiga misteri selesai:
 
-# BAB 3: Deserialize — JSON → Rust 📥
+- `visit_seq` wujud untuk format yang tidak menulis nama medan. Sebab itulah `[3]` diterima sebagai struct.
+- `deny_unknown_fields` dan `default` masing-masing menukar **satu** cabang. Salah ejaan melalui kedua-dua cabang itu.
+- `Option` ialah kes khas: apabila kosong, ia menjadi `None`. Dengan `deserialize_with`, serde tidak lagi tahu bahawa `None` boleh diterima, jadi medan itu menjadi wajib.
 
-## from_str, from_slice, from_reader
+Semua ini dijana semasa compile, bagi setiap jenis dan setiap format. Tiada *reflection* semasa berjalan. Harganya ialah masa compile dan saiz binari.
 
-```rust
-use serde::Deserialize;
-use std::fs;
+## Kenapa Sesetengah Ralat Hilang Tempatnya
 
-#[derive(Debug, Deserialize)]
-struct Konfigurasi {
-    host:    String,
-    port:    u16,
-    debug:   bool,
-    pekerja: u32,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // from_str — dari String atau &str
-    let json = r#"{
-        "host":    "localhost",
-        "port":    8080,
-        "debug":   true,
-        "pekerja": 4
-    }"#;
-
-    let cfg: Konfigurasi = serde_json::from_str(json)?;
-    println!("{:?}", cfg);
-    println!("Server: {}:{}", cfg.host, cfg.port);
-
-    // from_slice — dari &[u8] (bytes)
-    let bytes = json.as_bytes();
-    let cfg2: Konfigurasi = serde_json::from_slice(bytes)?;
-    println!("{:?}", cfg2);
-
-    // from_reader — dari fail / IO
-    fs::write("config.json", json)?;
-    let fail = fs::File::open("config.json")?;
-    let cfg3: Konfigurasi = serde_json::from_reader(fail)?;
-    println!("{:?}", cfg3);
-
-    fs::remove_file("config.json")?;
-    Ok(())
-}
-```
-
----
-
-## Error Handling dalam Deserialization
+`tag = "jenis"` mempunyai masalah: tag itu mungkin datang **terakhir**. Serde menyimpan medan lain dalam memori, mencari tag, kemudian mengisi varian daripada simpanan itu. Simpanan itu tidak ingat baris dan lajur:
 
 ```rust
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
-struct Pengguna {
-    nama: String,
-    umur: u32,
-}
-
-fn main() {
-    // JSON betul
-    let json_ok = r#"{"nama":"Ali","umur":25}"#;
-    match serde_json::from_str::<Pengguna>(json_ok) {
-        Ok(p)  => println!("✔ {}: {}", p.nama, p.umur),
-        Err(e) => println!("✘ {}", e),
-    }
-
-    // JSON ada field salah
-    let json_salah_type = r#"{"nama":"Siti","umur":"dua puluh"}"#;
-    match serde_json::from_str::<Pengguna>(json_salah_type) {
-        Ok(p)  => println!("✔ {}", p.nama),
-        Err(e) => println!("✘ Type salah: {}", e),
-    }
-
-    // JSON missing field
-    let json_hilang = r#"{"nama":"Amin"}"#; // tiada umur!
-    match serde_json::from_str::<Pengguna>(json_hilang) {
-        Ok(p)  => println!("✔ {}", p.nama),
-        Err(e) => println!("✘ Field hilang: {}", e),
-    }
-
-    // JSON tidak sah
-    let json_rosak = r#"{nama: Ali}"#;
-    match serde_json::from_str::<Pengguna>(json_rosak) {
-        Ok(p)  => println!("✔ {}", p.nama),
-        Err(e) => println!("✘ JSON tidak sah: {}", e),
-    }
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-JSON di bawah boleh atau tidak boleh deserialize ke struct `Pengguna`? Kenapa?
-
-```rust
-#[derive(Debug, Deserialize)]
-struct Pengguna {
-    nama: String,
-    umur: u32,
-    emel: String,
-}
-
-let json1 = r#"{"nama":"Ali","umur":25,"emel":"ali@test.com","bonus_field":"abc"}"#;
-let json2 = r#"{"nama":"Ali","umur":25}"#;
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-- **json1** — ✔ **Boleh!** Field tambahan (`"bonus_field"`) **diabaikan** secara default. Serde hanya ambil field yang ada dalam struct.
-
-- **json2** — ❌ **Tidak boleh!** Field `emel` adalah required (tiada `Option` atau default). Serde akan return `Err: missing field 'emel'`.
-
-**Penyelesaian untuk json2:**
-```rust
-#[derive(Debug, Deserialize)]
-struct Pengguna {
-    nama: String,
-    umur: u32,
-    #[serde(default)]   // ← guna "" kalau field tiada
-    emel: String,
-}
-// ATAU
-    emel: Option<String>,  // ← None kalau field tiada
-```
-
-**Untuk elak field tidak dikenali (json1):**
-```rust
-#[serde(deny_unknown_fields)]  // ← ERROR kalau ada field extra
-struct Pengguna { ... }
-```
-</details>
-
----
-
-# BAB 4: Attributes — Customize Tingkah Laku 🎛️
-
-## #[serde(rename)]
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct ApiResponse {
-    // Rename field dalam JSON
-    #[serde(rename = "user_name")]
-    nama_pengguna: String,
-
-    #[serde(rename = "userId")]
-    id_pengguna: u32,
-
-    // Rename berbeza untuk serialize dan deserialize
-    #[serde(rename(serialize = "birthYear", deserialize = "birth_year"))]
-    tahun_lahir: u32,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-// Rename SEMUA field mengikut konvensyen
-#[serde(rename_all = "camelCase")]
-struct RekodPengguna {
-    nama_penuh:   String,   // → "namaFull"
-    no_telefon:   String,   // → "noTelefon"
-    tarikh_lahir: String,   // → "tarikhLahir"
-}
-
-fn main() {
-    let r = RekodPengguna {
-        nama_penuh:   "Ali Ahmad".into(),
-        no_telefon:   "012-345-6789".into(),
-        tarikh_lahir: "1990-01-15".into(),
-    };
-
-    println!("{}", serde_json::to_string_pretty(&r).unwrap());
-    // {
-    //   "namaFull": "Ali Ahmad",
-    //   "noTelefon": "012-345-6789",
-    //   "tarikhLahir": "1990-01-15"
-    // }
-}
-```
-
----
-
-## #[serde(skip)] & #[serde(default)]
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Pengguna {
-    nama:         String,
-    emel:         String,
-
-    #[serde(skip)]  // skip dalam KEDUA-DUA serialize DAN deserialize
-    kata_laluan:  String,
-
-    #[serde(skip_serializing)]  // skip semasa serialize sahaja
-    token_dalam:  String,
-
-    #[serde(skip_deserializing)] // skip semasa deserialize sahaja
-    id_sistem:    u32,
-
-    #[serde(default)]  // guna Default::default() kalau field tiada dalam JSON
-    aktif:        bool,
-
-    #[serde(default = "nilai_lalai_umur")]  // guna fungsi untuk default
-    umur:         u32,
-}
-
-fn nilai_lalai_umur() -> u32 { 18 }
-
-fn main() {
-    let p = Pengguna {
-        nama:        "Ali".into(),
-        emel:        "ali@test.com".into(),
-        kata_laluan: "rahsia123".into(),   // skip!
-        token_dalam: "tok_abc".into(),
-        id_sistem:   9999,
-        aktif:       true,
-        umur:        25,
-    };
-
-    let json = serde_json::to_string_pretty(&p).unwrap();
-    println!("Serialize:\n{}", json);
-    // kata_laluan dan token_dalam tidak akan muncul!
-
-    // Deserialize — id_sistem tidak diambil dari JSON
-    let json2 = r#"{"nama":"Siti","emel":"siti@test.com"}"#;
-    let siti: Pengguna = serde_json::from_str(json2).unwrap();
-    println!("\nDeserialize: {:?}", siti);
-    // aktif = false (default), umur = 18 (default function)
-}
-```
-
----
-
-## #[serde(flatten)] & #[serde(skip_serializing_if)]
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Meta {
-    dibuat_pada:     String,
-    dikemaskini_pada: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Artikel {
-    tajuk:   String,
-    kandungan: String,
-
-    #[serde(flatten)]  // field Meta "naik" ke level atas
-    meta: Meta,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Response<T> {
-    data: T,
-
-    #[serde(skip_serializing_if = "Option::is_none")]  // skip kalau None
-    ralat: Option<String>,
-
-    #[serde(skip_serializing_if = "Vec::is_empty")]    // skip kalau kosong
-    amaran: Vec<String>,
-}
-
-fn main() {
-    let artikel = Artikel {
-        tajuk:     "Hello Rust".into(),
-        kandungan: "Rust adalah hebat".into(),
-        meta: Meta {
-            dibuat_pada:     "2024-01-15".into(),
-            dikemaskini_pada: "2024-01-20".into(),
-        },
-    };
-
-    println!("{}", serde_json::to_string_pretty(&artikel).unwrap());
-    // meta fields akan "rata" dengan fields lain!
-    // {
-    //   "tajuk": "Hello Rust",
-    //   "kandungan": "Rust adalah hebat",
-    //   "dibuat_pada": "2024-01-15",       ← flatten!
-    //   "dikemaskini_pada": "2024-01-20"   ← flatten!
-    // }
-
-    let resp: Response<i32> = Response {
-        data: 42,
-        ralat: None,
-        amaran: vec![],
-    };
-    println!("{}", serde_json::to_string(&resp).unwrap());
-    // {"data":42}  ← ralat dan amaran di-skip!
-}
-```
-
----
-
-## Semua #[serde(...)] Attributes
-
-```rust
-// Pada struct/enum:
-#[serde(rename = "NewName")]           // rename
-#[serde(rename_all = "camelCase")]     // camelCase/snake_case/PascalCase/UPPER_SNAKE_CASE
-#[serde(deny_unknown_fields)]          // error kalau ada field extra
-#[serde(default)]                      // guna Default kalau field hilang
-#[serde(transparent)]                  // treat newtype struct seperti inner type
-#[serde(tag = "type")]                 // enum tagging
-#[serde(content = "data")]             // enum content field
-#[serde(untagged)]                     // enum tanpa tag
-
-// Pada field:
-#[serde(rename = "other_name")]
-#[serde(alias = "alt_name")]           // terima nama lain juga
-#[serde(default)]                      // nilai default
-#[serde(default = "fungsi")]           // custom default function
-#[serde(skip)]                         // skip dalam kedua-dua
-#[serde(skip_serializing)]             // skip serialize sahaja
-#[serde(skip_deserializing)]           // skip deserialize sahaja
-#[serde(skip_serializing_if = "...")]  // skip kalau condition
-#[serde(flatten)]                      // flatten nested struct
-#[serde(with = "modul")]               // custom ser/de functions
-#[serde(serialize_with = "fungsi")]    // custom serialize
-#[serde(deserialize_with = "fungsi")] // custom deserialize
-```
-
----
-
-# BAB 5: Option, Vec & Nested Types 📋
-
-## Option — Nullable Fields
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct ProfailPengguna {
-    nama:       String,
-    bio:        Option<String>,      // null atau string
-    no_telefon: Option<String>,
-    umur:       Option<u32>,
-}
-
-fn main() {
-    // Some → nilai JSON
-    // None → "null" dalam JSON
-    let p1 = ProfailPengguna {
-        nama:       "Ali".into(),
-        bio:        Some("Seorang developer Rust".into()),
-        no_telefon: None,
-        umur:       Some(25),
-    };
-
-    println!("{}", serde_json::to_string_pretty(&p1).unwrap());
-    // {
-    //   "nama": "Ali",
-    //   "bio": "Seorang developer Rust",
-    //   "no_telefon": null,    ← None jadi null
-    //   "umur": 25
-    // }
-
-    // Deserialize null → None, nilai → Some(x)
-    let json = r#"{"nama":"Siti","bio":null,"no_telefon":"012-3456789","umur":null}"#;
-    let siti: ProfailPengguna = serde_json::from_str(json).unwrap();
-    println!("{:?}", siti);
-    // bio: None, no_telefon: Some("012-3456789"), umur: None
-
-    // Skip null (tidak tunjuk "null" dalam JSON)
-    #[derive(Serialize, Deserialize)]
-    struct TanpaNullField {
-        nama: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        bio: Option<String>,
-    }
-
-    let t = TanpaNullField { nama: "Amin".into(), bio: None };
-    println!("{}", serde_json::to_string(&t).unwrap());
-    // {"nama":"Amin"}  ← tiada "bio":null!
-}
-```
-
----
-
-## Vec & Nested Structs
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Alamat {
-    jalan:  String,
-    bandar: String,
-    poskod: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Syarikat {
-    nama:    String,
-    alamat:  Alamat,            // nested struct
-    kakitangan: Vec<String>,    // array of strings
-    tahun_tubuh: u32,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct TindakBalas {
-    berjaya: bool,
-    data:    Vec<Syarikat>,     // array of nested structs
-    jumlah:  u32,
-}
-
-fn main() {
-    let json = r#"{
-        "berjaya": true,
-        "jumlah":  1,
-        "data": [{
-            "nama": "KADA",
-            "tahun_tubuh": 1967,
-            "alamat": {
-                "jalan":  "Jalan Hamzah",
-                "bandar": "Kota Bharu",
-                "poskod": "15000"
-            },
-            "kakitangan": ["Ali", "Siti", "Amin"]
-        }]
-    }"#;
-
-    let tindak_balas: TindakBalas = serde_json::from_str(json).unwrap();
-    println!("Syarikat: {}", tindak_balas.data[0].nama);
-    println!("Bandar:   {}", tindak_balas.data[0].alamat.bandar);
-    println!("Staff:    {:?}", tindak_balas.data[0].kakitangan);
-}
-```
-
----
-
-# BAB 6: Enum Serialization 🎭
-
-## Enum dengan Data
-
-```rust
-use serde::{Serialize, Deserialize};
-
-// DEFAULT — externally tagged
-#[derive(Debug, Serialize, Deserialize)]
-enum Arahan {
-    Berhenti,                          // → "Berhenti"
-    Gerak { x: i32, y: i32 },         // → {"Gerak":{"x":10,"y":20}}
-    Tulis(String),                     // → {"Tulis":"hello"}
-    TukarWarna(u8, u8, u8),           // → {"TukarWarna":[255,0,0]}
-}
-
-// INTERNALLY tagged — tag dalam object
-#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "jenis")]
-enum Haiwan {
-    Kucing { nama: String, warna: String },
-    Anjing { nama: String, baka: String },
-    // hanya untuk struct variants! bukan tuple/unit
-}
-
-// ADJACENTLY tagged — tag dan content berasingan
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "t", content = "c")]
-enum Nilai {
-    Nombor(f64),
-    Teks(String),
-    Senarai(Vec<i32>),
-}
-
-// UNTAGGED — cuba match pattern
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-enum FlexInput {
-    Nombor(i64),
-    Teks(String),
-    Senarai(Vec<i64>),
+enum Bayaran {
+    Kad { bulan: u8 },
 }
 
 fn main() {
-    // Externally tagged
-    let a = Arahan::Gerak { x: 10, y: 20 };
-    println!("{}", serde_json::to_string(&a).unwrap());
-    // {"Gerak":{"x":10,"y":20}}
-
-    // Internally tagged
-    let k = Haiwan::Kucing { nama: "Comel".into(), warna: "hitam".into() };
-    println!("{}", serde_json::to_string(&k).unwrap());
-    // {"jenis":"Kucing","nama":"Comel","warna":"hitam"}
-
-    // Adjacently tagged
-    let n = Nilai::Nombor(42.0);
-    println!("{}", serde_json::to_string(&n).unwrap());
-    // {"t":"Nombor","c":42.0}
-
-    // Untagged
-    let flex: FlexInput = serde_json::from_str("42").unwrap();
-    println!("{:?}", flex);  // Nombor(42)
-
-    let flex2: FlexInput = serde_json::from_str(r#""hello""#).unwrap();
-    println!("{:?}", flex2); // Teks("hello")
+    for teks in [r#"{"bulan":12,"jenis":"Kad"}"#, r#"{"jenis":"Kad","bulan":"Dis"}"#] {
+        match serde_json::from_str::<Bayaran>(teks) {
+            Ok(Bayaran::Kad { bulan }) => println!("bulan {bulan}"),
+            Err(e) => println!("{e}"),
+        }
+    }
 }
 ```
 
+```text
+bulan 12
+invalid type: string "Dis", expected u8
+```
+
+Jika enum itu ialah medan dalam struct lain, ada baris dan lajur, tetapi ia menunjuk ke tempat **selepas** objek itu, bukan ke `bulan`. `serde_path_to_error` pun berhenti pada nama medan luar.
+
+`flatten` dan `untagged` juga menyimpan dahulu. Dengan bentuk-bentuk ini, sebut sendiri rekod mana yang gagal.
+
+## Harga `Value`
+
+Kami mengira peruntukan memori semasa membaca 1000 rekod kecil (55 KB, tiga medan, dua daripadanya teks):
+
+| Sasaran | Peruntukan | Jumlah diminta |
+|---|---|---|
+| `Vec<Value>` di dalam `Value` | 6009 | 716 KB |
+| `Vec<struct>` dengan `String` | 2009 | 135 KB |
+| `Vec<struct>` dengan `Cow` yang dipinjam | 9 | 111 KB |
+
+`Value` menyimpan **nama medan** sekali lagi bagi setiap rekod. Struct tidak: nama medannya ialah kod.
+
 ---
 
-## 🧠 Brain Teaser #3
+# 🧪 Dari Salah ke Betul: 5 Ralat
 
-Apakah JSON yang dihasilkan untuk setiap pilihan tagging?
+## Ralat 1: Jenis di Dalam Terlupa Derive
 
-```rust
+```rust,compile_fail,E0277
+use serde::Serialize;
+
+struct Alamat {
+    bandar: String,
+}
+
 #[derive(Serialize)]
-enum Bentuk {
-    Bulatan { radius: f64 },
-}
-
-// Option A: default (external)
-// Option B: #[serde(tag = "jenis")]
-// Option C: #[serde(tag = "t", content = "d")]
-// Option D: #[serde(untagged)]
-
-let b = Bentuk::Bulatan { radius: 5.0 };
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```
-A (external, default):
-  {"Bulatan":{"radius":5.0}}
-  ↑ variant jadi key
-
-B (internal tag = "jenis"):
-  {"jenis":"Bulatan","radius":5.0}
-  ↑ tag masuk dalam object
-
-C (adjacent tag = "t", content = "d"):
-  {"t":"Bulatan","d":{"radius":5.0}}
-  ↑ tag dan data berasingan
-
-D (untagged):
-  {"radius":5.0}
-  ↑ tiada tag! hanya data — deserialize bergantung pada structure matching
-```
-
-**Panduan pilih:**
-- Default (external): Jelas, sesuai untuk API baru
-- Internal tag: Lebih natural, sesuai bila semua variant ada struct data
-- Adjacent: Untuk tuple variants atau mixed types
-- Untagged: Bila input boleh pelbagai format, tapi deserialize lebih rumit
-</details>
-
----
-
-# BAB 7: Custom Serialization 🔧
-
-## #[serde(with = "modul")]
-
-```rust
-use serde::{Serialize, Deserialize, Serializer, Deserializer};
-use serde::de::Error;
-
-// Serialize chrono DateTime sebagai timestamp
-mod timestamp_saat {
-    use serde::{Serializer, Deserializer, Deserialize};
-
-    pub fn serialize<S: Serializer>(
-        ts: &u64,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u64(*ts)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<u64, D::Error> {
-        u64::deserialize(deserializer)
-    }
-}
-
-// Custom serialize string sebagai huruf besar
-mod huruf_besar {
-    use serde::{Serializer, Deserializer, Deserialize};
-
-    pub fn serialize<S: Serializer>(
-        s: &str,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&s.to_uppercase())
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<String, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        Ok(s.to_lowercase())  // simpan dalam huruf kecil
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Peristiwa {
-    nama:          String,
-
-    #[serde(with = "huruf_besar")]
-    kategori:      String,   // disimpan kecil, diexport besar
-
-    #[serde(with = "timestamp_saat")]
-    masa_unix:     u64,
-}
-
-fn main() {
-    let p = Peristiwa {
-        nama:      "Login".into(),
-        kategori:  "keselamatan".into(),  // simpan kecil
-        masa_unix: 1705276800,
-    };
-
-    let json = serde_json::to_string_pretty(&p).unwrap();
-    println!("{}", json);
-    // kategori akan jadi "KESELAMATAN" dalam JSON
-
-    let json2 = r#"{"nama":"Logout","kategori":"AUDIT","masa_unix":1705280400}"#;
-    let e: Peristiwa = serde_json::from_str(json2).unwrap();
-    println!("{:?}", e);
-    // kategori akan jadi "audit" (lowercase) dalam struct
-}
-```
-
----
-
-## Custom Serialize & Deserialize Penuh
-
-```rust
-use serde::{Serialize, Serializer, Deserialize, Deserializer};
-use serde::de::{self, Visitor};
-use std::fmt;
-
-// Custom type — Ringgit selalu ada 2 desimal, simpan sebagai integer (sen)
-#[derive(Debug, PartialEq)]
-struct Ringgit(u64); // dalam sen (100 = RM1.00)
-
-impl Serialize for Ringgit {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        // Serialize sebagai float: 100 sen → 1.00
-        let ringgit = self.0 as f64 / 100.0;
-        s.serialize_f64(ringgit)
-    }
-}
-
-struct RinggitVisitor;
-
-impl<'de> Visitor<'de> for RinggitVisitor {
-    type Value = Ringgit;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "nilai Ringgit sebagai nombor")
-    }
-
-    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Ringgit, E> {
-        Ok(Ringgit((v * 100.0).round() as u64))
-    }
-
-    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Ringgit, E> {
-        Ok(Ringgit(v * 100)) // andaikan input dalam RM, bukan sen
-    }
-}
-
-impl<'de> Deserialize<'de> for Ringgit {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_f64(RinggitVisitor)
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Invois {
-    item:   String,
-    harga:  Ringgit,
-}
-
-fn main() {
-    let inv = Invois { item: "Beras 5kg".into(), harga: Ringgit(1290) };
-    let json = serde_json::to_string(&inv).unwrap();
-    println!("{}", json); // {"item":"Beras 5kg","harga":12.9}
-
-    let json2 = r#"{"item":"Minyak","harga":6.50}"#;
-    let inv2: Invois = serde_json::from_str(json2).unwrap();
-    println!("{:?}", inv2); // harga: Ringgit(650)
-    println!("Harga: {}sen = RM{:.2}", inv2.harga.0, inv2.harga.0 as f64/100.0);
-}
-```
-
----
-
-# BAB 8: TOML & Format Lain 📄
-
-## TOML — Konfigurasi
-
-```toml
-# Cargo.toml
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-toml  = "0.9"
-```
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AppConfig {
-    app:      AppSection,
-    database: DbSection,
-    logging:  LogSection,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct AppSection {
-    nama:    String,
-    versi:   String,
-    port:    u16,
-    debug:   bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct DbSection {
-    host:     String,
-    port:     u16,
-    nama_db:  String,
-    pool_max: u32,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct LogSection {
-    tahap:     String,
-    ke_fail:   bool,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Parse dari TOML string
-    let toml_str = r#"
-        [app]
-        nama    = "KADA API"
-        versi   = "2.1.0"
-        port    = 8080
-        debug   = false
-
-        [database]
-        host     = "localhost"
-        port     = 5432
-        nama_db  = "kada_db"
-        pool_max = 20
-
-        [logging]
-        tahap   = "INFO"
-        ke_fail = true
-    "#;
-
-    let config: AppConfig = toml::from_str(toml_str)?;
-    println!("{:?}", config);
-    println!("App: {}:{}", config.app.nama, config.app.port);
-    println!("DB:  {}:{}/{}", config.database.host, config.database.port, config.database.nama_db);
-
-    // Serialize ke TOML
-    let toml_output = toml::to_string_pretty(&config)?;
-    println!("\nTOML output:\n{}", toml_output);
-
-    // Baca dari fail
-    std::fs::write("app_config.toml", toml_str)?;
-    let kandungan = std::fs::read_to_string("app_config.toml")?;
-    let config2: AppConfig = toml::from_str(&kandungan)?;
-    println!("Dari fail: {}", config2.app.versi);
-    std::fs::remove_file("app_config.toml")?;
-
-    Ok(())
-}
-```
-
----
-
-## CSV dengan csv crate
-
-```toml
-[dependencies]
-csv   = "1"
-serde = { version = "1", features = ["derive"] }
-```
-
-```rust
-use serde::{Serialize, Deserialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Rekod {
-    nama:     String,
-    bahagian: String,
-    gaji:     f64,
-}
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Tulis CSV
-    let rekod = vec![
-        Rekod { nama: "Ali".into(),  bahagian: "ICT".into(),      gaji: 4500.0 },
-        Rekod { nama: "Siti".into(), bahagian: "Kewangan".into(), gaji: 3800.0 },
-        Rekod { nama: "Amin".into(), bahagian: "HR".into(),        gaji: 4200.0 },
-    ];
-
-    let mut penulis = csv::Writer::from_path("pekerja.csv")?;
-    for r in &rekod {
-        penulis.serialize(r)?;
-    }
-    penulis.flush()?;
-    println!("CSV ditulis!");
-
-    // Baca CSV
-    let mut pembaca = csv::Reader::from_path("pekerja.csv")?;
-    println!("\nISI CSV:");
-    for hasil in pembaca.deserialize() {
-        let r: Rekod = hasil?;
-        println!("  {} ({}) — RM{:.2}", r.nama, r.bahagian, r.gaji);
-    }
-
-    std::fs::remove_file("pekerja.csv")?;
-    Ok(())
-}
-```
-
----
-
-# BAB 9: Pattern Lanjutan 🎯
-
-## Generic Struct dengan Serde
-
-```rust
-use serde::{Serialize, Deserialize};
-
-// Generic Response wrapper — standard API pattern
-#[derive(Debug, Serialize, Deserialize)]
-struct ApiResponse<T> {
-    berjaya: bool,
-    mesej:   String,
-    data:    Option<T>,
-    ralat:   Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    fn ok(data: T) -> Self {
-        ApiResponse {
-            berjaya: true,
-            mesej:   "Berjaya".into(),
-            data:    Some(data),
-            ralat:   None,
-        }
-    }
-}
-
-// Respons gagal tiada data: letak dalam impl ApiResponse<()> supaya
-// `ApiResponse::gagal(..)` tak perlu teka jenis T (elak error E0283)
-impl ApiResponse<()> {
-    fn gagal(mesej: &str) -> Self {
-        ApiResponse {
-            berjaya: false,
-            mesej:   mesej.into(),
-            data:    None,
-            ralat:   Some(mesej.into()),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Pengguna { nama: String, emel: String }
-
-fn main() {
-    let resp = ApiResponse::ok(Pengguna {
-        nama: "Ali".into(),
-        emel: "ali@test.com".into(),
-    });
-    println!("{}", serde_json::to_string_pretty(&resp).unwrap());
-    // {
-    //   "berjaya": true,
-    //   "mesej": "Berjaya",
-    //   "data": {"nama":"Ali","emel":"ali@test.com"},
-    //   "ralat": null
-    // }
-
-    let resp_gagal: ApiResponse<()> = ApiResponse::gagal("Pengguna tidak dijumpai");
-    println!("{}", serde_json::to_string_pretty(&resp_gagal).unwrap());
-}
-```
-
----
-
-## Partial Deserialization
-
-```rust
-use serde::{Deserialize};
-use serde_json::Value;
-
-// Ambil subset field sahaja dari JSON besar
-#[derive(Debug, Deserialize)]
-struct RingkasanSahaja {
-    id:   u32,
-    nama: String,
-    // field lain diabaikan!
-}
-
-fn main() {
-    let json_besar = r#"{
-        "id":          1,
-        "nama":        "Ali Ahmad",
-        "emel":        "ali@test.com",
-        "no_telefon":  "012-345-6789",
-        "alamat":      {"jalan": "...", "bandar": "KL"},
-        "metadata":    {"dibuat": "2024-01-15", "dikemaskini": "2024-01-20"},
-        "permissions": ["read", "write", "admin"]
-    }"#;
-
-    // Ambil subset sahaja — field lain diabaikan
-    let ringkasan: RingkasanSahaja = serde_json::from_str(json_besar).unwrap();
-    println!("{:?}", ringkasan);
-
-    // Atau guna Value untuk akses dinamik
-    let v: Value = serde_json::from_str(json_besar).unwrap();
-    println!("Bandar: {}", v["alamat"]["bandar"]);
-    println!("Perm[0]: {}", v["permissions"][0]);
-}
-```
-
----
-
-## Validate Semasa Deserialize
-
-```rust
-use serde::{Deserialize, Deserializer};
-use serde::de::Error;
-
-fn deserialize_emel<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    let s = String::deserialize(d)?;
-    if s.contains('@') && s.contains('.') {
-        Ok(s)
-    } else {
-        Err(D::Error::custom(format!("Emel tidak sah: {}", s)))
-    }
-}
-
-fn deserialize_umur<'de, D: Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-    let umur = u32::deserialize(d)?;
-    if umur < 18 || umur > 120 {
-        Err(D::Error::custom(format!("Umur {} tidak munasabah (18-120)", umur)))
-    } else {
-        Ok(umur)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct DaftarMasuk {
-    #[serde(deserialize_with = "deserialize_emel")]
-    emel: String,
-
-    #[serde(deserialize_with = "deserialize_umur")]
-    umur: u32,
-
-    nama: String,
-}
-
-fn main() {
-    // Emel betul
-    let ok = r#"{"emel":"ali@test.com","umur":25,"nama":"Ali"}"#;
-    match serde_json::from_str::<DaftarMasuk>(ok) {
-        Ok(d)  => println!("✔ {:?}", d),
-        Err(e) => println!("✘ {}", e),
-    }
-
-    // Emel salah
-    let bad_email = r#"{"emel":"bukan-emel","umur":25,"nama":"Ali"}"#;
-    match serde_json::from_str::<DaftarMasuk>(bad_email) {
-        Ok(d)  => println!("✔ {:?}", d),
-        Err(e) => println!("✘ {}", e), // ← error!
-    }
-
-    // Umur tidak munasabah
-    let bad_age = r#"{"emel":"ali@test.com","umur":200,"nama":"Ali"}"#;
-    match serde_json::from_str::<DaftarMasuk>(bad_age) {
-        Ok(d)  => println!("✔ {:?}", d),
-        Err(e) => println!("✘ {}", e), // ← error!
-    }
-}
-```
-
----
-
-## 🧠 Brain Teaser #4
-
-Bagaimana serialize `HashMap<String, Vec<i32>>` ke JSON dan parse semula?
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```rust
-use std::collections::HashMap;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // HashMap<String, Vec<i32>> boleh serialize terus!
-    let mut data: HashMap<String, Vec<i32>> = HashMap::new();
-    data.insert("pagi".into(),  vec![8, 9, 10]);
-    data.insert("tengah".into(), vec![12, 13]);
-    data.insert("petang".into(), vec![14, 15, 16, 17]);
-
-    // Serialize → JSON object dengan array values
-    let json = serde_json::to_string_pretty(&data)?;
-    println!("{}", json);
-    // {
-    //   "pagi": [8, 9, 10],
-    //   "tengah": [12, 13],
-    //   "petang": [14, 15, 16, 17]
-    // }
-
-    // Deserialize balik
-    let balik: HashMap<String, Vec<i32>> = serde_json::from_str(&json)?;
-    println!("pagi: {:?}", balik["pagi"]); // [8, 9, 10]
-
-    Ok(())
-}
-```
-
-`HashMap`, `Vec`, `String`, semua primitive types — semuanya implement `Serialize/Deserialize` secara automatik dalam standard library!
-</details>
-
----
-
-# BAB 10: Mini Project — KADA Config & API 🏗️
-
-```rust
-use serde::{Serialize, Deserialize};
-use std::collections::HashMap;
-use std::fs;
-
-// ─── Config Types ─────────────────────────────────────────────
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct KadaConfig {
-    aplikasi: AplikasiConfig,
-    pangkalan_data: PangkalanDataConfig,
-    keselamatan: KeselamatanConfig,
-    ciri: CiriConfig,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct AplikasiConfig {
-    nama:    String,
-    versi:   String,
-    port:    u16,
-    debug:   bool,
-    #[serde(default = "lalai_pekerja")]
-    pekerja: u32,
-}
-
-fn lalai_pekerja() -> u32 { 4 }
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct PangkalanDataConfig {
-    url:      String,
-    #[serde(default = "lalai_pool")]
-    pool_min: u32,
-    #[serde(default = "lalai_pool_max")]
-    pool_max: u32,
-    ssl:      bool,
-}
-
-fn lalai_pool() -> u32 { 2 }
-fn lalai_pool_max() -> u32 { 20 }
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct KeselamatanConfig {
-    jwt_rahsia:    String,
-    token_tempoh:  u64,     // dalam saat
-    cors_asal:     Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(rename_all = "snake_case")]
-struct CiriConfig {
-    gps_aktif:         bool,
-    selfie_aktif:      bool,
-    notifikasi_aktif:  bool,
-    kehadiran_radius:  f64,  // km
-}
-
-// ─── API Types ────────────────────────────────────────────────
-
-#[derive(Debug, Serialize, Deserialize)]
-struct ApiResponse<T: Serialize> {
-    berjaya: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data:    Option<T>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mesej:   Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ralat:   Option<String>,
-}
-
-impl<T: Serialize> ApiResponse<T> {
-    fn ok(data: T) -> Self {
-        ApiResponse { berjaya: true, data: Some(data), mesej: None, ralat: None }
-    }
-    fn ok_dengan_mesej(data: T, mesej: &str) -> Self {
-        ApiResponse {
-            berjaya: true,
-            data: Some(data),
-            mesej: Some(mesej.into()),
-            ralat: None,
-        }
-    }
-}
-
-impl ApiResponse<()> {
-    fn gagal(ralat: &str) -> Self {
-        ApiResponse { berjaya: false, data: None, mesej: None, ralat: Some(ralat.into()) }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
 struct Pekerja {
-    id:           u32,
-    nama:         String,
-    no_pekerja:   String,
-    bahagian:     String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    emel:         Option<String>,
-    aktif:        bool,
+    nama: String,
+    alamat: Alamat,
+}
+
+fn main() {
+    let p = Pekerja { nama: "Siti".into(), alamat: Alamat { bandar: "Ipoh".into() } };
+    println!("{}", serde_json::to_string(&p).unwrap());
+}
+```
+
+```text
+error[E0277]: the trait bound `Alamat: serde::Serialize` is not satisfied
+    --> src\main.rs:7:10
+     |
+   7 | #[derive(Serialize)]
+     |          ^^^^^^^^^ unsatisfied trait bound
+help: the trait `Serialize` is not implemented for `Alamat`
+     = note: for local types consider adding `#[derive(serde::Serialize)]` to your `Alamat` type
+     = note: for types from other crates check whether the crate offers a `serde` feature flag
+```
+
+**Kenapa:** derive pada `Pekerja` tidak menurun ke `Alamat`.
+
+**Betulkan:** `#[derive(Serialize)]` pada `Alamat`. Jika jenis itu daripada crate lain, cari feature `serde` crate itu: `cargo add uuid --features serde`.
+
+## Ralat 2: Jenis Sasaran Tidak Diketahui
+
+```rust,compile_fail,E0283
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Barang {
+    kod: String,
+}
+
+fn main() {
+    let b = serde_json::from_str(r#"{"kod":"A1"}"#).unwrap();
+    println!("{b:?}");
+}
+```
+
+```text
+error[E0283]: type annotations needed
+    --> src\main.rs:9:9
+     |
+   9 |     let b = serde_json::from_str(r#"{"kod":"A1"}"#).unwrap();
+     |         ^   --------------------------------------- type must be known at this point
+```
+
+**Kenapa:** `Barang` wujud, tetapi tiada baris yang mengatakan anda mahukannya.
+
+**Betulkan:** `let b: Barang = …`.
+
+## Ralat 3: Enum Tanpa Lalai
+
+```rust,compile_fail,E0277
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+enum Tahap {
+    Rendah,
+    Tinggi,
+}
+
+#[derive(Debug, Deserialize)]
+struct Tetapan {
+    #[serde(default)]
+    tahap: Tahap,
+}
+
+fn main() {
+    println!("{:?}", toml::from_str::<Tetapan>(""));
+}
+```
+
+```text
+error[E0277]: the trait bound `Tahap: Default` is not satisfied
+  --> src\main.rs:11:5
+   |
+11 |     #[serde(default)]
+   |     ^ the trait `Default` is not implemented for `Tahap`
+help: consider annotating `Tahap` with `#[derive(Default)]`
+```
+
+**Kenapa:** `#[serde(default)]` memanggil `Default::default()`. Enum tidak mempunyai lalai yang jelas.
+
+**Betulkan:** `#[derive(Default)]` pada `Tahap`, dan `#[default]` pada satu varian. Pilih yang paling **selamat**, bukan yang paling kerap.
+
+## Ralat 4: Varian Tuple dalam Enum Bertag
+
+```rust,compile_fail
+use serde::Serialize;
+
+#[derive(Serialize)]
+#[serde(tag = "jenis")]
+enum Bayaran {
+    Tunai,
+    Kad(String, u32),
+}
+
+fn main() {
+    println!("{}", serde_json::to_string(&Bayaran::Kad("4242".into(), 12)).unwrap());
+    println!("{}", serde_json::to_string(&Bayaran::Tunai).unwrap());
+}
+```
+
+```text
+error: #[serde(tag = "...")] cannot be used with tuple variants
+ --> src\main.rs:7:5
+  |
+7 |     Kad(String, u32),
+  |     ^^^^^^^^^^^^^^^^
+```
+
+**Kenapa:** tag duduk di sebelah medan lain dalam objek yang sama. Medan tuple tiada nama, jadi tiada kunci untuknya.
+
+**Betulkan:** beri nama: `Kad { akhir: String, bulan: u32 }`. Atau tambah `content = "data"`.
+
+## Ralat 5: Meminjam daripada Fail
+
+```rust,compile_fail
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Barang<'a> {
+    kod: &'a str,
+}
+
+fn main() {
+    let fail = std::io::Cursor::new(r#"{"kod":"A1"}"#); // berpura-pura menjadi fail
+    let b: Barang = serde_json::from_reader(fail).unwrap();
+    println!("{b:?}");
+}
+```
+
+```text
+error: implementation of `Deserialize` is not general enough
+  --> src\main.rs:10:21
+   |
+10 |     let b: Barang = serde_json::from_reader(fail).unwrap();
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ implementation of `Deserialize` is not general enough
+   = note: `Barang<'_>` must implement `Deserialize<'0>`, for any lifetime `'0`...
+   = note: ...but `Barang<'_>` actually implements `Deserialize<'1>`, for some specific lifetime `'1`
+```
+
+**Kenapa:** `from_reader` membaca sedikit demi sedikit, dan membuang apa yang sudah dibaca. Tiada teks penuh untuk dipinjam. Fungsi generik yang menulis `T: DeserializeOwned` meminta perkara yang sama: jenis yang tidak meminjam.
+
+**Betulkan:** `kod: String`. Atau baca seluruh fail ke dalam `String` dahulu, kemudian `from_str`.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Soalan | Jawapan |
+|---|---|
+| …JSON ada komen `//`? | Ralat. JSON tiada komen. TOML ada: `#`. |
+| …fail bermula dengan BOM (Notepad lama)? | `serde_json` menolak: `expected value at line 1 column 1`. `toml` menerimanya. |
+| …JSON bersarang terlalu dalam? | `recursion limit exceeded`. Had lalai melindungi stack anda. |
+| …saya tukar nama medan struct? | Data lama berhenti dibaca. `alias` dengan nama lama membaikinya. Pembaca lama bagi data **baharu** masih rosak. |
+| …saya tambah medan baharu? | Rekod lama gagal dengan `missing field`. Beri `Option` atau `default`. |
+| …versi lama membaca rekod baharu, kemudian menyimpannya? | Medan baharu **hilang**. Bertolak ansur bukan bermakna memelihara. |
+| …tag tidak dikenali? | ``unknown variant `Z`, expected `A` ``, melainkan ada `#[serde(other)]`. |
+| …saya perlukan `Serialize` dan `try_from`? | Derive kedua-duanya. `into = "Mentah"` hanya perlu jika bentuk keluar berbeza daripada struct anda, dan jenis itu mesti `Clone`. |
+
+---
+
+# 🏗️ Makmal: Kaunter Kedai
+
+Sebuah kedai membaca `tetapan.toml`, menerima pesanan JSON, dan menjawab dengan JSON. Kod ini compile, tiada amaran, dan menerima semua data yang betul. Ia juga menerima banyak data yang salah.
+
+## Kod Permulaan
+
+`cargo new kedai`, kemudian:
+
+```bash
+cargo add serde --features derive
+cargo add serde_json toml
+```
+
+`src/main.rs`:
+
+```rust
+//! Kedai: tetapan TOML masuk, pesanan JSON masuk, jawapan JSON keluar.
+
+use serde::{Deserialize, Serialize};
+
+// ─── tetapan.toml ─────────────────────────────────────────────
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Tetapan {
+    port: u16,
+    had_mb: u32,
+}
+
+fn baca_tetapan(teks: &str) -> Result<Tetapan, String> {
+    toml::from_str(teks).map_err(|e| e.to_string())
+}
+
+// ─── Pesanan daripada pelayar ─────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Pesanan {
+    kuantiti: u32,
+    bayaran: Bayaran,
+}
+
+/// "tunai", "kad" (dengan no_akhir), atau "fpx" (dengan bank)
+#[derive(Debug, Serialize, Deserialize)]
+struct Bayaran {
+    jenis: String,
+    no_akhir: Option<String>,
+    bank: Option<String>,
+}
+
+fn terima(teks: &str) -> Result<Pesanan, String> {
+    serde_json::from_str(teks).map_err(|e| e.to_string())
+}
+
+// ─── Pengguna: disimpan, dan ditunjukkan ──────────────────────
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Pengguna {
+    nama: String,
+    hash: String,
+    peranan: Peranan,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DaftarKehadiran {
-    id_pekerja:  u32,
-    latitud:     f64,
-    longitud:    f64,
-    masa:        String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    selfie_url:  Option<String>,
+#[serde(rename_all = "snake_case")]
+enum Peranan {
+    Pelanggan,
+    Admin,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RekodKehadiran {
-    id:          u32,
-    id_pekerja:  u32,
-    masa_masuk:  String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    masa_keluar: Option<String>,
-    lokasi:      Lokasi,
-    status:      StatusKehadiran,
+/// Rekod untuk storan kita sendiri.
+fn simpan(p: &Pengguna) -> Result<String, String> {
+    serde_json::to_string(p).map_err(|e| e.to_string())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct Lokasi {
-    lat: f64,
-    lon: f64,
+fn muat(teks: &str) -> Result<Pengguna, String> {
+    serde_json::from_str(teks).map_err(|e| e.to_string())
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-enum StatusKehadiran {
-    DalamKawasan,
-    LuarKawasan,
-    TidakPasti,
+/// Jawapan kepada pelayar.
+fn jawab(p: &Pengguna) -> Result<String, String> {
+    serde_json::to_string(p).map_err(|e| e.to_string())
 }
 
-// ─── Simulasi API ─────────────────────────────────────────────
+// ─── Pemeriksa: jangan ubah ───────────────────────────────────
 
-fn dapatkan_senarai_pekerja() -> ApiResponse<Vec<Pekerja>> {
-    let pekerja = vec![
-        Pekerja {
-            id: 1, nama: "Ali Ahmad".into(), no_pekerja: "KADA001".into(),
-            bahagian: "ICT".into(), emel: Some("ali@example.com".into()), aktif: true,
-        },
-        Pekerja {
-            id: 2, nama: "Siti Hawa".into(), no_pekerja: "KADA002".into(),
-            bahagian: "HR".into(), emel: None, aktif: true,
-        },
-        Pekerja {
-            id: 3, nama: "Amin Razak".into(), no_pekerja: "KADA003".into(),
-            bahagian: "Kewangan".into(), emel: Some("amin@example.com".into()), aktif: false,
-        },
+fn ditolak<T>(hasil: Result<T, String>, sebut: &str) -> bool {
+    hasil.is_err_and(|e| e.contains(sebut))
+}
+
+/// Dibaca, ditulis semula, dan masih sama?
+fn pusing_balik(teks: &str) -> bool {
+    let Ok(pesanan) = terima(teks) else { return false };
+    let keluar = serde_json::to_value(&pesanan).ok();
+    keluar.is_some() && keluar == serde_json::from_str(teks).ok()
+}
+
+fn main() {
+    let ejaan = baca_tetapan("port = 9000\nhad_mbb = 50");
+    let separuh = baca_tetapan("had_mb = 50");
+
+    let tunai = r#"{"kuantiti":2,"bayaran":{"jenis":"tunai"}}"#;
+    let kad = r#"{"kuantiti":1,"bayaran":{"jenis":"kad","no_akhir":"4242"}}"#;
+    let fpx = r#"{"kuantiti":99,"bayaran":{"jenis":"fpx","bank":"Bank Contoh"}}"#;
+    let sah = [tunai, kad, fpx].iter().all(|p| pusing_balik(p));
+    let kad_kosong = terima(&kad.replace(r#","no_akhir":"4242""#, ""));
+    let beli = |n: u32| terima(&tunai.replace(":2,", &format!(":{n},")));
+    let bitcoin = terima(&tunai.replace("tunai", "bitcoin"));
+
+    let siti = r#"{"nama":"Siti","hash":"$argon2id$x","peranan":"admin"}"#;
+    let bocor = muat(siti).and_then(|p| jawab(&p)).map_or(true, |j| j.contains("hash") || j.contains("argon"));
+    let dikenali = muat(siti).and_then(|p| jawab(&p)).is_ok_and(|j| j.contains("Siti") && j.contains("admin"));
+    let kekal = muat(siti).and_then(|p| simpan(&p)).is_ok_and(|s| s.contains("$argon2id$x"));
+
+    let lama = muat(r#"{"nama":"Ali","hash":"h"}"#);
+    let baharu = muat(r#"{"nama":"Ali","hash":"h","peranan":"pelanggan","telefon":"012"}"#);
+
+    let semakan = [
+        ("tetapan: ejaan salah ditolak", ditolak(ejaan, "had_mbb")),
+        ("tetapan: medan yang tiada mendapat lalai kedai", separuh.is_ok_and(|t| t.port == 8080 && t.had_mb == 50)),
+        ("bayaran: kad mesti ada nombor", sah && ditolak(kad_kosong, "no_akhir") && ditolak(bitcoin, "bitcoin")),
+        ("kuantiti: 1 hingga 99", beli(1).is_ok() && beli(99).is_ok() && beli(0).is_err() && beli(100).is_err()),
+        ("hash disimpan, tetapi tidak dihantar", kekal && dikenali && !bocor),
+        ("rekod lama dan baharu masih dibaca", baharu.is_ok() && lama.is_ok_and(|p| matches!(p.peranan, Peranan::Pelanggan))),
     ];
-    ApiResponse::ok(pekerja)
-}
-
-fn daftar_kehadiran(input: DaftarKehadiran) -> Result<ApiResponse<RekodKehadiran>, String> {
-    // Validate radius (simulasi)
-    let jarak = jarak_haversine(
-        input.latitud, input.longitud,
-        6.0538, 102.2503 // koordinat KADA
-    );
-
-    let status = if jarak <= 1.0 {
-        StatusKehadiran::DalamKawasan
-    } else if jarak <= 2.0 {
-        StatusKehadiran::TidakPasti
-    } else {
-        StatusKehadiran::LuarKawasan
-    };
-
-    let rekod = RekodKehadiran {
-        id:          1001,
-        id_pekerja:  input.id_pekerja,
-        masa_masuk:  input.masa,
-        masa_keluar: None,
-        lokasi:      Lokasi { lat: input.latitud, lon: input.longitud },
-        status,
-    };
-
-    Ok(ApiResponse::ok_dengan_mesej(rekod, "Kehadiran berjaya direkodkan"))
-}
-
-fn jarak_haversine(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
-    let dlat = (lat2 - lat1).to_radians();
-    let dlon = (lon2 - lon1).to_radians();
-    let a = (dlat/2.0).sin().powi(2)
-          + lat1.to_radians().cos() * lat2.to_radians().cos()
-          * (dlon/2.0).sin().powi(2);
-    6371.0 * 2.0 * a.sqrt().atan2((1.0-a).sqrt())
-}
-
-// ─── Main ──────────────────────────────────────────────────────
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("=== KADA Mobile API Demo ===\n");
-
-    // 1. Load config dari TOML
-    let config_toml = r#"
-        [aplikasi]
-        nama    = "KADA Mobile API"
-        versi   = "2.1.0"
-        port    = 8080
-        debug   = false
-
-        [pangkalan_data]
-        url     = "mysql://localhost/kada_db"
-        ssl     = true
-
-        [keselamatan]
-        jwt_rahsia   = "super_secret_key_production"
-        token_tempoh = 86400
-        cors_asal    = ["https://app.example.com", "http://localhost:3000"]
-
-        [ciri]
-        gps_aktif        = true
-        selfie_aktif     = true
-        notifikasi_aktif = false
-        kehadiran_radius = 1.0
-    "#;
-
-    let config: KadaConfig = toml::from_str(config_toml)?;
-    println!("✔ Config dimuatkan: {} v{}", config.aplikasi.nama, config.aplikasi.versi);
-    println!("  Port: {}", config.aplikasi.port);
-    println!("  GPS: {}, Selfie: {}", config.ciri.gps_aktif, config.ciri.selfie_aktif);
-
-    // 2. GET /api/pekerja
-    println!("\n--- GET /api/pekerja ---");
-    let resp_senarai = dapatkan_senarai_pekerja();
-    let json = serde_json::to_string_pretty(&resp_senarai)?;
-    println!("{}", json);
-
-    // 3. POST /api/kehadiran/masuk — dalam kawasan
-    println!("\n--- POST /api/kehadiran/masuk (dalam kawasan) ---");
-    let input_json = r#"{
-        "idPekerja":  1,
-        "latitud":    6.0540,
-        "longitud":   102.2510,
-        "masa":       "2024-01-15T08:00:00",
-        "selfieUrl":  null
-    }"#;
-
-    let input: DaftarKehadiran = serde_json::from_str(input_json)?;
-    match daftar_kehadiran(input) {
-        Ok(resp) => println!("{}", serde_json::to_string_pretty(&resp)?),
-        Err(e)   => println!("Error: {}", e),
+    for (nama, lulus) in &semakan {
+        println!("[{}] {nama}", if *lulus { "x" } else { " " });
     }
-
-    // 4. POST /api/kehadiran/masuk — luar kawasan
-    println!("\n--- POST /api/kehadiran/masuk (luar kawasan) ---");
-    let input_luar = DaftarKehadiran {
-        id_pekerja: 2,
-        latitud:    3.1570,
-        longitud:   101.7120,
-        masa:       "2024-01-15T08:05:00".into(),
-        selfie_url: None,
-    };
-    match daftar_kehadiran(input_luar) {
-        Ok(resp) => println!("{}", serde_json::to_string_pretty(&resp)?),
-        Err(e)   => println!("Error: {}", e),
-    }
-
-    // 5. Save config ke JSON
-    println!("\n--- Save config ke JSON ---");
-    let config_json = serde_json::to_string_pretty(&config)?;
-    fs::write("kada_config.json", &config_json)?;
-    println!("✔ Config disimpan ke kada_config.json");
-
-    // Load semula dari JSON
-    let loaded: KadaConfig = serde_json::from_str(&config_json)?;
-    println!("✔ Config dimuatkan semula: {}", loaded.aplikasi.nama);
-
-    fs::remove_file("kada_config.json")?;
-    Ok(())
+    println!("{}/{} lulus", semakan.iter().filter(|(_, l)| *l).count(), semakan.len());
 }
 ```
 
+```text
+[ ] tetapan: ejaan salah ditolak
+[ ] tetapan: medan yang tiada mendapat lalai kedai
+[ ] bayaran: kad mesti ada nombor
+[ ] kuantiti: 1 hingga 99
+[ ] hash disimpan, tetapi tidak dihantar
+[ ] rekod lama dan baharu masih dibaca
+0/6 lulus
+```
+
+## Tugasan
+
+Ubah jenis, attribute dan `jawab()`, dan tambah `impl` atau jenis baharu jika perlu. Jangan ubah pemeriksa. Semakan boleh diselesaikan dalam mana-mana susunan.
+
+1. **Ejaan salah.** `had_mbb` mesti menjadi ralat.
+2. **Lalai kedai.** Medan yang tiada mendapat port 8080 dan had 5 MB, bukan 0.
+3. **Bayaran.** Kad tanpa `no_akhir`, dan jenis yang tidak dikenali, mesti ditolak. JSON yang sah mesti keluar **sama** seperti ia masuk.
+4. **Kuantiti.** 1 hingga 99 sahaja.
+5. **Hash.** `simpan` mesti mengekalkannya. `jawab` mesti tidak menghantarnya.
+6. **Rekod lama dan baharu.** Rekod tanpa `peranan` ialah pelanggan. Rekod dengan medan yang belum anda kenal masih dibaca.
+
+<details>
+<summary>💡 Petunjuk 1: bayaran</summary>
+
+`skip_serializing_if = "Option::is_none"` membaiki JSON yang keluar. Adakah ia menolak kad tanpa nombor? Fikirkan jenis yang **tidak boleh** mewakili kad tanpa nombor. [Bab 4](#bab-4-enum--salah-satu-daripada-ini-).
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: hash</summary>
+
+`#[serde(skip)]` dan `#[serde(skip_serializing)]` kedua-duanya gagal, kerana `simpan` dan `jawab` menggunakan struct yang sama.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: tugasan 1 dan 6 kelihatan bercanggah</summary>
+
+Siapa yang menulis setiap fail itu? [Jadual Bab 2](#bila-perlu-ketat).
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan semuanya di antara `use serde::…` dan pemeriksa:
+
+```rust,ignore
+// ─── tetapan.toml ─────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Tetapan {
+    port: u16,
+    had_mb: u32,
+}
+
+/// Nilai lalai kedai. `derive(Default)` akan memberi port 0.
+impl Default for Tetapan {
+    fn default() -> Self {
+        Tetapan { port: 8080, had_mb: 5 }
+    }
+}
+
+fn baca_tetapan(teks: &str) -> Result<Tetapan, String> {
+    toml::from_str(teks).map_err(|e| e.to_string())
+}
+
+// ─── Pesanan daripada pelayar ─────────────────────────────────
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Pesanan {
+    kuantiti: Kuantiti,
+    bayaran: Bayaran,
+}
+
+/// 1 hingga 99. Satu-satunya jalan masuk daripada JSON ialah `try_from`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(try_from = "u32")]
+struct Kuantiti(u32);
+
+impl TryFrom<u32> for Kuantiti {
+    type Error = String;
+
+    fn try_from(n: u32) -> Result<Self, String> {
+        match n {
+            1..=99 => Ok(Kuantiti(n)),
+            _ => Err(format!("kuantiti {n}, sepatutnya 1 hingga 99")),
+        }
+    }
+}
+
+/// Setiap cara bayaran membawa medannya sendiri. `Kad` tanpa nombor tidak wujud.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "jenis", rename_all = "snake_case")]
+enum Bayaran {
+    Tunai,
+    Kad { no_akhir: String },
+    Fpx { bank: String },
+}
+
+fn terima(teks: &str) -> Result<Pesanan, String> {
+    serde_json::from_str(teks).map_err(|e| e.to_string())
+}
+
+// ─── Pengguna: disimpan, dan ditunjukkan ──────────────────────
+
+/// Bentuk dalam storan. Tiada `deny_unknown_fields`: versi baharu mungkin menambah medan.
+#[derive(Debug, Serialize, Deserialize)]
+struct Pengguna {
+    nama: String,
+    hash: String,
+    #[serde(default)]
+    peranan: Peranan,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Peranan {
+    #[default] // rekod lama mendapat kuasa yang paling sedikit
+    Pelanggan,
+    Admin,
+}
+
+/// Bentuk untuk pelayar. `hash` tiada di sini, jadi `jawab` tidak boleh menghantarnya.
+#[derive(Debug, Serialize)]
+struct PenggunaAwam<'a> {
+    nama: &'a str,
+    peranan: Peranan,
+}
+
+/// Rekod untuk storan kita sendiri.
+fn simpan(p: &Pengguna) -> Result<String, String> {
+    serde_json::to_string(p).map_err(|e| e.to_string())
+}
+
+fn muat(teks: &str) -> Result<Pengguna, String> {
+    serde_json::from_str(teks).map_err(|e| e.to_string())
+}
+
+/// Jawapan kepada pelayar.
+fn jawab(p: &Pengguna) -> Result<String, String> {
+    let awam = PenggunaAwam { nama: &p.nama, peranan: p.peranan };
+    serde_json::to_string(&awam).map_err(|e| e.to_string())
+}
+```
+
+```text
+[x] tetapan: ejaan salah ditolak
+[x] tetapan: medan yang tiada mendapat lalai kedai
+[x] bayaran: kad mesti ada nombor
+[x] kuantiti: 1 hingga 99
+[x] hash disimpan, tetapi tidak dihantar
+[x] rekod lama dan baharu masih dibaca
+6/6 lulus
+```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **Tiada satu pun `if` untuk menyemak bayaran.** Jenisnya melakukannya. Hanya `Kuantiti` memerlukan kod, kerana "1 hingga 99" bukan sesuatu yang `u32` tahu.
+- **Peranan lalai ialah `Pelanggan`.** Jika lalainya `Admin`, setiap rekod lama mendapat kuasa penuh, dan pemeriksa anda mungkin tidak bertanya.
+- **`{"jenis":"tunai","no_akhir":"4242"}` masih diterima**, dan nombornya dibuang. `deny_unknown_fields` pada `Bayaran` sahaja **tidak** cukup: serde tidak menyemak kunci lain bagi varian tanpa medan. Tulis juga varian itu sebagai `Tunai {}`. JSON-nya tetap sama.
+- **Bertolak ansur, tetapi pelupa.** `muat` kemudian `simpan` pada rekod baharu membuang `telefon`. Cabaran 1 membaikinya.
+
+## 🏆 Cabaran
+
+1. Pelihara medan yang tidak dikenali dalam `Pengguna`, supaya `muat` kemudian `simpan` tidak membuang apa-apa. (`flatten`)
+2. Tambah `#[serde(tag = "versi")]` pada rekod storan, dengan `V1` dan `V2`, dan satu `From<V1> for V2`.
+3. Buat `terima` menyebut laluan medan yang salah, seperti `bayaran.no_akhir`. Apa yang berlaku apabila enum itu bertag?
+4. Baca `tetapan.toml` daripada cakera. Ralat mesti menyebut nama fail, dan fail yang tiada mesti dibezakan daripada fail yang rosak.
+5. Tulis satu ujian yang membaca, menulis dan membaca semula setiap varian `Bayaran`.
+
 ---
 
-# 📋 Rujukan Pantas — Serde Cheat Sheet
+# ✅ Semak Kefahaman
 
-## Setup
+**1. Pilihan berganda.** `tetapan.toml` ditulis oleh pentadbir. Apakah gabungan yang paling selamat?
 
-```toml
-serde      = { version = "1", features = ["derive"] }
-serde_json = "1"          # JSON
-toml       = "0.9"        # TOML
-serde_yaml = "0.9"        # YAML (deprecated — lihat nota di atas)
-csv        = "1"          # CSV
-bincode    = "1"          # Binary
+- A) `#[serde(default)]`  B) semua medan `Option`  C) `#[serde(default, deny_unknown_fields)]`  D) baca sebagai `toml::Table`
+
+<details><summary>Jawapan</summary>
+
+**C.** Medan yang tiada mendapat lalai, dan salah ejaan menjadi ralat. A dan B menyembunyikan salah ejaan. D memindahkan semua semakan kepada anda.
+</details>
+
+**2. Ramal output.**
+
+```rust,ignore
+#[derive(Serialize)]
+#[serde(tag = "jenis", rename_all = "snake_case")]
+enum E { BayarTunai, BayarKad { no_akhir: u16 } }
+
+println!("{}", serde_json::to_string(&E::BayarKad { no_akhir: 42 }).unwrap());
 ```
 
-## Derive
+<details><summary>Jawapan</summary>
 
-```rust
-#[derive(Serialize, Deserialize)]  // kedua-dua
-#[derive(Serialize)]               // serialize sahaja
-#[derive(Deserialize)]             // deserialize sahaja
-```
+`{"jenis":"bayar_kad","no_akhir":42}`. `rename_all` menukar nama varian. Nama medan kebetulan sudah `snake_case`.
+</details>
 
-## Serialize Functions
+**3. Cari bug.** `let t: Tetapan = toml::from_str(&teks).unwrap_or_default();`
 
-```rust
-serde_json::to_string(&v)          // → Result<String>
-serde_json::to_string_pretty(&v)   // → Result<String> (indent)
-serde_json::to_vec(&v)             // → Result<Vec<u8>>
-serde_json::to_writer(w, &v)       // → Result<()> (ke Writer)
-```
+<details><summary>Jawapan</summary>
 
-## Deserialize Functions
+Satu tanda petik yang tertinggal, dan **semua** tetapan kembali kepada lalai, tanpa ralat. Berhenti dengan mesej, atau kekalkan tetapan lama yang sah.
+</details>
 
-```rust
-serde_json::from_str(s)            // &str → Result<T>
-serde_json::from_slice(b)          // &[u8] → Result<T>
-serde_json::from_reader(r)         // Reader → Result<T>
-```
+**4. Betulkan.** Rakan niaga menambah medan pada API mereka, dan program anda berhenti dengan `unknown field`.
 
-## Attributes Penting
+<details><summary>Jawapan</summary>
 
-```rust
-// Struct/Enum level
-#[serde(rename = "NewName")]
-#[serde(rename_all = "camelCase")]   // camelCase/snake_case/PascalCase
-#[serde(deny_unknown_fields)]
-#[serde(default)]
-#[serde(transparent)]
+Buang `deny_unknown_fields` daripada struct itu. Ia untuk data yang ditulis oleh manusia dan disemak oleh anda, bukan untuk API yang berkembang tanpa anda.
+</details>
 
-// Field level
-#[serde(rename = "new_name")]
-#[serde(alias = "alt_name")]
-#[serde(default)]
-#[serde(default = "fn_name")]
-#[serde(skip)]
-#[serde(skip_serializing)]
-#[serde(skip_deserializing)]
-#[serde(skip_serializing_if = "Option::is_none")]
-#[serde(flatten)]
-#[serde(with = "module")]
-#[serde(serialize_with = "fn")]
-#[serde(deserialize_with = "fn")]
+**5. Terangkan.** Kenapa umur 300 boleh "berjaya" dengan enum `untagged`?
 
-// Enum tagging
-#[serde(tag = "type")]              // internal
-#[serde(tag = "t", content = "c")]  // adjacent
-#[serde(untagged)]                  // untagged
-```
+<details><summary>Jawapan</summary>
 
-## rename_all Values
+Varian yang mempunyai `umur: u8` gagal. Serde mencuba varian seterusnya, yang tidak menyebut `umur`, dan kunci asing diabaikan.
+</details>
 
-```
-"lowercase"       → nama → "nama"
-"UPPERCASE"       → nama → "NAMA"
-"PascalCase"      → nama_field → "NamaField"
-"camelCase"       → nama_field → "namaField"
-"snake_case"      → namaField → "nama_field"
-"SCREAMING_SNAKE_CASE" → namaField → "NAMA_FIELD"
-"kebab-case"      → nama_field → "nama-field"
-```
+**6. Senario.** Rakan anda menambah `#[derive(Serialize)]` pada struct `Pengguna` dari pangkalan data, dan menghantarnya terus sebagai jawapan API. "Hash-nya sudah ditanda `skip`." Apa jawapan anda?
+
+<details><summary>Jawapan</summary>
+
+Hari ini ia selamat. Medan rahsia yang ditambah bulan depan akan keluar melainkan seseorang ingat untuk menandanya. Dengan jenis jawapan yang berasingan, medan baharu tidak keluar sehingga seseorang memilihnya.
+</details>
 
 ---
 
-## 🏆 Cabaran Akhir
+# 📌 Intipati
 
-Cuba bina salah satu:
+- Serde menyemak apa yang jenis anda tulis, dan tidak lebih. `Ok` bukan bermakna betul.
+- `Option` dan `default` menyembunyikan salah ejaan. `deny_unknown_fields` mendedahkannya.
+- Ketat untuk tetapan yang ditulis manusia. Bertolak ansur untuk API orang lain dan rekod sendiri.
+- "Salah satu daripada" ialah enum dengan `tag`, bukan struct yang penuh dengan `Option`.
+- Peraturan perniagaan tinggal dalam jenis, melalui `try_from`.
+- Bentuk storan dan bentuk jawapan ialah dua jenis.
+- Lalai mesti pilihan yang paling selamat.
 
-1. **JSON Differ** — bandingkan dua JSON, keluarkan field yang berbeza
-2. **Config Merger** — merge beberapa TOML config dengan priority
-3. **API Client** — guna `reqwest` + serde untuk call REST API sebenar
-4. **Schema Validator** — validate JSON mengikut schema yang didefine dalam Rust struct
-5. **Data Migration** — convert struktur JSON lama ke format baru dengan serde
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [CSV](csv_manipulation.md) | **Seterusnya:** `serde` yang sama, untuk jadual |
+| [Config](config_management.md) | `.env`, rahsia, dan lapisan tetapan |
+| [Null vs Rust](null_vs_rust.md#json-tiada-atau-null) | PATCH: "tiada" berbanding `null` |
+| [Type Conversions](type_conversions.md) | `TryFrom` dan medan peribadi |
+| [axum](axum_guide.md) | `Json<T>` dan kod status bagi ralatnya |
+| [Derive Guide](derive_guide.md) | derive lain |
 
 ---
 
-*Serde in Rust — dari `#[derive(Serialize)]` mudah hingga custom serializer dan API lengkap. Selamat belajar!* 🦀
+# 📋 Rujukan Pantas: Serde
+
+| Mahu | Tulis |
+|---|---|
+| teks → struct | `serde_json::from_str::<T>(&teks)?` |
+| struct → teks | `serde_json::to_string(&t)?` |
+| TOML → struct | `toml::from_str::<T>(&teks)?` |
+| `namaPenuh` dalam JSON | `#[serde(rename_all = "camelCase")]` |
+| sama, di dalam varian enum | `#[serde(rename_all_fields = "camelCase")]` |
+| terima nama lama | `#[serde(alias = "nama_lama")]` |
+| medan boleh tiada | `Option<T>`, atau `#[serde(default)]` |
+| lalai sendiri | `#[serde(default = "fungsi")]`, atau `impl Default` pada struct |
+| tolak kunci asing | `#[serde(deny_unknown_fields)]` |
+| jangan tulis `None` | `#[serde(skip_serializing_if = "Option::is_none")]` |
+| enum dalam API | `#[serde(tag = "jenis", rename_all = "snake_case")]` |
+| varian yang belum dikenali | `#[serde(other)]` |
+| semak nilai | `#[serde(try_from = "Mentah")]` |
+| format ganjil | `#[serde(with = "modul")]` |
+| kunci yang tinggal | `#[serde(flatten)] lain: BTreeMap<String, Value>` |
+| laluan ralat | `serde_path_to_error::deserialize(&mut d)?`, kemudian `d.end()?` |
+
+---
+
+*Pentadbir menaip `had_mbb` sekali lagi. Kali ini pelayan enggan naik, dan menunjuk tepat ke huruf itu. Dia memadam satu `b`.* 🦀
