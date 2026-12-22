@@ -555,7 +555,7 @@ fruits.sort();                      // sort
 fruits.sort_by(|a,b| b.cmp(a));    // rsort
 let sliced = &fruits[1..3];        // array_slice
 let merged: Vec<_> = a.iter().chain(b.iter()).collect(); // array_merge
-fruits.dedup();                     // array_unique (selepas sort)
+fruits.dedup();                     // buang pendua bersebelahan (sort dahulu; susunan asal hilang)
 fruits.reverse();                   // array_reverse
 println!("{}", fruits.join(", ")); // implode
 let arr: Vec<&str> = "a,b,c".split(',').collect(); // explode
@@ -621,7 +621,7 @@ sorted.sort_by_key(|(_, v)| *v);          // asort
 | `sort($arr)` | `arr.sort()` |
 | `rsort($arr)` | `arr.sort_by(\|a,b\| b.cmp(a))` |
 | `usort($arr, $fn)` | `arr.sort_by(\|a,b\| a.cmp(b))` |
-| `array_unique($arr)` | `arr.sort(); arr.dedup()` |
+| `array_unique($arr)` | `arr.retain(\|x\| nampak.insert(x.clone()))` dengan `HashSet`; `arr.sort(); arr.dedup()` hanya jika susunan tidak penting |
 | `array_slice($arr, $off, $n)` | `&arr[off..off+n]` |
 | `array_merge($a, $b)` | `a.extend(b)` |
 | `implode($sep, $arr)` | `arr.join(sep)` |
@@ -632,6 +632,11 @@ sorted.sort_by_key(|(_, v)| *v);          // asort
 | `array_keys($arr)` | `map.keys().collect()` |
 | `array_values($arr)` | `map.values().collect()` |
 | `array_key_exists($k, $arr)` | `map.contains_key(&k)` |
+| `array_column($arr, 'umur')` | `arr.iter().map(\|x\| x.umur).collect()` |
+| `array_sum($arr)` | `arr.iter().sum::<i64>()` |
+| `array_combine($k, $v)` | semak `k.len() == v.len()`, kemudian `k.into_iter().zip(v).collect()` |
+| `array_flip($arr)` | `map.into_iter().map(\|(k, v)\| (v, k)).collect()` |
+| `uasort($arr, $fn)` | kumpul ke `Vec<(K, V)>`, kemudian `sort_by` ([kenapa](array_techniques.md#uasort-susun-map-mengikut-nilai)) |
 | `range(1, 10)` | `(1..=10).collect::<Vec<_>>()` |
 
 ---

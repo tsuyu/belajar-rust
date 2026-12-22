@@ -82,12 +82,14 @@ T1 = [
 T2 = [
  ("Pilih collection yang sesuai", ref("collection", "Carta Pilihan Pantas"), [ref("rust_ownership_tree")]),
  ("`Vec<T>`, `len` vs `capacity`", ref("vector"), [ref("vector", "len vs capacity")]),
- ("Susun (`sort`) & `binary_search`", ref("vector", "BAB 7: Susun dan Cari"), [ref("array_techniques")]),
+ ("Susun (`sort`) & `binary_search`", ref("vector", "BAB 7: Susun dan Cari"), [ref("array_techniques", "BAB 3: Susun Ikut")]),
  ("Buang item dengan selamat (`retain`, `drain`)", ref("vector", "BAB 2: Tambah dan Buang"), []),
  ("Array `[T; N]` vs `Vec<T>`", ref("array", "Array vs Vec"), [ref("vector")]),
  ("Grid 2D (baris, lajur, jiran)", ref("array", "BAB 5: Grid"), []),
  ("Const generic", ref("array", "BAB 6: Const Generic"), [ref("generics")]),
  ("Teknik array PHP → Rust", ref("array_techniques"), [ref("cheat-sheet", "Arrays")]),
+ ("Gabung tetapan (`array_merge`, `+`, `extend`)", ref("array_techniques", "BAB 5: Gabung"), [ref("hashmap", "Merge Dua HashMap")]),
+ ("Baris `id`/`induk` menjadi pokok", ref("array_techniques", "BAB 7: Baris Rata"), []),
  ("`HashMap` & Entry API", ref("hashmap", "Entry API"), []),
  ("`HashSet` & operasi set", ref("hashsets", "Set Operations"), []),
  ("`BTreeMap` / `BTreeSet`", ref("collection", "BAB 4: BTreeMap"), [ref("hashsets", "HashSet vs BTreeSet")]),
@@ -263,6 +265,7 @@ P = {
  "Tahap 2 · Pertengahan": [
   ("Senarai Main", ref("vector", "Makmal: Senarai Main"), "`Vec`, `retain`, `chunks`, simpan `id` bukan kedudukan"),
   ("Tempahan Dewan", ref("array", "Makmal: Tempahan Dewan"), "grid `[[bool; L]; B]`, const generic, salinan lawan `&mut`"),
+  ("Menu Laman (port daripada PHP)", ref("array_techniques", "Makmal: Menu Laman"), "pendua, pemecah seri, gabung tetapan, pokok `id`/`induk`"),
   ("Sistem Markah Pelajar", ref("hashmap", "Mini Project — Sistem Markah"), "`HashMap`, Entry API"),
   ("Sistem Kehadiran", ref("hashsets", "Mini Project — Sistem Kehadiran"), "`HashSet`, operasi set"),
   ("Task Scheduler", ref("binaryheap", "Mini Project — Task Scheduler"), "`BinaryHeap`, `Ord`"),

@@ -47,12 +47,14 @@ menerangkan semula dari awal.
 |---|---|---|
 | Pilih collection yang sesuai | [Collections: Peta Besar › Carta Pilihan Pantas](collection.md#carta-pilihan-pantas) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
 | `Vec<T>`, `len` vs `capacity` | [Vector](vector.md) | [Vector › BAB 6: len vs capacity](vector.md#bab-6-len-vs-capacity-) |
-| Susun (`sort`) & `binary_search` | [Vector › BAB 7: Susun dan Cari](vector.md#bab-7-susun-dan-cari-) | [Teknik Array PHP → Rust](array_techniques.md) |
+| Susun (`sort`) & `binary_search` | [Vector › BAB 7: Susun dan Cari](vector.md#bab-7-susun-dan-cari-) | [Teknik Array PHP → Rust › BAB 3: Susun Ikut Beberapa Lajur](array_techniques.md#bab-3-susun-ikut-beberapa-lajur-) |
 | Buang item dengan selamat (`retain`, `drain`) | [Vector › BAB 2: Tambah dan Buang](vector.md#bab-2-tambah-dan-buang-) | — |
 | Array `[T; N]` vs `Vec<T>` | [Array › Array vs Vec  Bila Guna Yang Mana?](array.md#array-vs-vec--bila-guna-yang-mana) | [Vector](vector.md) |
 | Grid 2D (baris, lajur, jiran) | [Array › BAB 5: Grid  Baris dan Lajur](array.md#bab-5-grid--baris-dan-lajur-) | — |
 | Const generic | [Array › BAB 6: Const Generic  Fungsi untuk Semua Panjang](array.md#bab-6-const-generic--fungsi-untuk-semua-panjang-) | [Generics](generics.md) |
 | Teknik array PHP → Rust | [Teknik Array PHP → Rust](array_techniques.md) | [Cheat Sheet (PHP → Rust) › 9. Arrays](cheat-sheet.md#9-arrays) |
+| Gabung tetapan (`array_merge`, `+`, `extend`) | [Teknik Array PHP → Rust › BAB 5: Gabung  Empat Cara, Empat Jawapan](array_techniques.md#bab-5-gabung--empat-cara-empat-jawapan-) | [HashMap › Merge Dua HashMap](hashmap.md#merge-dua-hashmap) |
+| Baris `id`/`induk` menjadi pokok | [Teknik Array PHP → Rust › BAB 7: Baris Rata Menjadi Pokok](array_techniques.md#bab-7-baris-rata-menjadi-pokok-) | — |
 | `HashMap` & Entry API | [HashMap › BAB 5: Entry API  Pattern Paling Power](hashmap.md#bab-5-entry-api--pattern-paling-power-) | — |
 | `HashSet` & operasi set | [HashSet › BAB 5: Set Operations  Union, Intersection, Difference](hashsets.md#bab-5-set-operations--union-intersection-difference-) | — |
 | `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | [HashSet › BAB 7: HashSet vs BTreeSet](hashsets.md#bab-7-hashset-vs-btreeset-) |
