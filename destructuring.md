@@ -3,72 +3,109 @@
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
-> 📋 **Prasyarat:** [Match & Pattern Matching](match_advanced.md)
+> 📋 **Prasyarat:** [Match & Pattern Matching](match_advanced.md), [if let, while let, let else](if_let.md)
 >
 > 🎯 **Anda akan boleh:**
-> - pecahkan struct, enum, tuple dan slice kepada pembolehubah
-> - destructure dalam parameter fungsi dan closure
+> - pecahkan struct, enum, tuple, array dan slice, termasuk yang bersarang
+> - destructure dalam parameter fungsi, closure dan `for`, dan tahu ke mana perginya `&`
+> - guna pattern tanpa `..` supaya compiler menegur bila medan baru ditambah
+> - bezakan `_`, `_x` dan `..`, dan bila nilai dilepaskan
+> - baca dan betulkan 5 ralat destructuring yang paling biasa
 >
-> ➡️ **Seterusnya:** [Modules & Struktur Projek](modules_project_structure.md) · 🔗 **Berkaitan:** [Match & Pattern Matching](match_advanced.md), [if let, while let, let else](if_let.md)
+> ➡️ **Seterusnya:** [Modules & Struktur Projek](modules_project_structure.md) · 🔗 **Berkaitan:** [Move vs Copy (Pendalaman)](move_vs_copy.md), [Struct & Enum](struct_enum.md)
 <!-- meta:end -->
 
-> Panduan lengkap destructuring: dari asas hingga nested, reference, dan pattern lanjutan.
-> Bab ini rumah **canonical** untuk memecah struct, enum, tuple, array dan slice; pattern
-> dalam parameter, closure dan `for`; pattern reference; dan refutability. `match`,
-> guard, `@` dan `matches!` → [Match & Pattern Matching](match_advanced.md); `if let`,
-> `while let`, `let else` → [if let](if_let.md).
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** untuk memecah struct, enum, tuple, array dan slice; pattern dalam parameter, closure
+> dan `for`; pattern reference; `_` dan `..`; dan refutability. `match`, guard, `@` dan `matches!` →
+> [Match & Pattern Matching](match_advanced.md); `if let`, `while let`, `let else` → [if let](if_let.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows.
 
 ---
 
-## Apa Itu Destructuring?
+## 🎬 Senario: Kolam Satu Jadi Sepuluh
 
-```
-Destructuring = "buka bungkusan" dan ambil bahagian yang kita nak.
+Pangkalan data ujian hanya membenarkan satu sambungan, jadi anda menulis `pool_max = 1`. Aplikasi membuka
+**sepuluh**. Tiada ralat, tiada amaran. Anda mencuba nilai lain:
 
-Tanpa destructuring (cara lama):
-  let titik = Titik { x: 3.0, y: 7.0 };
-  let x = titik.x;   // satu-satu
-  let y = titik.y;   // satu-satu
-
-Dengan destructuring (cara Rust):
-  let Titik { x, y } = titik; // sekali gus!
-
-Analoginya:
-  Macam buka kotak hadiah dan ambil terus apa yang ada dalam:
-  ┌─────────────────────┐      x = 3.0
-  │  Titik { x, y }     │  →   y = 7.0
-  └─────────────────────┘
+```text
+pool_max = 1        → aplikasi guna 10
+port = "8080"       → aplikasi guna 3000
+ttl = 300 # saat    → aplikasi guna 60
+nama = "            → panic: byte range starts at 1 but ends at 0
 ```
 
----
+(Ini kelakuan sebenar pembaca tetapan dalam versi lama bab ini.) `parse_nilai` membaca `1` sebagai `Bool(true)`.
+Kemudian fungsi ini membuka nilainya:
 
-## Kenapa Destructuring Penting?
+```rust,ignore
+fn sebagai_nombor(&self) -> Option<f64> {
+    match self {
+        NilaiConfig::Nombor(n) => Some(*n),
+        _ => None, // "bukan nombor" kini kelihatan sama seperti "tiada"
+    }
+}
+// … dan pemanggilnya: self.nombor("pool_max").unwrap_or(10.0)
+```
 
+Satu `_` membuang fakta yang paling penting: nilainya **ada**, cuma jenisnya salah. Destructuring bukan sekadar cara
+pendek mengambil medan. Setiap pattern juga menyatakan apa yang anda **buang**, dan bab ini tentang kedua-duanya.
+
+## 🤔 Fikir Dulu
+
+1. `let Tetapan { port, pool_max } = t;` — apa berlaku apabila rakan anda menambah medan ketiga?
+2. `let _ = buka_fail();` dan `let _f = buka_fail();` — bilakah fail ditutup bagi setiap satu?
+3. `let (lebar, tinggi) = saiz();` — jika `saiz` memulangkan `(tinggi, lebar)`, siapa yang akan perasan?
+4. `s.starts_with('"') && s.ends_with('"')` — teks apa yang lulus ujian ini tetapi tidak berpetikan dengan betul?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Gagal compile, dan itu bagus: lihat [Tanpa `..`](#tanpa--compiler-sebagai-senarai-semak).
+2. Serta-merta, dan di hujung skop: lihat [`_`, `_x` dan `..`](#_-_x-dan--siapa-yang-dilepaskan-bila).
+3. Tiada sesiapa jika kedua-duanya jenis yang sama: lihat [Bab 4](#bab-4-destructuring-tuples-).
+4. Satu petikan sahaja: `"`. Lihat [makmal](#-makmal-pembaca-fail-tetapan).
+</details>
+
+## 🗺️ Visual: Pattern ialah Cermin Nilai
+
+```text
+ bina     Pengguna { nama: "Aina", alamat: Alamat { bandar: "Shah Alam", negeri: "Selangor" } }
+                       │                              │                           │
+ pecah    Pengguna { nama,         alamat: Alamat { bandar,                       .. } }
+                       ▼                              ▼                           ▼
+                  nama = "Aina"           bandar = "Shah Alam"               dibuang
+
+ _      satu kedudukan dibuang         (a, _, c)
+ ..     sebanyak mana pun dibuang      (a, ..)   [a, .., z]   Struct { a, .. }
+ x: y   ambil medan x, namakan y       Titik { x: lebar, .. }
+ x: 0   UJI medan x, jangan ambil      Titik { x: 0, y }
 ```
-✔ Kurangkan kod berulang
-✔ Buat niat kod lebih jelas
-✔ Bekerja cantik dengan pattern matching
-✔ Elak akses field berulang kali
-✔ Sesuai untuk function parameters
-✔ Asas kepada semua pattern matching dalam Rust
-```
+
+## 🧾 Analogi: Membuka Bungkusan
+
+- **Struct** — kotak dengan **label** pada setiap petak. Susunan tidak penting; label yang dikira.
+- **Tuple** — kotak dengan petak bernombor. Dua petak yang serupa mudah tertukar.
+- **Enum** — kotak yang mesti dilihat dahulu **jenisnya** sebelum isinya boleh diambil.
+- **Slice** — barisan yang tidak diketahui panjangnya. Tanya panjang dahulu: `[]`, `[x]`, `[x, ..]`.
+- **`..`** — "yang lain, buang sahaja". Mudah, sehingga suatu hari ada benda penting di dalamnya.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Destructuring Variables Asas
-Bab 2  → Destructuring Structs
-Bab 3  → Destructuring Enums
-Bab 4  → Destructuring Tuples
-Bab 5  → Destructuring Arrays & Slices
+```text
+Bab 1  → Variables Asas, tugasan, loop
+Bab 2  → Structs, dan kenapa `..` patut disengajakan
+Bab 3  → Enums
+Bab 4  → Tuples (dan perangkap tertukar), newtype
+Bab 5  → Arrays & Slices
 Bab 6  → Nested Destructuring
-Bab 7  → Destructuring dalam Function Parameters
-Bab 8  → Destructuring dengan References
-Bab 9  → Pattern Lanjutan & Edge Cases
-Bab 10 → Mini Project: Config Parser
+Bab 7  → Function Parameters & Closures
+Bab 8  → References, Box, String
+Bab 9  → `_` lawan `_x`, refutability, shadowing
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Pembaca Fail Tetapan
 ```
 
 ---
@@ -78,76 +115,125 @@ Bab 10 → Mini Project: Config Parser
 ## Let Binding Asas
 
 ```rust
-fn main() {
-    // Tuple destructuring — paling mudah
-    let (a, b, c) = (1, 2, 3);
-    println!("a={}, b={}, c={}", a, b, c);
-
-    // Swap dua nilai! — tiada temp variable
-    let mut x = 5;
-    let mut y = 10;
-    (x, y) = (y, x);
-    println!("x={}, y={}", x, y); // x=10, y=5
-
-    // Ignore nilai dengan _
-    let (pertama, _, ketiga) = ("Ali", "IGNORED", "Siti");
-    println!("{} dan {}", pertama, ketiga);
-
-    // Ignore baki dengan ..
-    let (kepala, ..) = (1, 2, 3, 4, 5);
-    println!("Kepala: {}", kepala); // 1
-
-    // Destructure dari function return
-    fn min_max(v: &[i32]) -> (i32, i32) {
-        let mut min = v[0];
-        let mut max = v[0];
-        for &x in v.iter().skip(1) {
-            if x < min { min = x; }
-            if x > max { max = x; }
-        }
-        (min, max)
+fn min_max(v: &[i32]) -> Option<(i32, i32)> {
+    let (&pertama, baki) = v.split_first()?;
+    let (mut min, mut max) = (pertama, pertama);
+    for &x in baki {
+        min = min.min(x);
+        max = max.max(x);
     }
+    Some((min, max))
+}
 
-    let data = vec![3, 1, 4, 1, 5, 9, 2, 6];
-    let (min, max) = min_max(&data);
-    println!("Min={}, Max={}", min, max); // Min=1, Max=9
+fn main() {
+    let (a, b, c) = (1, 2, 3);
+    println!("{a} {b} {c}");
+
+    let (pertama, _, ketiga) = ("Ali", "tidak perlu", "Siti"); // _ = satu kedudukan
+    let (kepala, .., ekor) = (1, 2, 3, 4, 5); // .. = sebanyak mana pun
+    println!("{pertama} {ketiga} {kepala} {ekor}");
+
+    println!("{:?} {:?}", min_max(&[3, 1, 4, 1, 5]), min_max(&[]));
 }
 ```
 
----
+Output:
 
-## Destructuring dalam Loop
+```text
+1 2 3
+Ali Siti 1 5
+Some((1, 5)) None
+```
+
+`min_max` memulangkan `Option` kerana slice kosong tiada minimum. `v[0]` di situ akan panic.
+
+## Tugasan: `(a, b) = …` Tanpa `let`
+
+Pattern juga boleh berada di sebelah kiri `=` **tanpa** `let`. Beza satu perkataan itu besar:
 
 ```rust
 fn main() {
-    // Destructure dalam for loop
-    let pasangan = vec![(1, "satu"), (2, "dua"), (3, "tiga")];
-    for (nombor, perkataan) in &pasangan {
-        println!("{} = {}", nombor, perkataan);
+    // Tugasan (tanpa `let`): nilai lama ditukar
+    let (mut a, mut b) = (0, 1);
+    for _ in 0..10 {
+        (a, b) = (b, a + b);
     }
+    println!("tanpa let: {a}");
 
-    // enumerate dengan destructure
-    let buah = ["epal", "mangga", "pisang"];
-    for (i, nama) in buah.iter().enumerate() {
-        println!("[{}] {}", i, nama);
+    // Dengan `let`: pembolehubah BARU yang mati di hujung setiap pusingan
+    let (a, b) = (0, 1);
+    for _ in 0..10 {
+        let (a, b) = (b, a + b);
+        let _ = (a, b);
     }
+    println!("dengan let: {a} {b}");
 
-    // Destructure tuple dalam iterator chain
-    let hasil: Vec<i32> = pasangan.iter()
-        .map(|(n, _)| n * n)          // ambil nombor, ignore perkataan
-        .collect();
-    println!("{:?}", hasil); // [1, 4, 9]
-
-    // zip + destructure
-    let a = vec![1, 2, 3];
-    let b = vec!["x", "y", "z"];
-    for (num, huruf) in a.iter().zip(b.iter()) {
-        println!("{}: {}", num, huruf);
-    }
+    // `_` dan `..` juga sah dalam tugasan
+    let mut baki;
+    (_, baki) = (1, 99);
+    println!("{baki}");
+    [baki, ..] = [7, 8, 9];
+    println!("{baki}");
 }
 ```
 
----
+Output:
+
+```text
+tanpa let: 55
+dengan let: 0 1
+99
+7
+```
+
+`(a, b) = (b, a + b)` menilai seluruh sebelah kanan dahulu, kemudian barulah menukar kedua-duanya, jadi tiada
+pembolehubah sementara. Dengan `let`, setiap pusingan mencipta `a` dan `b` **baru** yang mati serta-merta. Kedua-duanya
+compile.
+
+## Destructuring dalam Loop
+
+`for PATTERN in iterator`: pattern itu mesti sentiasa sepadan (irrefutable).
+
+```rust
+fn main() {
+    let pasangan = vec![(1, "satu"), (2, "dua")];
+    for (nombor, perkataan) in &pasangan {
+        println!("{nombor} = {perkataan}"); // nombor: &i32, perkataan: &&str
+    }
+
+    for (i, nama) in ["epal", "mangga"].iter().enumerate() {
+        println!("[{i}] {nama}");
+    }
+
+    // Tuple dalam tuple: enumerate() membalut item zip()
+    let nama = ["Aina", "Badrul"];
+    let markah = [90, 75];
+    for (i, (n, m)) in nama.iter().zip(markah).enumerate() {
+        println!("{}. {n}: {m}", i + 1);
+    }
+
+    let mut stok = vec![("pen", 3), ("buku", 0)];
+    for (_, bilangan) in &mut stok {
+        *bilangan += 10;
+    }
+    println!("{stok:?}");
+}
+```
+
+Output:
+
+```text
+1 = satu
+2 = dua
+[0] epal
+[1] mangga
+1. Aina: 90
+2. Badrul: 75
+[("pen", 13), ("buku", 10)]
+```
+
+Bentuk pattern mengikut bentuk item: `enumerate()` memberi `(i, item)`, dan jika item itu sendiri tuple daripada `zip`,
+tulis `(i, (n, m))`.
 
 ## 🧠 Brain Teaser #1
 
@@ -159,18 +245,17 @@ fn main() {
     let (x, y, ..) = (10, 20, 30, 40, 50);
     let (.., z) = (100, 200, 300);
 
-    println!("{} {} {} {} {} {} {}", a, b, c, d, x, y, z);
+    println!("{a} {b} {c} {d} {x} {y} {z}");
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
-Output: `1 2 3 4 10 20 300`
+`1 2 3 4 10 20 300`
 
-- `((a,b),(c,d)) = ((1,2),(3,4))` → a=1, b=2, c=3, d=4
-- `(x, y, ..)` → x=10, y=20, baki diabaikan
-- `(.., z)` → z=300 (elemen terakhir)
+- Pattern bersarang mengikut bentuk nilai: `((a, b), (c, d))`.
+- `(x, y, ..)` membuang baki; `(.., z)` mengambil yang terakhir.
 </details>
 
 ---
@@ -180,466 +265,317 @@ Output: `1 2 3 4 10 20 300`
 ## Struct Asas
 
 ```rust
-#[derive(Debug)]
-struct Titik { x: f64, y: f64 }
-
-#[derive(Debug)]
-struct Warna { r: u8, g: u8, b: u8 }
-
-#[derive(Debug)]
 struct Pekerja {
-    nama:     String,
-    gaji:     f64,
+    nama: String,
+    gaji_sen: i64,
     bahagian: String,
-    aktif:    bool,
+    aktif: bool,
 }
 
 fn main() {
-    // Destructure — nama binding sama dengan nama field
-    let t = Titik { x: 3.0, y: 7.0 };
-    let Titik { x, y } = t;
-    println!("x={}, y={}", x, y);
-
-    // Beri nama berbeza dengan ':'
-    let w = Warna { r: 255, g: 128, b: 0 };
-    let Warna { r: merah, g: hijau, b: biru } = w;
-    println!("#{:02X}{:02X}{:02X}", merah, hijau, biru); // #FF8000
-
-    // Ignore field dengan ..
     let p = Pekerja {
-        nama:     "Ali Ahmad".into(),
-        gaji:     5000.0,
+        nama: "Aina".into(),
+        gaji_sen: 500_000,
         bahagian: "ICT".into(),
-        aktif:    true,
+        aktif: true,
     };
 
-    let Pekerja { nama, bahagian, .. } = p; // ignore gaji dan aktif
-    println!("{} bekerja di {}", nama, bahagian);
+    // Ikut NAMA medan, bukan kedudukan. `medan: nama_baru` untuk menukar nama.
+    let Pekerja { bahagian, nama: siapa, .. } = &p;
+    println!("{siapa} di {bahagian}");
 
-    // Destructure beberapa field, baki ignore
-    let p2 = Pekerja {
-        nama: "Siti".into(),
-        gaji: 4500.0,
-        bahagian: "HR".into(),
-        aktif: false,
-    };
-    let Pekerja { nama: n2, aktif, .. } = p2;
-    println!("{} aktif? {}", n2, aktif);
+    // Pinjam (&p) tadi, jadi p masih utuh. Kali ini pindahkan semuanya keluar:
+    let Pekerja { nama, gaji_sen, bahagian, aktif } = p;
+    println!("{nama} {} {bahagian} {aktif}", gaji_sen / 100);
 }
 ```
 
----
+Output:
 
-## Destructure dalam match
+```text
+Aina di ICT
+Aina 5000 ICT true
+```
+
+`= &p` meminjam: setiap nama menjadi reference dan `p` kekal utuh. `= p` memindahkan medan bukan `Copy` keluar. Jika
+hanya **sebahagian** medan dipindahkan, medan lain masih boleh dibaca tetapi `p` sebagai satu keseluruhan tidak: itu
+[partial move](move_vs_copy.md).
+
+## Destructure Struct dalam match
+
+Medan boleh **diuji** dengan literal dan **diambil** dengan nama, dalam pattern yang sama:
 
 ```rust
-#[derive(Debug)]
+struct Titik {
+    x: i32,
+    y: i32,
+}
+
+fn kedudukan(t: &Titik) -> String {
+    match t {
+        Titik { x: 0, y: 0 } => "asal".into(), // literal: uji nilai medan
+        Titik { x: 0, y } => format!("paksi y, y={y}"), // uji x, ambil y
+        Titik { x, y: 0 } => format!("paksi x, x={x}"),
+        Titik { x, y } => format!("({x}, {y})"),
+    }
+}
+
 struct Segiempat {
-    atas_kiri:  (f64, f64),
-    bawah_kanan: (f64, f64),
+    atas_kiri: (i32, i32),
+    bawah_kanan: (i32, i32),
 }
 
 impl Segiempat {
-    fn jenis(&self) -> &str {
-        let Segiempat {
-            atas_kiri: (x1, y1),
-            bawah_kanan: (x2, y2),
-        } = self;
-
-        let lebar  = (x2 - x1).abs();
-        let tinggi = (y2 - y1).abs();
-
-        match (lebar, tinggi) {
-            (l, t) if l == t => "Segiempat sama",
-            _                => "Segiempat tepat",
-        }
-    }
-
-    fn luas(&self) -> f64 {
-        let Segiempat {
-            atas_kiri: (x1, y1),
-            bawah_kanan: (x2, y2),
-        } = self;
+    fn luas(&self) -> i32 {
+        // Tuple di dalam struct, dibuka dalam satu `let`
+        let Segiempat { atas_kiri: (x1, y1), bawah_kanan: (x2, y2) } = self;
         (x2 - x1).abs() * (y2 - y1).abs()
     }
 }
 
 fn main() {
-    let s1 = Segiempat {
-        atas_kiri:   (0.0, 0.0),
-        bawah_kanan: (5.0, 5.0),
-    };
-    let s2 = Segiempat {
-        atas_kiri:   (1.0, 1.0),
-        bawah_kanan: (4.0, 3.0),
-    };
-
-    println!("{} — luas={}", s1.jenis(), s1.luas()); // Segiempat sama — 25
-    println!("{} — luas={}", s2.jenis(), s2.luas()); // Segiempat tepat — 6
+    for (x, y) in [(0, 0), (0, 5), (3, 0), (2, 4)] {
+        println!("{}", kedudukan(&Titik { x, y }));
+    }
+    let s = Segiempat { atas_kiri: (1, 1), bawah_kanan: (4, 3) };
+    println!("luas {}", s.luas());
 }
 ```
 
----
+Output:
 
-## Destructure Struct dengan Medan Bersarang
+```text
+asal
+paksi y, y=5
+paksi x, x=3
+(2, 4)
+luas 6
+```
+
+## Tanpa `..`: Compiler sebagai Senarai Semak
+
+`..` bermaksud "abaikan medan lain, **termasuk yang belum wujud**". Dalam fungsi yang sepatutnya mengendalikan
+**semua** medan (papar, simpan, banding, salin), tinggalkan `..`:
 
 ```rust
-#[derive(Debug)]
-struct Alamat {
-    jalan:  String,
-    bandar: String,
-    negeri: String,
+struct Tetapan {
+    port: u16,
+    pool_max: u32,
+    kata_laluan: String,
 }
 
-#[derive(Debug)]
-struct Pengguna {
-    id:     u32,
-    nama:   String,
-    emel:   String,
-    alamat: Alamat,
+/// Tiada `..`: tambah medan baru, dan fungsi INI gagal compile sehingga anda memutuskan.
+fn papar(t: &Tetapan) -> String {
+    let Tetapan { port, pool_max, kata_laluan: _ } = t; // sengaja tidak dipapar
+    format!("port={port} pool_max={pool_max}")
 }
 
 fn main() {
-    let pengguna = Pengguna {
-        id:   1,
-        nama: "Ali Ahmad".into(),
-        emel: "ali@email.com".into(),
-        alamat: Alamat {
-            jalan:  "Jalan Maju 1".into(),
-            bandar: "Kuala Lumpur".into(),
-            negeri: "Selangor".into(),
-        },
-    };
-
-    // Destructure nested — satu langkah!
-    let Pengguna {
-        nama,
-        emel,
-        alamat: Alamat { bandar, negeri, .. }, // destructure nested
-        ..
-    } = &pengguna;
-
-    println!("Nama:   {}", nama);
-    println!("Emel:   {}", emel);
-    println!("Lokasi: {}, {}", bandar, negeri);
-
-    // Dalam match
-    match &pengguna {
-        Pengguna { id, alamat: Alamat { negeri, .. }, .. }
-            if negeri == "Selangor" =>
-        {
-            println!("Pengguna {} dari Selangor", id);
-        }
-        _ => println!("Bukan dari Selangor"),
-    }
+    let t = Tetapan { port: 8080, pool_max: 1, kata_laluan: "rahsia".into() };
+    println!("{}", papar(&t));
+    println!("panjang kata laluan: {}", t.kata_laluan.len());
 }
 ```
 
----
+Output:
+
+```text
+port=8080 pool_max=1
+panjang kata laluan: 6
+```
+
+`kata_laluan: _` merekodkan keputusan: medan ini dilihat dan sengaja tidak dipapar. Tambah medan `had_masa` esok, dan
+compiler menunjuk terus ke `papar` ([Ralat 1](#ralat-1-e0027--medan-baru-tidak-disebut)). Dengan `..`, atau dengan
+`t.port` satu demi satu, tiada siapa memberitahu anda.
+
+| Situasi | Pilih |
+|---|---|
+| Perlu satu dua medan sahaja | `{ nama, .. }` |
+| Fungsi mesti meliputi **setiap** medan | tanpa `..`, dan `medan: _` untuk yang sengaja dibuang |
 
 ## 🧠 Brain Teaser #2
 
-Padankan kod dengan output yang betul:
+Apa output kod ini? Hati-hati: `x` muncul dua kali.
 
 ```rust
-struct A { x: i32, y: i32, z: i32 }
+struct A {
+    x: i32,
+    y: i32,
+    z: i32,
+}
 
 fn main() {
     let a = A { x: 1, y: 2, z: 3 };
 
-    // Kod 1:
-    let A { x, .. } = a;
+    let A { x, .. } = a; // Baris 1
+    let A { x: p, y: q, .. } = A { x: 10, y: 20, z: 30 }; // Baris 2
+    let A { z, x, .. } = A { x: 5, y: 6, z: 7 }; // Baris 3
 
-    // Kod 2:
-    let A { x: p, y: q, .. } = A { x: 10, y: 20, z: 30 };
-
-    // Kod 3:
-    let A { z, x, .. } = A { x: 5, y: 6, z: 7 };
-
-    println!("{} {} {} {}", x, p, q, z);
+    println!("{x} {p} {q} {z}");
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
-Output: `1 10 20 7`
+`5 10 20 7`
 
-- Kod 1: `x = a.x = 1`
-- Kod 2: `p = 10, q = 20` (nama field berbeza dari nama binding)
-- Kod 3: `z = 7, x = 5` — urutan dalam destructure TIDAK penting, bergantung pada nama field!
+- Baris 2: `x: p` mengambil medan `x` ke dalam nama `p`. Tiada pembolehubah `x` dicipta.
+- Baris 3: `z` dan `x` diambil ikut **nama**, jadi susunan `{ z, x, .. }` tidak penting. `x` ini **menutupi** (shadow)
+  `x` daripada Baris 1, jadi yang dicetak ialah 5, bukan 1.
 
-**Penting:** Destructure struct mengikut **nama field**, bukan kedudukan!
+Compiler memberi petunjuk: `unused variable: x` pada Baris 1. (Jawapan dalam versi lama bab ini pun terkena perangkap
+ini.)
 </details>
 
 ---
 
 # BAB 3: Destructuring Enums 🎭
 
-## Enum Asas
+Varian mesti dikenal pasti dahulu sebelum datanya boleh diambil, jadi enum biasanya dibuka dengan `match`, `if let`
+atau `let else`, bukan `let` biasa.
 
 ```rust
-#[derive(Debug)]
 enum Bentuk {
-    Bulatan(f64),                           // radius
-    Segiempat { lebar: f64, tinggi: f64 },  // struct-like
-    Segitiga(f64, f64, f64),                // tiga sisi
-    Titik,                                  // unit
+    Bulatan(f64),
+    Segiempat { lebar: f64, tinggi: f64 },
+    Titik,
 }
 
 impl Bentuk {
     fn luas(&self) -> f64 {
         match self {
-            // Tuple variant — destructure dengan posisi
-            Bentuk::Bulatan(r)               => std::f64::consts::PI * r * r,
-
-            // Struct variant — destructure dengan nama field
-            Bentuk::Segiempat { lebar, tinggi } => lebar * tinggi,
-
-            // Multi-tuple — nama pilihan sendiri
-            Bentuk::Segitiga(a, b, c)        => {
-                let s = (a + b + c) / 2.0;
-                (s * (s-a) * (s-b) * (s-c)).sqrt()
-            }
-
-            // Unit variant — tiada data untuk destructure
-            Bentuk::Titik => 0.0,
+            Bentuk::Bulatan(r) => std::f64::consts::PI * r * r, // ikut kedudukan
+            Bentuk::Segiempat { lebar, tinggi } => lebar * tinggi, // ikut nama
+            Bentuk::Titik => 0.0,                               // tiada data
         }
     }
 
-    fn nama(&self) -> &str {
-        // Guna .. untuk ignore data bila tidak perlu
+    fn nama(&self) -> &'static str {
         match self {
-            Bentuk::Bulatan(..)     => "Bulatan",
-            Bentuk::Segiempat {..}  => "Segiempat",
-            Bentuk::Segitiga(..)    => "Segitiga",
-            Bentuk::Titik           => "Titik",
+            Bentuk::Bulatan(..) => "Bulatan", // data diabaikan, varian tetap diuji
+            Bentuk::Segiempat { .. } => "Segiempat",
+            Bentuk::Titik => "Titik",
         }
     }
 }
 
 fn main() {
-    let bentuk = vec![
+    let semua = [
         Bentuk::Bulatan(5.0),
         Bentuk::Segiempat { lebar: 4.0, tinggi: 6.0 },
-        Bentuk::Segitiga(3.0, 4.0, 5.0),
         Bentuk::Titik,
     ];
+    for b in &semua {
+        println!("{}: {:.2}", b.nama(), b.luas());
+    }
 
-    for b in &bentuk {
-        println!("{}: luas = {:.2}", b.nama(), b.luas());
+    // Beberapa lapisan sekali gus: Result → tuple
+    let r: Result<(i32, &str), String> = Ok((42, "berjaya"));
+    if let Ok((kod, mesej)) = &r {
+        println!("{kod} {mesej}");
     }
 }
 ```
 
----
+Output:
 
-## Option & Result — Destructure Paling Kerap
-
-```rust
-fn main() {
-    // Option<T>
-    let nilai: Option<i32> = Some(42);
-
-    // if let destructure
-    if let Some(n) = nilai {
-        println!("Ada nilai: {}", n);
-    }
-
-    // match destructure
-    let dua_kali = match nilai {
-        Some(n) => Some(n * 2),
-        None    => None,
-    };
-    println!("{:?}", dua_kali); // Some(84)
-
-    // Destructure dalam if let
-    if let Some(n) = Some(100) {
-        println!("n = {}", n);
-    }
-
-    // Result<T, E>
-    fn buat_kerja(berjaya: bool) -> Result<String, String> {
-        if berjaya {
-            Ok("Data berjaya diproses".into())
-        } else {
-            Err("Terdapat ralat!".into())
-        }
-    }
-
-    match buat_kerja(true) {
-        Ok(mesej)  => println!("✔ {}", mesej),
-        Err(ralat) => println!("✘ {}", ralat),
-    }
-
-    // Destructure Ok dengan pelbagai jenis
-    let r: Result<(i32, &str), &str> = Ok((42, "berjaya"));
-    if let Ok((nombor, mesej)) = r {
-        println!("Nombor: {}, Mesej: {}", nombor, mesej);
-    }
-}
+```text
+Bulatan: 78.54
+Segiempat: 24.00
+Titik: 0.00
+42 berjaya
 ```
 
----
-
-## Enum dengan Variant Kompleks
-
-```rust
-#[derive(Debug, Clone)]
-enum Token {
-    Nombor(f64),
-    Operator(char),
-    Pemboleh(String),
-    Fungsi { nama: String, argumen: Vec<f64> },
-    Anotasi { kunci: String, nilai: String },
-}
-
-fn huraikan(token: &Token) -> String {
-    match token {
-        Token::Nombor(n) if n.fract() == 0.0 => {
-            format!("Integer: {}", *n as i64)
-        }
-        Token::Nombor(n) => format!("Float: {:.4}", n),
-
-        Token::Operator('+') => "Tambah".to_string(),
-        Token::Operator('-') => "Tolak".to_string(),
-        Token::Operator('*') => "Kali".to_string(),
-        Token::Operator('/') => "Bahagi".to_string(),
-        Token::Operator(op)  => format!("Op lain: {}", op),
-
-        Token::Pemboleh(nama) if nama.starts_with('_') => {
-            format!("Pemboleh private: {}", nama)
-        }
-        Token::Pemboleh(nama) => format!("Pemboleh: {}", nama),
-
-        Token::Fungsi { nama, argumen } if argumen.is_empty() => {
-            format!("Fungsi {}() — tiada argumen", nama)
-        }
-        Token::Fungsi { nama, argumen } => {
-            format!("Fungsi {}({} argumen)", nama, argumen.len())
-        }
-
-        Token::Anotasi { kunci, nilai } => {
-            format!("@{}={}", kunci, nilai)
-        }
-    }
-}
-
-fn main() {
-    let tokens = vec![
-        Token::Nombor(3.0),
-        Token::Nombor(3.14),
-        Token::Operator('+'),
-        Token::Operator('%'),
-        Token::Pemboleh("_private".into()),
-        Token::Pemboleh("x".into()),
-        Token::Fungsi { nama: "sin".into(), argumen: vec![1.57] },
-        Token::Fungsi { nama: "print".into(), argumen: vec![] },
-        Token::Anotasi { kunci: "doc".into(), nilai: "fungsi utama".into() },
-    ];
-
-    for t in &tokens {
-        println!("{:?} → {}", t, huraikan(t));
-    }
-}
-```
+- `Bulatan(..)` dan `Segiempat { .. }` membuang **data** tetapi masih menguji **varian**. Itu berbeza daripada `_`, yang
+  menerima varian apa pun, termasuk varian yang belum wujud.
+- Bagi `Option` dan `Result`, method seperti `map`, `flatten` dan `transpose` selalunya lebih pendek daripada membuka
+  sendiri: lihat [Option & Result](option_result.md).
 
 ---
 
 # BAB 4: Destructuring Tuples 📦
 
-## Tuple Pelbagai Saiz
+## Perangkap: Dua Medan Sejenis
+
+Tuple dipadankan ikut **kedudukan**. Jika dua kedudukan sama jenisnya, tertukar tetap compile:
 
 ```rust
+// Dua u32: compiler tidak tahu yang mana satu
+fn had_tuple() -> (u32, u32) {
+    (30, 5) // (had_masa, cuba_semula)
+}
+
+struct Had {
+    had_masa: u32,
+    cuba_semula: u32,
+}
+
+fn had_struct() -> Had {
+    Had { had_masa: 30, cuba_semula: 5 }
+}
+
 fn main() {
-    // Tuple 2 elemen
-    let (a, b) = (10, 20);
-    println!("{} {}", a, b);
+    let (cuba_semula, had_masa) = had_tuple(); // terbalik, dan tetap compile
+    println!("tuple : had_masa={had_masa} cuba_semula={cuba_semula}");
 
-    // Tuple 3 elemen
-    let (x, y, z) = (1.0f64, 2.0f64, 3.0f64);
-    println!("Jarak dari asal: {:.2}", (x*x + y*y + z*z).sqrt());
-
-    // Tuple mixed types
-    let (nama, umur, aktif): (&str, u32, bool) = ("Ali", 25, true);
-    println!("{} ({}) aktif={}", nama, umur, aktif);
-
-    // Nested tuple
-    let ((x1, y1), (x2, y2)) = ((0.0f64, 0.0f64), (3.0f64, 4.0f64));
-    let jarak = ((x2-x1).powi(2) + (y2-y1).powi(2)).sqrt();
-    println!("Jarak: {}", jarak); // 5.0
-
-    // Destructure sebahagian
-    let (kepala, ..) = (1, 2, 3, 4, 5);         // kepala = 1
-    let (.., ekor)   = (1, 2, 3, 4, 5);         // ekor = 5
-    let (a, _, c, ..) = (10, 20, 30, 40, 50);   // a=10, c=30
-    println!("{} {} {} {}", kepala, ekor, a, c);
-
-    // Tuple struct (newtype pattern)
-    struct Meter(f64);
-    struct Kg(f64);
-
-    let Meter(jarak_m) = Meter(100.0);
-    let Kg(berat_kg)   = Kg(75.0);
-    println!("{}m, {}kg", jarak_m, berat_kg);
+    let Had { cuba_semula, had_masa } = had_struct(); // susunan tidak penting
+    println!("struct: had_masa={had_masa} cuba_semula={cuba_semula}");
 }
 ```
 
----
+Output:
+
+```text
+tuple : had_masa=5 cuba_semula=30
+struct: had_masa=30 cuba_semula=5
+```
+
+Nama pembolehubah di pihak pemanggil hanyalah nama; compiler tidak membandingkannya dengan apa-apa. **Panduan:** tuple
+untuk pasangan yang jelas (`(indeks, nilai)`, `(min, max)`); struct sebaik sahaja dua medan sejenis boleh dikelirukan.
 
 ## Tuple Struct — Newtype Pattern
 
+Newtype memberi jenis sendiri kepada nilai biasa, jadi `Emel` tidak boleh ditukar dengan `String` lain. Pattern
+membukanya semula, terus dalam parameter:
+
 ```rust
-// Newtype pattern — wrap type lain untuk type safety
-struct Email(String);
-struct NoTelefon(String);
-struct Ringgit(f64);
+use std::fmt;
 
-impl Email {
-    fn baru(s: &str) -> Result<Self, &'static str> {
-        if s.contains('@') {
-            Ok(Email(s.to_string()))
-        } else {
-            Err("Format emel tidak sah")
-        }
+struct Emel(String);
+
+#[derive(Clone, Copy)]
+struct Sen(i64);
+
+impl fmt::Display for Sen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Sen(jumlah) = self;
+        write!(f, "RM{}.{:02}", jumlah / 100, jumlah % 100)
     }
 }
 
-impl Ringgit {
-    fn tambah(self, lain: Ringgit) -> Ringgit {
-        let Ringgit(a) = self;
-        let Ringgit(b) = lain;
-        Ringgit(a + b)
-    }
+fn tambah(Sen(a): Sen, Sen(b): Sen) -> Sen {
+    Sen(a + b)
 }
 
-impl std::fmt::Display for Ringgit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Ringgit(jumlah) = self;
-        write!(f, "RM{:.2}", jumlah)
-    }
-}
-
-fn hantar_emel(Email(alamat): &Email, mesej: &str) {
-    println!("Hantar '{}' ke {}", mesej, alamat);
+fn hantar(Emel(alamat): &Emel, mesej: &str) {
+    println!("'{mesej}' → {alamat}");
 }
 
 fn main() {
-    match Email::baru("ali@contoh.com") {
-        Ok(emel) => hantar_emel(&emel, "Hello!"),
-        Err(e)   => println!("Ralat: {}", e),
-    }
-
-    let harga1 = Ringgit(15.50);
-    let harga2 = Ringgit(8.00);
-    let jumlah = harga1.tambah(harga2);
-    println!("Jumlah: {}", jumlah); // RM23.50
-
-    // Destructure dalam let
-    let Ringgit(nilai) = Ringgit(42.50);
-    println!("Nilai mentah: {}", nilai); // 42.5
+    hantar(&Emel("ali@example.com".into()), "Helo");
+    println!("{}", tambah(Sen(1550), Sen(805)));
 }
 ```
+
+Output:
+
+```text
+'Helo' → ali@example.com
+RM23.55
+```
+
+Wang disimpan sebagai sen (`i64`), bukan `f64`: tiada ralat pembundaran binari.
 
 ---
 
@@ -649,109 +585,115 @@ fn main() {
 
 ```rust
 fn main() {
-    // Array 3 elemen
+    // Saiz array sebahagian daripada jenis, jadi `let` biasa memadai
     let [a, b, c] = [10, 20, 30];
-    println!("{} {} {}", a, b, c);
+    println!("{a} {b} {c}");
 
-    // Dengan ignore
-    let [pertama, _, ketiga] = [1, 2, 3];
-    println!("Pertama={}, Ketiga={}", pertama, ketiga);
+    let [[p, q], [r, s]] = [[1, 2], [3, 4]];
+    println!("penentu: {}", p * s - q * r);
 
-    // Array 2D
-    let [[a, b], [c, d]] = [[1, 2], [3, 4]];
-    println!("{} {} {} {}", a, b, c, d);
+    let [pertama, .., akhir] = [5, 3, 8, 1, 9];
+    println!("{pertama} {akhir}");
 
-    // Kombinasi jenis
-    let [x, y]: [f64; 2] = [1.0, 2.0];
-    println!("({}, {})", x, y);
-
-    // Rest pattern `..` dalam array (range pattern pula ialah a..=b)
-    let arr = [5, 3, 8, 1, 9];
-    if let [first, .., last] = arr {
-        println!("Mula={}, Akhir={}", first, last); // 5, 9
-    }
+    // `baki @ ..` pada array memberi ARRAY, bukan slice
+    let [kepala, baki @ ..] = [1, 2, 3, 4];
+    let baki: [i32; 3] = baki;
+    println!("{kepala} {baki:?}");
 }
 ```
 
----
+Output:
 
-## Slice Patterns (Lebih Fleksibel)
+```text
+10 20 30
+penentu: -2
+5 9
+1 [2, 3, 4]
+```
+
+## Slice Patterns
+
+Panjang slice hanya diketahui semasa program berjalan, jadi `match` mesti meliputi **semua** panjang:
 
 ```rust
-fn proses(data: &[i32]) {
+fn huraikan(data: &[i32]) -> String {
     match data {
-        // Kosong
-        [] => println!("Kosong"),
-
-        // Tepat satu elemen
-        [x] => println!("Satu: {}", x),
-
-        // Tepat dua elemen
-        [a, b] => println!("Dua: {}, {}", a, b),
-
-        // Tiga atau lebih — ambil kepala dan ekor
-        [kepala, badan @ .., ekor] => {
-            println!("Kepala={}, Badan={:?}, Ekor={}", kepala, badan, ekor);
-        }
+        [] => "kosong".into(),
+        [x] => format!("satu: {x}"),
+        [a, b] => format!("dua: {a}, {b}"),
+        [kepala, badan @ .., ekor] => format!("{kepala} | {badan:?} | {ekor}"),
     }
 }
 
-fn statistik(data: &[f64]) -> Option<(f64, f64, f64)> {
+fn jumlah(data: &[i32]) -> i32 {
     match data {
-        [] => None,
-        [satu] => Some((*satu, *satu, *satu)),
-        [a, b] => {
-            // a, b ialah &f64 (corak pada slice beri rujukan) → *b untuk dapat f64
-            let min = a.min(*b);
-            let max = a.max(*b);
-            let purata = (a + b) / 2.0;
-            Some((min, max, purata))
-        }
-        [pertama, baki @ ..] => {
-            let mut min = *pertama;
-            let mut max = *pertama;
-            let mut jumlah = *pertama;
-            for &v in baki {
-                if v < min { min = v; }
-                if v > max { max = v; }
-                jumlah += v;
-            }
-            Some((min, max, jumlah / data.len() as f64))
-        }
+        [] => 0,
+        [kepala, baki @ ..] => kepala + jumlah(baki),
+    }
+}
+
+fn laksana(baris: &str) -> String {
+    let bahagian: Vec<&str> = baris.split_whitespace().collect();
+    match bahagian.as_slice() {
+        [] => "tiada arahan".into(),
+        ["senarai"] => "papar semua".into(),
+        ["tambah", nama] => format!("tambah {nama}"),
+        ["tukar", lama, baru] => format!("{lama} → {baru}"),
+        [arahan @ ("tambah" | "tukar" | "senarai"), ..] => format!("{arahan}: bilangan hujah salah"),
+        [arahan, ..] => format!("tidak kenal '{arahan}'"),
     }
 }
 
 fn main() {
-    proses(&[]);
-    proses(&[42]);
-    proses(&[1, 2]);
-    proses(&[10, 20, 30, 40, 50]);
-
-    let data = vec![3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0];
-    if let Some((min, max, purata)) = statistik(&data) {
-        println!("Min={}, Max={}, Purata={:.2}", min, max, purata);
+    for d in [&[][..], &[42], &[1, 2], &[10, 20, 30, 40]] {
+        println!("{}", huraikan(d));
+    }
+    println!("jumlah {}", jumlah(&[1, 2, 3, 4]));
+    for b in ["senarai", "tambah pen", "tukar pen pensel", "tambah", "padam x", ""] {
+        println!("{b:?}: {}", laksana(b));
     }
 }
 ```
 
----
+Output:
+
+```text
+kosong
+satu: 42
+dua: 1, 2
+10 | [20, 30] | 40
+jumlah 10
+"senarai": papar semua
+"tambah pen": tambah pen
+"tukar pen pensel": pen → pensel
+"tambah": tambah: bilangan hujah salah
+"padam x": tidak kenal 'padam'
+"": tiada arahan
+```
+
+- `badan @ ..` pada slice memberi `&[T]`: pinjaman, tiada salinan.
+- `..` hanya boleh muncul **sekali** dalam satu slice pattern. Dua kali, dan compiler tidak tahu di mana sempadannya.
+- Lengan `["tambah", nama]` menguji panjang **dan** isi. Lengan di bawahnya menangkap `tambah` yang salah bilangan
+  hujahnya, supaya mesej ralatnya tepat.
+- `jumlah` rekursif di sini untuk menunjukkan `[kepala, baki @ ..]`. Untuk data besar guna `iter().sum()`: setiap panggilan
+  memakan stack.
 
 ## 🧠 Brain Teaser #3
 
-Apa output kod ini?
+Berapa baris yang dicetak, dan apa isinya?
 
 ```rust
 fn main() {
     let v = vec![10, 20, 30, 40, 50];
 
     if let [a, b, baki @ ..] = v.as_slice() {
-        println!("a={}, b={}", a, b);
-        println!("baki={:?}", baki);
-        println!("baki len={}", baki.len());
+        println!("a={a} b={b} baki={baki:?}");
     }
-
     if let [.., kedua_akhir, _] = v.as_slice() {
-        println!("Kedua dari akhir: {}", kedua_akhir);
+        println!("{kedua_akhir}");
+    }
+    if let [a, b, c] = v.as_slice() {
+        println!("{a} {b} {c}");
     }
 }
 ```
@@ -759,138 +701,78 @@ fn main() {
 <details>
 <summary>👀 Jawapan</summary>
 
-```
-a=10, b=20
-baki=[30, 40, 50]
-baki len=3
-Kedua dari akhir: 40
+Dua baris:
+
+```text
+a=10 b=20 baki=[30, 40, 50]
+40
 ```
 
-- `[a, b, baki @ ..]` — a=10, b=20, baki = slice [30,40,50]
-- `[.., kedua_akhir, _]` — `_` match elemen terakhir (50), `kedua_akhir` match sebelumnya (40)
+`[.., kedua_akhir, _]` mengira dari **belakang**. `[a, b, c]` tanpa `..` hanya sepadan dengan panjang **tepat** 3, jadi
+`if let` ketiga gagal, dan gagal dengan senyap.
 </details>
 
 ---
 
 # BAB 6: Nested Destructuring 🪆
 
-## Struct dalam Enum dalam Struct
+Pattern boleh mengandungi pattern. Satu lengan boleh menuntut "ada hubungan, jenisnya pos, dan segera":
 
 ```rust
-#[derive(Debug, Clone)]
-struct Titik { x: f64, y: f64 }
-
-#[derive(Debug, Clone)]
-enum Bentuk {
-    Bulatan { pusat: Titik, radius: f64 },
-    Garisan { mula: Titik, tamat: Titik },
-    Segiempat { sudut: Titik, lebar: f64, tinggi: f64 },
+struct Alamat {
+    bandar: String,
+    negeri: String,
 }
 
-#[derive(Debug)]
-struct Lukisan {
-    tajuk:  String,
-    bentuk: Vec<Bentuk>,
+enum Hubungan {
+    Emel(String),
+    Pos { alamat: Alamat, segera: bool },
 }
 
-fn huraikan_bentuk(b: &Bentuk) {
-    match b {
-        // Nested destructure: struct variant + nested struct
-        Bentuk::Bulatan {
-            pusat: Titik { x, y },
-            radius,
-        } => {
-            println!("Bulatan di ({:.1},{:.1}) r={:.1}", x, y, radius);
-        }
+struct Pengguna {
+    nama: String,
+    hubungan: Option<Hubungan>,
+}
 
-        Bentuk::Garisan {
-            mula:  Titik { x: x1, y: y1 },
-            tamat: Titik { x: x2, y: y2 },
-        } => {
-            let panjang = ((x2-x1).powi(2) + (y2-y1).powi(2)).sqrt();
-            println!("Garisan ({:.1},{:.1})→({:.1},{:.1}) len={:.2}",
-                x1, y1, x2, y2, panjang);
+fn label(p: &Pengguna) -> String {
+    match p {
+        Pengguna { nama, hubungan: Some(Hubungan::Emel(e)) } => format!("{nama} <{e}>"),
+        Pengguna {
+            nama,
+            hubungan: Some(Hubungan::Pos { alamat: Alamat { bandar, negeri }, segera: true }),
+        } => format!("SEGERA {nama}, {bandar}, {negeri}"),
+        Pengguna { nama, hubungan: Some(Hubungan::Pos { alamat, .. }) } => {
+            format!("{nama}, {}", alamat.bandar) // berhenti di lapisan yang diperlukan
         }
-
-        Bentuk::Segiempat {
-            sudut: Titik { x, y },
-            lebar,
-            tinggi,
-        } => {
-            println!("Segiempat @ ({:.1},{:.1}) {}×{}",
-                x, y, lebar, tinggi);
-        }
+        Pengguna { nama, hubungan: None } => format!("{nama}: tiada hubungan"),
     }
 }
 
 fn main() {
-    let lukisan = Lukisan {
-        tajuk: "Geometri".into(),
-        bentuk: vec![
-            Bentuk::Bulatan {
-                pusat: Titik { x: 5.0, y: 5.0 },
-                radius: 3.0,
-            },
-            Bentuk::Garisan {
-                mula:  Titik { x: 0.0, y: 0.0 },
-                tamat: Titik { x: 3.0, y: 4.0 },
-            },
-            Bentuk::Segiempat {
-                sudut:  Titik { x: 1.0, y: 1.0 },
-                lebar:  8.0,
-                tinggi: 4.0,
-            },
-        ],
-    };
-
-    println!("Lukisan: {}", lukisan.tajuk);
-    for b in &lukisan.bentuk {
-        huraikan_bentuk(b);
+    let shah_alam = || Alamat { bandar: "Shah Alam".into(), negeri: "Selangor".into() };
+    let semua = [
+        ("Aina", Some(Hubungan::Emel("aina@example.com".into()))),
+        ("Badrul", Some(Hubungan::Pos { alamat: shah_alam(), segera: true })),
+        ("Chong", Some(Hubungan::Pos { alamat: shah_alam(), segera: false })),
+        ("Devi", None),
+    ];
+    for (nama, hubungan) in semua {
+        println!("{}", label(&Pengguna { nama: nama.into(), hubungan }));
     }
 }
 ```
 
----
+Output:
 
-## Nested Option & Result
-
-```rust
-fn main() {
-    // Nested Option
-    let data: Option<Option<i32>> = Some(Some(42));
-    match data {
-        Some(Some(n)) => println!("Dua lapis Some: {}", n),
-        Some(None)    => println!("Lapis luar ada, dalam None"),
-        None          => println!("Kosong terus"),
-    }
-
-    // Option dalam Vec dalam Result
-    let hasil: Result<Vec<Option<i32>>, &str> =
-        Ok(vec![Some(1), None, Some(3), None, Some(5)]);
-
-    match hasil {
-        Err(e) => println!("Error: {}", e),
-        Ok(senarai) => {
-            for (i, item) in senarai.iter().enumerate() {
-                match item {
-                    Some(n) => println!("  [{}] = {}", i, n),
-                    None    => println!("  [{}] = (tiada)", i),
-                }
-            }
-        }
-    }
-
-    // Flatten nested dengan and_then / flatten
-    let nested: Option<Option<i32>> = Some(Some(99));
-    let flat = nested.flatten(); // Some(99)
-    println!("Flatten: {:?}", flat);
-
-    // Transpose Result<Option<T>> ↔ Option<Result<T>>
-    let r: Result<Option<i32>, &str> = Ok(Some(5));
-    let o: Option<Result<i32, &str>> = r.transpose();
-    println!("Transpose: {:?}", o); // Some(Ok(5))
-}
+```text
+Aina <aina@example.com>
+SEGERA Badrul, Shah Alam, Selangor
+Chong, Shah Alam
+Devi: tiada hubungan
 ```
+
+**Berhenti bila cukup.** Lengan ketiga mengikat `alamat` sahaja dan menulis `alamat.bandar`. Tiga lapisan dalam satu
+pattern masih boleh dibaca; lima tidak. Bila terlalu dalam, ikat lapisan tengah atau pindahkan ke fungsi sendiri.
 
 ---
 
@@ -899,731 +781,1112 @@ fn main() {
 ## Direct Parameter Destructuring
 
 ```rust
-// Tuple parameter
-fn tambah_titik((x1, y1): (f64, f64), (x2, y2): (f64, f64)) -> (f64, f64) {
+struct Pesakit {
+    nama: String,
+    berat_kg: f64,
+    tinggi_m: f64,
+}
+
+fn tambah((x1, y1): (i32, i32), (x2, y2): (i32, i32)) -> (i32, i32) {
     (x1 + x2, y1 + y2)
 }
 
-// Struct parameter
-#[derive(Debug)]
-struct Pesakit { nama: String, umur: u8, berat_kg: f64 }
-
-fn bmi(Pesakit { berat_kg, .. }: &Pesakit, tinggi_m: f64) -> f64 {
+fn bmi(Pesakit { berat_kg, tinggi_m, .. }: &Pesakit) -> f64 {
     berat_kg / (tinggi_m * tinggi_m)
 }
 
-// Enum parameter — perlu match
-#[derive(Debug)]
-enum Arahan {
-    Maju { langkah: u32 },
-    Belok(i32),  // darjah
-    Berhenti,
-}
-
-fn laksana(arahan: &Arahan) -> String {
-    match arahan {
-        Arahan::Maju { langkah }  => format!("Maju {} langkah", langkah),
-        Arahan::Belok(darjah)     => format!("Belok {}°", darjah),
-        Arahan::Berhenti          => "Berhenti".to_string(),
-    }
+// Array dalam parameter: saiz diperiksa semasa compile
+fn ke_teks([a, b, c, d]: [u8; 4]) -> String {
+    format!("{a}.{b}.{c}.{d}")
 }
 
 fn main() {
-    let hasil = tambah_titik((1.0, 2.0), (3.0, 4.0));
-    println!("Titik tambah: {:?}", hasil); // (4.0, 6.0)
-
-    let p = Pesakit { nama: "Ali".into(), umur: 30, berat_kg: 70.0 };
-    println!("BMI: {:.1}", bmi(&p, 1.70)); // ~24.2
-
-    let arahan_list = vec![
-        Arahan::Maju { langkah: 5 },
-        Arahan::Belok(90),
-        Arahan::Berhenti,
-    ];
-    for a in &arahan_list {
-        println!("{}", laksana(a));
-    }
+    println!("{:?}", tambah((1, 2), (3, 4)));
+    let p = Pesakit { nama: "Aina".into(), berat_kg: 60.0, tinggi_m: 1.6 };
+    println!("{}: {:.1}", p.nama, bmi(&p));
+    println!("{}", ke_teks([127, 0, 0, 1]));
 }
 ```
 
----
+Output:
+
+```text
+(4, 6)
+Aina: 23.4
+127.0.0.1
+```
+
+Pattern dalam parameter mesti irrefutable. `fn f(Some(x): Option<i32>)` ditolak dengan E0005. Enum perlu `match` di dalam
+badan fungsi.
 
 ## Destructure dalam Closures
 
 ```rust
+struct Item {
+    id: u32,
+    harga_sen: i64,
+}
+
 fn main() {
-    let pasangan = vec![(1, "satu"), (2, "dua"), (3, "tiga")];
-
-    // Destructure dalam closure parameter
-    let nombor: Vec<i32> = pasangan.iter()
-        .map(|(n, _)| *n)       // ambil nombor sahaja
-        .collect();
-    println!("{:?}", nombor);   // [1, 2, 3]
-
-    let perkataan: Vec<&&str> = pasangan.iter()
-        .map(|(_, s)| s)        // ambil string sahaja
-        .collect();
-    println!("{:?}", perkataan);
-
-    // Filter dengan destructure
-    let besar: Vec<(i32, &&str)> = pasangan.iter()
-        .map(|(n, s)| (*n, s))
-        .filter(|(n, _)| *n > 1)
-        .collect();
-    println!("{:?}", besar);    // [(2, "dua"), (3, "tiga")]
-
-    // Struct dalam closure
-    #[derive(Debug)]
-    struct Item { id: u32, harga: f64 }
-
-    let barang = vec![
-        Item { id: 1, harga: 10.50 },
-        Item { id: 2, harga: 5.00 },
-        Item { id: 3, harga: 20.00 },
+    let barang = [
+        Item { id: 1, harga_sen: 1050 },
+        Item { id: 2, harga_sen: 500 },
+        Item { id: 3, harga_sen: 2000 },
     ];
 
-    let jumlah: f64 = barang.iter()
-        .map(|Item { harga, .. }| harga)  // destructure struct dalam closure
-        .sum();
-    println!("Jumlah: RM{:.2}", jumlah); // RM35.50
-
-    let mahal: Vec<u32> = barang.iter()
-        .filter(|Item { harga, .. }| *harga > 8.0)
+    let jumlah: i64 = barang.iter().map(|Item { harga_sen, .. }| harga_sen).sum();
+    // filter memberi &&Item: pattern membuka kedua-dua lapisan & sendiri
+    let mahal: Vec<u32> = barang
+        .iter()
+        .filter(|Item { harga_sen, .. }| *harga_sen > 800)
         .map(|Item { id, .. }| *id)
         .collect();
-    println!("Item mahal (ID): {:?}", mahal); // [1, 3]
+    println!("{jumlah} {mahal:?}");
+
+    // `|&(k, v)|` menyalin: sah kerana kedua-duanya Copy
+    let mata = [("a", 3), ("b", 7), ("a", 4)];
+    let a: i32 = mata.iter().filter(|&&(k, _)| k == "a").map(|&(_, v)| v).sum();
+    println!("{a}");
 }
 ```
 
----
+Output:
+
+```text
+3550 [1, 3]
+7
+```
+
+Kiraan `&` mengikut iterator:
+
+| Kod | Item yang closure terima | Pattern |
+|---|---|---|
+| `.iter().map(..)` | `&(K, V)` | `\|(k, v)\|` → `&K`, `&V` |
+| `.iter().map(..)`, kedua-duanya `Copy` | `&(K, V)` | `\|&(k, v)\|` → `K`, `V` |
+| `.iter().filter(..)` | `&&(K, V)` | `\|(k, v)\|` atau `\|&&(k, v)\|` |
+| `.into_iter().map(..)` | `(K, V)` | `\|(k, v)\|` → `K`, `V` |
 
 ## 🧠 Brain Teaser #4
 
-Tulis fungsi `stat` yang terima `&[(String, Vec<f64>)]` dan return `Vec<(String, f64, f64)>` berisi (nama, min, max). Gunakan destructuring sepenuhnya.
+Tulis `stat` yang menerima `&[(String, Vec<f64>)]` dan memulangkan `(nama, min, max)` bagi setiap yang **ada** nilai.
+Gunakan destructuring untuk setiap langkah, dan jangan panic pada `Vec` kosong.
 
 <details>
 <summary>👀 Jawapan</summary>
 
 ```rust
-fn stat(data: &[(String, Vec<f64>)]) -> Vec<(String, f64, f64)> {
+fn stat(data: &[(String, Vec<f64>)]) -> Vec<(&str, f64, f64)> {
     data.iter()
-        .filter_map(|(nama, nilai)| {  // destructure tuple param
-            // slice pattern untuk min/max
-            match nilai.as_slice() {
-                [] => None,
-                [satu] => Some((nama.clone(), *satu, *satu)),
-                [pertama, baki @ ..] => {
-                    let (min, max) = baki.iter().fold(
-                        (*pertama, *pertama),
-                        |(min, max), &v| (min.min(v), max.max(v))
-                    );
-                    Some((nama.clone(), min, max))
-                }
-            }
+        .filter_map(|(nama, nilai)| {
+            let [pertama, baki @ ..] = nilai.as_slice() else {
+                return None; // tiada nilai, tiada min/max
+            };
+            let (min, max) = baki
+                .iter()
+                .fold((*pertama, *pertama), |(min, max), &v| (min.min(v), max.max(v)));
+            Some((nama.as_str(), min, max))
         })
         .collect()
 }
 
 fn main() {
-    let data = vec![
+    let data = [
         ("Matematik".to_string(), vec![85.0, 90.0, 78.0]),
-        ("Sains".to_string(),     vec![70.0, 95.0, 88.0]),
-        ("Kosong".to_string(),    vec![]),
+        ("Kosong".to_string(), vec![]),
+        ("Sains".to_string(), vec![70.0]),
     ];
-
     for (nama, min, max) in stat(&data) {
-        println!("{}: min={}, max={}", nama, min, max);
+        println!("{nama}: {min} – {max}");
     }
 }
 ```
+
+Output:
+
+```text
+Matematik: 78 – 90
+Sains: 70 – 70
+```
+
+`let [pertama, baki @ ..] = … else` mengendalikan `Vec` kosong dan mengambil nilai pertama dalam satu langkah. Nama
+dipinjam (`&str`), jadi tiada `clone()`.
 </details>
 
 ---
 
 # BAB 8: Destructuring dengan References 🔗
 
-## ref Keyword & & dalam Pattern
+## Ke Mana Perginya `&`?
 
-> ⚠️ **Edition 2024:** bila anda destructure sebuah **reference** (contoh `&pasangan`, atau
-> `match &x`), binding sudah menjadi pinjaman secara automatik. Menulis `ref`, `ref mut`,
-> `mut` atau `&` di dalam pattern seperti itu kini **ralat**: `let (ref a, b) = &(1, 2);`
-> → "cannot explicitly borrow within an implicitly-borrowing pattern". Guna `ref` hanya bila
-> destructure sebuah **nilai**. Contoh ralat sebenar:
+Bila pattern biasa bertemu **reference**, `&` ditolak masuk ke setiap binding (*match ergonomics*):
+
+```rust
+fn jenis<T>(_: &T) -> &'static str {
+    std::any::type_name::<T>()
+}
+
+fn main() {
+    let p = (1_i32, 2.5_f64);
+
+    let (a, b) = p; // nilai → nilai
+    println!("p       : {} {}", jenis(&a), jenis(&b));
+    let (a, b) = &p; // & masuk ke dalam setiap binding
+    println!("&p      : {} {}", jenis(&a), jenis(&b));
+    let &(a, b) = &p; // `&` dalam pattern membuka reference, isinya disalin
+    println!("&(..)   : {} {}", jenis(&a), jenis(&b));
+    let (ref a, b) = p; // ref: pinjam SATU medan sahaja
+    println!("ref a   : {} {}", jenis(&a), jenis(&b));
+
+    let mut kedudukan = (10, 20);
+    let (x, y) = &mut kedudukan; // dua pinjaman mutable ke medan berlainan
+    std::mem::swap(x, y);
+    *x += 1;
+    println!("{kedudukan:?}");
+}
+```
+
+Output:
+
+```text
+p       : i32 f64
+&p      : &i32 &f64
+&(..)   : i32 f64
+ref a   : &i32 f64
+(21, 10)
+```
+
+```text
+ let (a, b)  =  p          a: i32     b: f64       pindah / salin
+ let (a, b)  = &p          a: &i32    b: &f64      pinjam semua
+ let &(a, b) = &p          a: i32     b: f64       buka &, salin (mesti Copy)
+ let (ref a, b) = p        a: &i32    b: f64       pinjam satu, salin satu
+```
+
+`let (x, y) = &mut kedudukan` memberi **dua** `&mut` serentak. Borrow checker membenarkannya kerana medannya berlainan.
+
+> ⚠️ **Edition 2024:** di dalam pattern yang sudah meminjam (`let (..) = &p`), menulis `ref`, `mut` atau `&` lagi ialah ralat:
+> `let (mut a, b) = &p;` → "cannot mutably bind by value within an implicitly-borrowing pattern". Lihat
 > [Match › Ralat 6](match_advanced.md#ralat-6-edition-2024--ref-dalam-pattern-yang-sudah-meminjam).
 
+## Pattern Tidak Melakukan Deref
+
+Panggilan method membuka `Box`, `String` dan `Vec` secara automatik. Pattern **tidak**. Buka sendiri dahulu:
+
 ```rust
+enum Senarai {
+    Sambung(i32, Box<Senarai>),
+    Tamat,
+}
+
+use Senarai::{Sambung, Tamat};
+
+fn jumlah(s: &Senarai) -> i32 {
+    match s {
+        // `baki` ialah &Box<Senarai>; panggilan fungsi yang melakukan deref, bukan pattern
+        Sambung(n, baki) => n + jumlah(baki),
+        Tamat => 0,
+    }
+}
+
 fn main() {
-    let s = String::from("hello");
+    let kotak = Box::new((1, String::from("isi")));
+    let (n, teks) = *kotak; // `*` dahulu; Box membenarkan isinya dipindah keluar
+    println!("{n} {teks}");
 
-    // match pada &s: `nilai` ialah &String (tiada move, s masih sah)
-    match &s {
-        nilai => println!("Nilai: {}", nilai), // nilai: &String
+    let arahan = String::from("mula");
+    match arahan.as_str() {
+        "mula" => println!("bermula"),
+        _ => println!("?"),
     }
 
-    // ref — buat reference ke dalam binding
-    let list = vec![1, 2, 3];
-    match list {
-        ref v => println!("Len: {}", v.len()), // v: &Vec<i32>
-        // list masih boleh guna selepas ni
-    }
-    println!("List: {:?}", list); // OK!
-
-    // Destructure reference ke struct
-    #[derive(Debug)]
-    struct Titik { x: f64, y: f64 }
-
-    let t = Titik { x: 3.0, y: 4.0 };
-    let &Titik { x, y } = &t; // x, y adalah f64 (Copy)
-    // Atau:
-    let Titik { x: rx, y: ry } = &t; // rx, ry adalah &f64
-
-    println!("Copy: ({}, {})", x, y);
-    println!("Ref:  ({}, {})", rx, ry);
+    println!("{}", jumlah(&Sambung(1, Box::new(Sambung(2, Box::new(Tamat))))));
 }
 ```
 
----
+Output:
 
-## Destructure &mut Reference
-
-```rust
-fn main() {
-    let mut v = vec![1, 2, 3, 4, 5];
-
-    // Iterate mut dengan destructure
-    for x in &mut v {
-        *x *= 2;
-    }
-    println!("{:?}", v); // [2, 4, 6, 8, 10]
-
-    // Destructure dengan pinjaman mutable: cara idiomatik ialah
-    // `let (a, b) = &mut pasangan;` (match ergonomics). `ref mut` pada
-    // nilai (bukan reference) seperti di bawah juga sah.
-    let mut pasangan = (10, 20);
-    let (ref mut a, ref mut b) = pasangan;
-    *a += 1;
-    *b += 1;
-    println!("{:?}", pasangan); // (11, 21)
-
-    // Closure dengan mutable destructure
-    let mut data: Vec<(String, i32)> = vec![
-        ("Ali".into(), 80),
-        ("Siti".into(), 75),
-    ];
-
-    for (_, markah) in &mut data {
-        *markah += 10; // bonus 10 markah
-    }
-
-    for (nama, markah) in &data {
-        println!("{}: {}", nama, markah); // Ali: 90, Siti: 85
-    }
-}
+```text
+1 isi
+bermula
+3
 ```
 
----
-
-## Dereference Eksplisit Sebelum Destructure
-
-> Pattern **tidak** melakukan deref coercion: `Box`, `String` dan `Vec` tidak dibuka secara
-> automatik dalam pattern. Setiap contoh di bawah guna `*` eksplisit, pattern `&`, atau
-> method yang memulangkan slice.
-
-```rust
-fn main() {
-    // String → &str melalui deref
-    let s = String::from("hello world");
-
-    // Guna &str methods melalui deref
-    if let [kepala, ..] = s.split_whitespace().collect::<Vec<_>>().as_slice() {
-        println!("Perkataan pertama: {}", kepala);
-    }
-
-    // Box<T> — deref dalam destructure
-    let boxed = Box::new((1i32, 2i32));
-    let (a, b) = *boxed; // dereference Box
-    println!("{} {}", a, b);
-
-    // Deref dengan &
-    let r: &(i32, i32) = &(10, 20);
-    let &(x, y) = r;  // pattern & pada reference
-    println!("{} {}", x, y);
-
-    // Atau dereference dulu (tuple i32 ialah Copy)
-    let (p, q) = *r;
-    println!("{} {}", p, q);
-}
-```
+| Anda ada | Tulis | Supaya pattern melihat |
+|---|---|---|
+| `Vec<T>` | `v.as_slice()` atau `&v[..]` | `&[T]` |
+| `String` | `s.as_str()` | `&str` |
+| `Box<(A, B)>` | `*kotak` (pindah) atau `&*kotak` (pinjam) | `(A, B)` |
 
 ---
 
 # BAB 9: Pattern Lanjutan & Edge Cases 🎯
 
-## Destructure dengan Shadowing
+## `_`, `_x` dan `..`: Siapa yang Dilepaskan, Bila?
+
+`_` bukan pembolehubah. Ia tidak mengikat, jadi ia tidak **memegang** apa-apa. Di sini setiap `Kunci` mencetak apabila
+dilepaskan:
 
 ```rust
-fn main() {
-    let x = 5;
+struct Kunci(&'static str);
 
-    // Shadow x dengan nilai baru dalam destructure
-    let x = match x {
-        n @ 1..=5 => n * 2,    // shadow x dengan n*2
-        n         => n,
-    };
-    println!("x = {}", x); // 10
-
-    // Perhatian! Pattern binding boleh shadow variable luar
-    let y = Some(10);
-    if let Some(y) = y {       // y dalam if let shadows y luar
-        println!("Dalam: y = {}", y); // 10
+impl Drop for Kunci {
+    fn drop(&mut self) {
+        println!("  lepas {}", self.0);
     }
-    println!("Luar:  y = {:?}", y);   // Some(10) — luar tidak berubah!
+}
 
-    // Destructure dengan mut
-    let (mut a, b) = (1, 2);
-    a += 10;
-    println!("{} {}", a, b); // 11 2
+fn main() {
+    let _ = Kunci("A");
+    println!("selepas `let _ = ..`");
+
+    let _b = Kunci("B");
+    println!("selepas `let _b = ..`");
+
+    let c = Kunci("C");
+    let _ = c; // tidak memindahkan apa-apa
+    println!("c masih boleh digunakan: {}", c.0);
+
+    let (_, e) = (Kunci("D"), Kunci("E"));
+    println!("selepas `let (_, e) = ..`, e = {}", e.0);
+
+    println!("hujung main");
 }
 ```
 
----
+Output:
+
+```text
+  lepas A
+selepas `let _ = ..`
+selepas `let _b = ..`
+c masih boleh digunakan: C
+  lepas D
+selepas `let (_, e) = ..`, e = E
+hujung main
+  lepas E
+  lepas C
+  lepas B
+```
+
+| Kod | Nilai dilepaskan |
+|---|---|
+| `let _ = Kunci("A");` | **Serta-merta**, di hujung pernyataan |
+| `let _b = Kunci("B");` | Di hujung skop (`_` di hadapan hanya mendiamkan amaran) |
+| `let _ = c;` | **Tiada apa-apa berlaku**: `c` tidak dipindahkan |
+| `let (_, e) = (D, E);` | D di hujung pernyataan, E di hujung skop |
+
+Ini penting untuk apa-apa yang melakukan kerja semasa `Drop`: guard lock, fail sementara, span log. Bagi lock, compiler
+menangkapnya: `let _ = m.lock();` ditolak oleh lint `let_underscore_lock`. Bagi jenis anda sendiri, tiada siapa menegur.
 
 ## Irrefutable vs Refutable Patterns
 
+**Irrefutable** = tidak mungkin gagal, jadi `let`, `for` dan parameter menerimanya. **Refutable** = mungkin gagal, jadi perlu
+`if let`, `let else` atau `match`.
+
 ```rust
+struct Titik {
+    x: i32,
+    y: i32,
+}
+
+fn port(s: &str) -> Option<u16> {
+    // Pattern bersarang yang refutable: Ok, DAN sekurang-kurangnya 1
+    let Ok(p @ 1..) = s.parse::<u16>() else {
+        return None;
+    };
+    Some(p)
+}
+
 fn main() {
-    // IRREFUTABLE — sentiasa match, boleh guna let biasa
-    let (a, b) = (1, 2);               // ✔ tuple
-    let [x, y, z] = [10, 20, 30];      // ✔ array dengan saiz tepat
-    let Titik { x: px, y: py } = Titik { x: 1.0, y: 2.0 }; // ✔ struct
+    // Irrefutable: tiada nilai jenis ini yang boleh gagal
+    let (a, b) = (1, 2);
+    let [p, q] = [3, 4];
+    let Titik { x, y } = Titik { x: 5, y: 6 };
+    let Ok(n) = Ok::<i32, std::convert::Infallible>(7); // Err mustahil wujud
+    println!("{a}{b}{p}{q}{x}{y}{n}");
 
-    struct Titik { x: f64, y: f64 }
+    println!("{:?} {:?} {:?}", port("8080"), port("0"), port("abc"));
+}
+```
 
-    // REFUTABLE — mungkin tidak match
-    // let Some(n) = Some(5);           // ERROR E0005 (semua edition)
+Output:
 
-    // Guna if let atau let else untuk refutable
-    let Some(n) = Some(5) else { return; };
-    println!("n = {}", n);
+```text
+1234567
+Some(8080) None None
+```
 
-    // let else untuk validation
-    fn parse_port(s: &str) -> Option<u16> {
-        let Ok(port) = s.parse::<u16>() else { return None; };
-        let (1..=65535) = port else { return None; };
-        Some(port)
+| Pattern | Jenis | |
+|---|---|---|
+| `(a, b)`, `Titik { x, .. }`, `Sen(n)` | tuple, struct | irrefutable |
+| `[a, b, c]` | `[T; 3]` | irrefutable: saiz dalam jenis |
+| `[a, b, c]` | `&[T]` | refutable: panjang tidak diketahui |
+| `Some(x)`, `Ok(x)`, `1..=5` | enum, julat | refutable |
+| `Ok(x)` | `Result<T, Infallible>` | irrefutable: `Err` mustahil |
+
+`Ok(p @ 1..)` menguji dua perkara dalam satu pattern: teks itu `u16` yang sah, dan bukan `0`. Pattern refutable dalam `let` biasa
+memberi E0005: lihat [Match › Ralat 3](match_advanced.md#ralat-3-e0005--pattern-refutable-dalam-let).
+
+## Nama dalam Pattern Mencipta, Bukan Membandingkan
+
+```rust
+const HAD: i32 = 10;
+
+fn semak(n: i32) -> &'static str {
+    match n {
+        HAD => "sama dengan had", // const: dibandingkan
+        _ => "lain",
+    }
+}
+
+fn main() {
+    let y = Some(10);
+    if let Some(y) = y {
+        println!("dalam: {y}"); // y baru, menutupi y luar
+    }
+    println!("luar : {y:?}");
+
+    println!("{} / {}", semak(10), semak(3));
+}
+```
+
+Output:
+
+```text
+dalam: 10
+luar : Some(10)
+sama dengan had / lain
+```
+
+`if let Some(y) = y` mencipta `y` baru; yang luar tidak berubah. Pengecualiannya `const` (dan varian enum): `HAD`
+**dibandingkan**. Jika nama `const` itu tersalah eja, ia menjadi pembolehubah baru yang menerima semua nilai: lihat
+[Match › Ralat 4](match_advanced.md#ralat-4-amaran--lengan-tidak-boleh-dicapai-dan-bug-sebenar).
+
+---
+
+# 🔬 Di Bawah Tabir
+
+1. **Pattern ialah ujian + salinan.** Compiler menukar pattern kepada pemeriksaan (tag enum, panjang slice, literal) dan
+   kemudian membaca medan pada offset yang sudah diketahui. Destructuring sendiri tidak memperuntukkan heap;
+   `badan @ ..` pada slice hanyalah pointer dan panjang baru.
+2. **Pindah berlaku per binding.** `let Pekerja { nama, .. } = p` memindahkan `nama` sahaja. Medan di bawah `..` kekal dalam `p`
+   dan dilepaskan bersama `p`.
+3. **`Drop` menghalang pembongkaran.** Jenis yang implement `Drop` tidak boleh dipecahkan dengan memindahkan medannya
+   (E0509), kerana `drop` memerlukan nilai yang utuh. Pinjam (`= &k`) masih dibenarkan. Lihat
+   [Move vs Copy](move_vs_copy.md).
+4. **Panjang yang diuji ialah panjang yang dijamin.** Dalam lengan `[a, .., z]`, slice pasti ada sekurang-kurangnya **dua**
+   elemen; `a` dan `z` tidak mungkin elemen yang sama. Makmal di bawah bergantung pada jaminan ini.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: E0027 — medan baru tidak disebut
+
+```rust,compile_fail,E0027
+struct Tetapan {
+    port: u16,
+    pool_max: u32,
+    had_masa: u32, // medan baru
+}
+
+fn papar(t: &Tetapan) -> String {
+    let Tetapan { port, pool_max } = t;
+    format!("port={port} pool_max={pool_max}")
+}
+
+fn main() {
+    println!("{}", papar(&Tetapan { port: 80, pool_max: 1, had_masa: 30 }));
+}
+```
+
+```text
+error[E0027]: pattern does not mention field `had_masa`
+ --> src/main.rs:8:9
+  |
+8 |     let Tetapan { port, pool_max } = t;
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^ missing field `had_masa`
+  |
+help: include the missing field in the pattern
+  |
+8 |     let Tetapan { port, pool_max, had_masa } = t;
+  |                                 ++++++++++
+help: if you don't care about this missing field, you can explicitly ignore it
+  |
+8 |     let Tetapan { port, pool_max, had_masa: _ } = t;
+  |                                 +++++++++++++
+help: or always ignore missing fields here
+  |
+8 |     let Tetapan { port, pool_max, .. } = t;
+  |                                 ++++
+```
+
+Ralat yang **anda mahukan**. Compiler menawarkan tiga jalan: guna medan itu, abaikan dengan sedar (`had_masa: _`), atau
+`..`. Yang ketiga mematikan penggera ini selama-lamanya.
+
+## Ralat 2: E0023 — bilangan medan varian salah
+
+```rust,compile_fail,E0023
+enum Arahan {
+    Pindah(i32, i32, i32), // z baru ditambah
+    Henti,
+}
+
+fn main() {
+    for a in [Arahan::Pindah(1, 2, 3), Arahan::Henti] {
+        match a {
+            Arahan::Pindah(x, y) => println!("{x},{y}"),
+            Arahan::Henti => println!("henti"),
+        }
+    }
+}
+```
+
+```text
+error[E0023]: this pattern has 2 fields, but the corresponding tuple variant has 3 fields
+ --> src/main.rs:9:28
+  |
+2 |     Pindah(i32, i32, i32), // z baru ditambah
+  |            ---  ---  --- tuple variant has 3 fields
+...
+9 |             Arahan::Pindah(x, y) => println!("{x},{y}"),
+  |                            ^  ^ expected 3 fields, found 2
+  |
+help: use `_` to explicitly ignore each field
+  |
+9 |             Arahan::Pindah(x, y, _) => println!("{x},{y}"),
+  |                                +++
+```
+
+`Pindah(x, y, _)` membuang z sahaja; `Pindah(x, y, ..)` membuang z dan apa-apa selepasnya. Jika varian sudah ada tiga
+medan sejenis, pertimbangkan varian bernama: `Pindah { x, y, z }`.
+
+## Ralat 3: E0527 — array tidak sama panjang
+
+```rust,compile_fail,E0527
+fn main() {
+    let ip = [192, 168, 1, 10];
+    let [a, b, c] = ip;
+    println!("{a}.{b}.{c}");
+}
+```
+
+```text
+error[E0527]: pattern requires 3 elements but array has 4
+ --> src/main.rs:3:9
+  |
+3 |     let [a, b, c] = ip;
+  |         ^^^^^^^^^ expected 4 elements
+```
+
+Saiz array sebahagian daripada jenis, jadi kesilapan ini ditangkap sebelum program berjalan. Guna `[a, b, c, _]` atau
+`[a, b, ..]`.
+
+## Ralat 4: E0529 — slice pattern pada `Vec`
+
+```rust,compile_fail,E0529
+fn main() {
+    let bahagian: Vec<&str> = "tambah 10".split(' ').collect();
+    match bahagian {
+        [arahan, nilai] => println!("{arahan} → {nilai}"),
+        _ => println!("format salah"),
+    }
+}
+```
+
+```text
+error[E0529]: expected an array or slice, found `Vec<&str>`
+ --> src/main.rs:4:9
+  |
+4 |         [arahan, nilai] => println!("{arahan} → {nilai}"),
+  |         ^^^^^^^^^^^^^^^ pattern cannot match with input type `Vec<&str>`
+  |
+help: consider slicing here
+  |
+3 |     match bahagian[..] {
+  |                   ++++
+```
+
+`Vec` ialah struct, bukan slice. Cadangan compiler (`bahagian[..]`) berjaya di sini kerana `&str` ialah `Copy`; dengan
+`Vec<String>` ia memberi E0508 pula. `bahagian.as_slice()` berjaya untuk kedua-duanya.
+
+## Ralat 5: E0507 — `&` dalam pattern memindahkan isinya
+
+```rust,compile_fail,E0507
+fn main() {
+    let staf = vec![(1, String::from("Aina")), (2, String::from("Badrul"))];
+    for &(id, nama) in &staf {
+        println!("{id}: {nama}");
+    }
+}
+```
+
+```text
+error[E0507]: cannot move out of a shared reference
+ --> src/main.rs:3:24
+  |
+3 |     for &(id, nama) in &staf {
+  |               ----     ^^^^^
+  |               |
+  |               data moved here because `nama` has type `String`, which does not implement the `Copy` trait
+  |
+help: consider borrowing the pattern binding
+  |
+3 |     for &(id, ref nama) in &staf {
+  |               +++
+```
+
+`&(id, nama)` membuka reference dan cuba mengambil `String` itu **keluar** daripada `staf`. Yang paling mudah: buang `&`,
+tulis `for (id, nama) in &staf`, dan biarkan `&` masuk ke setiap binding.
+
+## Versi Betul
+
+```rust
+struct Tetapan {
+    port: u16,
+    pool_max: u32,
+    had_masa: u32,
+}
+
+fn main() {
+    // 1. E0027: putuskan untuk setiap medan
+    let t = Tetapan { port: 80, pool_max: 1, had_masa: 30 };
+    let Tetapan { port, pool_max, had_masa } = &t;
+    println!("port={port} pool_max={pool_max} had_masa={had_masa}");
+
+    // 3. E0527: `..` untuk baki
+    let [a, b, ..] = [192, 168, 1, 10];
+    println!("{a}.{b}");
+
+    // 4. E0529: slice, bukan Vec
+    let bahagian: Vec<&str> = "tambah 10".split(' ').collect();
+    match bahagian.as_slice() {
+        [arahan, nilai] => println!("{arahan} → {nilai}"),
+        _ => println!("format salah"),
     }
 
-    println!("{:?}", parse_port("8080")); // Some(8080)
-    println!("{:?}", parse_port("0"));    // None
-    println!("{:?}", parse_port("abc"));  // None
+    // 5. E0507: buang `&` daripada pattern
+    let staf = vec![(1, String::from("Aina")), (2, String::from("Badrul"))];
+    for (id, nama) in &staf {
+        println!("{id}: {nama}");
+    }
+
+    // Vec → array dengan saiz pasti
+    let Ok([x, y, z]) = <[i32; 3]>::try_from(vec![1, 2, 3]) else {
+        panic!("bukan tiga item");
+    };
+    println!("{}", x + y + z);
 }
+```
+
+Output:
+
+```text
+port=80 pool_max=1 had_masa=30
+192.168
+tambah → 10
+1: Aina
+2: Badrul
+6
 ```
 
 ---
 
-## Destructure String & &str
+# ❓ Apa Jadi Kalau…?
 
-```rust
-fn main() {
-    // String tidak boleh destructure seperti array terus
-    // Tapi boleh guna methods + slice
-    let s = "hello world";
-
-    // Split + destructure sebagai slice
-    let bahagian: Vec<&str> = s.split_whitespace().collect();
-    if let [a, b] = bahagian.as_slice() {
-        println!("Dua perkataan: '{}' '{}'", a, b);
-    }
-
-    // Chars + slice
-    let huruf: Vec<char> = s.chars().collect();
-    if let [pertama, .., terakhir] = huruf.as_slice() {
-        println!("Pertama='{}', Terakhir='{}'", pertama, terakhir);
-    }
-
-    // Match pada string slices
-    let arahan = "tambah 10";
-    let bahagian2: Vec<&str> = arahan.splitn(2, ' ').collect();
-
-    match bahagian2.as_slice() {
-        ["tambah", val] => println!("Tambah: {}", val),
-        ["tolak",  val] => println!("Tolak: {}", val),
-        ["senarai"]     => println!("Papar senarai"),
-        [perintah, ..] => println!("Perintah tidak dikenali: {}", perintah),
-        []              => println!("Input kosong"),
-    }
-}
-```
+| Kalau… | Yang berlaku (diuji) |
+|---|---|
+| `Titik { x, z, .. }` tetapi tiada medan `z` | E0026, dengan cadangan nama yang hampir |
+| `let (a, a) = (1, 2)` | E0416: nama yang sama dua kali dalam satu pattern |
+| `E::A(x) \| E::B(y)` | E0408: setiap pilihan mesti mengikat nama yang sama |
+| `[.., x, ..]` | Ralat: `..` hanya sekali bagi setiap slice pattern |
+| `let (a, b) = (1, 2, 3)` | E0308: tuple 3 elemen lawan 2. Tambah `..` |
+| `(a, b) = (b, a)` tanpa `mut` | E0384: tugasan memerlukan `let (mut a, mut b)` |
+| Struct ada medan private dari modul lain | E0451 jika medan itu disebut; tulis `..` |
+| `let (x, y) = kotak` dengan `Box<(A, B)>` | E0308; guna `*kotak` |
 
 ---
 
-## Destructure Iterator Results
+# 🏗️ Makmal: Pembaca Fail Tetapan
+
+Bina semula pembaca daripada Senario, dengan satu janji: **tiada nilai ditukar senyap**. `1` ialah nombor. Jenis yang salah
+ialah ralat, bukan lalai. (Config daripada environment dan mengumpul ralat: [Configuration Management](config_management.md).)
+
+## Kod Permulaan
+
+Simpan sebagai `src/main.rs`. Ia compile tanpa amaran; `cargo run` panic pada `todo!()` pertama. Baca `muat` dan
+`Tetapan::daripada` dahulu: kedua-duanya sudah siap dan penuh dengan pattern bersarang.
 
 ```rust
-fn main() {
-    // partition + destructure
-    let nombor = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-    let (genap, ganjil): (Vec<i32>, Vec<i32>) =
-        nombor.iter().partition(|&&x| x % 2 == 0);
-    println!("Genap:  {:?}", genap);  // [2,4,6,8,10]
-    println!("Ganjil: {:?}", ganjil); // [1,3,5,7,9]
+//! Makmal: Pembaca Fail Tetapan — tiada nilai ditukar atau hilang senyap.
+#![allow(unused)] // buang baris ini selepas semua tugasan siap
 
-    // unzip — Vec<(A,B)> → (Vec<A>, Vec<B>)
-    let pasangan = vec![(1, 'a'), (2, 'b'), (3, 'c')];
-    let (nombor2, huruf): (Vec<i32>, Vec<char>) = pasangan.into_iter().unzip();
-    println!("Nombor: {:?}", nombor2); // [1,2,3]
-    println!("Huruf:  {:?}", huruf);   // ['a','b','c']
-
-    // min_by_key + destructure
-    #[derive(Debug)]
-    struct Pelajar { nama: &'static str, markah: u32 }
-    let kelas = vec![
-        Pelajar { nama: "Ali",  markah: 85 },
-        Pelajar { nama: "Siti", markah: 92 },
-        Pelajar { nama: "Amin", markah: 78 },
-    ];
-
-    if let Some(Pelajar { nama, markah }) =
-        kelas.iter().min_by_key(|p| p.markah)
-    {
-        println!("Markah paling rendah: {} ({})", nama, markah);
-    }
-}
-```
-
----
-
-# BAB 10: Mini Project — Config Parser 🔧
-
-```rust
-use std::collections::HashMap;
-
-// ─── Types ────────────────────────────────────────────────────
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]
-enum NilaiConfig {
-    Teks(String),
-    Nombor(f64),
+enum Nilai {
+    Nombor(i64),
     Bool(bool),
-    Senarai(Vec<NilaiConfig>),
-    Jadual(HashMap<String, NilaiConfig>),
-    Null,
+    Teks(String),
+    Senarai(Vec<Nilai>),
 }
 
-impl NilaiConfig {
-    fn sebagai_teks(&self) -> Option<&str> {
-        match self {
-            NilaiConfig::Teks(s) => Some(s),
-            _                   => None,
-        }
-    }
-
-    fn sebagai_nombor(&self) -> Option<f64> {
-        match self {
-            NilaiConfig::Nombor(n) => Some(*n),
-            _                     => None,
-        }
-    }
-
-    fn sebagai_bool(&self) -> Option<bool> {
-        match self {
-            NilaiConfig::Bool(b) => Some(*b),
-            _                   => None,
-        }
-    }
+#[derive(Debug, PartialEq)]
+enum Rosak {
+    BukanKunciNilai,
+    NilaiTidakSah(String),
+    KunciBerulang(String),
 }
 
-impl std::fmt::Display for NilaiConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+#[derive(Debug, PartialEq)]
+enum Salah {
+    Tiada(&'static str),
+    Jenis { kunci: &'static str, dapat: Nilai },
+    Julat { kunci: &'static str, nilai: i64 },
+}
+
+#[derive(Debug, PartialEq)]
+struct Tetapan {
+    nama: String,
+    port: u16,
+    pool_max: u32,
+    kata_laluan: String,
+}
+
+type Peta = BTreeMap<String, Nilai>;
+
+impl fmt::Display for Nilai {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            NilaiConfig::Teks(s)    => write!(f, "\"{}\"", s),
-            NilaiConfig::Nombor(n)  => write!(f, "{}", n),
-            NilaiConfig::Bool(b)    => write!(f, "{}", b),
-            NilaiConfig::Null       => write!(f, "null"),
-            NilaiConfig::Senarai(v) => {
-                write!(f, "[")?;
-                for (i, item) in v.iter().enumerate() {
-                    if i > 0 { write!(f, ", ")?; }
-                    write!(f, "{}", item)?;
-                }
-                write!(f, "]")
-            }
-            NilaiConfig::Jadual(m) => {
-                write!(f, "{{")?;
-                for (i, (k, v)) in m.iter().enumerate() {
-                    if i > 0 { write!(f, ", ")?; }
-                    write!(f, "{}: {}", k, v)?;
-                }
-                write!(f, "}}")
+            Nilai::Nombor(n) => write!(f, "{n}"),
+            Nilai::Bool(b) => write!(f, "{b}"),
+            Nilai::Teks(t) => write!(f, "{t:?}"),
+            Nilai::Senarai(v) => {
+                let isi: Vec<String> = v.iter().map(|n| n.to_string()).collect();
+                write!(f, "[{}]", isi.join(", "))
             }
         }
     }
 }
 
-// ─── Parser ───────────────────────────────────────────────────
-
-fn parse_nilai(s: &str) -> NilaiConfig {
-    let s = s.trim();
-    match s {
-        "null" | "NULL" | ""   => NilaiConfig::Null,
-        "true" | "yes" | "1"  => NilaiConfig::Bool(true),
-        "false" | "no" | "0"  => NilaiConfig::Bool(false),
-        _ if s.starts_with('"') && s.ends_with('"') => {
-            NilaiConfig::Teks(s[1..s.len()-1].to_string())
-        }
-        _ if s.starts_with('[') && s.ends_with(']') => {
-            let dalam = &s[1..s.len()-1];
-            let elems: Vec<NilaiConfig> = dalam
-                .split(',')
-                .map(|e| parse_nilai(e.trim()))
-                .collect();
-            NilaiConfig::Senarai(elems)
-        }
-        _ => match s.parse::<f64>() {
-            Ok(n)  => NilaiConfig::Nombor(n),
-            Err(_) => NilaiConfig::Teks(s.to_string()),
-        }
-    }
-}
-
-fn parse_config(teks: &str) -> HashMap<String, NilaiConfig> {
-    let mut config = HashMap::new();
-
-    for baris in teks.lines() {
+/// Baca semua baris. Baris rosak dilaporkan bersama nombornya.
+fn muat(teks: &str) -> (Peta, Vec<(usize, Rosak)>) {
+    let (mut peta, mut rosak) = (Peta::new(), Vec::new());
+    for (i, baris) in teks.lines().enumerate() {
         let baris = baris.trim();
-
-        // Skip komen dan baris kosong
-        match baris {
-            "" => continue,
-            b if b.starts_with('#') => continue,
-            _ => {}
+        if baris.is_empty() || baris.starts_with('#') {
+            continue;
         }
-
-        // Parse KEY=VALUE
-        if let Some((kunci, nilai_str)) = baris.split_once('=') {
-            let kunci = kunci.trim().to_string();
-            let nilai = parse_nilai(nilai_str.trim());
-            config.insert(kunci, nilai);
-        }
+        let masalah = match baris.split_once('=').map(|(k, n)| (k.trim(), urai_nilai(n))) {
+            None | Some(("", _)) => Rosak::BukanKunciNilai,
+            Some((kunci, None)) => Rosak::NilaiTidakSah(kunci.into()),
+            Some((kunci, Some(_))) if peta.contains_key(kunci) => Rosak::KunciBerulang(kunci.into()),
+            Some((kunci, Some(nilai))) => {
+                peta.insert(kunci.into(), nilai);
+                continue;
+            }
+        };
+        rosak.push((i + 1, masalah));
     }
-    config
+    (peta, rosak)
 }
 
-// ─── Config Accessor ──────────────────────────────────────────
-
-struct Config {
-    data: HashMap<String, NilaiConfig>,
-}
-
-impl Config {
-    fn muat(teks: &str) -> Self {
-        Config { data: parse_config(teks) }
-    }
-
-    fn dapatkan(&self, kunci: &str) -> Option<&NilaiConfig> {
-        self.data.get(kunci)
-    }
-
-    fn teks(&self, kunci: &str) -> Option<&str> {
-        self.data.get(kunci)?.sebagai_teks()
-    }
-
-    fn nombor(&self, kunci: &str) -> Option<f64> {
-        self.data.get(kunci)?.sebagai_nombor()
-    }
-
-    fn bool_val(&self, kunci: &str) -> Option<bool> {
-        self.data.get(kunci)?.sebagai_bool()
-    }
-
-    fn nombor_atau(&self, kunci: &str, lalai: f64) -> f64 {
-        self.nombor(kunci).unwrap_or(lalai)
-    }
-
-    fn teks_atau<'a>(&'a self, kunci: &str, lalai: &'a str) -> &'a str {
-        self.teks(kunci).unwrap_or(lalai)
-    }
-
-    fn papar(&self) {
-        let mut kunci: Vec<&String> = self.data.keys().collect();
-        kunci.sort();
-        println!("\n{}", "═".repeat(40));
-        println!("{:^40}", "KONFIGURASI");
-        println!("{}", "═".repeat(40));
-        for k in kunci {
-            println!("  {:<20} = {}", k, self.data[k]);
-        }
-        println!("{}", "═".repeat(40));
+impl Tetapan {
+    fn daripada(peta: &Peta) -> Result<Self, Salah> {
+        let n = nombor(peta, "port", 3000)?;
+        let Ok(port @ 1..) = u16::try_from(n) else {
+            return Err(Salah::Julat { kunci: "port", nilai: n });
+        };
+        let n = nombor(peta, "pool_max", 10)?;
+        let Ok(pool_max @ 1..) = u32::try_from(n) else {
+            return Err(Salah::Julat { kunci: "pool_max", nilai: n });
+        };
+        Ok(Tetapan {
+            nama: teks(peta, "nama")?,
+            port,
+            pool_max,
+            kata_laluan: teks(peta, "kata_laluan")?,
+        })
     }
 }
 
-// ─── Main ──────────────────────────────────────────────────────
+/// Tugasan 1: satu nilai → `Nilai`, atau `None` jika bentuknya tidak dikenali.
+fn urai_nilai(teks: &str) -> Option<Nilai> {
+    todo!("tugasan 1")
+}
+
+/// Tugasan 2a: tiada → lalai; nombor → nombor; jenis lain → ralat, BUKAN lalai.
+fn nombor(peta: &Peta, kunci: &'static str, lalai: i64) -> Result<i64, Salah> {
+    todo!("tugasan 2a")
+}
+
+/// Tugasan 2b: medan wajib. Tiada → `Salah::Tiada`.
+fn teks(peta: &Peta, kunci: &'static str) -> Result<String, Salah> {
+    todo!("tugasan 2b")
+}
+
+/// Tugasan 3: satu baris untuk log. Kata laluan tidak boleh keluar, medan baru tidak boleh terlupa.
+fn papar(t: &Tetapan) -> String {
+    todo!("tugasan 3")
+}
+
+/// Tugasan 4: `+` ditambah, `-` dibuang, `~` berubah; ikut abjad.
+fn beza(lama: &Peta, baru: &Peta) -> Vec<String> {
+    todo!("tugasan 4")
+}
+
+const FAIL: &str = r#"# tetapan servis
+nama = "Servis Contoh"
+port = 8080
+pool_max = 1
+kata_laluan = "rahsia"
+peranan = ["admin", "audit"]
+had_masa = 300 # saat
+debug true
+port = 9090
+tajuk = "
+"#;
 
 fn main() {
-    let fail_config = r#"
-# Konfigurasi Aplikasi KADA
-# Versi 1.0
-
-app_nama     = "KADA Mobile API"
-app_versi    = "2.1.0"
-app_debug    = false
-app_port     = 8080
-
-# Database
-db_host      = "localhost"
-db_port      = 5432
-db_nama      = "kada_db"
-db_ssl       = true
-db_pool_min  = 2
-db_pool_max  = 20
-
-# Cache
-cache_aktif  = true
-cache_ttl    = 300
-cache_prefix = "kada:"
-
-# Fitur
-fitur_gps    = true
-fitur_selfie = true
-fitur_notif  = false
-
-# Senarai admin
-admin_roles  = ["admin", "super_admin", "ICT"]
-    "#;
-
-    let config = Config::muat(fail_config);
-    config.papar();
-
-    println!("\n=== Akses Config ===");
-
-    // Destructure dari config
-    match config.dapatkan("app_port") {
-        Some(NilaiConfig::Nombor(port)) => println!("Port: {}", port),
-        Some(nilai) => println!("Port dalam format lain: {}", nilai),
-        None        => println!("Port tidak ditetapkan"),
+    let (peta, rosak) = muat(FAIL);
+    for (baris, masalah) in &rosak {
+        println!("baris {baris}: {masalah:?}");
+    }
+    match Tetapan::daripada(&peta) {
+        Ok(t) => println!("{}", papar(&t)),
+        Err(e) => println!("ralat: {e:?}"),
     }
 
-    // Guna accessor helpers
-    println!("Nama app: {}", config.teks_atau("app_nama", "Unknown"));
-    println!("Debug:    {:?}", config.bool_val("app_debug"));
-    println!("DB Host:  {}", config.teks_atau("db_host", "localhost"));
-    println!("Pool max: {}", config.nombor_atau("db_pool_max", 10.0));
+    let (salah, _) = muat("port = \"8080\"");
+    println!("{:?}", Tetapan::daripada(&salah));
 
-    // Destructure senarai dari config
-    match config.dapatkan("admin_roles") {
-        Some(NilaiConfig::Senarai(roles)) => {
-            println!("\nPeranan admin ({} peranan):", roles.len());
-            for role in roles {
-                match role {
-                    NilaiConfig::Teks(s) => println!("  - {}", s),
-                    lain                 => println!("  - {:?}", lain),
-                }
-            }
+    let (lama, _) = muat("pool_max = 1\ndebug = true\nperanan = [\"admin\"]");
+    let (baru, _) = muat("pool_max = 5\ndebug = true\nhad_masa = 30");
+    for b in beza(&lama, &baru) {
+        println!("{b}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn satu_ialah_nombor_dan_petikan_tunggal_ditolak() {
+        assert_eq!(urai_nilai(" 1 "), Some(Nilai::Nombor(1)));
+        assert_eq!(urai_nilai("true"), Some(Nilai::Bool(true)));
+        assert_eq!(urai_nilai("\"\""), Some(Nilai::Teks(String::new())));
+        for buruk in ["\"", "", "inf", "300 # saat", "\"a\" x \"b\""] {
+            assert_eq!(urai_nilai(buruk), None, "{buruk}");
         }
-        _ => println!("Tiada senarai peranan"),
     }
 
-    // Semak fitur
-    println!("\n=== Status Fitur ===");
-    for fitur in &["gps", "selfie", "notif", "bluetooth"] {
-        let kunci = format!("fitur_{}", fitur);
-        match config.bool_val(&kunci) {
-            Some(true)  => println!("  ✔ {}", fitur),
-            Some(false) => println!("  ✘ {}", fitur),
-            None        => println!("  ? {} (tidak ditetapkan)", fitur),
-        }
+    #[test]
+    fn senarai_kosong_dan_item_rosak() {
+        assert_eq!(urai_nilai("[ ]"), Some(Nilai::Senarai(vec![])));
+        assert_eq!(
+            urai_nilai("[1, \"é\"]"),
+            Some(Nilai::Senarai(vec![Nilai::Nombor(1), Nilai::Teks("é".into())]))
+        );
+        assert_eq!(urai_nilai("[\"a,b\"]"), None); // ditolak, bukan dipecah dua
+    }
+
+    #[test]
+    fn lalai_hanya_bila_kunci_tiada() {
+        let (peta, _) = muat("pool_max = 1\nport = \"8080\"\nnama = 5");
+        assert_eq!(nombor(&peta, "pool_max", 10), Ok(1));
+        assert_eq!(nombor(&peta, "had_masa", 30), Ok(30));
+        let dapat = Nilai::Teks("8080".into());
+        assert_eq!(nombor(&peta, "port", 3000), Err(Salah::Jenis { kunci: "port", dapat }));
+        assert_eq!(teks(&peta, "kata_laluan"), Err(Salah::Tiada("kata_laluan")));
+        assert!(matches!(teks(&peta, "nama"), Err(Salah::Jenis { kunci: "nama", .. })));
+    }
+
+    #[test]
+    fn papar_tidak_membocorkan_rahsia() {
+        let t = Tetapan {
+            nama: "S".into(),
+            port: 80,
+            pool_max: 1,
+            kata_laluan: "rahsia".into(),
+        };
+        assert_eq!(papar(&t), "S: port=80 pool_max=1 kata_laluan=***");
+    }
+
+    #[test]
+    fn beza_tiga_jenis_perubahan() {
+        let (lama, _) = muat("a = 1\nb = 2\nc = 3");
+        let (baru, _) = muat("b = 2\nc = 4\nd = 5");
+        assert_eq!(beza(&lama, &baru), ["- a = 1", "~ c: 3 → 4", "+ d = 5"]);
     }
 }
 ```
+
+## Tugasan
+
+1. **`urai_nilai`** (slice pattern pada bait) — `match teks.trim().as_bytes()`. Petikan tunggal `"`, teks tanpa petikan, dan
+   komen di hujung nilai mesti menjadi `None`. `["a,b"]` belum disokong: **tolak**, jangan pecahkan kepada dua.
+2. **`nombor` dan `teks`** — tiga keadaan, tiga lengan: tiada, jenis betul, jenis salah.
+3. **`papar`** — buka `Tetapan` **tanpa** `..`. Kata laluan dipapar sebagai `***`.
+4. **`beza`** — `match` pada tuple `(lama.get(k), baru.get(k))`. Tulis semua empat gabungan, tanpa `_`.
+
+**Output yang dijangka:**
+
+```text
+baris 7: NilaiTidakSah("had_masa")
+baris 8: BukanKunciNilai
+baris 9: KunciBerulang("port")
+baris 10: NilaiTidakSah("tajuk")
+Servis Contoh: port=8080 pool_max=1 kata_laluan=***
+Err(Jenis { kunci: "port", dapat: Teks("8080") })
++ had_masa = 30
+- peranan = ["admin"]
+~ pool_max: 1 → 5
+```
+
+<details>
+<summary>💡 Petunjuk 1 — petikan dengan selamat</summary>
+
+`[b'"', dalam @ .., b'"']` memerlukan **dua** bait yang berlainan, jadi `"` sahaja tidak sepadan. Di dalam lengan itu,
+`teks[1..teks.len() - 1]` tidak mungkin panic: panjangnya sudah dijamin, dan petikan ialah satu bait dalam UTF-8.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — senarai</summary>
+
+`"".split(',')` memberi **satu** item kosong, bukan sifar. Tangani `[]` dalam lengannya sendiri. Untuk yang lain,
+`.map(urai_nilai).collect::<Option<Vec<_>>>()` menjadi `None` sebaik sahaja satu item rosak.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — `beza`</summary>
+
+Kumpul kunci kedua-dua peta dalam `BTreeSet` (unik dan tersusun), kemudian `filter_map`. Lengan `(Some(a), Some(b)) if a != b`
+mesti berada sebelum `(Some(_), Some(_))`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Gantikan lima fungsi `todo!()`:
+
+```rust,ignore
+/// Tugasan 1: satu nilai → `Nilai`, atau `None` jika bentuknya tidak dikenali.
+fn urai_nilai(teks: &str) -> Option<Nilai> {
+    let teks = teks.trim();
+    match teks.as_bytes() {
+        b"true" => Some(Nilai::Bool(true)),
+        b"false" => Some(Nilai::Bool(false)),
+        // Dua petikan BERLAINAN: slice mesti sekurang-kurangnya 2 bait, jadi [1..len-1] selamat
+        [b'"', dalam @ .., b'"'] if !dalam.contains(&b'"') => {
+            Some(Nilai::Teks(teks[1..teks.len() - 1].to_string()))
+        }
+        [b'[', dalam @ .., b']'] if dalam.trim_ascii().is_empty() => Some(Nilai::Senarai(vec![])),
+        [b'[', .., b']'] => teks[1..teks.len() - 1]
+            .split(',')
+            .map(urai_nilai)
+            .collect::<Option<Vec<_>>>()
+            .map(Nilai::Senarai),
+        _ => teks.parse().ok().map(Nilai::Nombor),
+    }
+}
+
+/// Tugasan 2a: tiada → lalai; nombor → nombor; jenis lain → ralat, BUKAN lalai.
+fn nombor(peta: &Peta, kunci: &'static str, lalai: i64) -> Result<i64, Salah> {
+    match peta.get(kunci) {
+        None => Ok(lalai),
+        Some(Nilai::Nombor(n)) => Ok(*n),
+        Some(lain) => Err(Salah::Jenis { kunci, dapat: lain.clone() }),
+    }
+}
+
+/// Tugasan 2b: medan wajib. Tiada → `Salah::Tiada`.
+fn teks(peta: &Peta, kunci: &'static str) -> Result<String, Salah> {
+    match peta.get(kunci) {
+        None => Err(Salah::Tiada(kunci)),
+        Some(Nilai::Teks(t)) => Ok(t.clone()),
+        Some(lain) => Err(Salah::Jenis { kunci, dapat: lain.clone() }),
+    }
+}
+
+/// Tugasan 3: satu baris untuk log. Kata laluan tidak boleh keluar, medan baru tidak boleh terlupa.
+fn papar(t: &Tetapan) -> String {
+    let Tetapan { nama, port, pool_max, kata_laluan: _ } = t;
+    format!("{nama}: port={port} pool_max={pool_max} kata_laluan=***")
+}
+
+/// Tugasan 4: `+` ditambah, `-` dibuang, `~` berubah; ikut abjad.
+fn beza(lama: &Peta, baru: &Peta) -> Vec<String> {
+    let kunci: BTreeSet<&String> = lama.keys().chain(baru.keys()).collect();
+    kunci
+        .into_iter()
+        .filter_map(|k| match (lama.get(k), baru.get(k)) {
+            (None, Some(b)) => Some(format!("+ {k} = {b}")),
+            (Some(a), None) => Some(format!("- {k} = {a}")),
+            (Some(a), Some(b)) if a != b => Some(format!("~ {k}: {a} → {b}")),
+            (Some(_), Some(_)) | (None, None) => None,
+        })
+        .collect()
+}
+```
+
+Buang `#![allow(unused)]`, kemudian `cargo test` → `5 passed` (ujian sudah ada dalam kod permulaan).
+
+**Kenapa begini:**
+
+- `Some(lain) => Err(..)` ialah pembetulan bagi seluruh Senario. Versi lama menulis `_ => None` di tempat yang sama.
+- `urai_nilai` menolak `inf` kerana nilainya `i64`. Versi lama guna `f64`, jadi `nama = inf` menjadi nombor infiniti.
+- Dalam `beza`, `(None, None)` mustahil kerana setiap kunci datang daripada salah satu peta. Ia tetap ditulis: lebih baik
+  daripada `_` yang turut menelan gabungan lain.
+</details>
+
+## 🏆 Cabaran
+
+1. Tambah medan `had_masa: u32` pada `Tetapan`. Compiler menunjuk **dua** tempat dalam kod (E0063 dan E0027) dan satu lagi dalam
+   ujian. Kemudian tukar `papar` kepada `{ nama, port, .. }` dan cuba lagi. Penggera mana yang hilang?
+2. `beza` akan mencetak kata laluan jika ia berubah. Tambah satu lengan supaya hasilnya `~ kata_laluan: ***`, dan satu ujian.
+3. Sokong koma di dalam petikan: `["a,b", "c"]` → dua item.
+4. **Protokol binari:** `fn urai(paket: &[u8]) -> Option<(u8, &[u8])>` untuk paket `[jenis, panjang, isi…]`, dengan
+   `[jenis, panjang, isi @ ..]` dan guard yang memastikan `isi.len()` sama dengan `panjang`.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** `simpan(&Pekerja)` mesti menulis setiap medan ke pangkalan data. Pattern terbaik?
+
+- A) `let Pekerja { nama, gaji, .. } = p`  B) `let Pekerja { nama, gaji, bahagian } = p`  C) `p.nama`, `p.gaji`, `p.bahagian`
+
+<details><summary>Jawapan</summary>
+
+**B.** Medan baru menjadi E0027 di sini. Dengan A dan C, medan baru tidak pernah disimpan dan tiada siapa diberitahu.
+</details>
+
+**2. Ramal output.**
+
+```rust
+struct Fail(&'static str);
+
+impl Drop for Fail {
+    fn drop(&mut self) {
+        print!("tutup-{} ", self.0);
+    }
+}
+
+fn main() {
+    let _ = Fail("a");
+    let _b = Fail("b");
+    print!("kerja ");
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`tutup-a kerja tutup-b`. `let _` melepaskan serta-merta; `let _b` memegang hingga hujung `main`.
+</details>
+
+**3. Compile atau tidak?**
+
+```rust
+fn main() {
+    let mut p = (1, 2);
+    let (x, y) = &mut p;
+    std::mem::swap(x, y);
+    println!("{p:?}");
+}
+```
+
+<details><summary>Jawapan</summary>
+
+**Compile**, mencetak `(2, 1)`. Satu pinjaman `&mut p` dipecahkan kepada dua `&mut i32` ke medan yang berlainan.
+</details>
+
+**4. Cari bug.** Fungsi ini sentiasa memulangkan 0.
+
+```rust,ignore
+fn fibonacci(n: u32) -> u64 {
+    let (a, b) = (0, 1);
+    for _ in 0..n {
+        let (a, b) = (b, a + b);
+    }
+    a
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`let` di dalam gelung mencipta pasangan baru. Tulis `let (mut a, mut b) = (0, 1);` di luar dan `(a, b) = (b, a + b);` di
+dalam. Amaran `unused variable` pada baris itu ialah petunjuknya.
+</details>
+
+**5. Terangkan.** Kenapa `[b'"', .., b'"']` lebih selamat daripada `starts_with('"') && ends_with('"')`?
+
+<details><summary>Jawapan</summary>
+
+Kedua-dua ujian teks itu boleh dipenuhi oleh aksara yang **sama** (`"`), lalu `[1..len-1]` menjadi `[1..0]` dan panic. Slice
+pattern menuntut dua kedudukan berlainan, jadi panjang minimum 2 dijamin.
+</details>
+
+**6. Senario.** Selepas import, lebar dan tinggi semua gambar tertukar. Kod: `let (lebar, tinggi) = baca_saiz(&fail);`. Compiler
+tidak berkata apa-apa. Apa puncanya, dan bagaimana mencegahnya?
+
+<details><summary>Jawapan</summary>
+
+`baca_saiz` memulangkan `(tinggi, lebar)`: dua `u32`, dipadankan ikut kedudukan. Pulangkan `Saiz { lebar, tinggi }`, yang
+dipadankan ikut nama.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Pattern mencerminkan bentuk nilai: apa yang boleh dibina, boleh dipecahkan.
+- Setiap `_` dan `..` ialah keputusan untuk **membuang**. Pastikan ia disengajakan.
+- Tinggalkan `..` bila fungsi mesti meliputi setiap medan; compiler akan mengingatkan anda nanti.
+- Struct ikut nama, tuple ikut kedudukan. Dua medan sejenis → struct.
+- `let _ = x()` melepaskan serta-merta; `let _x = x()` memegang hingga hujung skop.
+- `= &nilai` meminjam setiap bahagian. Pattern tidak membuka `Vec`, `String` atau `Box` sendiri.
+- Slice pattern menguji **panjang** dan isi sekali gus, jadi indeks di dalam lengannya selamat.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Kaitan |
+|---|---|
+| [Match & Pattern Matching](match_advanced.md) | Guard, `@`, or-pattern, exhaustiveness |
+| [if let, while let, let else](if_let.md) | Pattern refutable dalam aliran kawalan |
+| [Move vs Copy](move_vs_copy.md) | Partial move, E0509 |
+| [Struct & Enum](struct_enum.md) | Mereka jenis yang dipecahkan di sini |
+| [Configuration Management](config_management.md) | Tetapan daripada environment, ralat dikumpul |
+| [Modules & Struktur Projek](modules_project_structure.md) | Bab seterusnya; medan private dan `..` |
 
 ---
 
 # 📋 Rujukan Pantas — Destructuring Cheat Sheet
 
-## Semua Jenis Destructuring
-
 ```rust,ignore
-// Tuple
-let (a, b, c) = (1, 2, 3);
-let (x, .., z) = (1, 2, 3, 4, 5); // x=1, z=5
-let (a, _, c) = (1, 2, 3);        // ignore tengah
+let (a, _, c) = t;                 let (x, .., z) = t;          // tuple
+(a, b) = (b, a);                                                // tugasan, tanpa let
+let Titik { x, y: tinggi } = t;    let Titik { x, .. } = &t;    // struct
+let Sen(n) = s;                                                 // newtype
+let [a, b, c] = [1, 2, 3];                                      // array: saiz pasti
 
-// Struct
-let Titik { x, y } = titik;
-let Titik { x: a, y: b } = titik;  // rename
-let Titik { x, .. } = titik;        // ignore baki
+match slice { [] => .., [x] => .., [h, baki @ ..] => .., }      // slice
+match e { E::A(x, ..) => .., E::B { medan, .. } => .., E::C => .., }
 
-// Enum
-match e {
-    Some(val)          => ..,        // tuple variant
-    Ok(val)            => ..,
-    Struct { field }   => ..,        // struct variant
-    Unit               => ..,        // unit variant
-}
-
-// Array (fixed size)
-let [a, b, c] = [1, 2, 3];
-
-// Slice (dynamic)
-match slice {
-    []            => ..,
-    [x]           => ..,
-    [a, b]        => ..,
-    [h, rest @ ..] => ..,
-    [.., tail]    => ..,
-}
-
-// Nested
-let Outer { inner: Inner { x, y }, .. } = outer;
-let (Some(a), Some(b)) = (opt1, opt2) else { return; }; // refutable → perlu else
-
-// Function params
-fn f((x, y): (i32, i32)) { .. }
-fn g(Struct { field, .. }: &Struct) { .. }
-
-// Closure params
-vec.iter().map(|(k, v)| ..)
-vec.iter().map(|Struct { f, .. }| ..)
-
-// Reference
-let &(a, b) = ref_to_tuple;
-let ref x = val;      // x: &Type
+fn f((x, y): (i32, i32), Titik { x: tx, .. }: &Titik) { .. }    // parameter
+v.iter().map(|(k, v)| ..)          v.iter().map(|&(k, v)| ..)   // pinjam / salin (Copy)
+let (Some(a), Some(b)) = (x, y) else { return };                // refutable
 ```
 
-## Kata Kunci Penting
-
-```
-_     → ignore nilai (tidak bind)
-..    → ignore berbilang elemen (slice/tuple/struct)
-ref   → bind by reference (elak move)
-@     → bind DAN test pattern
-|     → multiple patterns (OR)
-if    → guard — tambah syarat
-```
-
-## Panduan Pilih
-
-```
-Nak ambil field dari struct?   → let Struct { field, .. } = val
-Nak buka Option?               → if let Some(x) = opt
-Nak buka Result?               → if let Ok(v) = res
-Nak handle banyak kes?         → match val { Pat1 => .., Pat2 => .. }
-Nak balik awal jika gagal?     → let Pat = val else { return; }
-Nak filter + ambil?            → filter_map(|x| if let Pat = x { .. })
-```
+| Nak… | Tulis |
+|---|---|
+| Ambil satu dua medan | `let S { a, .. } = &s;` |
+| Dipaksa semak setiap medan | `let S { a, b, c: _ } = &s;` |
+| Tukar dua nilai | `(a, b) = (b, a);` |
+| `Vec` kepada tepat N item | `let Ok([a, b]) = <[T; 2]>::try_from(v) else { .. };` |
+| Pegang guard hingga hujung skop | `let _guard = ..;`, bukan `let _ = ..;` |
 
 ---
 
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu:
-
-1. **CSV Parser** — parse setiap baris CSV guna slice patterns + destructure
-2. **Expression Evaluator** — destructure AST nested untuk evaluate
-3. **State Machine** — destructure (State, Event) tuple untuk transition
-4. **Protocol Parser** — bina parser untuk protocol binary guna slice patterns
-5. **JSON Differ** — bandingkan dua `NilaiConfig` dan kenal pasti perbezaan
-
----
-
-*Destructuring in Rust — dari `let (a, b) = ...` hingga nested patterns kompleks. Selamat belajar!* 🦀
+*Pattern yang baik menamakan apa yang diambil, dan mengaku apa yang dibuang.* 🦀

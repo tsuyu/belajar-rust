@@ -252,7 +252,7 @@ P = {
   ("Sistem Pengurusan Staf", ref("struct_enum", "Makmal: Sistem Pengurusan Staf"), "struct, enum, Option, Result"),
   ("Interpreter Ekspresi (kalkulator)", ref("match_advanced", "Makmal: Interpreter"), "enum rekursif, `match`, `Box`"),
   ("Pengurai Log", ref("if_let", "Makmal: Pengurai Log"), "if-let chain, `let else`, `while let`, `next_if`"),
-  ("Config Parser", ref("destructuring", "Mini Project — Config Parser"), "destructuring, `match`"),
+  ("Pembaca Fail Tetapan", ref("destructuring", "Makmal: Pembaca Fail Tetapan"), "slice pattern, struct tanpa `..`, `match` pada tuple"),
   ("Susun Projek API", ref("modules_project_structure", "Mini Project"), "module, `pub`, crate lib + bin"),
  ],
  "Tahap 2 · Pertengahan": [
