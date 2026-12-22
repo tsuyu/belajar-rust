@@ -211,7 +211,7 @@ pemula; ia penting bila anda perlukan satu lokasi memori sepanjang hayat program
 
 Yang mana compile?
 
-```rust,ignore
+```rust,compile_fail,E0308,noplayground
 // A
 let a = 5;
 let a = a + 1;

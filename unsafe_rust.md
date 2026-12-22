@@ -698,7 +698,7 @@ crate-type = ["cdylib"]
 
 **`src/lib.rs`**
 
-```rust,ignore
+```rust,noplayground
 #[unsafe(no_mangle)] // kekalkan nama ini dalam fail .dll / .so
 pub extern "C" fn jumlah_kuasa_dua(n: u64) -> u64 {
     (1..=n).map(|x| x * x).sum()

@@ -453,7 +453,7 @@ Baris terakhir ialah kunci kepada [Bab 7](#bab-7-cancellation--dibatalkan-di-man
 
 Kedua-duanya **compile**, dan gagal semasa berjalan.
 
-```rust,ignore
+```rust,should_panic,noplayground
 fn main() {
     futures::executor::block_on(async {
         tokio::time::sleep(std::time::Duration::from_millis(1)).await;
@@ -467,7 +467,7 @@ there is no reactor running, must be called from the context of a Tokio 1.x runt
 
 `sleep` milik Tokio memerlukan driver masa Tokio. Jangan campurkan executor. Ia juga berlaku apabila anda memanggil `tokio::spawn` dari thread biasa: serahkan `Handle::current()` kepada thread itu.
 
-```rust,ignore
+```rust,should_panic,noplayground
 #[tokio::main]
 async fn main() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -1056,7 +1056,7 @@ Tanpa had masa, satu pekerja yang tersangkut menahan seluruh pelayan, dan pengur
 
 ## Graceful Shutdown — Signal OS
 
-```rust,ignore
+```rust,noplayground
 async fn isyarat_tutup() {
     let ctrl_c = async { tokio::signal::ctrl_c().await.expect("tidak dapat mendengar Ctrl+C") };
 

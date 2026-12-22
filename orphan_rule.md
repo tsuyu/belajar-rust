@@ -1871,7 +1871,7 @@ kelihatan bila trait itu dalam skop.
 **4. Cari bug.** Kod ini compile (hanya dengan amaran "field `0` is never read"). Apa yang berlaku
 semasa ia dijalankan?
 
-```rust,ignore
+```rust,no_run,noplayground
 use std::fmt;
 
 struct Kod(u32);

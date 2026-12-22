@@ -268,7 +268,7 @@ halaman pengesahan berasingan.
 
 ## src/models.rs
 
-```rust,ignore
+```rust,noplayground
 use serde::Deserialize;
 
 // PHP: array dari $result->fetch_assoc() — Rust: struct bertaip
@@ -338,7 +338,7 @@ pub struct FormTemplate {
 
 ## src/error.rs
 
-```rust,ignore
+```rust,noplayground
 use axum::{http::StatusCode, response::{IntoResponse, Response}};
 
 #[derive(Debug, thiserror::Error)]

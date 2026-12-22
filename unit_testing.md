@@ -619,7 +619,7 @@ Setiap fail dalam `tests/` ialah **crate berasingan** yang menggunakan library a
 
 **`src/lib.rs`**
 
-```rust,ignore
+```rust,noplayground
 pub fn ringkas(teks: &str, had: usize) -> String {
     if teks.chars().count() <= had {
         return teks.to_string();

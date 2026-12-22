@@ -1075,7 +1075,7 @@ Tulis struct `Baris` yang mempunyai `#[derive(Deserialize)]`, dan biar `csv` mem
 
 Gantikan semuanya di antara baris pertama dan pemeriksa:
 
-```rust,ignore
+```rust,noplayground
 use serde::Deserialize;
 
 #[derive(Debug, PartialEq)]

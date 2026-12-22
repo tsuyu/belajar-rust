@@ -158,6 +158,7 @@ fn statistik_gaji(pekerja: &[Pekerja]) -> (f64, f64, f64) {
     let min = gaji_aktif.iter().cloned().fold(f64::INFINITY, f64::min);
     let max = gaji_aktif.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     let purata = gaji_aktif.iter().sum::<f64>() / gaji_aktif.len() as f64;
+    // Tiada pekerja aktif? min = inf, max = -inf, purata = NaN. Semak is_empty() jika itu mungkin.
 
     (min, max, purata)
 }
@@ -566,11 +567,20 @@ fn main() {
 
 ## Tanda-tanda Chain Perlu Dipecah
 
-```rust,ignore
+```rust,noplayground
 struct Rekod { tahun: u32, nilai: f64 }
+struct PekerjaData { rekod: Vec<Rekod> }
+
+#[derive(serde::Deserialize)]
+struct Item { kategori: String, valid: bool, skor: u32 }
+
+fn proses_a(item: &Item) -> u32 { item.skor * 2 }
+fn proses_b(item: &Item) -> u32 { item.skor + 10 }
+fn proses_lain(item: &Item) -> u32 { item.skor }
 
 fn main() {
     let pekerja: Vec<PekerjaData> = vec![]; // simplified
+    let data: Vec<Item> = vec![];
 
     // ── Tanda 1: Perlu semak intermediate result ──────────────
 
@@ -619,7 +629,7 @@ fn main() {
         .collect();
 
     // ✔ BAIK — extract fungsi
-    fn proses_item(item: &Item) -> Hasil {
+    fn proses_item(item: &Item) -> u32 {
         match item.kategori.as_str() {
             "A" => proses_a(item),
             "B" => proses_b(item),
@@ -630,29 +640,35 @@ fn main() {
     let hasil: Vec<_> = data.iter()
         .map(proses_item) // clean!
         .collect();
+}
 
-    // ── Tanda 3: Debug sukar ──────────────────────────────────
+// ── Tanda 3: Debug sukar ──────────────────────────────────
 
-    // ❌ BURUK — kalau ada bug, di mana?
-    let result = api_client.dapatkan_data(url)
+// ❌ BURUK — kalau ada bug, di mana?
+async fn ambil_buruk(url: &str, had: usize) -> Result<Vec<u32>, reqwest::Error> {
+    Ok(reqwest::get(url)
         .await?
-        .json::<Vec<Item>>()?
+        .json::<Vec<Item>>()
+        .await?
         .into_iter()
         .filter(|i| i.valid)
-        .map(|i| Transform::apply(i))
-        .filter(|r| r.score > threshold)
-        .take(limit)
-        .collect::<Vec<_>>();
+        .map(|i| proses_a(&i))
+        .filter(|skor| *skor > 50)
+        .take(had)
+        .collect())
+}
 
-    // ✔ BAIK — kalau ada error, tahu di mana
-    let respons   = api_client.dapatkan_data(url).await?;
-    let item_list = respons.json::<Vec<Item>>()?;
-    let disaring  = item_list.iter()
+// ✔ BAIK — kalau ada error, tahu di mana
+async fn ambil(url: &str, had: usize) -> Result<Vec<u32>, reqwest::Error> {
+    let respons = reqwest::get(url).await?;
+    let senarai: Vec<Item> = respons.json().await?;
+    let skor = senarai.iter()
         .filter(|i| i.valid)
-        .map(|i| Transform::apply(i))
-        .filter(|r| r.score > threshold)
-        .take(limit)
-        .collect::<Vec<_>>();
+        .map(proses_a)
+        .filter(|skor| *skor > 50)
+        .take(had)
+        .collect();
+    Ok(skor)
 }
 ```
 

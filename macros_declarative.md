@@ -666,7 +666,7 @@ RM12.50
 
 **`alat/src/lib.rs`**
 
-```rust,ignore
+```rust,noplayground
 #[doc(hidden)]
 pub fn format_rm(sen: u32) -> String {
     format!("RM{}.{:02}", sen / 100, sen % 100)
@@ -728,7 +728,7 @@ Kurungan itu cara alat tersebut menunjukkan kumpulan yang sudah wujud. Perhatika
 
 Macro yang tidak pernah dipanggil hampir tidak diperiksa. Ini compile tanpa ralat, dengan amaran `unused macro definition` sahaja:
 
-```rust,ignore
+```rust,noplayground
 macro_rules! panjang {
     ($x:expr) => { $x.panjangnya() }; // method ini tidak wujud
 }
@@ -1200,7 +1200,7 @@ Empat hasil, empat ulangan daripada senarai yang sama. `$teks` ialah literal, ja
 
 **Langkah 1**
 
-```rust,ignore
+```rust,noplayground
 macro_rules! sekurang {
     ($nilai:expr, $min:expr) => {
         match ($nilai, $min) {
@@ -1212,7 +1212,7 @@ macro_rules! sekurang {
 
 **Langkah 2**
 
-```rust,ignore
+```rust,noplayground
 macro_rules! pastikan {
     ($syarat:expr, $($mesej:tt)+) => {
         if !$syarat {
@@ -1224,7 +1224,7 @@ macro_rules! pastikan {
 
 **Langkah 3**
 
-```rust,ignore
+```rust,noplayground
 macro_rules! enum_teks {
     (
         $(#[$meta:meta])*

@@ -1557,7 +1557,7 @@ note: an implementation of `Add` might be missing for `Masa`
 
 **1. Ramal output.**
 
-```rust,ignore
+```rust,noplayground
 trait Nilai {
     fn nilai() -> i32;
 }

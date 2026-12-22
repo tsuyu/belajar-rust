@@ -874,7 +874,7 @@ Tambah minggu pada `NaiveDateTime` dahulu. Kemudian tukar setiap satu kepada UTC
 
 Gantikan semuanya di antara baris pertama dan pemeriksa:
 
-```rust,ignore
+```rust,noplayground
 use chrono::{DateTime, Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta, Utc, Weekday};
 use chrono_tz::{America, Asia, Tz};
 

@@ -1080,7 +1080,7 @@ Enam fungsi kantin. Semuanya memberi jawapan yang betul, dan semuanya membazir. 
 
 `cargo new kantin`, kemudian `src/main.rs`:
 
-```rust,ignore
+```rust,noplayground
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;

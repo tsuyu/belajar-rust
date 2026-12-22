@@ -329,7 +329,7 @@ Bagi Git, gunakan `tag` atau `rev`. `branch` bermaksud "apa sahaja yang ada di h
 Feature memutuskan **kod mana yang dikompil**. Ia bukan tetapan semasa program berjalan; untuk itu, lihat
 [Configuration Management](config_management.md).
 
-```rust,ignore
+```rust,noplayground
 fn main() {
     println!("Kedai dibuka");
 
@@ -618,7 +618,7 @@ cargo test -- --ignored            # hanya yang bertanda #[ignore]
 
 Contoh kod dalam ulasan `///` dikompil dan **dijalankan** oleh `cargo test`:
 
-```rust,ignore
+```rust,noplayground
 /// Tambah dua nombor.
 ///
 /// ```
@@ -832,7 +832,7 @@ workspace = true
 
 **`kedai-besar/crates/kedai-teras/src/lib.rs`**
 
-```rust,ignore
+```rust,noplayground
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -938,7 +938,7 @@ cargo doc --document-private-items    # termasuk item yang bukan pub
 
 ## Tulis Docs yang Baik
 
-```rust,ignore
+```rust,noplayground
 //! Kiraan harga untuk kedai.        ← //! menerangkan fail atau crate INI
 
 /// Jumlah harga dalam sen.          ← /// menerangkan item DI BAWAHNYA
@@ -1284,7 +1284,7 @@ Ganti kedua-dua fail ini:
 
 **`teras/src/lib.rs`**
 
-```rust,ignore
+```rust,noplayground
 /// Jumlah harga dalam sen.
 ///
 /// ```

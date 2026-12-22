@@ -256,6 +256,7 @@ use axum::{
     response::Response,
     http::{StatusCode, header::AUTHORIZATION},
 };
+// Claims projek ini ada dua medan lagi berbanding contoh di atas: `jti` (ID token) dan `no_pekerja`
 use crate::{state::AppState, error::AppError, auth::jwt::Claims};
 
 pub async fn semak_jwt(
@@ -1073,13 +1074,14 @@ pub fn jana_csrf_token() -> String {
 // Middleware CSRF
 use axum::{
     middleware::Next,
-    extract::{Request, State},
+    extract::Request,
     response::Response,
-    http::{Method, StatusCode, header},
+    http::{Method, header},
 };
+use tower_sessions::Session;
 
 pub async fn csrf_middleware(
-    State(state): State<AppState>,
+    sesi: Session,
     req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
@@ -1090,19 +1092,21 @@ pub async fn csrf_middleware(
     }
 
     // Ambil token dari header
+    // Tiada header = tolak terus. unwrap_or("") berbahaya: "" sepadan dengan token sesi yang kosong.
     let token_header = req.headers()
         .get("x-csrf-token")
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+        .ok_or(AppError::Larangan)?;
 
-    // Ambil token dari session
-    let token_sesi = dapatkan_csrf_dari_sesi(&req).await?;
+    // Ambil token dari session. Hantar &sesi, BUKAN &req: Body bukan Sync, jadi &Request yang
+    // dipegang merentas .await menjadikan future ini bukan Send, dan Axum menolak middleware ini.
+    let token_sesi = dapatkan_csrf_dari_sesi(&sesi).await?;
 
     // Bandingkan menggunakan constant-time comparison!
     if !constant_time_compare(token_header, &token_sesi) {
         tracing::warn!(
             uri = %req.uri(),
-            "CSRF token tidak sah atau tiada"
+            "CSRF token tidak sah"
         );
         return Err(AppError::Larangan);
     }

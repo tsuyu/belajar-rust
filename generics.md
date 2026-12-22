@@ -311,7 +311,7 @@ fn main() {
 
 Cuba buat `terbesar` generic:
 
-```rust,ignore
+```rust,compile_fail,E0369,noplayground
 fn terbesar<T>(senarai: &[T]) -> &T {
     let mut besar = &senarai[0];
     for x in senarai {
@@ -445,7 +445,7 @@ mengatakan **elemen** iterator itu boleh dicetak. Ini lebih tepat daripada memin
 
 Kenapa `cetak_dua(vec![1, 2])` gagal?
 
-```rust,ignore
+```rust,compile_fail,E0277,noplayground
 use std::fmt::Display;
 
 fn cetak_dua<T: Display>(x: T) {
@@ -732,7 +732,7 @@ konkritnya. Compiler tetap tahu jenis konkrit itu dan tidak menggunakan vtable.
 Peraturan penting: **semua laluan `return` mesti menghasilkan jenis konkrit yang sama.**
 Ini bermakna fungsi berikut tidak compile:
 
-```rust,ignore
+```rust,compile_fail,E0308,noplayground
 fn nombor(naik: bool) -> impl Iterator<Item = i32> {
     if naik {
         (0..5).filter(|n| n % 2 == 0) // jenis: Filter<...>
@@ -768,7 +768,7 @@ berbeza. Anda perlu memilih salah satu:
 
 Antara panggilan A–D, yang mana compile?
 
-```rust,ignore
+```rust,compile_fail,E0308,noplayground
 use std::fmt::Display;
 
 fn sama<T: Display>(a: T, b: T) {}
@@ -2082,7 +2082,7 @@ Pembetulan: tukar bound kepada `I::Item: Debug` dan cetak `{x:?}`, atau ratakan 
 **5. Cari bug.** Kenapa kod ini tidak compile? Betulkan dengan menambah bound yang perlu
 dan elakkan panic pada senarai kosong.
 
-```rust,ignore
+```rust,compile_fail,E0369,noplayground
 fn terkecil<T>(senarai: &[T]) -> &T {
     let mut kecil = &senarai[0];
     for x in senarai {

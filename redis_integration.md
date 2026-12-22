@@ -2153,7 +2153,7 @@ dilaksanakan (Bahagian 8).
 **3. Cari bug.** Kenapa fungsi ini kadang-kadang tidak pernah pulang?
 
 ```rust,ignore
-redis::transaction(&mut conn, &["baki:ali"], |conn, pipe| {
+let _: () = redis::transaction(&mut conn, &["baki:ali"], |conn, pipe| {
     let baki: i64 = conn.get("baki:ali").unwrap_or(0);
     if baki < 100 {
         return Ok(None);

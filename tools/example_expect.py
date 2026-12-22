@@ -60,6 +60,7 @@ TESTS = [
     ("unwrap_vs_question_mark.md", "Format(String),", (3, 5)),
     ("vector.md", "struct Lagu {", (3, 5)),
     # Examples that show a failing test; its output is printed under the block.
+    ("modules_project_structure.md", "sen - peratus // salah", (0, 1)),
     ("debugging_guide.md", "fn gaji_lebih_masa(jam: i64, kadar_sen: i64) -> i64 {", (1, 1)),
     ("unit_testing.md", "fn percuma_bermula_tepat_seratus_ringgit() {", (0, 1)),
     ("unit_testing.md", "pub fn baca_umur(teks: &str) -> Result<u8, String> {", (0, 3)),

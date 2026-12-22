@@ -234,7 +234,7 @@ sms 012-0000000: Mesyuarat jam 3
 
 ## Data Besar: Perangkap `Box::new`
 
-```rust,ignore
+```rust,no_run,noplayground
 fn main() {
     let data = Box::new([0u8; 4_000_000]);
     println!("{}", data.len());

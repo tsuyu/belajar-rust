@@ -213,7 +213,7 @@ Peraturan: Tidak boleh ada `&mut` borrow semasa ada `&` borrow yang masih aktif.
 
 **Penyelesaian:** Pastikan immutable borrows selesai sebelum buat mutable borrow:
 
-```rust,ignore
+```rust,noplayground
 let mut s = String::from("hello");
 
 let r1 = &s;

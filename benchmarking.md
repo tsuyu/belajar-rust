@@ -142,7 +142,7 @@ peraturan ini dipenuhi secara automatik dengan criterion dan divan.)
 
 Kod yang sama dengan loop `for` manual:
 
-```rust,ignore
+```rust,noplayground
 fn iterator(data: &[u64]) -> u64 {
     data.iter().filter(|&&n| n % 3 == 0).map(|&n| n * 2).sum()
 }
@@ -249,7 +249,7 @@ harness = false        # WAJIB: criterion menyediakan main sendiri (Ralat 1)
 Kod yang diukur mesti boleh dicapai dari `benches/`, iaitu dalam **library crate** (`src/lib.rs`).
 Fungsi dalam `src/main.rs` tidak boleh diimport (Ralat 2):
 
-```rust,ignore
+```rust,noplayground
 // src/lib.rs
 use std::collections::HashSet;
 

@@ -266,7 +266,7 @@ Guna `check` semasa menulis; `cargo run` bila anda mahu melihat hasilnya.
 
 Sebelum:
 
-```rust,ignore
+```rust,noplayground
 fn main(){let x=5;let nama="Siti";
 if x>3{println!("{} {}",nama,x);}}
 ```

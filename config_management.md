@@ -130,7 +130,7 @@ huruf besar (`APP_PORT`) di mana-mana supaya selamat.
 
 Corak ini kelihatan kemas, tetapi menyembunyikan kesilapan:
 
-```rust,ignore
+```rust,noplayground
 // ❌ APP_PORT=lapan → senyap-senyap guna 8080. Tiada siapa tahu config salah.
 let port: u16 = std::env::var("APP_PORT").ok().and_then(|s| s.parse().ok()).unwrap_or(8080);
 ```
@@ -654,7 +654,7 @@ ia mencetak `SecretBox<str>([REDACTED])`.
 
 ## Ralat 4: `env!` — pembolehubah tiada semasa compile
 
-```rust,ignore
+```rust,compile_fail,noplayground
 fn main() {
     let kunci = env!("KUNCI_API_YANG_TIADA");
     println!("{kunci}");

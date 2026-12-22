@@ -744,7 +744,9 @@ struct DataApi {
 
 ## Small, Focused Functions
 
-```rust,ignore
+```rust,noplayground
+use std::collections::HashMap;
+
 // ❌ Bukan idiomatic — fungsi buat terlalu banyak perkara
 fn proses_semua(data: &[String]) -> Result<HashMap<String, Vec<i32>>, String> {
     let mut hasil = HashMap::new();
@@ -752,7 +754,7 @@ fn proses_semua(data: &[String]) -> Result<HashMap<String, Vec<i32>>, String> {
         let bahagian: Vec<&str> = item.split(':').collect();
         if bahagian.len() != 2 { return Err(format!("Format salah: {}", item)); }
         let kunci = bahagian[0].trim().to_string();
-        let nilai: i32 = bahagian[1].trim().parse().map_err(|e| e.to_string())?;
+        let nilai = bahagian[1].trim().parse::<i32>().map_err(|e| e.to_string())?;
         hasil.entry(kunci).or_insert_with(Vec::new).push(nilai);
     }
     Ok(hasil)
@@ -771,7 +773,7 @@ fn parse_baris(baris: &str) -> Result<(&str, i32), String> {
 fn kumpul_ke_map(
     baris_senarai: &[String]
 ) -> Result<HashMap<String, Vec<i32>>, String> {
-    let mut hasil = HashMap::new();
+    let mut hasil: HashMap<String, Vec<i32>> = HashMap::new();
     for baris in baris_senarai {
         let (kunci, nilai) = parse_baris(baris)?;
         hasil.entry(kunci.to_string()).or_default().push(nilai);
@@ -870,7 +872,7 @@ Konvensyen nama: `XxxExt`. Penerangan, had orphan rule dan contoh lengkap:
 ```rust,ignore
 // ❌ JANGAN — unwrap dalam production code
 fn dapatkan_pengguna(id: u32) -> Pengguna {
-    db.query(id).unwrap()        // panic bila tiada record!
+    db.query(id).unwrap().unwrap() // panic bila DB gagal ATAU tiada record!
     // Bila panic? Mana-mana masa tanpa mesej berguna.
 }
 

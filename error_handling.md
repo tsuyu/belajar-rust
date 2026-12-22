@@ -2554,12 +2554,12 @@ Result<T, E>                       → input, fail, rangkaian, parse, sempadan A
 ```rust,ignore
 // 1. match — paling eksplisit
 match result {
-    Ok(v)  => use(v),
+    Ok(v)  => guna(v),
     Err(e) => handle(e),
 }
 
 // 2. if let — bila hanya kes Ok penting
-if let Ok(v) = result { use(v) }
+if let Ok(v) = result { guna(v) }
 
 // 3. ? — propagate ke caller (paling idiomatik)
 let v = result?;
@@ -2595,29 +2595,33 @@ result.context("...")       // anyhow: tambah konteks
 
 ## Error Traits
 
-```rust,ignore
+```rust,noplayground
 // Minimum untuk custom error (Error perlukan Debug + Display)
 #[derive(Debug)]
-struct MyError { /* ... */ }
-impl std::fmt::Display for MyError { ... }
-impl std::error::Error for MyError { }
+struct MyError { punca: std::io::Error }
 
-// Untuk ? conversion
-impl From<OtherError> for MyError {
-    fn from(e: OtherError) -> Self { ... }
+impl std::fmt::Display for MyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "gagal baca config")
+    }
 }
 
-// Rantaian punca
+// Tiada punca? Cukup: impl std::error::Error for MyError {}
 impl std::error::Error for MyError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.punca.as_ref().map(|e| e.as_ref())
+        Some(&self.punca) // rantaian punca
     }
+}
+
+// Untuk ? conversion
+impl From<std::io::Error> for MyError {
+    fn from(e: std::io::Error) -> Self { MyError { punca: e } }
 }
 ```
 
 ## thiserror & anyhow
 
-```rust,ignore
+```rust,noplayground
 // Library — thiserror 2
 #[derive(Debug, thiserror::Error)]
 enum AppError {
@@ -2643,14 +2647,17 @@ fn muat() -> Result<()> {
 ## Rantai ralat
 
 ```rust,ignore
-// Traverse manually
+// Traverse manually — e ialah jenis yang impl std::error::Error
 let mut semasa: &dyn std::error::Error = &e;
 while let Some(p) = semasa.source() {
     eprintln!("  disebabkan: {p}");
     semasa = p;
 }
 
-// anyhow
+// anyhow — e ialah anyhow::Error, yang BUKAN std::error::Error: guna chain(), bukan &e
+for p in e.chain().skip(1) {
+    eprintln!("  disebabkan: {p}");
+}
 println!("{e}");    // mesej luar
 println!("{e:#}");  // konteks: punca dalam satu baris
 println!("{e:?}");  // berbilang baris dengan Caused by:

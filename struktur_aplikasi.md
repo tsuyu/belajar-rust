@@ -265,7 +265,7 @@ Ujian dalam `tests/` ialah crate yang berasingan. Ia hanya boleh melihat **libra
 
 `mod db;` dan `mod handlers;` tanpa `pub`: import **tidak boleh** memanggil `db::staf::simpan` terus. Jalan pintas dalam senario kini ditolak oleh pengkompil. Ia bukan tembok penuh: `AppState.db` masih `pub`, jadi import yang degil boleh menulis `INSERT` sendiri melalui kolam itu. Semakan kod masih diperlukan.
 
-```rust,ignore
+```rust,noplayground
 // src/config.rs
 use anyhow::Context;
 use std::net::SocketAddr;
@@ -318,7 +318,7 @@ Lalai `127.0.0.1`, bukan `0.0.0.0`: aplikasi yang baru dimuat turun tidak patut 
 
 ### Dalam: model, ralat, peraturan, SQL
 
-```rust,ignore
+```rust,noplayground
 // src/models/staf.rs
 use serde::{Deserialize, Serialize};
 
@@ -340,7 +340,7 @@ pub struct DaftarStaf {
 }
 ```
 
-```rust,ignore
+```rust,noplayground
 // src/error.rs
 /// Apa yang boleh gagal dalam perniagaan ini. Tiada nombor HTTP di sini.
 #[derive(Debug, thiserror::Error)]

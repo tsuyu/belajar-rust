@@ -793,7 +793,7 @@ daripada permintaan paling lama.
 
 ## Ralat 4: health check yang menipu
 
-```rust,ignore
+```rust,noplayground
 // ❌ Sentiasa 200, walaupun DB putus. Skrip deploy dan load balancer tertipu.
 async fn sihat() -> &'static str { "OK" }
 ```

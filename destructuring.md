@@ -1804,7 +1804,7 @@ fn main() {
 
 **4. Cari bug.** Fungsi ini sentiasa memulangkan 0.
 
-```rust,ignore
+```rust,noplayground
 fn fibonacci(n: u32) -> u64 {
     let (a, b) = (0, 1);
     for _ in 0..n {

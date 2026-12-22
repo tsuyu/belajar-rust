@@ -29,7 +29,7 @@ Pelanggan mengadu diskaun 10% bagi barang RM10.00 hanya menolak 10 sen. Pelik, k
 
 **`src/diskaun.rs`**
 
-```rust,ignore
+```rust,noplayground
 pub fn diskaun(sen: i64, peratus: i64) -> i64 {
     sen - peratus // salah: sepatutnya peratus daripada sen
 }
@@ -63,7 +63,7 @@ fn main() {
 
 **`src/harga.rs`**
 
-```rust,ignore
+```rust,noplayground
 pub fn jumlah(unit: i64, sen: i64) -> i64 {
     unit * sen
 }
@@ -485,7 +485,7 @@ fn main() {
 
 **`src/log.rs`**
 
-```rust,ignore
+```rust,noplayground
 pub fn catat(mesej: &str) {
     println!("[log] {mesej}");
 }
@@ -510,7 +510,7 @@ pub fn log_masuk(nama: &str, kata_laluan: &str) -> Option<Sesi> {
 
 **`src/auth/semak.rs`**
 
-```rust,ignore
+```rust,noplayground
 const MINIMUM: usize = 12;
 
 pub fn cukup_panjang(kata_laluan: &str) -> bool {
@@ -718,7 +718,7 @@ di mana-mana dalam crate
 
 Dalam library, `pub` bermaksud "orang luar mungkin menggunakannya", jadi compiler tidak boleh mengatakan ia tidak digunakan:
 
-```rust,ignore
+```rust,noplayground
 // src/lib.rs
 pub mod dalam {
     pub fn a() {}            // tiada amaran
@@ -770,7 +770,7 @@ pub fn run() {
 
 **`src/model.rs`**
 
-```rust,ignore
+```rust,noplayground
 pub struct Pekerja {
     pub nama: String,
     pub gaji_sen: i64,
@@ -1492,7 +1492,7 @@ impl fmt::Display for Ralat {
 
 **`src/wang.rs`**
 
-```rust,ignore
+```rust,noplayground
 pub(crate) fn rm(sen: i64) -> String {
     let tanda = if sen < 0 { "-" } else { "" };
     let sen = sen.unsigned_abs();

@@ -3244,7 +3244,7 @@ menghash `id` (BAHAGIAN 4).
 **5. Cari bug.** Kenapa kod ini tidak compile? Betulkan dengan perubahan
 minimum.
 
-```rust,ignore
+```rust,compile_fail,E0277,noplayground
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Pekerja {
     nama: String,

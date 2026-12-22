@@ -516,7 +516,7 @@ Fail yang **tiada** ialah pilihan pengguna. Fail yang ada tetapi tidak boleh dib
 
 Kod ini melepasi semakan. Apa yang akan berlaku pada hari cakera penuh?
 
-```rust,ignore
+```rust,noplayground
 fn simpan(laporan: &str) {
     let _ = std::fs::write("laporan.txt", laporan);
     println!("Laporan disimpan.");

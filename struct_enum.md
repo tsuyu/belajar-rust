@@ -1083,7 +1083,7 @@ semua `match` yang perlu dikemas kini apabila variant baharu ditambah.
 `Option<T>` bukan sihir: ia enum biasa dalam `std`, sama seperti enum yang anda tulis dalam
 Bab 4–5:
 
-```rust,ignore
+```rust,noplayground
 enum Option<T> {
     Some(T),
     None,
@@ -1170,7 +1170,7 @@ fn main() {
 `Result<T, E>` juga enum biasa: `Ok(T)` untuk berjaya, `Err(E)` untuk gagal **dengan sebab**.
 Ralat ialah nilai yang dipulangkan, bukan exception yang "dilontar".
 
-```rust,ignore
+```rust,noplayground
 enum Result<T, E> {
     Ok(T),
     Err(E),

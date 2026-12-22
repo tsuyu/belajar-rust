@@ -33,10 +33,16 @@ Semua skrip dijalankan dari akar repo. Tiada fail .md di sini kerana mdBook
 Konvensyen blok kod:
   ```rust                 lengkap dengan fn main -> mesti compile
   ```rust,compile_fail    demo ralat yang disengajakan
-  ```rust,should_panic    mesti compile; panic disahkan dengan tangan (checker hanya compile)
+  ```rust,should_panic    mesti compile; --run mengesahkan ia panic
+  ```rust,no_run          mesti compile; tidak dijalankan (tidak tamat, atau merosakkan stack)
                           Nota: checker guna `cargo check`, jadi ralat yang hanya muncul semasa
                           `cargo build` (cth. lint unconditional_panic) tidak boleh compile_fail.
-  ```rust,ignore          serpihan / projek berbilang fail / perbandingan
+  ```rust,noplayground    disemak seperti ```rust, tetapi tanpa butang Run dan tanpa baris
+                          tersembunyi (sama rupa dengan ignore). Boleh digabung, dan sesuai
+                          untuk kuiz: ```rust,compile_fail,E0308,noplayground
+  ```rust,ignore          TIDAK disemak langsung: serpihan yang perlukan konteks, projek
+                          berbilang fail, perbandingan (nama yang sama ditakrif dua kali).
+                          Pilihan terakhir: cuba tag lain dahulu.
   ```text                 bukan kod Rust (senarai jenis, output, rajah)
 
   python tools/check_examples.py --work <scratch> --run [a.md ...] --tests [a.md ...]

@@ -56,7 +56,7 @@ Tiga bulan kemudian seorang pelanggan tetap bertanya kenapa belian RM1,200 hanya
 
 Pengkompil tidak memberi amaran. Clippy pun tidak. Sekarang tulis peraturan yang sama, dengan susunan yang sama salahnya, sebagai **pattern**:
 
-```rust,ignore
+```rust,noplayground
 fn diskaun(jumlah: u32) -> u32 {
     match jumlah {
         100.. => 5,
@@ -296,7 +296,7 @@ Ikut cadangannya: `match jawapan.as_str()`. Perbandingan itu tepat: `"Ya"` dan `
 
 ## 🧠 Brain Teaser #1
 
-```rust,ignore
+```rust,noplayground
 enum Status { Baru, Dibayar, Dihantar }
 
 fn tindakan(s: &Status) -> &'static str {
@@ -370,7 +370,7 @@ Tiada `_`, tiada guard. Setiap julat bermula di tempat julat sebelumnya berakhir
 
 Apa outputnya? (Pattern slice diterangkan dalam [Destructuring › Bab 5](destructuring.md#bab-5-destructuring-arrays--slices-).)
 
-```rust,ignore
+```rust,noplayground
 fn analisis(data: &[i32]) -> &'static str {
     match data {
         [.., akhir] if *akhir > 100 => "besar di hujung",
@@ -633,7 +633,7 @@ Titik { x: 0, y: 4 } pada paksi Y, tinggi 4
 
 ## 🧠 Brain Teaser #3
 
-```rust,ignore
+```rust,noplayground
 fn huraikan(n: i32) -> String {
     match n {
         0 => "sifar".into(),
@@ -970,7 +970,7 @@ Butiran: [`let else`](if_let.md#bab-5-let-else--early-return-pattern-) dan [refu
 
 Kod ini compile, dan `gred(90)` memulangkan `'B'`:
 
-```rust,ignore
+```rust,noplayground
 fn gred(markah: u32) -> char {
     match markah {
         0..=49 => 'E',
@@ -996,7 +996,7 @@ warning: unreachable pattern
 
 Amaran yang sama mempunyai punca kedua yang lebih sukar dilihat: **nama yang tersalah eja**.
 
-```rust,ignore
+```rust,noplayground
 enum Status {
     Baru,
     Dibayar,
@@ -1482,7 +1482,7 @@ jika (5 < x) maka -y lain (1 / 0) = -3
 
 **1. Ramal output.**
 
-```rust,ignore
+```rust,noplayground
 let n = 6;
 match n {
     x if x > 5 => println!("A"),
@@ -1507,7 +1507,7 @@ match n {
 
 **3. Cari bug.**
 
-```rust,ignore
+```rust,noplayground
 fn gred(markah: u32) -> char {
     match markah {
         80..=100 => 'A',

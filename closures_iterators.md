@@ -1118,6 +1118,8 @@ rosak terlepas masuk.
 <details>
 <summary>✅ Penyelesaian — lima fungsi</summary>
 
+Dua baris `use` ini menggantikan baris `use` dalam kod permulaan (jika kedua-duanya ada: E0252).
+
 ```rust,ignore
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};

@@ -339,7 +339,7 @@ fn main() {
 }
 ```
 
-```rust,ignore
+```rust,noplayground
 // ❌ Kurang fleksibel — pemanggil terpaksa membuat String dahulu
 fn salam_kaku(nama: String) -> String {
     format!("Hai {}", nama)
@@ -434,7 +434,7 @@ fn main() {
 Di PHP, `$s[0]` mengambil bait pertama. Rust **tidak membenarkan** `s[0]` pada `String` atau
 `&str`:
 
-```rust,ignore
+```rust,compile_fail,E0277,noplayground
 let s = String::from("hello");
 let c = s[0]; // ❌ E0277: the type `str` cannot be indexed by `{integer}`
 ```
@@ -759,7 +759,7 @@ Betulkan dengan `String::from("a") + "b"` (mengambil pemilikan `String` kiri) at
 | Potong `&s[..n]` pada sempadan salah | panic runtime | `.get(..n)` atau `char_indices()` |
 | Ubah `s` semasa ada `&s` aktif | E0502 `cannot borrow as mutable` | Selesaikan penggunaan pinjaman dahulu (NLL) |
 
-```rust,ignore
+```rust,compile_fail,E0106,noplayground
 // ❌ E0106 missing lifetime specifier — tiada input untuk dipinjam,
 //    dan `hasil` di-drop apabila fungsi tamat
 fn cipta() -> &str {
