@@ -46,7 +46,9 @@ menerangkan semula dari awal.
 | Konsep | Bab canonical | Lihat juga |
 |---|---|---|
 | Pilih collection yang sesuai | [Collections: Peta Besar › Carta Pilihan Pantas](collection.md#carta-pilihan-pantas) | [Rust Ownership Decision Tree](rust_ownership_tree.md) |
-| `Vec<T>`, `len` vs `capacity` | [Vector](vector.md) | [Vector › len vs capacity](vector.md#len-vs-capacity) |
+| `Vec<T>`, `len` vs `capacity` | [Vector](vector.md) | [Vector › BAB 6: len vs capacity](vector.md#bab-6-len-vs-capacity-) |
+| Susun (`sort`) & `binary_search` | [Vector › BAB 7: Susun dan Cari](vector.md#bab-7-susun-dan-cari-) | [Teknik Array PHP → Rust](array_techniques.md) |
+| Buang item dengan selamat (`retain`, `drain`) | [Vector › BAB 2: Tambah dan Buang](vector.md#bab-2-tambah-dan-buang-) | — |
 | Array & const generic | [Array](array.md) | [Array › Const Generic  Fungsi Universal](array.md#const-generic--fungsi-universal) |
 | Teknik array PHP → Rust | [Teknik Array PHP → Rust](array_techniques.md) | [Cheat Sheet (PHP → Rust) › 9. Arrays](cheat-sheet.md#9-arrays) |
 | `HashMap` & Entry API | [HashMap › BAB 5: Entry API  Pattern Paling Power](hashmap.md#bab-5-entry-api--pattern-paling-power-) | — |

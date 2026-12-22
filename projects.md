@@ -49,7 +49,7 @@ aplikasi web production:
 
 | Projek | Di mana | Konsep yang digabung |
 |---|---|---|
-| Senarai Tugasan CLI | [Vector › BAB 10: Mini Project  Senarai Tugasan CLI](vector.md#bab-10-mini-project--senarai-tugasan-cli-) | `Vec`, iterator, sort |
+| Senarai Main | [Vector › Makmal: Senarai Main](vector.md#-makmal-senarai-main) | `Vec`, `retain`, `chunks`, simpan `id` bukan kedudukan |
 | Papan Catur Mini | [Array › BAB 10: Mini Project  Papan Catur Mini](array.md#bab-10-mini-project--papan-catur-mini-) | array 2D, enum |
 | Sistem Markah Pelajar | [HashMap › BAB 10: Mini Project  Sistem Markah Pelajar](hashmap.md#bab-10-mini-project--sistem-markah-pelajar-) | `HashMap`, Entry API |
 | Sistem Kehadiran | [HashSet › BAB 10: Mini Project  Sistem Kehadiran](hashsets.md#bab-10-mini-project--sistem-kehadiran-) | `HashSet`, operasi set |

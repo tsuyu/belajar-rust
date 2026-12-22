@@ -82,6 +82,8 @@ T1 = [
 T2 = [
  ("Pilih collection yang sesuai", ref("collection", "Carta Pilihan Pantas"), [ref("rust_ownership_tree")]),
  ("`Vec<T>`, `len` vs `capacity`", ref("vector"), [ref("vector", "len vs capacity")]),
+ ("Susun (`sort`) & `binary_search`", ref("vector", "BAB 7: Susun dan Cari"), [ref("array_techniques")]),
+ ("Buang item dengan selamat (`retain`, `drain`)", ref("vector", "BAB 2: Tambah dan Buang"), []),
  ("Array & const generic", ref("array"), [ref("array", "Const Generic")]),
  ("Teknik array PHP → Rust", ref("array_techniques"), [ref("cheat-sheet", "Arrays")]),
  ("`HashMap` & Entry API", ref("hashmap", "Entry API"), []),
@@ -257,7 +259,7 @@ P = {
   ("Pecahkan Satu Fail", ref("modules_project_structure", "Makmal: Pecahkan Satu Fail"), "`mod`, privasi, `pub use`, crate lib + bin"),
  ],
  "Tahap 2 · Pertengahan": [
-  ("Senarai Tugasan CLI", ref("vector", "Mini Project — Senarai Tugasan"), "`Vec`, iterator, sort"),
+  ("Senarai Main", ref("vector", "Makmal: Senarai Main"), "`Vec`, `retain`, `chunks`, simpan `id` bukan kedudukan"),
   ("Papan Catur Mini", ref("array", "Mini Project — Papan Catur"), "array 2D, enum"),
   ("Sistem Markah Pelajar", ref("hashmap", "Mini Project — Sistem Markah"), "`HashMap`, Entry API"),
   ("Sistem Kehadiran", ref("hashsets", "Mini Project — Sistem Kehadiran"), "`HashSet`, operasi set"),
