@@ -200,6 +200,10 @@ T3 = [
  ("`GlobalAlloc`", ref("unsafe_rust", "GlobalAlloc: Mengira"), []),
  ("Thread, `spawn`, `join`", ref("multithreading"), []),
  ("`Arc<Mutex<T>>` & `RwLock`", ref("multithreading", "Mutex — Thread-Safe"), [ref("interior_mutability", "Mutex")]),
+ ("`Mutex` beracun (*poisoning*)", ref("multithreading", "Mutex Poisoning"), []),
+ ("Deadlock dua kunci", ref("multithreading", "Deadlock — Bahaya"), [ref("drop_lifecycle", "Deadlock dari Scope")]),
+ ("Panic di dalam thread", ref("multithreading", "Nilai dan Panic"), [ref("multithreading", "Makmal: Dokumen")]),
+ ("`Condvar` & `Barrier`", ref("multithreading", "Condvar & Barrier"), []),
  ("Channel (`std::sync::mpsc`)", ref("multithreading", "Channels"), [ref("queue_operations", "BAB 6: Antara")]),
  ("Rayon (data parallelism)", ref("multithreading", "Thread Pool & Rayon"), []),
  ("`Send` & `Sync`", ref("data_race_detection", "Send & Sync"), [ref("trait_system", "Auto Traits")]),
@@ -219,7 +223,7 @@ T3 = [
  ("Cancellation & graceful shutdown", ref("async_rust_guide", "Cancellation dan Graceful Shutdown"), [ref("deployment", "Graceful Shutdown")]),
  ("Testing kod async", ref("async_rust_guide", "Testing Async Rust"), [ref("unit_testing", "Async Tests")]),
  ("Kesan & ukur clone dalam hot path", ref("clone_bottleneck_refactor", "Cara Kesan Clone Bottleneck"), [ref("clone_bottleneck_refactor", "Makmal: Ukur Sebelum Refactor"), ref("benchmarking", "BAB 6: Profiling")]),
- ("`thread::scope` (pinjam merentas thread)", ref("clone_vs_alternatives", "Ralat 2"), [ref("multithreading")]),
+ ("`thread::scope` (pinjam merentas thread)", ref("multithreading", "Pinjam Sahaja"), [ref("clone_vs_alternatives", "Ralat 2")]),
 ]
 T4 = [
  ("Baca/tulis fail, atomic write", ref("file_operations"), [ref("file_operations", "Atomic Write")]),
@@ -350,7 +354,7 @@ P = {
   ("Undo/Redo (Command Pattern)", ref("design_patterns", "Makmal: Undo/Redo"), "trait object, `Box<dyn>`, undo/redo"),
   ("Kaunter Tanpa Ulangan", ref("macros_declarative", "Makmal: Kaunter"), "`macro_rules!`, enum daripada satu senarai"),
   ("Pembungkus Stok yang Tidak Boleh Disalahguna", ref("unsafe_rust", "Makmal: Pembungkus"), "FFI, `unsafe`, `NonNull`, `Drop`"),
-  ("Parallel File Processor", ref("multithreading", "Mini Project — Parallel File"), "thread, channel, Rayon"),
+  ("Dokumen yang Hilang", ref("multithreading", "Makmal: Dokumen"), "`Mutex`, panic, `catch_unwind`, `thread::scope`"),
   ("Audit Data Race", ref("data_race_detection", "Mini Project — Audit"), "Send/Sync, atomic, TSan"),
   ("High-Performance Counter", ref("atomic_cache", "Mini Project — High-Performance"), "atomic, false sharing"),
   ("Pemproses Pesanan Serentak", ref("async", "Makmal: Pemproses Pesanan"), "`spawn`, `Arc`, `Semaphore`, `timeout`"),
@@ -391,7 +395,7 @@ aplikasi web production:
 | 2 | {p2} | `HashMap`, Entry API | 1 |
 | 3 | {p3} | jenis ralat, `?`, fail | 1–2 |
 | 4 | {p4} | serde, konfigurasi | 3 |
-| 5 | {p5} | thread, channel | 3 |
+| 5 | {p5} | thread, `Mutex`, panic | 3 |
 | 6 | {p6} | async, `spawn`, Semaphore, timeout | 4–5 |
 | 7 | {p7} | Axum, state, error HTTP | 4, 6 |
 | 8 | {p8} | SQLx, template | 7 |
@@ -405,7 +409,7 @@ aplikasi web production:
     p2=ref("hashmap", "Makmal: Kredit Kantin", "Kredit Kantin"),
     p3=ref("error_handling", "Mini Project — File Config Reader", "File Config Reader"),
     p4=ref("serde", "Mini Project", "Config & API"),
-    p5=ref("multithreading", "Mini Project — Parallel File", "Parallel File Processor"),
+    p5=ref("multithreading", "Makmal: Dokumen", "Dokumen yang Hilang"),
     p6=ref("async", "Makmal: Pemproses Pesanan", "Pemproses Pesanan Serentak"),
     p7=ref("axum_guide", "Makmal: REST API Pekerja", "REST API Pekerja (Axum)"),
     p8=ref("crud", "Makmal: CRUD Diuji", "CRUD Axum + SQLx + Askama"),

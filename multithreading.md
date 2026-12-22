@@ -1,1771 +1,1451 @@
-# 🧵 Multithreading dalam Rust — Beginner to Advanced
+# 🧵 Multithreading: Siapa Menunggu Siapa?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Ownership](ownership.md), [Smart Pointers](smart_pointers.md), [Closures & Iterators](closures_iterators.md)
 >
 > 🎯 **Anda akan boleh:**
-> - spawn thread dan kongsi data dengan `Arc` + `Mutex`
-> - guna channel, `Condvar` dan Rayon
+> - mulakan, tunggu dan namakan thread, dan kesan apabila ia panic
+> - pilih antara `thread::scope` dengan `spawn` + `Arc`
+> - lepaskan kunci sebelum bekerja, dan kunci sekali sahaja di hujung
+> - putuskan apa yang patut dibuat dengan `Mutex` yang beracun
+> - elakkan deadlock dua kunci dengan satu turutan
+> - bahagi kerja antara pekerja tanpa kehilangan satu pun
+> - guna `Condvar` dan `Barrier` dengan betul
+> - baca dan betulkan 5 ralat thread
+> - tentukan bila Rayon, bila async, dan bila satu thread sudah cukup
 >
 > ➡️ **Seterusnya:** [Data Race Detection](data_race_detection.md) · 🔗 **Berkaitan:** [Async/Await Asas](async.md), [Interior Mutability](interior_mutability.md)
 <!-- meta:end -->
 
-> Panduan lengkap multithreading: dari thread asas hingga thread pool dan parallel patterns.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi thread OS: memulakan dan menunggunya, panic di dalamnya, `thread::scope`, *poisoning*, deadlock dua kunci, membahagi kerja melalui channel, `Condvar`, dan Rayon.
+> Bila guard dilepaskan → [Interior Mutability](interior_mutability.md#nilai-sementara-dalam-kepala-pernyataan) dan [Drop & Lifecycle](drop_lifecycle.md#bab-6-mutex-lock--deadlock-dari-scope-salah-). `sync_channel` dan giliran penuh → [Queue](queue_operations.md#bab-6-antara-thread-). Data race dan alat mengesannya → [Data Race](data_race_detection.md). Atomic → [Atomic & Cache](atomic_cache.md).
+>
+> Output daripada rustc 1.100.1, edition 2024. Masa diukur pada PC Windows dengan 28 CPU logik, jadi nombor anda akan berbeza. Ralat ialah petikan. Mesej panic pergi ke stderr dan tidak ditunjukkan dalam output.
 
 ---
 
-## Apa Itu Multithreading?
+## 🎬 Senario: Empat Pekerja, Laju Seorang
 
+Lapan resit perlu dicetak. Setiap satu mengambil 100 ms. Dengan seorang pekerja: 800 ms. Pengaturcara menambah tiga pekerja lagi, dan semuanya mengambil kerja daripada satu giliran:
+
+```rust
+use std::sync::{Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn cetak_resit(_nombor: u32) {
+    thread::sleep(Duration::from_millis(100)); // pencetak yang perlahan
+}
+
+fn main() {
+    let mula = Instant::now();
+    let (tx, rx) = mpsc::channel();
+    for nombor in 1..=8 {
+        tx.send(nombor).unwrap();
+    }
+    drop(tx); // tiada lagi kerja
+    let rx = Mutex::new(rx);
+
+    thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                while let Ok(nombor) = rx.lock().unwrap().recv() {
+                    cetak_resit(nombor);
+                }
+            });
+        }
+    });
+    println!("kira-kira {} ms", mula.elapsed().as_millis() / 100 * 100);
+}
 ```
-Single Thread — satu kerja pada satu masa:
 
-  Thread 1: ──[A]──[B]──[C]──[D]──[E]──▶
-  Masa:       1s   2s   3s   4s   5s    = 5 saat
+Empat pekerja sepatutnya siap dalam 200 ms:
 
-Multi Thread — banyak kerja serentak:
-
-  Thread 1: ──[A]──[B]──▶
-  Thread 2: ──[C]──[D]──▶   Semua siap dalam ~2 saat!
-  Thread 3: ──[E]────────▶
-
-Guna:
-  ✔ CPU-intensive tasks (compute, encode, compress)
-  ✔ Parallel data processing
-  ✔ Background tasks
-  ✔ Kepantasan pada multi-core CPU
+```text
+kira-kira 800 ms
 ```
 
----
+Tiada ralat, tiada amaran, dan setiap resit dicetak. Hanya jam yang tahu. Puncanya satu baris:
 
-## Kenapa Multithreading Rust Istimewa?
-
+```text
+while let Ok(nombor) = rx.lock().unwrap().recv() {
+                       └── guard ini hidup sehingga `}` di hujung badan gelung
 ```
-Masalah multithreading dalam bahasa lain:
-  ❌ Data Race  — dua thread tulis ke data sama serentak
-  ❌ Deadlock   — thread A tunggu B, B tunggu A → stuck!
-  ❌ Use-after-free — akses data selepas thread lain buang
 
-Rust selesaikan ini di COMPILE TIME:
-  ✔ Ownership sistem → tiada data race
-  ✔ Send + Sync traits → compiler check thread safety
-  ✔ Mutex/RwLock → akses selamat
-  ✔ Channel → komunikasi selamat
+Pekerja pertama mengambil resit dan **masih memegang kunci** semasa mencetaknya. Tiga yang lain beratur di luar. Tukar kepada ini:
 
-"Fearless Concurrency" — berani tulis concurrent code!
+```rust,ignore
+loop {
+    let Ok(nombor) = rx.lock().unwrap().recv() else { break }; // guard tamat di `;`
+    cetak_resit(nombor);
+}
 ```
+
+```text
+kira-kira 200 ms
+```
+
+Rust menghalang *data race* semasa compile. Ia **tidak** menghalang thread daripada menunggu terlalu lama, menunggu selama-lamanya, atau mati tanpa disedari. Bab ini tentang tiga perkara itu.
+
+## 🤔 Fikir Dulu
+
+1. Satu thread panic. Adakah program berhenti?
+2. Bolehkah program Rust yang compile tergantung selama-lamanya?
+3. Anda ada 28 CPU. Adakah 28 thread 28 kali lebih laju?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Biasanya tidak, kecuali thread itu `main`. Dalam `thread::scope`, panic yang tidak di-`join` sampai kepada pemanggil. Dengan `spawn`, selalunya tiada sesiapa perasan. [Bab 2](#bab-2-nilai-dan-panic-).
+2. Ya, dengan mudah. [Deadlock](#deadlock--bahaya).
+3. Tidak. Dalam ukuran kami, 10 kali. Untuk kerja yang kecil, lebih **perlahan**. [Bab 10](#bab-10-berapa-thread-).
+</details>
+
+## 🗺️ Visual: Kunci di Tangan Siapa
+
+```text
+ while let …lock()…            loop { let … = …lock()…; }
+
+ P1 ██████▶                    P1 █░░░░░█░░░░░
+ P2       ██████▶              P2  █░░░░░█░░░░░
+ P3             ██████▶        P3   █░░░░░█░░░░░
+ P4                   ██████▶  P4    █░░░░░█░░░░░
+
+ █ memegang kunci    ░ bekerja tanpa kunci
+```
+
+## 🍳 Analogi: Dapur Restoran
+
+| Dapur | Rust |
+|---|---|
+| Tukang masak | thread |
+| Papan pesanan | channel |
+| Satu pisau yang baik | `Mutex` |
+| Tukang masak membawa pisau semasa menunggu nasi masak | guard yang hidup terlalu lama |
+| Dua tukang masak, masing-masing memegang satu alat yang diperlukan oleh yang lain | deadlock |
+| Tukang masak pengsan di stor, dan tiada orang memeriksa | panic tanpa `join` |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → std::thread Asas
-Bab 2  → JoinHandle & Return Values
-Bab 3  → Move Closures & Ownership
-Bab 4  → Arc & Shared State
-Bab 5  → Mutex — Thread-Safe Mutability
-Bab 6  → RwLock — Many Readers, One Writer
-Bab 7  → Channels — Komunikasi Antara Thread
-Bab 8  → Condvar & Barrier
-Bab 9  → Thread Pool & Rayon
-Bab 10 → Mini Project: Parallel File Processor
-```
+| Bab | Soalan |
+|---|---|
+| 1–2 | Siapa menunggu thread, dan apa jadi apabila ia panic? |
+| 3–4 | Bagaimana data masuk ke dalam thread? |
+| 5–6 | Bagaimana beberapa thread mengubah data yang sama? |
+| 7–8 | Bagaimana mereka menghantar kerja dan isyarat? |
+| 9–10 | Bila tidak menulis semua ini sendiri, dan berapa thread? |
 
 ---
 
-# BAB 1: std::thread Asas 🧵
-
-## Spawn Thread Pertama
+# BAB 1: Mula dan Tunggu 🧵
 
 ```rust
 use std::thread;
-use std::time::Duration;
 
 fn main() {
-    // Spawn thread baru
-    let handle = thread::spawn(|| {
-        for i in 1..=5 {
-            println!("  Thread anak: {}", i);
-            thread::sleep(Duration::from_millis(50));
-        }
-    });
+    let anak = thread::spawn(|| (1..=1_000_000u64).sum::<u64>());
+    println!("main boleh buat kerja lain di sini");
 
-    // Thread utama terus jalan
-    for i in 1..=3 {
-        println!("Thread utama: {}", i);
-        thread::sleep(Duration::from_millis(80));
-    }
-
-    // Tunggu thread anak selesai
-    handle.join().unwrap();
-    println!("Semua selesai!");
+    let jumlah = anak.join().unwrap(); // tunggu, dan ambil hasilnya
+    println!("{jumlah}");
 }
 ```
 
-```
-Output (campur-aduk, tidak dijamin order):
-  Thread utama: 1
-  Thread anak: 1
-  Thread anak: 2
-  Thread utama: 2
-  Thread anak: 3
-  Thread utama: 3
-  Thread anak: 4
-  Thread anak: 5
-  Semua selesai!
+```text
+main boleh buat kerja lain di sini
+500000500000
 ```
 
----
+`spawn` memulakan satu thread sistem operasi dan terus kembali. Turutan antara dua thread **tidak dijanjikan**. Hanya `join` yang menjanjikan sesuatu: selepas ia kembali, thread itu sudah tamat.
 
-## Thread tanpa join — Bahaya!
+**Tanpa `join`, thread itu mungkin tidak sempat siap.** Apabila `main` tamat, seluruh program tamat:
 
 ```rust
 use std::thread;
 use std::time::Duration;
 
 fn main() {
-    // ⚠ TANPA join — thread mungkin tidak selesai!
     thread::spawn(|| {
         thread::sleep(Duration::from_millis(500));
-        println!("Thread anak selesai"); // Mungkin tidak print!
+        println!("emel dihantar"); // tidak pernah sampai ke sini
     });
-
-    println!("Main selesai"); // Main keluar → thread anak dibunuh!
+    println!("main tamat");
 }
-
-// Output yang mungkin:
-//   Main selesai
-//   (thread anak dibunuh sebelum sempat print)
 ```
 
-> ⚠ **Peraturan:** Selalu `join()` thread yang di-spawn kecuali ada sebab khusus tidak perlu!
+```text
+main tamat
+```
 
----
-
-## Spawn Banyak Thread
+`thread::Builder` memberi nama dan saiz stack. **Beri nama.** Nama itu muncul dalam mesej panic, dan `thread '<unnamed>' (54048) panicked at …` tidak membantu pada jam 3 pagi:
 
 ```rust
 use std::thread;
 
 fn main() {
-    let mut handles = vec![];
-
-    // Spawn 5 thread serentak
-    for i in 0..5 {
-        let handle = thread::spawn(move || {
-            println!("Thread {} mula", i);
-            // Simulate kerja
-            let result = i * i;
-            println!("Thread {} siap: {} × {} = {}", i, i, i, result);
-            result // return nilai
-        });
-        handles.push(handle);
-    }
-
-    // Kumpul semua hasil
-    let hasil: Vec<u32> = handles
-        .into_iter()
-        .map(|h| h.join().unwrap())
-        .collect();
-
-    println!("Semua hasil: {:?}", hasil);
-    println!("Jumlah: {}", hasil.iter().sum::<u32>());
+    let h = thread::Builder::new()
+        .name("resit-1".into())
+        .spawn(|| thread::current().name().map(str::to_string))
+        .expect("sistem operasi enggan memberi thread");
+    println!("{:?}", h.join().unwrap());
 }
 ```
 
+```text
+Some("resit-1")
+```
+
+`Builder::spawn` memulangkan `Err` jika sistem operasi enggan; `thread::spawn` pula panic. Stack lalai bagi thread yang di-`spawn` ialah 2 MiB. Stack `main` pula ditentukan oleh sistem operasi: biasanya 8 MiB pada Linux, dan 1 MiB pada Windows. Jadi rekursi yang selamat di satu tempat boleh melimpah di tempat lain, dan limpahan stack mematikan **seluruh program**, bukan thread itu sahaja.
+
 ---
 
-## Thread Config — Builder Pattern
+# BAB 2: Nilai dan Panic ↩️
+
+`join()` memulangkan `Result`. `Err` bermaksud thread itu panic:
 
 ```rust
 use std::thread;
 
 fn main() {
-    // Kustomkan thread dengan Builder
-    let builder = thread::Builder::new()
-        .name("pekerja-utama".to_string())  // nama thread
-        .stack_size(4 * 1024 * 1024);       // 4MB stack (default ~8MB)
+    let kerja = ["12", "x", "30"].map(|teks| thread::spawn(move || teks.parse::<i32>().unwrap()));
 
-    let handle = builder.spawn(|| {
-        let nama = thread::current().name().unwrap_or("?").to_string();
-        println!("Thread '{}' berjalan", nama);
-
-        // Dapatkan info thread semasa
-        println!("Thread ID: {:?}", thread::current().id());
-    }).unwrap();
-
-    handle.join().unwrap();
-
-    // Bilangan logical CPU
-    println!("Bilangan CPU: {}", thread::available_parallelism().unwrap());
-}
-```
-
----
-
-## 🧠 Brain Teaser #1
-
-Apa output kod ini, dan mengapa urutan mungkin berbeza setiap kali?
-
-```rust
-use std::thread;
-
-fn main() {
-    let h1 = thread::spawn(|| println!("A"));
-    let h2 = thread::spawn(|| println!("B"));
-    let h3 = thread::spawn(|| println!("C"));
-
-    h1.join().unwrap();
-    h2.join().unwrap();
-    h3.join().unwrap();
-
-    println!("D");
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-Output dijamin:
-- `D` sentiasa **terakhir** — hanya print selepas h1, h2, h3 semua di-join
-- `A`, `B`, `C` dalam **mana-mana urutan** — bergantung pada OS scheduler
-
-Kemungkinan output:
-```
-A B C D   atau   B A C D   atau   C A B D   dll.
-```
-
-Walaupun kita `join` dalam urutan h1→h2→h3, thread-thread ini sudah di-spawn serentak. OS memutuskan mana yang jalan dulu. `join` hanya tunggu thread tersebut selesai — ia tidak paksa thread jalan dalam urutan tertentu.
-</details>
-
----
-
-# BAB 2: JoinHandle & Return Values ↩️
-
-## Tangani Hasil Thread
-
-```rust
-use std::thread;
-
-fn main() {
-    // Thread yang return nilai
-    let handle = thread::spawn(|| {
-        let mut jumlah = 0u64;
-        for i in 1..=1_000_000u64 {
-            jumlah += i;
-        }
-        jumlah  // return nilai dari thread
-    });
-
-    // Buat kerja lain ketika thread jalan...
-    println!("Mengira... sila tunggu");
-
-    // Dapatkan hasil
-    let jumlah = handle.join().unwrap();
-    println!("Jumlah 1..1,000,000 = {}", jumlah); // 500000500000
-}
-```
-
----
-
-## Tangani Panic dalam Thread
-
-```rust
-use std::thread;
-
-fn main() {
-    // Thread yang mungkin panic
-    let handle = thread::spawn(|| {
-        println!("Thread mula");
-        panic!("Sesuatu rosak dalam thread!");
-    });
-
-    // join() return Result — Err jika thread panic
-    match handle.join() {
-        Ok(val)  => println!("Thread berjaya: {:?}", val),
-        Err(e)   => {
-            // e adalah Box<dyn Any> — payload panic
-            if let Some(s) = e.downcast_ref::<&str>() {
-                println!("Thread panic dengan mesej: {}", s);
-            } else if let Some(s) = e.downcast_ref::<String>() {
-                println!("Thread panic: {}", s);
-            } else {
-                println!("Thread panic dengan nilai tidak dikenali");
-            }
+    for (i, h) in kerja.into_iter().enumerate() {
+        match h.join() {
+            Ok(n) => println!("{i}: {n}"),
+            Err(_) => println!("{i}: thread panic"),
         }
     }
-
-    println!("Program terus jalan walaupun thread panic!");
+    println!("main masih hidup");
 }
 ```
 
-> 💡 **Penting:** Panic dalam child thread **tidak mematikan** main thread! Main thread terus jalan.
-> Hanya bila **main thread** panic, semua thread lain dibunuh.
-
----
-
-## Kumpul Hasil dari Banyak Thread
-
-```rust
-use std::thread;
-
-fn kira_prima(mula: u64, tamat: u64) -> Vec<u64> {
-    (mula..=tamat)
-        .filter(|&n| {
-            if n < 2 { return false; }
-            if n == 2 { return true; }
-            if n % 2 == 0 { return false; }
-            !(3..=(n as f64).sqrt() as u64)
-                .step_by(2)
-                .any(|i| n % i == 0)
-        })
-        .collect()
-}
-
-fn main() {
-    let had = 100_000u64;
-    let n_thread = 4;
-    let saiz_bahagian = had / n_thread;
-
-    let mut handles = vec![];
-
-    for i in 0..n_thread {
-        let mula = i * saiz_bahagian + 1;
-        let tamat = if i == n_thread - 1 { had } else { (i + 1) * saiz_bahagian };
-
-        let handle = thread::spawn(move || {
-            println!("Thread {} mengira prima {}..{}", i, mula, tamat);
-            kira_prima(mula, tamat)
-        });
-        handles.push(handle);
-    }
-
-    // Kumpul dan gabung semua hasil
-    let mut semua_prima: Vec<u64> = handles
-        .into_iter()
-        .flat_map(|h| h.join().unwrap())
-        .collect();
-
-    semua_prima.sort();
-    println!("Jumlah prima sehingga {}: {}", had, semua_prima.len());
-    println!("10 prima pertama: {:?}", &semua_prima[..10]);
-    println!("10 prima terakhir: {:?}", &semua_prima[semua_prima.len()-10..]);
-}
+```text
+0: 12
+1: thread panic
+2: 30
+main masih hidup
 ```
 
+| Siapa panic | Kesan |
+|---|---|
+| thread daripada `thread::spawn` | hanya thread itu mati. Anda tahu **jika** anda memanggil `join` dan melihat `Err` |
+| thread dalam `thread::scope`, tanpa `join` | `scope` sendiri panic: `a scoped thread panicked` |
+| `main` | program tamat, bersama semua thread |
+| mana-mana, dengan `panic = "abort"` | program tamat |
+
+Baris pertama itulah yang bahaya. `let _ = h.join();` membuang satu-satunya berita kematian. Mesej panic masih ditulis ke stderr, tetapi program terus berjalan, dan tamat dengan kod 0.
+
+Tiga pilihan yang jujur:
+
+- `h.join().unwrap()`: jatuh bersama. Lalai yang baik untuk program kecil.
+- Pulangkan `Result` dari dalam thread. Kegagalan yang dijangka bukan panic.
+- `catch_unwind` di sekeliling **satu kerja**, supaya pekerja itu hidup untuk kerja seterusnya. Anda akan menulisnya dalam [Makmal](#-makmal-dokumen-yang-hilang).
+
 ---
 
-# BAB 3: Move Closures & Ownership 🏠
+# BAB 3: Data Masuk ke Dalam Thread 🏠
 
-## Masalah: Thread Perlu Own Data
+`thread::spawn` tidak tahu bila thread itu tamat. Jadi closure-nya mesti `'static`: ia mesti **memiliki** semua yang ia guna. Itulah kerja `move`:
 
 ```rust
 use std::thread;
 
 fn main() {
-    let mesej = String::from("Hello dari thread!");
-
-    // ❌ TIDAK COMPILE — thread mungkin hidup lebih lama dari mesej
-    // let handle = thread::spawn(|| {
-    //     println!("{}", mesej); // ERROR: may outlive borrowed value
-    // });
-
-    // ✔ Guna 'move' — pindah ownership ke thread
-    let handle = thread::spawn(move || {
-        println!("{}", mesej); // mesej kini dimiliki thread ini
-    });
-
-    // println!("{}", mesej); // ← ERROR jika uncomment! mesej dah moved
-
-    handle.join().unwrap();
+    let nama = String::from("Ali");
+    let umur = 30;
+    let h = thread::spawn(move || format!("{nama}, {umur}"));
+    println!("{} | {umur}", h.join().unwrap()); // `umur` disalin (Copy); `nama` sudah berpindah
 }
 ```
 
----
+```text
+Ali, 30 | 30
+```
 
-## move dengan Pelbagai Types
+## Pinjam Sahaja: `thread::scope`
+
+Selalunya thread tamat **sebelum** fungsi anda tamat. `thread::scope` menjanjikan itu, jadi thread di dalamnya boleh meminjam, termasuk `&mut`:
 
 ```rust
 use std::thread;
 
 fn main() {
-    let nombor = 42i32;            // Copy type — di-copy, bukan moved
-    let teks   = String::from("hello"); // non-Copy — di-moved
-    let vec    = vec![1, 2, 3];    // non-Copy — di-moved
+    let mut harga = vec![100, 250, 400, 50];
+    let cukai = 6;
 
-    let handle = thread::spawn(move || {
-        println!("nombor: {}", nombor); // copy
-        println!("teks:   {}", teks);   // moved
-        println!("vec:    {:?}", vec);  // moved
-        nombor + vec.iter().sum::<i32>()
-    });
+    thread::scope(|s| {
+        for bahagian in harga.chunks_mut(2) {
+            s.spawn(move || {
+                for h in bahagian {
+                    *h += *h * cukai / 100;
+                }
+            });
+        }
+    }); // semua thread sudah tamat di sini
 
-    // nombor masih boleh guna (Copy)
-    println!("Nombor asal: {}", nombor);
-
-    // teks dan vec tidak boleh guna lagi (moved ke thread)
-    // println!("{}", teks); // ← ERROR!
-
-    let hasil = handle.join().unwrap();
-    println!("Hasil: {}", hasil); // 42 + 6 = 48
+    println!("{harga:?}");
 }
 ```
 
----
-
-## Clone untuk Berkongsi Data
-
-```rust
-use std::thread;
-
-fn main() {
-    let data = vec![1, 2, 3, 4, 5];
-
-    // Jika perlu data dalam thread DAN dalam main:
-    let data_klon = data.clone(); // clone sebelum move!
-
-    let handle = thread::spawn(move || {
-        let jumlah: i32 = data_klon.iter().sum();
-        println!("Thread: jumlah = {}", jumlah);
-        jumlah
-    });
-
-    // Main masih ada data asal
-    println!("Main: {:?}", data);
-
-    handle.join().unwrap();
-}
+```text
+[106, 265, 424, 53]
 ```
+
+Tiada `Arc`, tiada `Mutex`, tiada `clone`. Dua thread menulis ke dalam `Vec` yang sama, dan compiler tahu bahagiannya tidak bertindih.
+
+| | `thread::spawn` | `thread::scope` |
+|---|---|---|
+| Boleh meminjam pemboleh ubah tempatan | tidak | ya |
+| Boleh hidup lebih lama daripada fungsi | ya | tidak |
+| Terlupa `join` | thread mungkin terputus | ditunggu secara automatik |
+| Guna untuk | kerja latar yang panjang | membahagi satu kerja |
+
+**Mulakan dengan `scope`.** Pilih `spawn` apabila thread itu memang perlu terus hidup.
 
 ---
 
-## 🧠 Brain Teaser #2
+# BAB 4: Arc: Berkongsi Tanpa Tarikh Tamat 🔗
 
-Mengapa kod ini tidak compile?
-
-```rust,compile_fail
-use std::thread;
-
-fn main() {
-    let mut v = vec![1, 2, 3];
-
-    let h1 = thread::spawn(move || {
-        v.push(4);
-        println!("{:?}", v);
-    });
-
-    let h2 = thread::spawn(move || {
-        v.push(5);           // ← masalah di sini
-        println!("{:?}", v);
-    });
-
-    h1.join().unwrap();
-    h2.join().unwrap();
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-**Error:** `v` sudah di-move ke thread h1 (closure pertama) — tidak boleh di-move lagi ke h2!
-
-```
-error[E0382]: use of moved value: `v`
-  --> h2 closure: v.push(5)
-```
-
-**Penyelesaian bergantung pada keperluan:**
-
-**1. Kalau tidak perlu serentak** — jalankan sequential:
-```rust
-let h1 = thread::spawn(move || { v.push(4); v });
-let mut v = h1.join().unwrap(); // ambil v balik (mut — kita akan push lagi)
-let h2 = thread::spawn(move || { v.push(5); v });
-let v = h2.join().unwrap();
-```
-
-**2. Kalau perlu serentak + share** — guna `Arc<Mutex<Vec<i32>>>`:
-```rust
-use std::sync::{Arc, Mutex};
-let v = Arc::new(Mutex::new(vec![1, 2, 3]));
-let v1 = Arc::clone(&v);
-let v2 = Arc::clone(&v);
-thread::spawn(move || { v1.lock().unwrap().push(4); });
-thread::spawn(move || { v2.lock().unwrap().push(5); });
-```
-</details>
-
----
-
-# BAB 4: Arc — Shared Ownership Merentasi Thread 🔗
-
-## Arc = Atomic Reference Counting
-
-```
-Rc<T>  → banyak owner, SATU thread sahaja
-Arc<T> → banyak owner, BANYAK thread (thread-safe!)
-
-Arc menggunakan atomic operations untuk kira reference — lebih
-lambat dari Rc, tapi selamat untuk multi-thread.
-```
+Apabila thread hidup lebih lama daripada fungsi yang menciptanya, tiada siapa boleh dipinjam. `Arc` memberi setiap thread hak milik bersama ke atas **satu** data:
 
 ```rust
 use std::sync::Arc;
 use std::thread;
 
 fn main() {
-    // Data yang dikongsi semua thread
-    let konfigurasi = Arc::new(vec![
-        ("host", "localhost"),
-        ("port", "8080"),
-        ("db",   "kada_db"),
-    ]);
+    let tetapan = Arc::new(vec!["localhost", "5432"]);
 
-    let mut handles = vec![];
-
-    for i in 0..4 {
-        // Clone Arc — tambah reference count (bukan clone data!)
-        let config = Arc::clone(&konfigurasi);
-
-        let handle = thread::spawn(move || {
-            println!("Thread {}: host = {}", i, config[0].1);
-            println!("Thread {}: port = {}", i, config[1].1);
-        });
-        handles.push(handle);
+    let mut pekerja = Vec::new();
+    for i in 0..3 {
+        let tetapan = Arc::clone(&tetapan); // satu klon untuk setiap thread, SEBELUM `move`
+        pekerja.push(thread::spawn(move || format!("pekerja {i} -> {}", tetapan[0])));
     }
-
-    for h in handles { h.join().unwrap(); }
-
-    // Arc masih ada selepas semua thread selesai
-    println!("Arc count: {}", Arc::strong_count(&konfigurasi)); // 1
-    println!("Config masih ada: {:?}", konfigurasi[0]);
+    for h in pekerja {
+        println!("{}", h.join().unwrap());
+    }
+    println!("pemilik: {}", Arc::strong_count(&tetapan));
 }
 ```
 
----
-
-## Arc dengan Struct
-
-```rust
-use std::sync::Arc;
-use std::thread;
-
-#[derive(Debug)]
-struct Konfigurasi {
-    host:     String,
-    port:     u16,
-    max_conn: u32,
-}
-
-impl Konfigurasi {
-    fn url(&self) -> String {
-        format!("{}:{}", self.host, self.port)
-    }
-}
-
-fn main() {
-    let config = Arc::new(Konfigurasi {
-        host:     "localhost".into(),
-        port:     5432,
-        max_conn: 100,
-    });
-
-    let mut handles = vec![];
-
-    for worker_id in 0..3 {
-        let cfg = Arc::clone(&config);
-        handles.push(thread::spawn(move || {
-            println!("Worker {} sambung ke {}", worker_id, cfg.url());
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-}
+```text
+pekerja 0 -> localhost
+pekerja 1 -> localhost
+pekerja 2 -> localhost
+pemilik: 1
 ```
 
-> ⚠ **Arc hanya immutable!** Untuk ubah data yang dikongsi, perlukan `Arc<Mutex<T>>` atau `Arc<RwLock<T>>`.
+`Arc::clone` menyalin penunjuk dan menambah satu kiraan. Datanya tidak disalin. Isi `Arc` boleh dibaca sahaja; untuk mengubahnya, letak `Mutex` di dalam. Asas `Rc` dan `Arc`: [Smart Pointers](smart_pointers.md).
+
+## Siapa Boleh Menyeberang
+
+Compiler menyemak dua trait. `Send`: nilai boleh **dipindahkan** ke thread lain. `Sync`: `&nilai` boleh **dikongsi**.
+
+| Jenis | Pindah (`Send`) | Kongsi (`Sync`) | Ganti dengan |
+|---|---|---|---|
+| `i32`, `String`, `Vec<i32>` | ya | ya | |
+| `Rc<T>` | tidak | tidak | `Arc<T>` |
+| `Cell<i32>`, `RefCell<i32>` | ya | tidak | atomic, `Mutex` |
+| `Mutex<i32>` | ya | ya | |
+| `MutexGuard<i32>` | tidak | ya | lepaskan, kunci semula di sana |
+| `mpsc::Receiver<i32>` | ya | tidak | `Mutex<Receiver<i32>>` |
+
+Anda jarang menulis `Send` atau `Sync`. Anda hanya membaca ralatnya. Ceritanya yang penuh: [Data Race](data_race_detection.md#bab-1-garanti-compiler--send--sync-).
 
 ---
 
 # BAB 5: Mutex — Thread-Safe Mutability 🔒
 
-## Apa Itu Mutex?
+`Mutex<T>` membenarkan satu thread pada satu masa. `lock()` menunggu giliran, dan guard yang di-drop membuka kunci.
 
-```
-Mutex = Mutual Exclusion
-
-  Thread 1: ──[kunci]──[ubah data]──[buka]──▶
-  Thread 2: ──────────────[tunggu]──[kunci]──[ubah]──[buka]──▶
-  Thread 3: ──────────────────────────────────[tunggu]──...
-
-  Hanya SATU thread boleh pegang lock pada satu masa.
-  Yang lain tunggu giliran.
-
-Rust Mutex:
-  .lock()   → dapat MutexGuard (auto unlock bila di-drop)
-  .try_lock() → cuba lock, return Err jika sudah locked
-```
+Soalan pertama bukan "di mana saya letak kunci?" tetapi "**bolehkah saya mengunci kurang kerap?**"
 
 ```rust
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
 
 fn main() {
-    // Arc<Mutex<T>> — pattern standard untuk shared mutable state
-    let kaunter = Arc::new(Mutex::new(0u32));
-    let mut handles = vec![];
-
-    for _ in 0..10 {
-        let k = Arc::clone(&kaunter);
-        handles.push(thread::spawn(move || {
-            let mut guard = k.lock().unwrap(); // ambil lock → block jika dah locked
-            *guard += 1;
-            println!("  Tambah → {}", *guard);
-            // guard di-drop di sini → lock dilepaskan AUTO!
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-
-    println!("Nilai akhir: {}", *kaunter.lock().unwrap()); // 10
+    let jumlah = Mutex::new(0u64);
+    thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                let mut separa = 0; // milik thread ini sahaja
+                for n in 1..=1_000_000 {
+                    separa += n;
+                }
+                *jumlah.lock().unwrap() += separa; // satu kunci, bukan sejuta
+            });
+        }
+    });
+    println!("{}", jumlah.into_inner().unwrap());
 }
 ```
 
----
+```text
+2000002000000
+```
+
+| 4 thread, sejuta tambahan setiap satu, `--release` | Masa |
+|---|---|
+| mengunci untuk **setiap** tambahan | kira-kira 590 ms |
+| satu thread, tanpa kunci | kira-kira 2 ms |
+| setiap thread mengira sendiri, satu kunci di hujung | kira-kira 1 ms |
+
+Versi pertama menggunakan empat CPU untuk menjadi beratus kali lebih perlahan daripada satu. (Apabila PC itu sibuk, bezanya masih melebihi 60 kali.)
 
 ## Mutex Poisoning
 
+Thread ini panic **di tengah-tengah** satu perubahan:
+
 ```rust
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
 
+struct Akaun {
+    ali: i64,
+    siti: i64,
+}
+
+fn semak_had(sen: i64) {
+    assert!(sen <= 20, "melebihi had harian");
+}
+
 fn main() {
-    let data = Arc::new(Mutex::new(vec![1, 2, 3]));
-    let data_klon = Arc::clone(&data);
+    let akaun = Mutex::new(Akaun { ali: 100, siti: 100 });
 
-    // Thread yang panic semasa memegang lock → Mutex "poisoned"!
-    let handle = thread::spawn(move || {
-        let _guard = data_klon.lock().unwrap();
-        panic!("Panic semasa pegang lock!");
-        // _guard di-drop semasa unwind → Mutex jadi poisoned
+    let hasil = thread::scope(|s| {
+        s.spawn(|| {
+            let mut a = akaun.lock().unwrap();
+            a.ali -= 30;
+            semak_had(30); // panic di sini
+            a.siti += 30;
+        })
+        .join()
     });
+    println!("thread panic: {}", hasil.is_err());
 
-    let _ = handle.join(); // Tangani panic
-
-    // Cuba guna Mutex yang poisoned
-    match data.lock() {
-        Ok(guard)  => println!("OK: {:?}", *guard),
-        Err(poisoned) => {
-            println!("Mutex poisoned! Tapi data masih ada.");
-            // Boleh recover dengan into_inner()
-            let guard = poisoned.into_inner();
-            println!("Data recover: {:?}", *guard);
+    match akaun.lock() {
+        Ok(a) => println!("jumlah {}", a.ali + a.siti),
+        Err(racun) => {
+            let a = racun.into_inner(); // guard itu masih ada di dalam ralat
+            println!("beracun: ali {}, siti {}, jumlah {}", a.ali, a.siti, a.ali + a.siti);
         }
     }
 }
 ```
 
----
+```text
+thread panic: true
+beracun: ali 70, siti 100, jumlah 170
+```
+
+RM0.30 hilang. `Mutex` tahu pemegangnya panic, jadi ia ditanda *poisoned*, dan **setiap** `lock()` selepas itu memberi `Err`. Itu amaran: "data ini mungkin separuh siap". (`Err` itu **masih memegang kunci**. Memanggil `lock()` sekali lagi semasa `racun` hidup bermaksud mengunci dua kali dalam satu thread: pada PC kami, ia tergantung.)
+
+Dalam pelayan web, itu juga bermaksud satu permintaan yang rosak menjatuhkan setiap permintaan berikutnya yang memanggil `.lock().unwrap()` pada kunci yang sama. Pilih dengan sedar:
+
+| Data di dalam | Tindakan |
+|---|---|
+| boleh separuh siap (dua baki, dua senarai) | `.lock().unwrap()`: berhenti, jangan teruskan dengan data yang salah |
+| sah selepas setiap baris (kaunter, cache) | `.lock().unwrap_or_else(PoisonError::into_inner)` |
+| boleh dibina semula | bina semula, kemudian `clear_poison()` |
+
+Dan yang terbaik: **jangan panic sambil memegang kunci.** Panggil `semak_had` sebelum `lock()`. (Selepas `lock()` tetapi sebelum menyentuh `ali`, datanya selamat, tetapi kunci itu tetap beracun.) `RwLock` hanya beracun apabila **penulis** panic, bukan pembaca.
 
 ## Deadlock — Bahaya!
 
+Dua thread memerlukan dua kunci, dalam turutan yang bertentangan. Program sebenar akan tergantung. `try_lock` membolehkan kita melihatnya tanpa tergantung:
+
 ```rust
-use std::sync::{Arc, Mutex};
+use std::sync::{Barrier, Mutex};
 use std::thread;
 
 fn main() {
-    let m1 = Arc::new(Mutex::new(1));
-    let m2 = Arc::new(Mutex::new(2));
+    let (ali, siti) = (Mutex::new(1000), Mutex::new(1000));
+    let serentak = Barrier::new(2);
 
-    let m1a = Arc::clone(&m1);
-    let m2a = Arc::clone(&m2);
+    let cuba = |pertama: &Mutex<i64>, kedua: &Mutex<i64>| {
+        let _g = pertama.lock().unwrap();
+        serentak.wait(); // kini setiap thread memegang satu kunci
+        let dapat = kedua.try_lock().is_ok(); // `lock()` di sini tidak akan kembali
+        serentak.wait(); // jangan lepaskan sebelum yang lain mencuba
+        dapat
+    };
 
-    // Thread A: ambil m1 dulu, kemudian m2
-    let ha = thread::spawn(move || {
-        let _g1 = m1a.lock().unwrap();
-        println!("Thread A dapat m1");
-        thread::sleep(std::time::Duration::from_millis(10));
-        let _g2 = m2a.lock().unwrap(); // tunggu m2...
-        println!("Thread A dapat m2");
+    thread::scope(|s| {
+        let a = s.spawn(|| cuba(&ali, &siti)); // Ali bayar Siti
+        let b = s.spawn(|| cuba(&siti, &ali)); // Siti bayar Ali
+        println!("{} {}", a.join().unwrap(), b.join().unwrap());
     });
-
-    let m1b = Arc::clone(&m1);
-    let m2b = Arc::clone(&m2);
-
-    // Thread B: ambil m2 dulu, kemudian m1 → DEADLOCK!
-    let hb = thread::spawn(move || {
-        let _g2 = m2b.lock().unwrap();
-        println!("Thread B dapat m2");
-        thread::sleep(std::time::Duration::from_millis(10));
-        let _g1 = m1b.lock().unwrap(); // tunggu m1... tapi Thread A pegang m1!
-        println!("Thread B dapat m1");
-    });
-
-    // Program akan STUCK di sini — deadlock!
-    // ha.join().unwrap();
-    // hb.join().unwrap();
-
-    println!("(Elak join untuk demonstrasi — program akan hang jika join)");
 }
-
-// Cara elak deadlock:
-// 1. Sentiasa lock dalam URUTAN yang sama (semua thread lock m1 dulu, kemudian m2)
-// 2. Guna try_lock() dengan timeout
-// 3. Kurangkan scope lock (lepaskan lock ASAP)
-// 4. Reka semula supaya kurang lock diperlukan
 ```
 
----
+```text
+false false
+```
 
-## try_lock — Non-Blocking Lock
+```text
+ thread A: pegang ali  ──► mahu siti ─┐
+                                      ├── tiada siapa akan melepaskan dahulu
+ thread B: pegang siti ──► mahu ali  ─┘
+```
+
+Compiler tidak mengesannya. Ujian anda mungkin juga tidak, kerana ia memerlukan masa yang malang.
+
+**Pembaikan: semua orang mengunci dalam turutan yang sama.** Di sini, akaun dengan indeks yang lebih kecil dahulu, tanpa mengira arah wang:
 
 ```rust
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+
+fn pindah(akaun: &[Mutex<i64>], dari: usize, ke: usize, sen: i64) -> bool {
+    if dari == ke {
+        return false; // mengunci kunci yang sama dua kali
+    }
+    let kecil = akaun[dari.min(ke)].lock().unwrap();
+    let besar = akaun[dari.max(ke)].lock().unwrap();
+    let (mut dari, mut ke) = if dari < ke { (kecil, besar) } else { (besar, kecil) };
+
+    if *dari < sen {
+        return false;
+    }
+    *dari -= sen;
+    *ke += sen;
+    true
+}
 
 fn main() {
-    let data = Arc::new(Mutex::new(0u32));
-    let data2 = Arc::clone(&data);
-
-    // Thread yang pegang lock lama
-    let h = thread::spawn(move || {
-        let _guard = data2.lock().unwrap();
-        thread::sleep(Duration::from_millis(200));
-        // lock dilepas selepas 200ms
+    let akaun = [Mutex::new(1000), Mutex::new(1000)];
+    thread::scope(|s| {
+        s.spawn(|| (0..100_000).for_each(|_| _ = pindah(&akaun, 0, 1, 1)));
+        s.spawn(|| (0..100_000).for_each(|_| _ = pindah(&akaun, 1, 0, 1)));
     });
-
-    thread::sleep(Duration::from_millis(50)); // bagi masa thread ambil lock
-
-    // Cuba lock tanpa block
-    match data.try_lock() {
-        Ok(guard)  => println!("Dapat lock: {}", *guard),
-        Err(_)     => println!("Lock sedang dipegang — cuba lagi nanti"),
-    }
-
-    h.join().unwrap();
-
-    // Sekarang lock bebas
-    match data.try_lock() {
-        Ok(guard) => println!("Sekarang dapat: {}", *guard),
-        Err(_)    => println!("Masih locked?"),
-    }
+    let jumlah: i64 = akaun.iter().map(|a| *a.lock().unwrap()).sum();
+    println!("{jumlah} {}", pindah(&akaun, 0, 0, 5));
 }
 ```
+
+```text
+2000 false
+```
+
+Buang `if dari == ke`, dan baris terakhir tergantung pada PC kami: satu thread cukup untuk deadlock. (Std tidak menjanjikan sama ada mengunci dua kali akan tergantung atau panic.) (Anda pernah melihat akaun yang membayar dirinya sendiri dalam [Unsafe Rust](unsafe_rust.md).)
+
+| Cara mengelak | Nota |
+|---|---|
+| satu kunci untuk data yang berubah bersama | paling mudah. Cuba ini dahulu |
+| turutan yang tetap | tulis turutannya dalam ulasan |
+| jangan panggil kod orang lain sambil memegang kunci | anda tidak tahu apa yang dikuncinya |
+| `try_lock`, lepaskan semuanya, cuba semula | `Mutex` std tiada versi "tunggu paling lama 5 saat" |
 
 ---
 
 # BAB 6: RwLock — Many Readers, One Writer 📖
 
-## Bila RwLock Lebih Baik dari Mutex
+`RwLock` membenarkan banyak `read()` serentak, atau satu `write()`. Asasnya: [Interior Mutability](interior_mutability.md#bab-6-rwlockt--readerswriter-lock-).
 
-```
-Mutex:  Hanya SATU thread boleh akses pada satu masa
-        (sama ada baca ATAU tulis)
+"Banyak baca" belum cukup sebagai sebab. Kami mengukur **pembaca sahaja**, tanpa seorang penulis pun, dengan `--release`:
 
-RwLock: BANYAK thread boleh BACA serentak
-        HANYA satu thread TULIS (eksklusif)
+| Pembaca | `Mutex` | `RwLock` |
+|---|---|---|
+| 1 thread, bacaan singkat | 6 ms | 6 ms |
+| 8 thread, bacaan singkat | kira-kira 320 ms | kira-kira 350 ms |
+| 28 thread, bacaan singkat | kira-kira 1.0 s | kira-kira 1.4 s |
+| 8 thread, setiap bacaan memegang kunci 1 ms | 133 ms | 16 ms |
 
-Bila RwLock lebih baik:
-  ✔ Baca lebih kerap dari tulis (read-heavy workload)
-  ✔ Contoh: cache, konfigurasi, direktori
-```
+(Tiga baris pertama: 200,000 bacaan setiap thread. Baris terakhir: 10.)
 
-```rust
-use std::sync::{Arc, RwLock};
-use std::thread;
-use std::time::Duration;
-
-fn main() {
-    let data = Arc::new(RwLock::new(vec!["Ali", "Siti", "Amin"]));
-    let mut handles = vec![];
-
-    // Spawn 5 reader thread
-    for i in 0..5 {
-        let d = Arc::clone(&data);
-        handles.push(thread::spawn(move || {
-            let guard = d.read().unwrap(); // shared read lock
-            println!("Reader {}: {:?}", i, *guard);
-            thread::sleep(Duration::from_millis(50));
-            // Banyak reader boleh hold lock serentak!
-        }));
-    }
-
-    // Spawn 1 writer thread
-    let d = Arc::clone(&data);
-    handles.push(thread::spawn(move || {
-        thread::sleep(Duration::from_millis(10)); // bagi reader mula dulu
-        let mut guard = d.write().unwrap(); // exclusive write lock
-        guard.push("Zara");
-        println!("Writer tambah Zara");
-        // Tunggu semua reader lepas lock dulu!
-    }));
-
-    for h in handles { h.join().unwrap(); }
-
-    println!("Akhir: {:?}", *data.read().unwrap());
-}
-```
-
----
+`RwLock` menang hanya apabila setiap pembaca **memegang kunci agak lama**. Untuk bacaan singkat ia tidak lebih laju, kerana setiap `read()` pun mengubah satu kiraan yang dikongsi oleh semua pembaca. Satu ukuran pertama kami memberi keputusan yang bertentangan, dan hanya ulangan yang membetulkannya. Ukur kod anda sendiri, lebih daripada sekali.
 
 ## RwLock Pattern — Cache
 
+Baca dahulu. Jika tiada, ambil kunci menulis, dan **semak semula**:
+
 ```rust
-use std::sync::{Arc, RwLock};
 use std::collections::HashMap;
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::thread;
 
+#[derive(Default)]
 struct Cache {
-    data: RwLock<HashMap<String, String>>,
+    data: RwLock<HashMap<u32, String>>,
+    kira: AtomicU32, // berapa kali kita benar-benar ke pangkalan data
 }
 
 impl Cache {
-    fn baru() -> Arc<Self> {
-        Arc::new(Cache {
-            data: RwLock::new(HashMap::new()),
-        })
+    fn nama(&self, id: u32) -> String {
+        if let Some(nama) = self.data.read().unwrap().get(&id) {
+            return nama.clone();
+        } // kunci membaca dilepaskan di sini
+
+        let mut data = self.data.write().unwrap();
+        // Thread lain mungkin sudah mengisinya sementara kita menunggu.
+        data.entry(id).or_insert_with(|| self.ambil_dari_db(id)).clone()
     }
 
-    fn dapatkan(&self, kunci: &str) -> Option<String> {
-        let guard = self.data.read().unwrap(); // shared read
-        guard.get(kunci).cloned()
-    }
-
-    fn tetapkan(&self, kunci: &str, nilai: &str) {
-        let mut guard = self.data.write().unwrap(); // exclusive write
-        guard.insert(kunci.to_string(), nilai.to_string());
+    fn ambil_dari_db(&self, id: u32) -> String {
+        self.kira.fetch_add(1, Relaxed);
+        format!("pekerja-{id}")
     }
 }
 
 fn main() {
-    let cache = Cache::baru();
-    let mut handles = vec![];
-
-    // Isi cache
-    let c = Arc::clone(&cache);
-    handles.push(thread::spawn(move || {
-        c.tetapkan("user:1", "Ali Ahmad");
-        c.tetapkan("user:2", "Siti Hawa");
-        println!("Cache diisi");
-    }));
-
-    // join() ambil ownership JoinHandle — tak boleh dari handles[0] (index hanya pinjam).
-    // drain(..) keluarkan semua handle dari Vec satu demi satu:
-    for h in handles.drain(..) {
-        h.join().unwrap();
-    }
-
-    // Banyak reader serentak
-    for i in 1..=3 {
-        let c = Arc::clone(&cache);
-        let kunci = format!("user:{}", i);
-        handles.push(thread::spawn(move || {
-            match c.dapatkan(&kunci) {
-                Some(v) => println!("Thread {}: {} = {}", i, kunci, v),
-                None    => println!("Thread {}: {} tidak ada", i, kunci),
-            }
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
+    let cache = Cache::default();
+    thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| cache.nama(7));
+        }
+    });
+    println!("{} {}", cache.nama(7), cache.kira.load(Relaxed));
 }
 ```
 
----
-
-## 🧠 Brain Teaser #3
-
-Bila nak guna `Mutex<T>` dan bila `RwLock<T>`?
-
-```
-Senario:
-A. Konfigurasi app yang dibaca setiap request, diubah setiap restart
-B. Kaunter yang perlu ditambah setiap request
-C. Log buffer yang banyak thread tulis
-D. User database yang lebih banyak query dari insert
+```text
+pekerja-7 1
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
-
-```
-A. Konfigurasi → RwLock ✔
-   Banyak baca (setiap request), jarang tulis (restart sahaja)
-   Reader boleh serentak → prestasi lebih baik
-
-B. Kaunter → Mutex ✔ atau AtomicU32 (lebih baik)
-   Setiap operasi adalah tulis → RwLock tiada kelebihan
-   Atomic types lebih laju untuk operasi mudah
-
-C. Log buffer → Mutex ✔
-   Tulis kerap, baca jarang → RwLock tiada kelebihan
-   Mutex lebih mudah dan overhead lebih rendah
-
-D. User database → RwLock ✔
-   Read-heavy (query) → banyak reader serentak
-   Write-jarang (insert) → writer tunggu reader siap
-
-Panduan ringkas:
-  Tulis kerap / sama banyak dengan baca → Mutex
-  Baca lebih kerap dari tulis → RwLock
-  Operasi atom mudah (increment, compare-swap) → Atomic types
-```
-</details>
+Lapan thread, satu perjalanan ke pangkalan data. `insert` terus tanpa `entry` boleh menjadikannya lapan. Harganya: semua orang menunggu semasa `ambil_dari_db`, termasuk pembaca `id` lain. Jika kerja itu perlahan, kira di luar kunci dan terima bahawa ia mungkin dikira dua kali.
 
 ---
 
 # BAB 7: Channels — Komunikasi Antara Thread 📬
 
-## mpsc — Multi-Producer Single-Consumer
+Daripada mengunci data bersama, **hantar** data itu. Pemiliknya bertukar, jadi tiada apa yang perlu dikunci. Asas `channel`, `sync_channel` dan giliran penuh ada dalam [Queue](queue_operations.md#bab-6-antara-thread-).
 
-```
-Konsep: Hantar mesej, bukan share data (message passing)
-
-  Thread 1 ──tx──┐
-  Thread 2 ──tx──┼──▶  [Channel Buffer]  ──rx──▶  Receiver
-  Thread 3 ──tx──┘
-
-"Do not communicate by sharing memory;
- share memory by communicating." — Go proverb, valid untuk Rust juga
-```
-
-```rust
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
-
-fn main() {
-    // Buat channel
-    let (tx, rx) = mpsc::channel::<String>();
-
-    // Clone tx untuk beberapa producer
-    let tx1 = tx.clone();
-    let tx2 = tx.clone();
-    drop(tx); // buang tx asal, hanya guna clone
-
-    // Producer 1
-    thread::spawn(move || {
-        for i in 1..=3 {
-            let mesej = format!("P1 mesej {}", i);
-            tx1.send(mesej).unwrap();
-            thread::sleep(Duration::from_millis(100));
-        }
-    });
-
-    // Producer 2
-    thread::spawn(move || {
-        for i in 1..=3 {
-            let mesej = format!("P2 mesej {}", i);
-            tx2.send(mesej).unwrap();
-            thread::sleep(Duration::from_millis(150));
-        }
-    });
-
-    // Consumer — terima sehingga semua tx drop
-    for mesej in rx {
-        println!("Terima: {}", mesej);
-    }
-    println!("Semua mesej diterima!");
-}
-```
-
----
-
-## Bounded Channel — Backpressure
+Banyak penghantar, satu penerima:
 
 ```rust
 use std::sync::mpsc;
 use std::thread;
 
 fn main() {
-    // sync_channel(n) — buffer terhad, sender block jika penuh!
-    let (tx, rx) = mpsc::sync_channel::<i32>(3); // buffer 3 sahaja
-
-    let handle = thread::spawn(move || {
-        for i in 1..=6 {
-            println!("Hantar {}", i);
-            tx.send(i).unwrap(); // block jika buffer penuh!
-            println!("Hantar {} berjaya", i);
-        }
-    });
-
-    thread::sleep(std::time::Duration::from_millis(200));
-
-    for v in rx {
-        println!("  Terima: {}", v);
-        thread::sleep(std::time::Duration::from_millis(100));
+    let (tx, rx) = mpsc::channel();
+    for cawangan in ["Utara", "Selatan", "Timur"] {
+        let tx = tx.clone();
+        thread::spawn(move || tx.send((cawangan, cawangan.len())).unwrap());
     }
+    drop(tx); // tanpa ini, gelung di bawah tidak akan tamat
 
-    handle.join().unwrap();
+    let mut jualan: Vec<_> = rx.iter().collect(); // turutan sampai: tidak dijanjikan
+    jualan.sort();
+    println!("{jualan:?}");
 }
 ```
 
----
+```text
+[("Selatan", 7), ("Timur", 5), ("Utara", 5)]
+```
+
+`rx.iter()` tamat hanya apabila **setiap** `tx` sudah di-drop, termasuk yang asal.
 
 ## Channel untuk Work Distribution
 
+Arah sebaliknya, satu giliran dan banyak pekerja, tidak datang siap. `Receiver` tidak boleh diklon. Kongsi satu di belakang `Mutex`, seperti Senario, tetapi lepaskan kunci sebelum bekerja:
+
 ```rust
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::thread;
 
 fn main() {
-    let n_pekerja = 4;
-    // Masalah: mpsc = Multi-Producer, SINGLE-Consumer.
-    // Receiver TIDAK boleh di-clone, jadi beberapa worker tak boleh
-    // masing-masing pegang receiver sendiri:
-    //   let rx = rx_kerja.clone(); // ❌ error: no method named `clone` found for `Receiver`
-    //
-    // Penyelesaian: kongsi SATU receiver melalui Arc<Mutex<Receiver>>.
+    let (tx, rx) = mpsc::sync_channel::<u32>(4); // paling banyak 4 menunggu
+    let rx = Mutex::new(rx);
 
-    // Cara betul dengan Arc<Mutex<Receiver>>:
-    use std::sync::{Arc, Mutex};
-
-    let (tx_tugas, rx_tugas) = mpsc::channel::<Option<u64>>();
-    let rx_tugas = Arc::new(Mutex::new(rx_tugas));
-    let (tx_r, rx_r) = mpsc::channel::<u64>();
-
-    // Worker threads
-    let mut handles = vec![];
-    for id in 0..n_pekerja {
-        let rx = Arc::clone(&rx_tugas);
-        let tx = tx_r.clone();
-        handles.push(thread::spawn(move || {
-            loop {
-                let tugas = rx.lock().unwrap().recv();
-                match tugas {
-                    Ok(Some(n)) => {
-                        if adalah_perdana(n) {
-                            tx.send(n).unwrap();
-                        }
+    let jumlah: u32 = thread::scope(|s| {
+        let pekerja: Vec<_> = (0..3)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut jumlah = 0;
+                    loop {
+                        let Ok(n) = rx.lock().unwrap().recv() else { break };
+                        jumlah += n * n; // kerja, tanpa kunci
                     }
-                    _ => break, // None atau error → berhenti
-                }
+                    jumlah
+                })
+            })
+            .collect();
+
+        for n in 1..=100 {
+            tx.send(n).unwrap();
+        }
+        drop(tx); // "tiada lagi kerja"
+        pekerja.into_iter().map(|p| p.join().unwrap()).sum()
+    });
+    println!("{jumlah}");
+}
+```
+
+```text
+338350
+```
+
+> ⚠️ **Perangkap.** `rx` dimiliki oleh `main`, bukan pekerja. Jika ketiga-tiga pekerja mati, `rx` masih hidup, jadi `send` tidak memberi `Err`. Ia menunggu ruang selama-lamanya. Sebab itu satu kerja yang panic tidak boleh dibiarkan membunuh pekerjanya.
+
+**Adakah semua kerja sudah diketahui sejak awal?** Anda tidak memerlukan channel. `Mutex<Iterator>` ialah giliran juga: `giliran.lock().unwrap().next()`. Anda akan menggunakannya dalam Makmal. Untuk beberapa penerima tanpa `Mutex`, atau menunggu dua channel serentak, ada crate `crossbeam-channel`.
+
+## Satu Pemilik, Banyak Peminta
+
+Sesetengah benda patut disentuh oleh **satu** thread sahaja: satu sambungan, satu fail, satu library C. Biar satu thread memilikinya, dan hantar permintaan bersama tempat untuk menjawab:
+
+```rust
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+
+enum Arahan {
+    Tambah(u32),
+    Baki(Sender<u32>), // "jawab di sini"
+}
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    let pemilik = thread::spawn(move || {
+        let mut stok = 0; // tiada Mutex: hanya thread ini menyentuhnya
+        for arahan in rx {
+            match arahan {
+                Arahan::Tambah(n) => stok += n,
+                Arahan::Baki(balas) => _ = balas.send(stok), // peminta mungkin sudah pergi
             }
-        }));
-    }
-    drop(tx_r);
+        }
+    });
 
-    // Hantar tugas
-    for n in 1..=100u64 {
-        tx_tugas.send(Some(n)).unwrap();
-    }
-    // Hantar signal berhenti
-    for _ in 0..n_pekerja {
-        tx_tugas.send(None).unwrap();
-    }
-    drop(tx_tugas);
+    tx.send(Arahan::Tambah(5)).unwrap();
+    tx.send(Arahan::Tambah(3)).unwrap();
+    let (balas, jawapan) = mpsc::channel();
+    tx.send(Arahan::Baki(balas)).unwrap();
+    println!("{}", jawapan.recv().unwrap());
 
-    // Kumpul hasil
-    let mut prima: Vec<u64> = rx_r.iter().collect();
-    prima.sort();
-    println!("Prima 1..100: {:?}", prima);
-
-    for h in handles { h.join().unwrap(); }
+    drop(tx);
+    pemilik.join().unwrap();
 }
+```
 
-fn adalah_perdana(n: u64) -> bool {
-    if n < 2 { return false; }
-    if n == 2 { return true; }
-    if n % 2 == 0 { return false; }
-    !(3..=(n as f64).sqrt() as u64).step_by(2).any(|i| n % i == 0)
-}
+```text
+8
 ```
 
 ---
 
 # BAB 8: Condvar & Barrier 🚧
 
-## Condvar — Conditional Variable
+## Condvar: Tidur Sehingga Syarat Benar
+
+Giliran keutamaan tidak boleh menggunakan channel, kerana channel memberi yang **pertama**, bukan yang **terpenting**. Kita memerlukan `Mutex<BinaryHeap>`. Tetapi apa yang pekerja buat apabila ia kosong? Gelung `lock` tanpa henti membakar satu CPU. `Condvar` membolehkannya tidur:
 
 ```rust
-use std::sync::{Arc, Mutex, Condvar};
+use std::collections::BinaryHeap;
+use std::sync::{Condvar, Mutex};
 use std::thread;
 
-fn main() {
-    // Condvar: tunggu sehingga syarat dipenuhi
-    let pasangan = Arc::new((Mutex::new(false), Condvar::new()));
-    let pasangan2 = Arc::clone(&pasangan);
-
-    // Thread pekerja — tunggu isyarat
-    thread::spawn(move || {
-        let (kunci, cvar) = &*pasangan2;
-        let mut bersedia = kunci.lock().unwrap();
-
-        // Tunggu sehingga bersedia == true
-        while !*bersedia {
-            bersedia = cvar.wait(bersedia).unwrap();
-        }
-        println!("Pekerja: isyarat diterima, mula bekerja!");
-    });
-
-    // Main thread — bagi isyarat selepas beberapa masa
-    thread::sleep(std::time::Duration::from_millis(100));
-
-    let (kunci, cvar) = &*pasangan;
-    let mut bersedia = kunci.lock().unwrap();
-    *bersedia = true;
-    cvar.notify_one(); // bangunkan satu thread yang menunggu
-    println!("Main: isyarat dihantar!");
-    drop(bersedia);
-
-    thread::sleep(std::time::Duration::from_millis(50));
+#[derive(Default)]
+struct Giliran {
+    dalam: Mutex<Dalam>,
+    berubah: Condvar,
 }
-```
 
----
+#[derive(Default)]
+struct Dalam {
+    kerja: BinaryHeap<(u8, &'static str)>,
+    tutup: bool,
+}
 
-## Barrier — Tunggu Semua Thread
-
-```rust
-use std::sync::{Arc, Barrier};
-use std::thread;
-use std::time::Duration;
+impl Giliran {
+    fn ambil(&self) -> Option<&'static str> {
+        let dalam = self.dalam.lock().unwrap();
+        // Lepaskan kunci, tidur, bangun, kunci semula, semak semula.
+        let mut dalam =
+            self.berubah.wait_while(dalam, |d| d.kerja.is_empty() && !d.tutup).unwrap();
+        dalam.kerja.pop().map(|(_, nama)| nama)
+    }
+}
 
 fn main() {
-    let n_thread = 5;
-    // Barrier: semua thread mesti sampai checkpoint sebelum terus
-    let barrier = Arc::new(Barrier::new(n_thread));
-    let mut handles = vec![];
-
-    for i in 0..n_thread {
-        let b = Arc::clone(&barrier);
-        handles.push(thread::spawn(move || {
-            // Fasa 1: setiap thread buat kerja berbeza
-            let masa_kerja = (i + 1) as u64 * 50;
-            thread::sleep(Duration::from_millis(masa_kerja));
-            println!("Thread {} selesai fasa 1 ({}ms)", i, masa_kerja);
-
-            // Tunggu SEMUA thread selesai fasa 1
-            let result = b.wait();
-            if result.is_leader() {
-                println!("→ Semua thread selesai fasa 1! Mula fasa 2.");
+    let giliran = Giliran::default();
+    thread::scope(|s| {
+        let pekerja = s.spawn(|| {
+            let mut siap = Vec::new();
+            while let Some(nama) = giliran.ambil() {
+                siap.push(nama);
             }
+            siap
+        });
 
-            // Fasa 2: semua mula serentak
-            println!("Thread {} mula fasa 2", i);
-        }));
-    }
+        let mut dalam = giliran.dalam.lock().unwrap();
+        dalam.kerja.extend([(1, "arkib"), (9, "bayar gaji"), (5, "laporan")]);
+        dalam.tutup = true;
+        drop(dalam);
+        giliran.berubah.notify_all();
 
-    for h in handles { h.join().unwrap(); }
-    println!("Semua selesai!");
+        println!("{:?}", pekerja.join().unwrap());
+    });
 }
 ```
 
----
+```text
+["bayar gaji", "laporan", "arkib"]
+```
 
-## AtomicUsize — Lock-Free Counter
+Dua peraturan:
+
+1. **Simpan syaratnya dalam `Mutex`.** `notify` tidak diingati. Jika tiada sesiapa sedang tidur, ia hilang. Syarat dalam `Mutex` kekal.
+2. **Guna `wait_while`, bukan `wait` sekali.** Thread boleh terbangun tanpa sebab, atau kerjanya sudah diambil orang lain.
+
+(`while let Some(nama) = giliran.ambil()` di sini selamat. Guard itu tamat di dalam `ambil`, dan yang keluar hanyalah `Option`.)
+
+## Barrier: Tunggu Semua Sampai
 
 ```rust
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::thread;
 
 fn main() {
-    // Atomic — operasi thread-safe TANPA lock!
-    let kaunter = Arc::new(AtomicUsize::new(0));
-    let mut handles = vec![];
+    let jumlah = AtomicU32::new(0);
+    let garisan = Barrier::new(3);
 
-    for _ in 0..10 {
-        let k = Arc::clone(&kaunter);
-        handles.push(thread::spawn(move || {
-            // fetch_add — tambah dan return nilai LAMA
-            let sebelum = k.fetch_add(1, Ordering::SeqCst);
-            println!("  Sebelum: {}", sebelum);
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-
-    println!("Kaunter akhir: {}", kaunter.load(Ordering::SeqCst)); // 10
-
-    // Perbandingan Mutex vs Atomic untuk kaunter
-    // Atomic: lebih laju, untuk operasi mudah (increment, decrement)
-    // Mutex:  lebih fleksibel, untuk operasi kompleks
+    let nampak: Vec<u32> = thread::scope(|s| {
+        let h: Vec<_> = [10, 20, 30]
+            .map(|n| {
+                let (jumlah, garisan) = (&jumlah, &garisan);
+                s.spawn(move || {
+                    jumlah.fetch_add(n, Relaxed); // fasa 1
+                    garisan.wait(); // tiada sesiapa lalu sebelum ketiga-tiganya sampai
+                    jumlah.load(Relaxed) // fasa 2: semua nampak jumlah penuh
+                })
+            })
+            .into();
+        h.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    println!("{nampak:?}");
 }
 ```
+
+```text
+[60, 60, 60]
+```
+
+Jika satu daripada tiga thread itu panic sebelum `wait`, dua yang lain menunggu selama-lamanya. Selalunya dua `thread::scope` berturut-turut lebih mudah, dan melakukan kerja yang sama.
+
+Untuk satu nombor atau bendera, `AtomicU32` tidak memerlukan kunci: [Atomic & Cache](atomic_cache.md).
 
 ---
 
 # BAB 9: Thread Pool & Rayon 🏊
 
-## Thread Pool Manual
+Mencipta satu thread mengambil kira-kira 0.14 ms pada PC kami. Untuk kerja yang banyak dan kecil, gunakan semula thread yang sama: itu *thread pool*. Gelung dalam [Bab 7](#channel-untuk-work-distribution) sudah menjadi satu. Yang masih kurang:
 
-```rust
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::collections::VecDeque;
+| Pool sendiri mesti | Jika tidak |
+|---|---|
+| melepaskan kunci sebelum bekerja | semua pekerja selaju seorang |
+| menangkap panic bagi setiap kerja | pekerja hilang satu demi satu |
+| melaporkan kerja yang gagal | hasil kurang, dan tiada sesiapa tahu |
+| ditutup dengan `drop(tx)` dan `join` | kerja terakhir terputus |
 
-type Kerja = Box<dyn FnOnce() + Send + 'static>;
-
-struct ThreadPool {
-    pekerja:   Vec<thread::JoinHandle<()>>,
-    tx:        std::sync::mpsc::Sender<Option<Kerja>>,
-}
-
-impl ThreadPool {
-    fn baru(saiz: usize) -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<Option<Kerja>>();
-        let rx = Arc::new(Mutex::new(rx));
-        let mut pekerja = vec![];
-
-        for id in 0..saiz {
-            let rx = Arc::clone(&rx);
-            pekerja.push(thread::spawn(move || {
-                loop {
-                    let kerja = rx.lock().unwrap().recv();
-                    match kerja {
-                        Ok(Some(f)) => {
-                            println!("  Pekerja {} laksana tugas", id);
-                            f();
-                        }
-                        _ => {
-                            println!("  Pekerja {} berhenti", id);
-                            break;
-                        }
-                    }
-                }
-            }));
-        }
-
-        ThreadPool { pekerja, tx }
-    }
-
-    fn laksana<F>(&self, f: F)
-    where F: FnOnce() + Send + 'static
-    {
-        self.tx.send(Some(Box::new(f))).unwrap();
-    }
-
-    fn tutup(self) {
-        for _ in &self.pekerja {
-            self.tx.send(None).unwrap(); // hantar signal berhenti
-        }
-        for h in self.pekerja {
-            h.join().unwrap();
-        }
-    }
-}
-
-fn main() {
-    let pool = ThreadPool::baru(3);
-
-    for i in 0..8 {
-        pool.laksana(move || {
-            println!("Tugas {} sedang dijalankan oleh thread: {:?}",
-                i, thread::current().id());
-            thread::sleep(std::time::Duration::from_millis(100));
-        });
-    }
-
-    pool.tutup();
-    println!("Semua tugas selesai!");
-}
-```
-
----
-
-## Rayon — Data Parallelism Mudah
+Untuk **membahagi pengiraan**, jangan tulis sendiri. Rayon sudah membuatnya:
 
 ```toml
-# Cargo.toml
 [dependencies]
-rayon = "1.8"
+rayon = "1"
 ```
 
 ```rust
 use rayon::prelude::*;
-use std::time::Instant;
+
+fn prima(n: u64) -> bool {
+    n > 1 && (2..).take_while(|i| i * i <= n).all(|i| !n.is_multiple_of(i))
+}
 
 fn main() {
-    let data: Vec<u64> = (1..=10_000_000).collect();
+    let bilangan = (0..200_000u64).into_par_iter().filter(|&n| prima(n)).count();
+    println!("{bilangan}");
 
-    // Sequential
-    let mula = Instant::now();
-    let jumlah_seq: u64 = data.iter().sum();
-    println!("Sequential: {}ms = {}", mula.elapsed().as_millis(), jumlah_seq);
-
-    // Parallel dengan Rayon — hanya tambah 'par_'!
-    let mula = Instant::now();
-    let jumlah_par: u64 = data.par_iter().sum();
-    println!("Parallel:   {}ms = {}", mula.elapsed().as_millis(), jumlah_par);
-
-    // par_iter — parallel iterator
-    let nombor: Vec<u64> = (1..=1_000_000u64).collect();
-
-    // Filter parallel
-    let genap: Vec<u64> = nombor.par_iter()
-        .filter(|&&x| x % 2 == 0)
-        .copied()
-        .collect();
-    println!("Genap count: {}", genap.len());
-
-    // Map parallel
-    let kuasa: Vec<u64> = nombor.par_iter()
-        .map(|&x| x * x)
-        .collect();
-    println!("Kuasa dua pertama: {:?}", &kuasa[..5]);
-
-    // par_chunks — proses dalam kumpulan
-    let mula = Instant::now();
-    let hasil: Vec<u64> = data.par_chunks(1000)
-        .map(|chunk| chunk.iter().sum::<u64>())
-        .collect();
-    let jumlah: u64 = hasil.iter().sum();
-    println!("Par chunks: {}ms = {}", mula.elapsed().as_millis(), jumlah);
+    let harga = [100, 250, 400];
+    let dengan_cukai: Vec<u32> = harga.par_iter().map(|h| h * 106 / 100).collect();
+    println!("{dengan_cukai:?}"); // turutan dikekalkan
 }
 ```
 
----
-
-## Rayon — Parallel Sort & Find
-
-```rust
-use rayon::prelude::*;
-
-fn main() {
-    let mut data: Vec<i32> = (0..1_000_000).rev().collect();
-
-    // Parallel sort
-    let mula = std::time::Instant::now();
-    data.par_sort();
-    println!("Par sort: {}ms", mula.elapsed().as_millis());
-
-    // par_sort_unstable — lebih laju tapi tidak stable
-    let mut data2: Vec<i32> = (0..1_000_000).rev().collect();
-    data2.par_sort_unstable();
-
-    // any/all parallel
-    let ada_negatif = data.par_iter().any(|&x| x < 0);
-    let semua_positif = data.par_iter().all(|&x| x >= 0);
-    println!("Ada negatif: {}", ada_negatif);     // false
-    println!("Semua >= 0: {}", semua_positif);   // true
-
-    // find_first parallel
-    let pertama_besar = data.par_iter().find_first(|&&x| x > 999_990);
-    println!("Pertama > 999990: {:?}", pertama_besar);
-
-    // Reduce parallel
-    let jumlah = data.par_iter().copied().reduce(|| 0, |a, b| a + b);
-    println!("Jumlah: {}", jumlah);
-}
+```text
+17984
+[106, 265, 424]
 ```
 
+`iter()` menjadi `par_iter()`. Rayon menggunakan satu pool untuk seluruh program, dan apabila satu thread habis kerjanya, ia **mencuri** sebahagian daripada yang lain. Panic di dalam sampai kepada pemanggil.
+
+- Jangan letak kerja yang **menunggu** (rangkaian, `sleep`, `lock` yang lama) di dalamnya. Ia menyekat pool yang dikongsi oleh semua orang.
+- `reduce` boleh menggabungkan mengikut kumpulan yang berbeza setiap kali. Untuk `f64`, digit terakhir jumlah boleh berubah antara larian.
+
 ---
 
-# BAB 10: Mini Project — Parallel File Processor 📁
+# BAB 10: Berapa Thread? 📏
 
-```rust
-use std::sync::{Arc, Mutex};
+Mengira nombor prima di bawah 2 juta, `--release`, 28 CPU logik. Julat dibahagi sama besar antara thread:
+
+| Thread | Masa | Kali lebih laju |
+|---|---|---|
+| 1 | 532 ms | 1 |
+| 2 | 329 ms | 1.6 |
+| 4 | 177 ms | 3.0 |
+| 8 | 93 ms | 5.7 |
+| 28 | 51 ms | 10.5 |
+| 56 | 48 ms | 11 |
+| Rayon | 40 ms | 13 |
+
+Dua thread tidak memberi dua kali. Julat yang **sama besar** bukan kerja yang **sama banyak**: nombor besar lebih lama disemak. Dengan 4 thread, bahagian pertama siap dalam 77 ms dan yang terakhir dalam 175 ms. Tiga thread menunggu yang keempat. Rayon mengelaknya dengan mencuri kerja.
+
+Rayon pun tidak sampai 28 kali. PC ini mempunyai 20 teras sebenar untuk 28 CPU logik. Dua CPU logik yang berkongsi satu teras tidak memberi kerja dua kali ganda.
+
+Dan untuk kerja yang kecil, menjumlahkan 1000 nombor:
+
+| Cara | Masa |
+|---|---|
+| `iter().sum()` | 0.3 µs |
+| `par_iter().sum()` | 138 µs |
+| 4 thread dengan `scope` | 434 µs |
+
+Beratus kali **lebih perlahan**. Kerja itu mesti lebih besar daripada kos mengagihkannya.
+
+| Kerja anda | Guna |
+|---|---|
+| pengiraan ke atas koleksi yang besar | Rayon |
+| beberapa kerja berat yang berbeza | `thread::scope` |
+| satu kerja latar sepanjang hayat program | `thread::spawn` + channel |
+| beribu-ribu sambungan yang kebanyakannya menunggu | [Async](async.md) |
+| kerja CPU yang berat dalam pelayan async | `spawn_blocking`, atau Rayon |
+| selesai dalam 1 ms | satu thread |
+
+`thread::available_parallelism()` memberi bilangan CPU yang boleh digunakan. Ia titik mula, bukan jawapan. Ukur dengan `--release`: [Benchmarking](benchmarking.md).
+
+> **Dari PHP.** Dalam PHP-FPM, setiap permintaan mempunyai memorinya sendiri dan bermula kosong. Dalam pelayan Rust, semua permintaan berkongsi **satu** proses. Cache dalam memori menjadi mudah, tetapi kunci yang dipegang oleh satu permintaan ditunggu oleh yang lain.
+
+---
+
+# 🔬 Di Bawah Tabir
+
+- **Thread** ialah thread sistem operasi, dengan stacknya sendiri. Sistem operasi memilih siapa berjalan dan bila. Std tiada cara untuk mematikan thread dari luar; ia mesti tamat sendiri.
+- **`Mutex` yang bebas** dikunci dengan satu operasi atomic, tanpa memanggil sistem operasi. Yang mahal ialah **persaingan**: thread yang kalah mungkin ditidurkan dan dibangunkan semula.
+- **`thread::scope`** menunggu semua thread sebelum ia kembali, walaupun badannya panic. Janji itulah yang menjadikan pinjaman selamat.
+- **`Send` dan `Sync`** tiada kod langsung. Ia hanya tanda yang dibaca oleh compiler.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Lima ralat ini muncul sebaik sahaja data mula dikongsi. Setiap satu menghalang pepijat yang hanya akan kelihatan sekali-sekala semasa program berjalan. (E0373, `may outlive borrowed value`, ada dalam [Clone vs Alternatif](clone_vs_alternatives.md#ralat-2-e0373--thread-meminjam-data-tempatan).)
+
+## Ralat 1: `Rc` ke Thread Lain
+
+```rust,compile_fail,E0277
+use std::rc::Rc;
 use std::thread;
-use std::collections::HashMap;
-use std::time::Instant;
-
-// ─── Data Types ───────────────────────────────────────────────
-
-#[derive(Debug, Clone)]
-struct DokumenSimulasi {
-    id:      u32,
-    tajuk:   String,
-    kandungan: String,
-}
-
-#[derive(Debug, Default, Clone)]
-struct StatsDokumen {
-    jumlah_patah_kata: usize,
-    jumlah_aksara:     usize,
-    jumlah_baris:      usize,
-    perkataan_biasa:   HashMap<String, usize>,
-}
-
-#[derive(Debug)]
-struct HasilProses {
-    id:    u32,
-    tajuk: String,
-    stats: StatsDokumen,
-    masa_ms: u128,
-}
-
-// ─── Proses Dokumen ───────────────────────────────────────────
-
-fn proses_dokumen(dok: &DokumenSimulasi) -> HasilProses {
-    let mula = Instant::now();
-    let mut stats = StatsDokumen::default();
-
-    stats.jumlah_aksara = dok.kandungan.len();
-    stats.jumlah_baris  = dok.kandungan.lines().count();
-
-    // Kira perkataan
-    for perkataan in dok.kandungan.split_whitespace() {
-        let bersih: String = perkataan.chars()
-            .filter(|c| c.is_alphabetic())
-            .map(|c| c.to_lowercase().next().unwrap())
-            .collect();
-
-        if !bersih.is_empty() {
-            stats.jumlah_patah_kata += 1;
-            *stats.perkataan_biasa.entry(bersih).or_insert(0) += 1;
-        }
-    }
-
-    // Simulasi pemprosesan (kira-kira 1-5ms per dokumen)
-    let simulasi: u64 = (dok.id % 5 + 1) as u64;
-    thread::sleep(std::time::Duration::from_millis(simulasi));
-
-    HasilProses {
-        id:    dok.id,
-        tajuk: dok.tajuk.clone(),
-        stats,
-        masa_ms: mula.elapsed().as_millis(),
-    }
-}
-
-// ─── Parallel Processor ───────────────────────────────────────
-
-struct PemProsesParallel {
-    n_thread: usize,
-}
-
-impl PemProsesParallel {
-    fn baru(n_thread: usize) -> Self {
-        PemProsesParallel { n_thread }
-    }
-
-    fn proses(&self, dokumen: Vec<DokumenSimulasi>) -> Vec<HasilProses> {
-        use std::sync::mpsc;
-
-        let (tx_tugas, rx_tugas) = mpsc::channel::<DokumenSimulasi>();
-        let rx_tugas = Arc::new(Mutex::new(rx_tugas));
-        let (tx_hasil, rx_hasil) = mpsc::channel::<HasilProses>();
-
-        // Spawn worker threads
-        let mut handles = vec![];
-        for id_thread in 0..self.n_thread {
-            let rx = Arc::clone(&rx_tugas);
-            let tx = tx_hasil.clone();
-
-            handles.push(thread::Builder::new()
-                .name(format!("pekerja-{}", id_thread))
-                .spawn(move || {
-                    let nama = thread::current().name().unwrap().to_string();
-                    let mut kiraan = 0;
-
-                    loop {
-                        let dok = {
-                            let guard = rx.lock().unwrap();
-                            guard.recv()
-                        };
-
-                        match dok {
-                            Ok(d) => {
-                                println!("  {} memproses: {}", nama, d.tajuk);
-                                let hasil = proses_dokumen(&d);
-                                kiraan += 1;
-                                tx.send(hasil).unwrap();
-                            }
-                            Err(_) => {
-                                println!("  {} selesai ({} dok)", nama, kiraan);
-                                break;
-                            }
-                        }
-                    }
-                })
-                .unwrap()
-            );
-        }
-
-        drop(tx_hasil); // Drop original tx
-
-        // Hantar semua tugas
-        let jumlah = dokumen.len();
-        for dok in dokumen {
-            tx_tugas.send(dok).unwrap();
-        }
-        drop(tx_tugas); // Signal berhenti ke semua worker
-
-        // Tunggu semua selesai
-        for h in handles { h.join().unwrap(); }
-
-        // Kumpul hasil
-        let mut hasil: Vec<HasilProses> = rx_hasil.iter().collect();
-        hasil.sort_by_key(|h| h.id);
-        hasil
-    }
-}
-
-// ─── Laporan ──────────────────────────────────────────────────
-
-fn cetak_laporan(hasil: &[HasilProses]) {
-    println!("\n{}", "═".repeat(55));
-    println!("{:^55}", "LAPORAN PEMPROSESAN DOKUMEN");
-    println!("{}", "═".repeat(55));
-    println!("{:<5} {:<20} {:>8} {:>8} {:>8}",
-        "ID", "Tajuk", "Kata", "Aksara", "ms");
-    println!("{}", "─".repeat(55));
-
-    let mut jumlah_kata   = 0usize;
-    let mut jumlah_aksara = 0usize;
-    let mut jumlah_ms     = 0u128;
-    let mut semua_perkataan: HashMap<String, usize> = HashMap::new();
-
-    for h in hasil {
-        println!("{:<5} {:<20} {:>8} {:>8} {:>8}",
-            h.id,
-            &h.tajuk[..h.tajuk.len().min(20)],
-            h.stats.jumlah_patah_kata,
-            h.stats.jumlah_aksara,
-            h.masa_ms);
-
-        jumlah_kata   += h.stats.jumlah_patah_kata;
-        jumlah_aksara += h.stats.jumlah_aksara;
-        jumlah_ms     += h.masa_ms;
-
-        for (k, &v) in &h.stats.perkataan_biasa {
-            *semua_perkataan.entry(k.clone()).or_insert(0) += v;
-        }
-    }
-
-    println!("{}", "─".repeat(55));
-    println!("{:<5} {:<20} {:>8} {:>8} {:>8}",
-        "JUM", "", jumlah_kata, jumlah_aksara, jumlah_ms);
-
-    // Top 10 perkataan
-    let mut sorted: Vec<(&String, &usize)> = semua_perkataan.iter().collect();
-    sorted.sort_by(|a, b| b.1.cmp(a.1));
-
-    println!("\nTop 10 Perkataan Paling Biasa:");
-    for (kata, kali) in sorted.iter().take(10) {
-        println!("  {:<15} {}x", kata, kali);
-    }
-    println!("{}", "═".repeat(55));
-}
-
-// ─── Main ──────────────────────────────────────────────────────
 
 fn main() {
-    // Jana dokumen simulasi
-    let dokumen: Vec<DokumenSimulasi> = vec![
-        DokumenSimulasi {
-            id: 1,
-            tajuk: "Laporan Tahunan KADA".into(),
-            kandungan: "KADA adalah agensi kerajaan yang bertanggungjawab \
-                membangunkan sektor pertanian padi di kawasan Kemubu. \
-                Program pembangunan pertanian telah berjaya meningkatkan \
-                hasil padi petani. Petani-petani tempatan mendapat manfaat \
-                daripada program bantuan benih dan baja yang disediakan.".into(),
-        },
-        DokumenSimulasi {
-            id: 2,
-            tajuk: "Panduan Penanaman Padi".into(),
-            kandungan: "Penanaman padi memerlukan persediaan tanah yang rapi. \
-                Petani perlu memastikan sistem pengairan yang baik. \
-                Benih padi berkualiti tinggi perlu dipilih untuk hasil yang \
-                maksimum. Pembajaan perlu dilakukan mengikut jadual yang \
-                ditetapkan oleh pakar pertanian KADA.".into(),
-        },
-        DokumenSimulasi {
-            id: 3,
-            tajuk: "Pekeliling ICT 2024".into(),
-            kandungan: "Semua kakitangan dikehendaki menggunakan sistem \
-                KADA Mobile App untuk merekodkan kehadiran harian. \
-                Sistem GPS digunakan untuk pengesahan lokasi. \
-                Gambar selfie diperlukan untuk pengesahan identiti pekerja. \
-                ICT Unit bertanggungjawab memberikan sokongan teknikal.".into(),
-        },
-        DokumenSimulasi {
-            id: 4,
-            tajuk: "Kajian Alam Sekitar".into(),
-            kandungan: "Kawasan pertanian Kemubu mempunyai sumber air yang \
-                mencukupi dari Sungai Kelantan. Alam sekitar kawasan ini \
-                perlu dijaga untuk kesinambungan aktiviti pertanian. \
-                Kajian mendapati kualiti air sungai masih berada pada \
-                tahap yang selamat untuk pertanian.".into(),
-        },
-        DokumenSimulasi {
-            id: 5,
-            tajuk: "Statistik Pengeluaran 2024".into(),
-            kandungan: "Pengeluaran padi musim pertama mencapai 5.2 tan \
-                setiap hektar. Jumlah keluasan kawasan tanaman ialah \
-                dua puluh ribu hektar. Hasil keseluruhan melebihi sasaran \
-                yang ditetapkan dalam rancangan pembangunan pertanian.".into(),
-        },
-        DokumenSimulasi {
-            id: 6,
-            tajuk: "Program Latihan Petani".into(),
-            kandungan: "Program latihan pertanian dianjurkan untuk petani \
-                baru dan berpengalaman. Latihan merangkumi teknik penanaman \
-                moden dan penggunaan jentera pertanian. Petani yang mengikuti \
-                latihan menunjukkan peningkatan hasil padi yang ketara.".into(),
-        },
-        DokumenSimulasi {
-            id: 7,
-            tajuk: "Laporan Kewangan Q3".into(),
-            kandungan: "Peruntukan kewangan untuk program bantuan petani \
-                telah digunakan sepenuhnya dalam tempoh yang ditetapkan. \
-                Subsidi baja dan benih telah disalurkan kepada petani \
-                yang berdaftar. Akaun kewangan disediakan mengikut \
-                prosedur kewangan kerajaan Malaysia.".into(),
-        },
-        DokumenSimulasi {
-            id: 8,
-            tajuk: "Rancangan Strategik 2025".into(),
-            kandungan: "KADA merancang untuk meningkatkan hasil pengeluaran \
-                padi melalui penggunaan teknologi pertanian pintar. \
-                Program digitalisasi pertanian akan dilaksanakan secara \
-                berperingkat. Kerjasama dengan universiti tempatan dalam \
-                penyelidikan pertanian akan dipertingkatkan pada tahun 2025.".into(),
-        },
-    ];
-
-    println!("🔄 Memproses {} dokumen dengan {} thread...\n",
-        dokumen.len(), 3);
-
-    // Sequential timing
-    let mula_seq = Instant::now();
-    let _hasil_seq: Vec<HasilProses> = dokumen.iter()
-        .map(proses_dokumen)
-        .collect();
-    let masa_seq = mula_seq.elapsed().as_millis();
-
-    // Parallel timing
-    let processor = PemProsesParallel::baru(3);
-    let mula_par  = Instant::now();
-    let hasil_par = processor.proses(dokumen);
-    let masa_par  = mula_par.elapsed().as_millis();
-
-    cetak_laporan(&hasil_par);
-
-    println!("\n{}", "─".repeat(40));
-    println!("Perbandingan Prestasi:");
-    println!("  Sequential: {}ms", masa_seq);
-    println!("  Parallel:   {}ms ({} thread)", masa_par, 3);
-    if masa_seq > 0 {
-        println!("  Speedup:    {:.2}x", masa_seq as f64 / masa_par as f64);
-    }
+    let kadar = Rc::new(vec![6, 8]);
+    let k = Rc::clone(&kadar);
+    thread::spawn(move || println!("{k:?}")).join().unwrap();
 }
 ```
 
+```text
+error[E0277]: `Rc<Vec<i32>>` cannot be sent between threads safely
+   --> src/main.rs:7:19
+    = help: within `{closure@src/main.rs:7:19: 7:26}`, the trait `Send` is not implemented for `Rc<Vec<i32>>`
+note: required because `k` is used within this closure
+   --> src/main.rs:7:38
+    |
+  7 |     thread::spawn(move || println!("{k:?}")).join().unwrap();
+    |                                      ^
+```
+
+**Kenapa:** `Rc` mengira pemilik dengan nombor biasa. Dua thread boleh merosakkan kiraan itu. **Betulkan:** `Arc`.
+
+## Ralat 2: `RefCell` di Dalam `Arc`
+
+```rust,compile_fail,E0277
+use std::cell::RefCell;
+use std::sync::Arc;
+use std::thread;
+
+fn main() {
+    let log = Arc::new(RefCell::new(vec!["mula"]));
+    let l = Arc::clone(&log);
+    thread::spawn(move || l.borrow_mut().push("tamat")).join().unwrap();
+}
+```
+
+```text
+error[E0277]: `RefCell<Vec<&str>>` cannot be shared between threads safely
+   --> src/main.rs:8:19
+    = help: the trait `Sync` is not implemented for `RefCell<Vec<&str>>`
+    = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` instead
+    = note: required for `Arc<RefCell<Vec<&str>>>` to implement `Send`
+```
+
+**Kenapa:** `Arc` selamat untuk berkongsi **pemilikan**. Ia tidak menjadikan isinya selamat. **Betulkan:** `Arc<Mutex<Vec<_>>>`. Cadangan compiler ialah `RwLock`; untuk log yang hanya ditulis, `Mutex` sudah cukup.
+
+## Ralat 3: Mengubah Isi `Arc`
+
+```rust,compile_fail,E0596
+use std::sync::Arc;
+
+fn main() {
+    let stok = Arc::new(vec![5]);
+    stok.push(6);
+}
+```
+
+```text
+error[E0596]: cannot borrow data in an `Arc` as mutable
+ --> src/main.rs:5:5
+  |
+5 |     stok.push(6);
+  |     ^^^^ cannot borrow as mutable
+  |
+  = help: trait `DerefMut` is required to modify through a dereference, but it is not implemented for `Arc<Vec<i32>>`
+```
+
+**Betulkan:** `Arc::new(Mutex::new(vec![5]))`, kemudian `stok.lock().unwrap().push(6)`. Jika belum ada klon lain, siapkan `Vec` itu dahulu, baru masukkan ke dalam `Arc`.
+
+## Ralat 4: `&self` ke Dalam `spawn`
+
+```rust,compile_fail,E0521
+use std::thread;
+
+struct Pelayan {
+    nama: String,
+}
+
+impl Pelayan {
+    fn mula(&self) {
+        thread::spawn(move || println!("{}", self.nama));
+    }
+}
+
+fn main() {
+    Pelayan { nama: "api".into() }.mula();
+}
+```
+
+```text
+error[E0521]: borrowed data escapes outside of method
+   --> src/main.rs:9:9
+    |
+  8 |     fn mula(&self) {
+    |             -----
+    |             |
+    |             `self` is only valid in the method body
+    |             let's call the lifetime of this reference `'1`
+  9 |         thread::spawn(move || println!("{}", self.nama));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |         |
+    |         `self` escapes the method body here
+    |         argument requires that `'1` must outlive `'static`
+```
+
+**Kenapa:** `move` memindahkan `self`, tetapi `self` ialah **rujukan**. Memindahkan rujukan tidak memberi anda pemiliknya. **Betulkan:** ambil hanya yang perlu, `let nama = self.nama.clone();`, atau `fn mula(self: Arc<Self>)`, atau `thread::scope`.
+
+## Ralat 5: Dua Penulis Dalam Satu `scope`
+
+```rust,compile_fail,E0499
+use std::thread;
+
+fn main() {
+    let mut stok = vec![5];
+    thread::scope(|s| {
+        s.spawn(|| stok.push(6));
+        s.spawn(|| stok.push(7));
+    });
+    println!("{stok:?}");
+}
+```
+
+```text
+error[E0499]: cannot borrow `stok` as mutable more than once at a time
+   --> src/main.rs:7:17
+  6 |         s.spawn(|| stok.push(6));
+    |         ------------------------
+    |         |       |  |
+    |         |       |  first borrow occurs due to use of `stok` in closure
+    |         |       first mutable borrow occurs here
+    |         argument requires that `stok` is borrowed for `'1`
+  7 |         s.spawn(|| stok.push(7));
+    |                 ^^ ---- second borrow occurs due to use of `stok` in closure
+    |                 |
+    |                 second mutable borrow occurs here
+```
+
+**Kenapa:** inilah data race, ditangkap sebelum program wujud. **Betulkan:** `Mutex`, atau `chunks_mut` jika setiap thread mempunyai bahagiannya sendiri, atau pulangkan hasil melalui `join`.
+
 ---
 
-# 📋 Rujukan Pantas — Multithreading Cheat Sheet
+# ❓ Apa Jadi Kalau…?
 
-## Asas
-
-```rust
-// Spawn thread
-let h = thread::spawn(|| { .. });
-let h = thread::spawn(move || { .. }); // move ownership ke thread
-
-// Tunggu selesai
-h.join().unwrap();          // panic jika thread panic
-h.join().expect("msg");     // sama, mesej custom
-
-// Info thread
-thread::current().id()      // ID thread
-thread::current().name()    // Option<&str>
-thread::sleep(Duration)     // tidurkan thread
-thread::yield_now()         // bagi thread lain peluang
-thread::available_parallelism() // bilangan CPU
-```
-
-## Shared State
-
-```rust
-// Immutable share
-Arc::new(data)
-Arc::clone(&arc)
-
-// Mutable share (single writer)
-Arc::new(Mutex::new(data))
-mutex.lock().unwrap()       // block sehingga dapat lock
-mutex.try_lock()            // Result, tidak block
-
-// Many readers, one writer
-Arc::new(RwLock::new(data))
-rwlock.read().unwrap()      // shared read
-rwlock.write().unwrap()     // exclusive write
-
-// Lock-free counter
-Arc::new(AtomicUsize::new(0))
-atomic.fetch_add(1, Ordering::SeqCst)
-atomic.load(Ordering::SeqCst)
-```
-
-## Channels
-
-```rust
-// Unbounded channel
-let (tx, rx) = mpsc::channel::<T>();
-tx.send(val).unwrap();
-rx.recv().unwrap();         // block
-rx.try_recv()               // Result, tidak block
-for val in rx { .. }        // drain semua
-
-// Bounded channel (backpressure)
-let (tx, rx) = mpsc::sync_channel::<T>(n);
-// tx.send() block jika buffer penuh!
-
-// Multi-producer
-let tx2 = tx.clone();
-```
-
-## Synchronization Primitives
-
-```rust
-Barrier::new(n)             // tunggu n thread
-barrier.wait()              // .is_leader() untuk satu thread buat sesuatu
-
-Condvar::new()              // conditional wait
-condvar.wait(guard)         // tunggu isyarat
-condvar.notify_one()        // bangunkan satu thread
-condvar.notify_all()        // bangunkan semua thread
-```
-
-## Rayon (Parallel Iterator)
-
-```rust
-// Guna rayon = "1" dalam Cargo.toml
-use rayon::prelude::*;
-
-data.par_iter()             // parallel borrow
-data.par_iter_mut()         // parallel mutable
-data.into_par_iter()        // parallel consume
-data.par_chunks(n)          // parallel chunks
-
-.par_iter().sum()           // parallel sum
-.par_iter().map(f).collect()
-.par_sort()                 // parallel sort
-.par_sort_unstable()        // lebih laju, tidak stable
-```
-
-## Panduan Pilih
-
-```
-Shared immutable data:      Arc<T>
-Shared mutable, simple op:  Arc<AtomicT>
-Shared mutable, complex:    Arc<Mutex<T>>
-Read-heavy shared mutable:  Arc<RwLock<T>>
-Message passing:            mpsc::channel
-Data parallelism:           Rayon par_iter
-CPU-bound parallel:         Rayon
-I/O-bound concurrent:       Tokio async (lihat async.md)
-```
+| Kalau… | Jawapan |
+|---|---|
+| …saya terlupa `drop(tx)`? | `for x in rx` menunggu selama-lamanya. |
+| …semua pekerja mati, dan saya memanggil `send` pada `sync_channel`? | Jika `rx` masih hidup di tempat lain, `send` menunggu selama-lamanya apabila penuh. |
+| …saya `join` thread yang memerlukan kunci yang saya pegang? | Deadlock. Lepaskan guard sebelum `join`. |
+| …saya mahu menghentikan thread dari luar? | Tidak boleh. Beri ia bendera `AtomicBool` atau tutup channelnya, dan biar ia menyemak. |
+| …thread itu tersekat dalam panggilan rangkaian? | Tetapkan *timeout* pada panggilan itu. Bendera tidak akan dibaca. |
+| …saya guna `std::thread::sleep` dalam `async fn`? | Ia menyekat seluruh thread Tokio: [Async](async.md). |
+| …saya memegang `MutexGuard` merentasi `.await`? | `tokio::spawn` menolaknya, kerana guard bukan `Send`. |
+| …`println!` daripada banyak thread bercampur? | Setiap `println!` utuh, tetapi turutannya tidak dijanjikan. |
 
 ---
 
-## 🏆 Cabaran Akhir
+# 🏗️ Makmal: Dokumen yang Hilang
 
-Cuba bina salah satu:
+Sistem ini mengira perkataan dalam lapan dokumen, dengan empat pekerja. Laporannya nampak biasa, dan program tamat dengan kod 0. Kerani pula berkata angkanya terlalu kecil.
 
-1. **MapReduce** — bahagi data, proses parallel (map), kumpul hasil (reduce)
-2. **Producer-Consumer Queue** — thread pool dengan priority queue menggunakan `BinaryHeap`
-3. **Parallel Merge Sort** — rekursif bahagi, sort parallel, merge
-4. **Web Crawler** — banyak thread fetch URL, shared `HashSet` untuk visited URLs
-5. **Matrix Multiplication** — parallel row-by-row menggunakan Rayon
+`analisis` datang daripada library orang lain. Anda tidak boleh mengubahnya, dan ia kadangkala panic.
+
+## Kod Permulaan
+
+`cargo new dokumen`, kemudian ganti `src/main.rs`:
+
+```rust
+//! Kira perkataan dalam lapan dokumen, dengan empat pekerja.
+
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+struct Dokumen {
+    id: u32,
+    tajuk: &'static str,
+    isi: &'static str,
+}
+
+/// Bilangan perkataan. Datang daripada library orang lain: jangan ubah.
+fn analisis(dok: &Dokumen) -> usize {
+    thread::sleep(Duration::from_millis(100)); // berpura-pura berat
+    let _ringkas = &dok.tajuk[..10]; // panic jika bait 10 berada di tengah aksara
+    dok.isi.split_whitespace().count()
+}
+
+fn dokumen() -> Vec<Dokumen> {
+    let dok = |id, tajuk, isi| Dokumen { id, tajuk, isi };
+    vec![
+        dok(1, "Laporan Tahunan", "hasil padi naik tahun ini"),
+        dok(2, "Panduan Benih", "pilih benih yang baik"),
+        dok(3, "Resit Kafé", "teh dua kopi satu"),
+        dok(4, "Minit Mesyuarat", "mesyuarat bermula jam sembilan pagi"),
+        dok(5, "Senarai Baja", "baja sampai hari isnin"),
+        dok(6, "Jadual Air", "air dibuka setiap pagi"),
+        dok(7, "Rekod Hujan", "hujan lebat tiga hari"),
+        dok(8, "Pelan Ladang", "ladang utara ditanam dahulu"),
+    ]
+}
+
+fn proses(dokumen: Vec<Dokumen>, pekerja: usize) -> Vec<(u32, usize)> {
+    let (tx, rx) = mpsc::channel::<Dokumen>();
+    let rx = Arc::new(Mutex::new(rx));
+    let hasil = Arc::new(Mutex::new(Vec::new()));
+
+    let mut kumpulan = Vec::new();
+    for _ in 0..pekerja {
+        let (rx, hasil) = (Arc::clone(&rx), Arc::clone(&hasil));
+        kumpulan.push(thread::spawn(move || {
+            while let Ok(dok) = rx.lock().unwrap().recv() {
+                let kata = analisis(&dok);
+                hasil.lock().unwrap().push((dok.id, kata));
+            }
+        }));
+    }
+
+    for dok in dokumen {
+        let _ = tx.send(dok);
+    }
+    drop(tx);
+    for p in kumpulan {
+        let _ = p.join();
+    }
+
+    let mut hasil = std::mem::take(&mut *hasil.lock().unwrap());
+    hasil.sort();
+    hasil
+}
+
+fn main() {
+    let mula = Instant::now();
+    let hasil = proses(dokumen(), 4);
+    let kata: usize = hasil.iter().map(|(_, kata)| kata).sum();
+    println!("{} dokumen, {kata} perkataan", hasil.len());
+    println!("kira-kira {} ms", mula.elapsed().as_millis() / 100 * 100);
+}
+```
+
+```text
+2 dokumen, 9 perkataan
+kira-kira 300 ms
+```
+
+Lapan dokumen masuk. Dua dilaporkan. Dalam stderr ada empat mesej panic: satu daripada `analisis`, dan tiga `PoisonError`. Sebelum meneruskan, teka: kenapa **tiga pekerja yang sihat** turut mati?
+
+## Langkah 1: Lepaskan Kunci
+
+Ubah gelung pekerja supaya kunci dilepaskan **sebelum** `analisis`. Tujuh dokumen kini siap:
+
+```text
+7 dokumen, 30 perkataan
+kira-kira 300 ms
+```
+
+## Langkah 2: Kira yang Mati
+
+`let _ = p.join();` membuang berita kematian. Kira berapa `join()` yang memberi `Err`, dan cetak `pekerja mati: N`:
+
+```text
+pekerja mati: 1
+7 dokumen, 30 perkataan
+kira-kira 300 ms
+```
+
+Seorang pekerja mati bersama dokumen 3. Tiga yang tinggal menyiapkan bakinya, jadi masanya masih 300 ms.
+
+## Langkah 3: Pekerja yang Tidak Mati
+
+Tulis `fn analisis_selamat(dok: &Dokumen) -> Result<usize, String>` dengan `std::panic::catch_unwind`. Kini `proses` memulangkan `Vec<(u32, Result<usize, String>)>`, satu entri bagi **setiap** dokumen. Ganti `main` dengan:
+
+```rust,ignore
+fn main() {
+    let mula = Instant::now();
+    let hasil = proses(dokumen(), 4);
+
+    let mut kata = 0;
+    for (id, h) in &hasil {
+        match h {
+            Ok(n) => kata += n,
+            Err(sebab) => println!("dokumen {id} gagal: {sebab}"),
+        }
+    }
+    println!("{} dokumen, {kata} perkataan", hasil.len());
+    println!("kira-kira {} ms", mula.elapsed().as_millis() / 100 * 100);
+}
+```
+
+```text
+pekerja mati: 0
+dokumen 3 gagal: end byte index 10 is not a char boundary; it is inside 'é' (bytes 9..11 of string)
+8 dokumen, 30 perkataan
+kira-kira 200 ms
+```
+
+## Langkah 4: Buang yang Tidak Perlu
+
+Semua dokumen sudah diketahui sejak awal, dan semua pekerja tamat sebelum `proses` tamat. Jadi:
+
+- `thread::scope`, dan `proses(dokumen: &[Dokumen], …)`: tiada `Arc`, tiada pemindahan.
+- `Mutex::new(dokumen.iter())` menggantikan channel.
+- Setiap pekerja mengumpul `Vec` sendiri dan memulangkannya melalui `join`: tiada `Mutex` untuk hasil.
+
+Dalam `main`, tukar kepada `proses(&dokumen(), 4)`. **Output yang dijangka:**
+
+```text
+dokumen 3 gagal: end byte index 10 is not a char boundary; it is inside 'é' (bytes 9..11 of string)
+8 dokumen, 30 perkataan
+kira-kira 200 ms
+```
+
+<details>
+<summary>💡 Petunjuk 1 — tiga yang sihat</summary>
+
+Siapa memegang kunci `rx` semasa `analisis` panic? Apa jadi kepada `Mutex` yang pemegangnya panic?
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — gelung</summary>
+
+`loop { let Ok(dok) = … else { break }; … }`. Guard sementara dalam `let … else` tamat di `;`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — mesej panic</summary>
+
+`catch_unwind(|| analisis(dok))` memberi `Err(e)`, dan `e` ialah `Box<dyn Any + Send>`. Mesejnya sama ada `String` atau `&'static str`. Cuba `downcast_ref` untuk kedua-duanya.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — giliran</summary>
+
+`giliran.lock().unwrap().next()` memberi `Option<&Dokumen>`. `None` bermaksud tiada lagi kerja.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+**Langkah 1**, di dalam `spawn`:
+
+```rust,ignore
+            loop {
+                let Ok(dok) = rx.lock().unwrap().recv() else { break };
+                let kata = analisis(&dok);
+                hasil.lock().unwrap().push((dok.id, kata));
+            }
+```
+
+**Langkah 2**, menggantikan gelung `join`:
+
+```rust,ignore
+    let mati = kumpulan.into_iter().map(|p| p.join()).filter(Result::is_err).count();
+    println!("pekerja mati: {mati}");
+```
+
+**Langkah 3**, dengan `use std::panic::catch_unwind;`. Dalam `proses`, panggil `analisis_selamat`, dan susun dengan `sort_by_key(|(id, _)| *id)`:
+
+```rust,ignore
+fn analisis_selamat(dok: &Dokumen) -> Result<usize, String> {
+    catch_unwind(|| analisis(dok)).map_err(|e| {
+        let teks = e.downcast_ref::<String>().map(String::as_str);
+        teks.or(e.downcast_ref::<&str>().copied()).unwrap_or("panic").to_string()
+    })
+}
+```
+
+**Langkah 4**, dengan `use std::sync::Mutex;` sahaja:
+
+```rust,ignore
+fn proses(dokumen: &[Dokumen], pekerja: usize) -> Vec<(u32, Result<usize, String>)> {
+    let giliran = Mutex::new(dokumen.iter());
+
+    let mut hasil: Vec<_> = thread::scope(|s| {
+        let kumpulan: Vec<_> = (0..pekerja)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut hasil = Vec::new(); // milik pekerja ini sahaja
+                    loop {
+                        let Some(dok) = giliran.lock().unwrap().next() else { break };
+                        hasil.push((dok.id, analisis_selamat(dok)));
+                    }
+                    hasil
+                })
+            })
+            .collect();
+        kumpulan.into_iter().flat_map(|p| p.join().expect("pekerja mati")).collect()
+    });
+    hasil.sort_by_key(|(id, _)| *id);
+    hasil
+}
+```
+
+**Kenapa begini:**
+
+- **Satu guard, dua penyakit.** `while let` memegang kunci semasa `analisis`. Itu menjadikannya perlahan, **dan** menjadikan panic itu meracuni `rx`. Setiap pekerja lain kemudian panic pada `.lock().unwrap()`.
+- **Kenapa ia senyap.** `proses` masih memegang `Arc` asal bagi `rx`, jadi `tx.send` tetap `Ok` walaupun semua pekerja sudah mati. `let _ =` pada `send` dan `join` membuang bukti yang tinggal.
+- **`Result` bagi setiap dokumen** ialah pembaikan sebenar. Bilangan hasil kini sama dengan bilangan dokumen, selagi ada sekurang-kurangnya seorang pekerja (Cabaran 1).
+- **`.expect("pekerja mati")`** menggantikan `let _ =`. Jika satu pekerja masih mati atas sebab lain, kita mahu tahu.
+- **`catch_unwind` bukan `try/catch`.** Ia untuk sempadan seperti ini: kod orang lain, dan pekerja yang mesti terus hidup. Mesej panic masih ditulis ke stderr. Untuk kod anda sendiri, pulangkan `Result`.
+</details>
+
+## 🏆 Cabaran
+
+1. Panggil `proses(&dokumen(), 0)`. Apa yang dicetak? Kenapa itu lebih buruk daripada panic, dan bagaimana anda menghalangnya?
+2. Pada Langkah 1, tukar kepada 2 pekerja, dan tukar tajuk dokumen 5 kepada `Resit Kafé`. Berapa dokumen siap?
+3. Tulis semula `proses` dengan Rayon. Adakah anda masih memerlukan `sort_by_key`?
+4. Tambah `[profile.dev]` dengan `panic = "abort"` dalam `Cargo.toml`, dan jalankan penyelesaian anda. Apa yang berubah?
+5. Satu dokumen menyebabkan `analisis` tidak pernah tamat. Apa yang `proses` boleh buat, dan apa yang ia tidak boleh buat?
 
 ---
 
-*Multithreading in Rust — dari `thread::spawn` hingga Rayon parallel iterators. Selamat belajar!* 🦀
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Yang mana dihalang oleh compiler Rust?
+
+- A) Deadlock  B) Data race dalam kod tanpa `unsafe`  C) Thread yang panic tanpa disedari  D) Kunci yang dipegang terlalu lama
+
+<details><summary>Jawapan</summary>
+
+**B.** Yang lain compile dengan senang hati.
+</details>
+
+**2. Ramal output.** Apa yang pasti, dan apa yang tidak?
+
+```rust,ignore
+let a = thread::spawn(|| println!("A"));
+let b = thread::spawn(|| println!("B"));
+a.join().unwrap();
+b.join().unwrap();
+println!("C");
+```
+
+<details><summary>Jawapan</summary>
+
+`C` sentiasa terakhir. `A` dan `B` boleh datang dalam mana-mana turutan. `a.join()` dahulu tidak bermaksud `A` berjalan dahulu; ia hanya bermaksud kita **menunggu** `a` dahulu.
+</details>
+
+**3. Cari bug.** `for p in pekerja { let _ = p.join(); } println!("semua berjaya");`
+
+<details><summary>Jawapan</summary>
+
+Ia mencetak "semua berjaya" walaupun setiap pekerja panic. Guna `.unwrap()`, atau kira `Err`.
+</details>
+
+**4. Betulkan.** Fungsi ini kadangkala menggantung pelayan: `let a = self.stok.lock().unwrap(); let b = self.harga.lock().unwrap();`. Di tempat lain, `harga` dikunci dahulu.
+
+<details><summary>Jawapan</summary>
+
+Turutan kunci bertentangan: deadlock. Pilih satu turutan untuk seluruh program dan tulis dalam ulasan, atau letak `stok` dan `harga` dalam **satu** `Mutex` jika ia sentiasa berubah bersama.
+</details>
+
+**5. Terangkan.** Kenapa `Condvar` memerlukan `wait_while`, bukan satu `wait`?
+
+<details><summary>Jawapan</summary>
+
+Thread boleh terbangun tanpa `notify`, atau thread lain sudah mengambil kerja itu. Selain itu, `notify` yang datang **sebelum** `wait` tidak diingati. `wait_while` menyemak syarat sebelum tidur dan setiap kali bangun.
+</details>
+
+**6. Senario.** Rakan anda menukar `iter()` kepada `par_iter()` pada senarai 50 item dalam setiap permintaan web, "supaya laju". Apa respons anda?
+
+<details><summary>Jawapan</summary>
+
+Mungkin lebih perlahan: kos mengagihkan boleh melebihi kerja itu. Pelayan pula sudah menggunakan CPU lain untuk permintaan lain. Ukur dahulu. Jika setiap item menunggu pangkalan data, Rayon ialah alat yang salah: gunakan async, atau satu query yang lebih baik.
+</details>
+
+---
+
+# 📌 Intipati
+
+- Compiler menghalang data race. Ia tidak menghalang menunggu, tergantung, atau mati senyap.
+- Thread yang panic hanya diketahui oleh orang yang memanggil `join` dan membaca `Err`.
+- Mulakan dengan `thread::scope`. `Arc` hanya apabila thread hidup lebih lama daripada fungsi.
+- Lepaskan kunci sebelum bekerja. Mengira sendiri dan menggabungkan di hujung mengalahkan mengunci setiap kali.
+- *Poisoning* bermaksud "data mungkin separuh siap". Pilih tindakan mengikut data, bukan tabiat.
+- Dua kunci: satu turutan, untuk semua orang.
+- Lebih banyak thread tidak semestinya lebih laju. Ukur.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Data Race](data_race_detection.md) | **Seterusnya:** race yang compiler tidak nampak, dan alat untuk mencarinya |
+| [Atomic & Cache](atomic_cache.md) | Berkongsi satu nombor tanpa kunci |
+| [Async](async.md) | Beribu-ribu tugas yang menunggu |
+| [Queue](queue_operations.md) | Giliran berhad, dan apa dibuat apabila penuh |
+| [Unwrap lawan `?`](unwrap_vs_question_mark.md) | Bila panic itu betul |
+
+---
+
+# 📋 Rujukan Pantas: Thread
+
+| Mahu | Tulis |
+|---|---|
+| jalankan, tunggu, ambil hasil | `thread::spawn(move \|\| …).join()` |
+| pinjam data tempatan | `thread::scope(\|s\| { s.spawn(\|\| …); })` |
+| bahagi `Vec` untuk ditulis | `v.chunks_mut(n)` |
+| nama thread | `thread::Builder::new().name(…).spawn(…)` |
+| kongsi untuk dibaca | `Arc<T>` |
+| kongsi untuk diubah | `Arc<Mutex<T>>`, atau `&Mutex<T>` dalam `scope` |
+| cuba kunci tanpa menunggu | `m.try_lock()` |
+| terima kunci beracun | `.lock().unwrap_or_else(PoisonError::into_inner)` |
+| hantar kerja, dengan had | `mpsc::sync_channel(n)` |
+| beberapa pekerja, satu giliran | `let Ok(x) = rx.lock().unwrap().recv() else { break };` |
+| tidur sehingga syarat benar | `cv.wait_while(guard, \|d\| belum(d))` |
+| tunggu N thread sampai | `Barrier::new(n)` |
+| tangkap panic satu kerja | `std::panic::catch_unwind(\|\| …)` |
+| pengiraan selari | `v.par_iter()` (Rayon) |
+| bilangan CPU | `thread::available_parallelism()` |
+
+---
+
+*Empat pekerja kini benar-benar empat. Dan apabila seorang jatuh, ada orang yang tahu.* 🦀

@@ -17,7 +17,7 @@ aplikasi web production:
 | 2 | [Kredit Kantin › Makmal: Kredit Kantin](hashmap.md#-makmal-kredit-kantin) | `HashMap`, Entry API | 1 |
 | 3 | [File Config Reader › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `?`, fail | 1–2 |
 | 4 | [Config & API › BAB 10: Mini Project  KADA Config & API](serde.md#bab-10-mini-project--kada-config--api-) | serde, konfigurasi | 3 |
-| 5 | [Parallel File Processor › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel | 3 |
+| 5 | [Dokumen yang Hilang › Makmal: Dokumen yang Hilang](multithreading.md#-makmal-dokumen-yang-hilang) | thread, `Mutex`, panic | 3 |
 | 6 | [Pemproses Pesanan Serentak › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | async, `spawn`, Semaphore, timeout | 4–5 |
 | 7 | [REST API Pekerja (Axum) › Makmal: REST API Pekerja](axum_guide.md#-makmal-rest-api-pekerja) | Axum, state, error HTTP | 4, 6 |
 | 8 | [CRUD Axum + SQLx + Askama › Makmal: CRUD Diuji Tanpa MySQL](crud.md#-makmal-crud-diuji-tanpa-mysql) | SQLx, template | 7 |
@@ -86,7 +86,7 @@ aplikasi web production:
 | Undo/Redo (Command Pattern) | [Design Patterns › Makmal: Undo/Redo dengan Command Pattern](design_patterns.md#-makmal-undoredo-dengan-command-pattern) | trait object, `Box<dyn>`, undo/redo |
 | Kaunter Tanpa Ulangan | [Macros Deklaratif › Makmal: Kaunter Tanpa Ulangan](macros_declarative.md#-makmal-kaunter-tanpa-ulangan) | `macro_rules!`, enum daripada satu senarai |
 | Pembungkus Stok yang Tidak Boleh Disalahguna | [Unsafe Rust › Makmal: Pembungkus Stok yang Tidak Boleh Disalahguna](unsafe_rust.md#-makmal-pembungkus-stok-yang-tidak-boleh-disalahguna) | FFI, `unsafe`, `NonNull`, `Drop` |
-| Parallel File Processor | [Multithreading › BAB 10: Mini Project  Parallel File Processor](multithreading.md#bab-10-mini-project--parallel-file-processor-) | thread, channel, Rayon |
+| Dokumen yang Hilang | [Multithreading › Makmal: Dokumen yang Hilang](multithreading.md#-makmal-dokumen-yang-hilang) | `Mutex`, panic, `catch_unwind`, `thread::scope` |
 | Audit Data Race | [Data Race Detection › BAB 10: Mini Project  Audit Data Race](data_race_detection.md#bab-10-mini-project--audit-data-race-) | Send/Sync, atomic, TSan |
 | High-Performance Counter | [Atomic & Cache › B5: Mini Project  High-Performance Counter](atomic_cache.md#b5-mini-project--high-performance-counter-) | atomic, false sharing |
 | Pemproses Pesanan Serentak | [Async/Await Asas › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | `spawn`, `Arc`, `Semaphore`, `timeout` |

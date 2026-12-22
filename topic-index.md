@@ -168,6 +168,10 @@ menerangkan semula dari awal.
 | `GlobalAlloc` | [Unsafe Rust › GlobalAlloc: Mengira Peruntukan Memori](unsafe_rust.md#globalalloc-mengira-peruntukan-memori) | — |
 | Thread, `spawn`, `join` | [Multithreading](multithreading.md) | — |
 | `Arc<Mutex<T>>` & `RwLock` | [Multithreading › BAB 5: Mutex  Thread-Safe Mutability](multithreading.md#bab-5-mutex--thread-safe-mutability-) | [Interior Mutability › BAB 5: Mutex<T>  Thread-safe Mutability](interior_mutability.md#bab-5-mutext--thread-safe-mutability-) |
+| `Mutex` beracun (*poisoning*) | [Multithreading › Mutex Poisoning](multithreading.md#mutex-poisoning) | — |
+| Deadlock dua kunci | [Multithreading › Deadlock  Bahaya!](multithreading.md#deadlock--bahaya) | [Drop & Lifecycle › BAB 6: Mutex Lock  Deadlock dari Scope Salah](drop_lifecycle.md#bab-6-mutex-lock--deadlock-dari-scope-salah-) |
+| Panic di dalam thread | [Multithreading › BAB 2: Nilai dan Panic](multithreading.md#bab-2-nilai-dan-panic-) | [Multithreading › Makmal: Dokumen yang Hilang](multithreading.md#-makmal-dokumen-yang-hilang) |
+| `Condvar` & `Barrier` | [Multithreading › BAB 8: Condvar & Barrier](multithreading.md#bab-8-condvar--barrier-) | — |
 | Channel (`std::sync::mpsc`) | [Multithreading › BAB 7: Channels  Komunikasi Antara Thread](multithreading.md#bab-7-channels--komunikasi-antara-thread-) | [Queue › BAB 6: Antara Thread](queue_operations.md#bab-6-antara-thread-) |
 | Rayon (data parallelism) | [Multithreading › BAB 9: Thread Pool & Rayon](multithreading.md#bab-9-thread-pool--rayon-) | — |
 | `Send` & `Sync` | [Data Race Detection › BAB 1: Garanti Compiler  Send & Sync](data_race_detection.md#bab-1-garanti-compiler--send--sync-) | [Trait System › BAB 7: Auto Traits  Send & Sync](trait_system.md#bab-7-auto-traits--send--sync-) |
@@ -187,7 +191,7 @@ menerangkan semula dari awal.
 | Cancellation & graceful shutdown | [Async Rust Lanjutan › 9. Cancellation dan Graceful Shutdown](async_rust_guide.md#9-cancellation-dan-graceful-shutdown) | [Deployment, CI/CD & Troubleshooting › Graceful Shutdown](deployment.md#graceful-shutdown) |
 | Testing kod async | [Async Rust Lanjutan › 10. Testing Async Rust](async_rust_guide.md#10-testing-async-rust) | [Unit Testing › BAHAGIAN 6: Async Tests](unit_testing.md#bahagian-6-async-tests-) |
 | Kesan & ukur clone dalam hot path | [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) | [Clone dalam Hot Path (Ukur & Refactor) › Makmal: Ukur Sebelum Refactor](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor), [Benchmarking & Profiling › BAB 6: Profiling  Di Mana Masa Dihabiskan](benchmarking.md#bab-6-profiling--di-mana-masa-dihabiskan-) |
-| `thread::scope` (pinjam merentas thread) | [Clone vs Alternatif › Ralat 2: E0373  thread meminjam data tempatan](clone_vs_alternatives.md#ralat-2-e0373--thread-meminjam-data-tempatan) | [Multithreading](multithreading.md) |
+| `thread::scope` (pinjam merentas thread) | [Multithreading › Pinjam Sahaja: thread::scope](multithreading.md#pinjam-sahaja-threadscope) | [Clone vs Alternatif › Ralat 2: E0373  thread meminjam data tempatan](clone_vs_alternatives.md#ralat-2-e0373--thread-meminjam-data-tempatan) |
 
 ## Tahap 4 · Production
 
