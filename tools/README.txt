@@ -38,3 +38,18 @@ Konvensyen blok kod:
                           `cargo build` (cth. lint unconditional_panic) tidak boleh compile_fail.
   ```rust,ignore          serpihan / projek berbilang fail / perbandingan
   ```text                 bukan kod Rust (senarai jenis, output, rajah)
+
+  python tools/check_examples.py --work <scratch> --run [a.md ...] --tests [a.md ...]
+      Selain compile, JALANKAN contoh (--run) dan blok #[test] (--tests). Tanpa nama
+      fail: seluruh buku. --run menangkap panic, kod keluar yang salah dan program yang
+      tersangkut (--timeout, lalai 10 saat). Ia TIDAK membandingkan output dengan teks
+      bab; tulis assert_eq! dalam contoh jika hasilnya penting.
+
+      Tidak dijalankan: contoh yang perlu Redis, MySQL atau internet, pelayan yang tidak
+      tamat, dan blok ```rust,no_run. Senarainya dicetak setiap kali.
+
+      Contoh yang MEMANG patut gagal (makmal, demo panic) didaftar dalam
+      tools/example_expect.py. Baca bab itu dahulu sebelum menambah entri.
+
+      Baris kod yang bermula dengan "# " disembunyikan oleh mdBook. Jika pembaca perlu
+      melihatnya (contohnya komen dalam teks config), tulis "## ".

@@ -10,6 +10,7 @@ Always:
 
 --run [a.md ...]    Build and run the same blocks (no file names = every chapter).
   * Must exit 0 before --timeout; ```rust,should_panic must panic (exit code 101).
+    A lab starter may also stop at one of its own todo!().
   * Not run, but listed: `no_run` blocks, and blocks that match SKIP_RUN below.
   * This checks exit codes, panics and hangs. It does NOT compare the output with what the
     chapter says: a wrong result in a comment is caught only if the block asserts it.
@@ -55,12 +56,14 @@ SKIP_RUN = [
 
 
 def hidden_lines(body):
-    """mdBook hidden lines: '# code' -> 'code', lone '#' -> ''."""
+    """The code that mdBook's Run button sends: '# code' -> 'code', '#' -> '', '##x' -> '#x'.
+
+    The page hides the first two, so a shown line that starts with '# ' must be written '## '.
+    """
     out = []
     for l in body.split("\n"):
-        if l == "#": out.append("")
-        elif l.startswith("# ") and not l.startswith("# ["): out.append(l[2:])
-        else: out.append(l)
+        m = re.match(r"(\s*)#(#| |$)(.*)", l)
+        out.append(l if not m else m[1] + ("#" if m[2] == "#" else "") + m[3])
     return "\n".join(out)
 
 
@@ -173,7 +176,9 @@ def execute(root, program, key, timeout):
         code, out = p.returncode, p.stdout
     except subprocess.TimeoutExpired as e:
         code, out = "timeout", e.stdout or b""
-    return code, out.decode("utf-8", "replace")
+    out = out.decode("utf-8", "replace")
+    if "has overflowed its stack" in out: code = "stack overflow"  # the number depends on the system
+    return code, out
 
 
 def execute_all(root, programs, timeout):
@@ -222,17 +227,21 @@ def run_examples(root, ok, broken, files, timeout):
     """--run. `broken` are blocks that already failed the compile check."""
     blocks = chosen(ok, files)
     want, problems = expectations(example_expect.RUN, blocks, files)
-    skipped = not_run(blocks)
+    skipped = not_run({k: b for k, b in blocks.items() if want.get(k) != "skip"})
+    for k in [k for k in want if want[k] == "skip"]:
+        skipped[k] = want.pop(k)
+        print(f"not run (example_expect.py): {blocks[k][0]}")
     problems += [f"example_expect.py has an entry for a block that is not run: {blocks[k][0]}" for k in want if k in skipped]
     todo = [k for k in blocks if k not in broken and k not in skipped]
     errs, programs = build(root, "harness", todo, len(ok), "--example", "--examples", "example") if todo else ({}, {})
     results = execute_all(root, {k: programs[k] for k in todo if k in programs}, timeout)
     for k in todo:
-        where, _, tag = blocks[k]
+        where, source, tag = blocks[k]
         if k not in results:
             problems.append(f"does not build: {where}" + "".join(f"\n     {e}" for e in errs.get(k, [])[:4]))
             continue
         code, out = results[k]
+        if k not in want and code == 101 and "todo!(" in source and "not yet implemented" in out: continue
         expected = want.get(k, 101 if "should_panic" in tag else 0)
         if code != expected: problems.append(f"RUN {where}: exit {code}, expected {expected}{tail(out)}")
     return problems, f"{len(results)} blocks run, {len(skipped)} not run"

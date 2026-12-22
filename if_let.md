@@ -1268,7 +1268,7 @@ fn kelompok(entri: &[Entri]) -> Vec<(&str, usize)> {
 }
 
 const LOG: &str = "\
-# log contoh
+## log contoh
 [08:00:01] INFO  server: Pelayan dimulakan
 [08:00:05] INFO  db: Sambungan berjaya
 [10:00:00] ERROR db: Sambungan tamat masa [E:500]

@@ -1468,7 +1468,7 @@ use clap::Parser;
 #[command(name = "katalog-cli")]
 #[command(about = "Alat CLI katalog produk")]
 struct CliArgs {
-    #[arg(short, long)]
+    #[arg(short = 'H', long)] // `-h` sudah dimiliki `--help`; tanpa 'H', program panic
     host: String,
 
     #[arg(short, long, default_value_t = 8080)]
@@ -1494,7 +1494,7 @@ fn main() {
 
 // Guna:
 // cargo run -- --host localhost --port 3000 --debug
-// cargo run -- -h localhost -p 3000 -d
+// cargo run -- -H localhost -p 3000 -d
 // cargo run -- --help  ← auto-generated help!
 ```
 

@@ -1217,7 +1217,7 @@ fn main() {
                Siti Hawa,92,88,95,90,87\n\
                Amin Razak,70,75,68,72,80\n\
                Zara Lina,60,65,58,70,62\n\
-               # Razi - absent\n\
+               ## Razi - absent\n\
                Nora Hashim,95,98,92,97,96";
 
     std::fs::write("markah.csv", csv).unwrap();

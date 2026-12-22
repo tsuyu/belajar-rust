@@ -1737,8 +1737,8 @@ impl ConfigReader {
 
 fn main() {
     let config_teks = r#"
-# Konfigurasi Portal API
-# ======================
+## Konfigurasi Portal API
+## ======================
 
 app_nama    = Portal API
 app_versi   = 2.1.0
@@ -1746,20 +1746,20 @@ app_port    = 8080
 app_debug   = false
 app_workers = 4
 
-# Database
+## Database
 db_host     = localhost
 db_port     = 5432
 db_nama     = portal_production
 db_ssl      = true
 db_timeout  = 30
 
-# Cache
+## Cache
 cache_aktif = true
 cache_ttl   = 300
 
-# Baris yang akan menyebabkan error (disabled dengan #):
-# port_salah = 99999
-# bool_salah = maybe
+## Baris yang akan menyebabkan error (disabled dengan #):
+## port_salah = 99999
+## bool_salah = maybe
     "#;
 
     println!("=== Muat Konfigurasi ===\n");
@@ -2116,8 +2116,8 @@ impl ConfigReader {
 
 fn main() {
     let config_teks = r#"
-# Konfigurasi Portal API
-# ======================
+## Konfigurasi Portal API
+## ======================
 
 app_nama    = Portal API
 app_versi   = 2.1.0
@@ -2125,20 +2125,20 @@ app_port    = 8080
 app_debug   = false
 app_workers = 4
 
-# Database
+## Database
 db_host     = localhost
 db_port     = 5432
 db_nama     = portal_production
 db_ssl      = true
 db_timeout  = 30
 
-# Cache
+## Cache
 cache_aktif = true
 cache_ttl   = 300
 
-# Baris yang akan menyebabkan error (disabled dengan #):
-# port_salah = 99999
-# bool_salah = maybe
+## Baris yang akan menyebabkan error (disabled dengan #):
+## port_salah = 99999
+## bool_salah = maybe
     "#;
 
     println!("=== Muat Konfigurasi ===\n");
