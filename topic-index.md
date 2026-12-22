@@ -131,6 +131,10 @@ menerangkan semula dari awal.
 | Bila `Drop` tidak berjalan (`process::exit`, abort) | [Drop & Lifecycle › BAB 10: Bila Drop Tidak Berjalan](drop_lifecycle.md#bab-10-bila-drop-tidak-berjalan-) | — |
 | Kos `clone()` & alternatifnya | [Clone vs Alternatif](clone_vs_alternatives.md) | [Clone dalam Hot Path (Ukur & Refactor)](clone_bottleneck_refactor.md) |
 | Unit test | [Unit Testing](unit_testing.md) | — |
+| Ujian lemah & mutasi (adakah ujian boleh merah?) | [Unit Testing › BAHAGIAN 10: Ujian untuk Ujian Anda](unit_testing.md#bahagian-10-ujian-untuk-ujian-anda-) | — |
+| Fixture, ujian jadual, `#[track_caller]` | [Unit Testing › BAHAGIAN 3: Test Helpers & Fixtures](unit_testing.md#bahagian-3-test-helpers--fixtures-) | — |
+| Ujian yang saling mengganggu | [Unit Testing › BAHAGIAN 4: Setup & Teardown](unit_testing.md#bahagian-4-setup--teardown-) | — |
+| Property testing (`proptest`) | [Unit Testing › Periksa Sifat, Bukan Contoh](unit_testing.md#periksa-sifat-bukan-contoh) | — |
 | Integration test | [Unit Testing › BAHAGIAN 7: Integration Tests](unit_testing.md#bahagian-7-integration-tests-) | — |
 | Doc test | [Unit Testing › BAHAGIAN 8: Doc Tests](unit_testing.md#bahagian-8-doc-tests-) | [Cargo & Projek › Doc Tests](cargo.md#doc-tests) |
 | Dokumentasi (`///`, `cargo doc`) | [Cargo & Projek › Tulis Docs yang Baik](cargo.md#tulis-docs-yang-baik) | [Cargo & Projek › Buat Dokumentasi](cargo.md#buat-dokumentasi) |

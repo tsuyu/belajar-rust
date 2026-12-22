@@ -1,4 +1,4 @@
-# 🧪 Unit Test dalam Rust — Panduan Lengkap
+# 🧪 Unit Testing: Ujian yang Boleh Merah
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
@@ -6,704 +6,549 @@
 > 📋 **Prasyarat:** [Modules & Struktur Projek](modules_project_structure.md), [Error Handling](error_handling.md)
 >
 > 🎯 **Anda akan boleh:**
-> - tulis unit, integration dan doc test
-> - guna fixture dan mock
-> - uji kod async
+> - buktikan sesuatu ujian boleh merah dengan merosakkan kod secara sengaja
+> - tulis assertion yang menunjukkan nilai, kes dan baris yang gagal
+> - uji kedua-dua belah sempadan, dan varian ralat yang tepat
+> - elak ujian yang saling mengganggu melalui `static`, fail atau env
+> - tulis integration test, termasuk untuk program sebenar, dan doc test
+> - ganti emel, jam dan rangkaian dengan closure, fake atau `mockall`
+> - kenal pasti ujian async yang hijau tanpa menjalankan apa-apa
+> - baca dan betulkan 5 ralat ujian
 >
 > ➡️ **Seterusnya:** [Benchmarking & Profiling](benchmarking.md) · 🔗 **Berkaitan:** [Cargo & Projek](cargo.md), [Debugging & Baca Error Compiler](debugging_guide.md)
 <!-- meta:end -->
 
-> Rust mempunyai test framework built-in yang sangat berkuasa.
-> Dari unit test mudah hingga integration test, async test,
-> dan property-based testing.
+> Bab ini rumah **canonical** bagi menulis ujian: assertion, fixture, ujian async, integration test, doc test, pengganti (*test double*), dan cara tahu sama ada ujian anda sendiri berguna.
+> Perintah `cargo test` dan benderanya → [Cargo](cargo.md#bahagian-5-tests-dengan-cargo-). Ujian yang tidak berjalan kerana `mod` tertinggal, dan siapa nampak apa → [Modules](modules_project_structure.md#tests-dalam-modules). Menukar aduan kepada ujian → [Debugging](debugging_guide.md#tulis-ujian-yang-gagal-dahulu).
+>
+> Semua output daripada `cargo test`, dengan `--test-threads=1`, rustc 1.100.1, edition 2024, Windows 64-bit. Yang dibuang: baris Cargo, masa, ID thread, nota `RUST_BACKTRACE`, senarai `failures:` di hujung, dan kumpulan ujian lain yang kosong. Ralat compiler ialah petikan. Tanpa `--test-threads=1`, susunan baris anda mungkin berbeza.
 
 ---
 
-## Kenapa Test dalam Rust Berbeza?
+## 🎬 Senario: Hijau, dan Salah
 
+Iklan kedai berkata: *penghantaran percuma untuk pesanan RM100 ke atas*. Kodnya ada ujian, dan ujiannya hijau:
+
+```rust
+/// Pesanan RM100 ke atas: percuma. Selainnya RM8.
+pub fn penghantaran(jumlah_sen: u32) -> u32 {
+    if jumlah_sen > 10_000 { 0 } else { 800 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pesanan_besar_percuma() {
+        assert_eq!(penghantaran(15_000), 0);
+    }
+
+    #[test]
+    fn pesanan_kecil_berbayar() {
+        assert_eq!(penghantaran(5_000), 800);
+    }
+}
 ```
-Bahasa lain: Test adalah crate/library berasingan
-  PHP:    PHPUnit (composer require --dev)
-  Python: pytest (pip install)
-  Java:   JUnit (maven/gradle dependency)
 
-Rust: Test adalah BUILT-IN — tiada perlu install apa-apa!
-  cargo test  ← satu arahan, semua test jalankan
+```text
+running 2 tests
+test tests::pesanan_besar_percuma ... ok
+test tests::pesanan_kecil_berbayar ... ok
 
-Tambahan:
-  ✔ #[test] attribute — tandakan fungsi sebagai test
-  ✔ #[should_panic] — test yang perlu panic
-  ✔ #[ignore] — skip test tertentu
-  ✔ doc tests — test dalam dokumentasi!
-  ✔ integration tests — dalam folder /tests
-  ✔ benchmark — dalam folder /benches (nightly)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
+
+Kemudian seorang pelanggan membeli barang tepat RM100.00, dan dicaj RM8.
+
+`>` sepatutnya `>=`. Itu mudah. Soalan yang lebih penting: kenapa ujian diam? Tukar `>` kepada `>=`, dan jalankan semula. Masih hijau. Kedua-dua ujian itu **tidak boleh membezakan** kod yang betul daripada kod yang salah.
+
+Ujian ini boleh:
+
+```rust
+/// Pesanan RM100 ke atas: percuma. Selainnya RM8.
+pub fn penghantaran(jumlah_sen: u32) -> u32 {
+    if jumlah_sen > 10_000 { 0 } else { 800 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percuma_bermula_tepat_seratus_ringgit() {
+        assert_eq!(penghantaran(9_999), 800);
+        assert_eq!(penghantaran(10_000), 0);
+    }
+}
+```
+
+```text
+running 1 test
+test tests::percuma_bermula_tepat_seratus_ringgit ... FAILED
+
+failures:
+
+---- tests::percuma_bermula_tepat_seratus_ringgit stdout ----
+
+thread 'tests::percuma_bermula_tepat_seratus_ringgit' (…) panicked at src\lib.rs:13:9:
+assertion `left == right` failed
+  left: 800
+ right: 0
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Merah. Bagus. **Ujian hijau hanya bernilai jika ia boleh menjadi merah.** Seluruh bab ini tentang ayat itu.
+
+## 🤔 Fikir Dulu
+
+1. Anda menaip `cargo test dendaa`, tersilap satu huruf. Merah atau hijau?
+2. `assert!(baca_hari("400").is_err());` lulus. Apa yang anda tahu tentang ralat itu?
+3. Dua ujian menulis ke `data.csv` yang sama. Kenapa ia gagal hanya sekali-sekala?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Hijau. Sifar ujian berjalan, dan sifar gagal. [Bahagian 2](#bahagian-2-organisasi-test-).
+2. Hanya bahawa ada ralat. Mungkin sebab yang salah. [Bahagian 5](#bahagian-5-test-dengan-error-result-).
+3. Ujian berjalan serentak dalam thread yang berlainan. [Bahagian 4](#bahagian-4-setup--teardown-).
+</details>
+
+## 🗺️ Visual: Enam Petak
+
+```text
+                   kod BETUL          kod SALAH
+               ┌──────────────────┬──────────────────┐
+  ujian kuat   │  hijau           │  MERAH  ◄── inilah yang anda bayar
+               ├──────────────────┼──────────────────┤
+  ujian lemah  │  hijau           │  hijau  ◄── senario tadi
+               ├──────────────────┼──────────────────┤
+  ujian rapuh  │  kadang merah    │  merah, dan tiada siapa percaya
+               └──────────────────┴──────────────────┘
+```
+
+`cargo test` hanya menunjukkan warna. Ia tidak memberitahu baris mana yang anda berada. Anda perlu mencarinya sendiri.
+
+## 🚨 Analogi: Pengesan Asap
+
+| Pengesan asap | Ujian |
+|---|---|
+| Lampu hijau berkelip | `test result: ok` |
+| Bateri sudah dicabut, lampu masih hijau | Ujian tanpa assertion yang bermakna |
+| Tekan butang "uji" | Rosakkan kod sebentar, dan lihat ujian merah |
+| Berbunyi setiap kali anda membakar roti | Ujian yang bergantung pada masa atau susunan |
+| Akhirnya anda cabut baterinya | `#[ignore]` |
+| Satu di dapur, satu di bilik tidur | Unit test dan integration test |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → Test Asas & Assertions
-Bahagian 2  → Organisasi Test
-Bahagian 3  → Test Module & Visibility
-Bahagian 4  → Setup & Teardown
-Bahagian 5  → Test dengan Error (Result)
-Bahagian 6  → Async Tests
-Bahagian 7  → Integration Tests
-Bahagian 8  → Doc Tests
-Bahagian 9  → Mocking & Test Doubles
-Bahagian 10 → Mini Project: TDD KADA Service
-```
+| Bahagian | Soalan |
+|---|---|
+| 1–2 | Bagaimana menulis ujian, dan di mana meletakkannya? |
+| 3–4 | Bagaimana mengelakkan ulangan, dan mengelakkan ujian saling mengganggu? |
+| 5–6 | Ralat, panic, dan async |
+| 7–8 | Menguji dari luar: `tests/` dan contoh dalam dokumentasi |
+| 9 | Emel, jam, dan pelayan yang tidak boleh dipanggil dalam ujian |
+| 10 | Siapa menguji ujian anda? |
 
 ---
 
 # BAHAGIAN 1: Test Asas & Assertions 🧪
 
-## Test Paling Mudah
+Ujian ialah fungsi dengan `#[test]`, tanpa parameter. Ia **gagal jika panic** (atau memulangkan `Err`), dan lulus jika tidak. Itu sahaja peraturannya. `assert!` dan rakan-rakannya hanyalah cara yang kemas untuk panic.
+
+Mesej kegagalan akan dibaca oleh orang yang tidak ingat kod ini, mungkin anda. Bandingkan tiga bentuk:
 
 ```rust
-// src/lib.rs atau mana-mana fail .rs
-
-fn tambah(a: i32, b: i32) -> i32 {
-    a + b
+pub fn baca_umur(teks: &str) -> Result<u8, String> {
+    teks.parse().map_err(|_| format!("bukan umur: {teks}"))
 }
 
-fn bahagi(a: f64, b: f64) -> Option<f64> {
-    if b == 0.0 { None } else { Some(a / b) }
-}
-
-// Test module — konvensyen standard Rust
-#[cfg(test)]          // hanya compile semasa `cargo test`
-mod tests {
-    use super::*;     // import semua dari parent module
-
-    #[test]           // tandakan sebagai test function
-    fn test_tambah_asas() {
-        let hasil = tambah(2, 3);
-        assert_eq!(hasil, 5);
-    }
-
-    #[test]
-    fn test_tambah_negatif() {
-        assert_eq!(tambah(-2, 3), 1);
-        assert_eq!(tambah(-2, -3), -5);
-    }
-
-    #[test]
-    fn test_bahagi_normal() {
-        let hasil = bahagi(10.0, 2.0);
-        assert_eq!(hasil, Some(5.0));
-    }
-
-    #[test]
-    fn test_bahagi_dengan_sifar() {
-        let hasil = bahagi(10.0, 0.0);
-        assert_eq!(hasil, None);
-    }
-}
-```
-
----
-
-## Semua Assertion Macros
-
-```rust
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn demo_semua_assertions() {
-        let a = 5;
-        let b = 10;
-        let v = vec![1, 2, 3];
-        let nama = "Ali Ahmad";
-
-        // ── assert! — boolean condition ───────────────────────
-        assert!(a > 0);
-        assert!(v.len() == 3);
-        assert!(!v.is_empty());
-
-        // Dengan mesej custom:
-        assert!(a > 0, "a mestilah positif, dapat: {}", a);
-
-        // ── assert_eq! — equal ────────────────────────────────
-        assert_eq!(a, 5);
-        assert_eq!(v.len(), 3);
-        assert_eq!("hello".to_uppercase(), "HELLO");
-
-        // Dengan mesej:
-        assert_eq!(a, 5, "a mestilah 5, dapat: {}", a);
-
-        // ── assert_ne! — not equal ────────────────────────────
-        assert_ne!(a, b);
-        assert_ne!(v.len(), 0);
-
-        // ── Perbandingan nombor float ─────────────────────────
-        // JANGAN guna assert_eq! untuk float!
-        let f = 0.1 + 0.2;
-        // assert_eq!(f, 0.3); // GAGAL! 0.30000000000000004
-
-        // Cara betul:
-        let epsilon = 1e-10;
-        assert!((f - 0.3).abs() < epsilon, "Float tidak sama: {} != 0.3", f);
-
-        // ── assert dengan Pattern ─────────────────────────────
-        let opt: Option<i32> = Some(42);
-        assert!(opt.is_some());
-        assert_eq!(opt.unwrap(), 42);
-
-        // Pattern matching dalam assert:
-        assert!(matches!(opt, Some(n) if n > 0));
-        assert!(matches!(v.first(), Some(&1)));
-
-        // ── String assertions ─────────────────────────────────
-        assert!(nama.contains("Ali"));
-        assert!(nama.starts_with("Ali"));
-        assert!(nama.ends_with("Ahmad"));
-        assert_eq!(nama.len(), 9);
-    }
-
-    // ── should_panic ──────────────────────────────────────────
-    #[test]
-    #[should_panic]
-    fn test_yang_patut_panic() {
-        let v: Vec<i32> = vec![];
-        let _ = v[0]; // panic! index out of bounds
+    fn a_bisu() {
+        assert!(baca_umur("300") == Ok(30));
     }
 
     #[test]
-    #[should_panic(expected = "bahagi dengan sifar")]
-    fn test_panic_dengan_mesej() {
-        panic!("ralat: bahagi dengan sifar");
-        // expected = substring yang perlu ada dalam panic message
+    fn b_menunjukkan_nilai() {
+        assert_eq!(baca_umur("300"), Ok(30));
     }
 
-    // ── ignore ────────────────────────────────────────────────
     #[test]
-    #[ignore = "Lambat — jalankan hanya bila perlu: cargo test -- --ignored"]
-    fn test_yang_lambat() {
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        assert!(true);
+    fn c_corak() {
+        let hasil = baca_umur("300");
+        assert!(matches!(hasil, Ok(18..)), "dapat {hasil:?}");
     }
 }
 ```
 
----
+```text
+running 3 tests
+test tests::a_bisu ... FAILED
+test tests::b_menunjukkan_nilai ... FAILED
+test tests::c_corak ... FAILED
 
-## Jalankan Test
+failures:
 
-```bash
-# Jalankan semua test
-cargo test
+---- tests::a_bisu stdout ----
 
-# Jalankan test tertentu (nama mengandungi "tambah")
-cargo test tambah
+thread 'tests::a_bisu' (…) panicked at src\lib.rs:11:9:
+assertion failed: baca_umur("300") == Ok(30)
 
-# Jalankan test dalam modul tertentu
-cargo test tests::
+---- tests::b_menunjukkan_nilai stdout ----
 
-# Jalankan test yang di-ignore
-cargo test -- --ignored
+thread 'tests::b_menunjukkan_nilai' (…) panicked at src\lib.rs:16:9:
+assertion `left == right` failed
+  left: Err("bukan umur: 300")
+ right: Ok(30)
 
-# Jalankan satu thread (untuk test yang tidak thread-safe)
-cargo test -- --test-threads=1
+---- tests::c_corak stdout ----
 
-# Tunjukkan output println! dalam test (biasanya disembunyi)
-cargo test -- --nocapture
+thread 'tests::c_corak' (…) panicked at src\lib.rs:22:9:
+dapat Err("bukan umur: 300")
 
-# Jalankan dan tunjukkan semua
-cargo test -- --nocapture --test-threads=1
-
-# Output terperinci
-cargo test -- --test-threads=1 -q  # quiet
-cargo test -- --test-threads=1 -v  # verbose (show semua test)
-
-# Test integration sahaja
-cargo test --test nama_fail
-
-# Test unit sahaja (exclude integration)
-cargo test --lib
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out
 ```
 
----
+| Mahu periksa | Tulis |
+|---|---|
+| nilai tepat | `assert_eq!(hasil, jangkaan)` |
+| nilai tidak sama | `assert_ne!(a, b)` |
+| syarat | `assert!(syarat, "mesej dengan {nilai:?}")` |
+| corak | `assert!(matches!(x, Corak), "dapat {x:?}")`, atau `std::assert_matches!(x, Corak)` (diuji pada 1.100.1) |
+| wang | nombor bulat dalam sen, dan `assert_eq!` |
+| `f64` daripada pengiraan | `assert!((hasil - 0.9).abs() < 1e-9, "dapat {hasil}")` |
+
+`(0.1 + 0.2) * 3.0` ialah `0.9000000000000001`, jadi `assert_eq!(…, 0.9)` gagal. Itu bukan masalah ujian. Ia memberitahu anda bahawa `f64` jenis yang salah untuk wang.
 
 ## 🧠 Brain Teaser #1
 
-Kenapa test ini mungkin gagal walaupun logik kelihatan betul?
+`diskaun` belum ditulis pun. Berapa ujian yang merah?
 
 ```rust
-#[test]
-fn test_float_sama() {
-    let hasil = (0.1 + 0.2) * 3.0;
-    let dijangka = 0.9;
-    assert_eq!(hasil, dijangka);
+/// Diskaun 10%.
+pub fn diskaun(sen: u32) -> u32 {
+    sen // TODO
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tidak_melebihi_asal() {
+        assert!(diskaun(1_000) <= 1_000);
+    }
+
+    #[test]
+    fn semua_harga_turun() {
+        let harga: Vec<u32> = Vec::new(); // TODO: muat senarai harga
+        for h in harga {
+            assert!(diskaun(h) < h);
+        }
+    }
+
+    #[test]
+    fn dalam_thread() {
+        std::thread::spawn(|| assert_eq!(diskaun(1_000), 900));
+    }
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
+```text
+running 3 tests
+test tests::dalam_thread ... ok
+test tests::semua_harga_turun ... ok
+test tests::tidak_melebihi_asal ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
-GAGAL kerana floating point precision!
-(0.1 + 0.2) = 0.30000000000000004 (bukan 0.3 tepat)
-(0.30000000000000004) * 3.0 = 0.9000000000000001
 
-Cara betul:
-#[test]
-fn test_float_sama_betul() {
-    let hasil = (0.1 + 0.2) * 3.0;
-    let dijangka = 0.9;
-    let epsilon = 1e-10;
-
-    assert!(
-        (hasil - dijangka).abs() < epsilon,
-        "Dijangka {}, dapat {}",
-        dijangka, hasil
-    );
-}
-
-Atau guna crate `approx`:
-use approx::assert_relative_eq;
-assert_relative_eq!(hasil, dijangka, epsilon = 1e-10);
-
-Atau guna Decimal (rust_decimal):
-// Decimal tidak ada floating point issue!
-use rust_decimal_macros::dec;
-assert_eq!(dec!(0.1) + dec!(0.2), dec!(0.3)); // BERJAYA!
-
-Pelajaran: Jangan guna == untuk float dalam test!
-```
+Tiada. Yang pertama terlalu longgar. Yang kedua mengulang sifar kali. Yang ketiga panic dalam thread lain yang tidak pernah ditunggu: `join().unwrap()` atau `thread::scope` akan membawanya pulang. Ketiga-tiganya nampak seperti ujian semasa code review.
 </details>
 
 ---
 
 # BAHAGIAN 2: Organisasi Test 📁
 
-## Konvensyen Fail & Modul
+| Tempat | Nampak | Guna untuk |
+|---|---|---|
+| `mod tests` dalam fail yang sama | semua, termasuk yang private | logik kecil, kes sempadan |
+| `tests/*.rs` | hanya `pub` | aliran penuh, seperti pengguna crate anda |
+| contoh dalam `///` | hanya `pub` | dokumentasi yang tidak boleh berbohong |
 
-```
-projek/
-├── src/
-│   ├── lib.rs              ← unit tests di sini (#[cfg(test)] mod tests)
-│   ├── main.rs             ← unit tests juga boleh di sini
-│   ├── pekerja.rs          ← unit tests dalam fail yang sama
-│   ├── kehadiran.rs
-│   └── utils.rs
-├── tests/                  ← integration tests (akses crate seperti pengguna)
-│   ├── test_pekerja.rs
-│   ├── test_kehadiran.rs
-│   └── common/
-│       └── mod.rs          ← shared test helpers
-└── benches/                ← benchmarks (nightly sahaja)
-    └── bench_main.rs
-```
+`#[cfg(test)]` bermaksud module itu tidak dikompil dalam `cargo build`. Kosnya sifar dalam program sebenar. Kesan sampingannya: `cargo check` biasa juga tidak melihatnya. Guna `cargo check --tests` atau `cargo clippy --all-targets`.
 
-## Unit Test dalam Fail yang Sama
+**Nama ujian ialah ayat.** `percuma_bermula_tepat_seratus_ringgit` sudah menerangkan kegagalan sebelum anda membuka fail. `test_1` tidak. Awalan `test_` tidak perlu: outputnya sudah bermula dengan `test tests::`.
 
-```rust
-// src/pekerja.rs
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Pekerja {
-    pub id:       u32,
-    pub nama:     String,
-    pub gaji:     f64,
-    pub aktif:    bool,
-}
-
-impl Pekerja {
-    pub fn baru(id: u32, nama: &str, gaji: f64) -> Self {
-        Pekerja { id, nama: nama.into(), gaji, aktif: true }
-    }
-
-    pub fn gaji_dengan_naik(&self, peratus: f64) -> f64 {
-        self.gaji * (1.0 + peratus / 100.0)
-    }
-
-    pub fn adalah_layak_bonus(&self) -> bool {
-        self.aktif && self.gaji < 5000.0
-    }
-}
-
-// Unit tests untuk Pekerja — DALAM fail yang sama
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // ── Helper untuk buat data test ──────────────────────────
-    fn pekerja_contoh() -> Pekerja {
-        Pekerja::baru(1, "Ali Ahmad", 4500.0)
-    }
-
-    // ── Test asas ─────────────────────────────────────────────
-    #[test]
-    fn test_buat_pekerja() {
-        let p = pekerja_contoh();
-        assert_eq!(p.id, 1);
-        assert_eq!(p.nama, "Ali Ahmad");
-        assert_eq!(p.gaji, 4500.0);
-        assert!(p.aktif);
-    }
-
-    #[test]
-    fn test_gaji_naik_10_peratus() {
-        let p = pekerja_contoh();
-        let gaji_baru = p.gaji_dengan_naik(10.0);
-        assert_eq!(gaji_baru, 4950.0);
-    }
-
-    #[test]
-    fn test_gaji_naik_sifar_peratus() {
-        let p = pekerja_contoh();
-        assert_eq!(p.gaji_dengan_naik(0.0), p.gaji);
-    }
-
-    #[test]
-    fn test_layak_bonus_aktif_gaji_rendah() {
-        let p = pekerja_contoh(); // gaji 4500, aktif
-        assert!(p.adalah_layak_bonus());
-    }
-
-    #[test]
-    fn test_tidak_layak_bonus_tidak_aktif() {
-        let mut p = pekerja_contoh();
-        p.aktif = false;
-        assert!(!p.adalah_layak_bonus());
-    }
-
-    #[test]
-    fn test_tidak_layak_bonus_gaji_tinggi() {
-        let p = Pekerja::baru(2, "Ketua", 6000.0);
-        assert!(!p.adalah_layak_bonus());
-    }
-
-    // ── Test edge cases ───────────────────────────────────────
-    #[test]
-    fn test_nama_kosong() {
-        let p = Pekerja::baru(1, "", 4500.0);
-        assert_eq!(p.nama, "");
-    }
-
-    #[test]
-    fn test_gaji_sifar() {
-        let p = Pekerja::baru(1, "Pelatih", 0.0);
-        assert_eq!(p.gaji_dengan_naik(10.0), 0.0);
-    }
-}
-```
+> ⚠️ Penapis yang tersilap eja ialah hijau. `cargo test dendaa` pada projek dengan lima ujian:
+>
+> ```text
+> running 0 tests
+> test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out
+> ```
+>
+> Kod keluarnya 0. Dalam skrip CI, baca bilangan ujian, bukan hanya warnanya.
 
 ---
 
 # BAHAGIAN 3: Test Helpers & Fixtures 🛠️
 
-## DRY dalam Test Code
+Sepuluh ujian, sepuluh `Pekerja { … }` dengan enam medan? Pembaca tidak tahu medan mana yang penting. Tiga alat untuk itu:
 
 ```rust
-// src/lib.rs
-
 #[derive(Debug, Clone, PartialEq)]
-pub struct Transaksi {
-    pub id:       u32,
-    pub amaun:    f64,
-    pub kategori: String,
-    pub diluluskan: bool,
+pub struct Pekerja {
+    pub nama: String,
+    pub gaji_sen: u32,
+    pub aktif: bool,
 }
 
-impl Transaksi {
-    pub fn baru(id: u32, amaun: f64, kategori: &str) -> Self {
-        Transaksi { id, amaun, kategori: kategori.into(), diluluskan: false }
-    }
-
-    pub fn luluskan(&mut self) {
-        self.diluluskan = true;
-    }
-
-    pub fn adalah_besar(&self) -> bool {
-        self.amaun > 10000.0
-    }
-}
-
-pub fn kira_jumlah_diluluskan(transaksi: &[Transaksi]) -> f64 {
-    transaksi.iter()
-        .filter(|t| t.diluluskan)
-        .map(|t| t.amaun)
-        .sum()
+/// Bonus RM500 untuk pekerja aktif bergaji bawah RM5,000.
+pub fn bonus(p: &Pekerja) -> u32 {
+    if p.aktif && p.gaji_sen <= 500_000 { 50_000 } else { 0 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // ── Test Fixtures ─────────────────────────────────────────
-    // Fungsi helper yang buat data test yang konsisten
-    fn buat_transaksi_kecil() -> Transaksi {
-        Transaksi::baru(1, 500.0, "Perjalanan")
+    // 1. Contoh yang sah. Setiap ujian hanya menyebut apa yang berbeza.
+    fn contoh() -> Pekerja {
+        Pekerja { nama: "Aina".into(), gaji_sen: 300_000, aktif: true }
     }
 
-    fn buat_transaksi_besar() -> Transaksi {
-        Transaksi::baru(2, 15000.0, "Peralatan")
-    }
-
-    fn buat_senarai_transaksi() -> Vec<Transaksi> {
-        vec![
-            { let mut t = Transaksi::baru(1, 500.0, "A"); t.luluskan(); t },
-            Transaksi::baru(2, 1000.0, "B"),  // tidak diluluskan
-            { let mut t = Transaksi::baru(3, 2500.0, "C"); t.luluskan(); t },
-        ]
-    }
-
-    // ── Tests menggunakan fixtures ────────────────────────────
-    #[test]
-    fn test_transaksi_kecil_bukan_besar() {
-        let t = buat_transaksi_kecil();
-        assert!(!t.adalah_besar());
+    // 2. Assertion sendiri. Kegagalan dilaporkan di baris pemanggil.
+    #[track_caller]
+    fn semak(p: Pekerja, jangkaan: u32) {
+        assert_eq!(bonus(&p), jangkaan, "untuk {p:?}");
     }
 
     #[test]
-    fn test_transaksi_besar_adalah_besar() {
-        let t = buat_transaksi_besar();
-        assert!(t.adalah_besar());
+    fn tidak_aktif_tiada_bonus() {
+        semak(Pekerja { aktif: false, ..contoh() }, 0);
     }
 
+    // 3. Jadual. Satu baris, satu kes.
     #[test]
-    fn test_jumlah_diluluskan() {
-        let senarai = buat_senarai_transaksi();
-        let jumlah = kira_jumlah_diluluskan(&senarai);
-        assert_eq!(jumlah, 3000.0); // 500 + 2500
-    }
-
-    #[test]
-    fn test_luluskan_transaksi() {
-        let mut t = buat_transaksi_kecil();
-        assert!(!t.diluluskan);
-        t.luluskan();
-        assert!(t.diluluskan);
-    }
-
-    // ── Parametric tests (manual) ─────────────────────────────
-    // Rust belum ada parametric test built-in, tapi boleh guna loop
-    #[test]
-    fn test_pelbagai_amaun_besar() {
-        let kes = [
-            (10001.0, true),
-            (10000.0, false), // tepat 10000 = tidak besar
-            (9999.0,  false),
-            (0.0,     false),
-            (f64::MAX, true),
-        ];
-
-        for (amaun, dijangka) in &kes {
-            let t = Transaksi::baru(1, *amaun, "Test");
-            assert_eq!(
-                t.adalah_besar(), *dijangka,
-                "Untuk amaun {}, dijangka adalah_besar={}", amaun, dijangka
-            );
+    fn had_gaji() {
+        for (gaji_sen, jangkaan) in [(499_999, 50_000), (500_000, 0), (500_001, 0)] {
+            semak(Pekerja { gaji_sen, ..contoh() }, jangkaan);
         }
     }
 }
 ```
+
+```text
+running 2 tests
+test tests::had_gaji ... FAILED
+test tests::tidak_aktif_tiada_bonus ... ok
+
+failures:
+
+---- tests::had_gaji stdout ----
+
+thread 'tests::had_gaji' (…) panicked at src\lib.rs:37:13:
+assertion `left == right` failed: untuk Pekerja { nama: "Aina", gaji_sen: 500000, aktif: true }
+  left: 50000
+ right: 0
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Jadual itu menemui sempadan yang salah, dan mesejnya memberitahu **kes yang mana**. Tanpa `"untuk {p:?}"`, anda hanya nampak `50000` dan `0`. Tanpa `#[track_caller]`, setiap kegagalan menunjuk ke dalam `semak`, bukan ke ujian yang memanggilnya.
+
+Jadual berhenti pada kes pertama yang gagal. Jika anda mahu semua kes dilaporkan, tulis ujian yang berasingan, atau guna crate seperti `rstest`.
 
 ---
 
 # BAHAGIAN 4: Setup & Teardown 🔄
 
-## Inisialisasi dan Pembersihan
+Tiada `@Before` atau `setUp`. Persediaan ialah pemanggilan fungsi. Pembersihan ialah `Drop`.
+
+## Ujian Berkongsi Satu Proses
 
 ```rust
-// Rust tiada @Before/@After seperti JUnit
-// Tapi ada pattern-pattern yang berfungsi:
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
-use std::sync::Once;
-use std::sync::Mutex;
+static NOMBOR: AtomicU32 = AtomicU32::new(0);
 
-// ── Cara 1: Setup dalam setiap test ───────────────────────────
+pub fn resit_baharu() -> u32 {
+    NOMBOR.fetch_add(1, SeqCst) + 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn setup() -> Vec<Pekerja> {
-        // Setup data untuk test
-        vec![
-            Pekerja::baru(1, "Ali", 4500.0),
-            Pekerja::baru(2, "Siti", 3800.0),
-        ]
-    }
-
-    fn teardown(data: &mut Vec<Pekerja>) {
-        // Cleanup (kalau ada state global, fail, DB dll)
-        data.clear();
+    #[test]
+    fn resit_pertama_ialah_satu() {
+        assert_eq!(resit_baharu(), 1);
     }
 
     #[test]
-    fn test_dengan_setup() {
-        let mut data = setup();     // setup
-
-        // Test
-        assert_eq!(data.len(), 2);
-        data.push(Pekerja::baru(3, "Amin", 5000.0));
-        assert_eq!(data.len(), 3);
-
-        teardown(&mut data);        // teardown
-        assert!(data.is_empty());
-    }
-
-    // ── Cara 2: RAII untuk auto-cleanup ──────────────────────
-    struct TestEnv {
-        data: Vec<Pekerja>,
-        fail_temp: Option<std::path::PathBuf>,
-    }
-
-    impl TestEnv {
-        fn baru() -> Self {
-            // Buat fail sementara untuk test
-            let laluan = std::path::PathBuf::from("/tmp/test_pekerja.csv");
-            std::fs::write(&laluan, "id,nama,gaji\n").unwrap();
-
-            TestEnv {
-                data: vec![Pekerja::baru(1, "Test", 4000.0)],
-                fail_temp: Some(laluan),
-            }
-        }
-    }
-
-    impl Drop for TestEnv {
-        fn drop(&mut self) {
-            // Auto-cleanup bila TestEnv keluar scope!
-            if let Some(laluan) = &self.fail_temp {
-                let _ = std::fs::remove_file(laluan);
-            }
-            println!("TestEnv dibersihkan!");
-        }
-    }
-
-    #[test]
-    fn test_dengan_raii_env() {
-        let env = TestEnv::baru();
-        // fail_temp wujud di sini
-
-        assert_eq!(env.data.len(), 1);
-
-        // env di-drop di sini → Drop dipanggil → fail_temp dipadam!
-    }
-
-    // ── Cara 3: Once untuk global setup ──────────────────────
-    static INISIALISASI: Once = Once::new();
-
-    fn inisialisasi_sekali() {
-        INISIALISASI.call_once(|| {
-            // Ini hanya dijalankan SEKALI walaupun banyak test panggil
-            println!("Global setup...");
-            // Init logging, database connection, dll
-        });
-    }
-
-    #[test]
-    fn test_a_dengan_global_setup() {
-        inisialisasi_sekali();
-        // ...
-    }
-
-    #[test]
-    fn test_b_dengan_global_setup() {
-        inisialisasi_sekali(); // tidak buat apa - sudah dijalankan
-        // ...
+    fn resit_bertambah() {
+        assert_eq!(resit_baharu(), 1);
+        assert_eq!(resit_baharu(), 2);
     }
 }
 ```
+
+```text
+running 2 tests
+test tests::resit_bertambah ... ok
+test tests::resit_pertama_ialah_satu ... FAILED
+
+failures:
+
+---- tests::resit_pertama_ialah_satu stdout ----
+
+thread 'tests::resit_pertama_ialah_satu' (…) panicked at src\lib.rs:15:9:
+assertion `left == right` failed
+  left: 3
+ right: 1
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Setiap ujian lulus apabila dijalankan bersendirian. Bersama-sama, sekurang-kurangnya satu mesti gagal, kerana `NOMBOR` milik kedua-duanya. Perhatikan: output ini sudah menggunakan `--test-threads=1`. **Satu thread tidak membersihkan keadaan yang dikongsi.** Ia hanya membuat kegagalan itu konsisten. Pembaikan sebenar ialah tidak berkongsi: jadikan kaunter itu medan dalam `struct`, dan beri setiap ujian miliknya sendiri.
+
+| Dikongsi oleh semua ujian | Ganti dengan |
+|---|---|
+| `static` yang berubah | nilai yang dihantar masuk |
+| pemboleh ubah persekitaran (`set_var` ialah `unsafe` dalam edition 2024) | closure pencari: [Config](config_management.md) |
+| fail dengan nama tetap | folder sementara, satu setiap ujian |
+| jadual pangkalan data | transaksi yang di-rollback, atau skema sendiri |
+| jam sistem | masa sebagai parameter: [Bahagian 9](#bahagian-9-mocking--test-doubles-) |
+
+## Pembersihan yang Tetap Berjalan
+
+`teardown()` di baris terakhir **tidak berjalan** apabila assertion di atasnya gagal, iaitu tepat ketika anda memerlukannya. `Drop` tetap berjalan semasa panic. Untuk fail, crate `tempfile` sudah menulisnya:
+
+```rust
+use std::path::Path;
+use std::{fs, io};
+
+pub fn simpan(folder: &Path, isi: &str) -> io::Result<()> {
+    fs::write(folder.join("laporan.csv"), isi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn laporan_ditulis() -> io::Result<()> {
+        let folder = tempfile::tempdir()?; // unik; dipadam semasa drop
+        simpan(folder.path(), "Aina,3000")?;
+        assert_eq!(fs::read_to_string(folder.path().join("laporan.csv"))?, "Aina,3000");
+        Ok(())
+    }
+}
+```
+
+```text
+running 1 test
+test tests::laporan_ditulis ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+`cargo add --dev tempfile`. Perhatikan `simpan` menerima folder, dan tidak menentukannya sendiri. Kod yang menulis ke `/tmp/laporan.csv` tidak selamat diuji serentak, dan biasanya gagal pada Windows (folder itu tidak wujud). Guard sendiri: [Drop & Lifecycle](drop_lifecycle.md#bab-8-guard-pattern-).
 
 ---
 
 # BAHAGIAN 5: Test dengan Error (Result) 🚨
 
-## Test yang Return Result
-
 ```rust
-use std::num::ParseIntError;
-
-fn parse_id(s: &str) -> Result<u32, ParseIntError> {
-    s.parse::<u32>()
+#[derive(Debug, PartialEq)]
+pub enum Ralat {
+    Kosong,
+    BukanNombor,
+    MelebihiHad(u32),
 }
 
-fn baca_gaji(s: &str) -> Result<f64, String> {
-    let gaji: f64 = s.parse().map_err(|_| format!("'{}' bukan nombor sah", s))?;
-    if gaji < 0.0 { return Err("Gaji tidak boleh negatif".into()); }
-    Ok(gaji)
+/// Kuantiti, paling banyak 99.
+pub fn kuantiti(teks: &str) -> Result<u32, Ralat> {
+    if teks.is_empty() {
+        return Err(Ralat::Kosong);
+    }
+    let n = teks.parse().map_err(|_| Ralat::BukanNombor)?;
+    if n > 99 { Err(Ralat::MelebihiHad(n)) } else { Ok(n) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // ── Test yang return Result ────────────────────────────────
-    // Kalau return Err, test GAGAL dengan mesej yang jelas
     #[test]
-    fn test_parse_id_sah() -> Result<(), ParseIntError> {
-        let id = parse_id("42")?;
-        assert_eq!(id, 42);
+    fn a_ada_ralat() {
+        assert!(kuantiti("seratus").is_err()); // mahu menguji had 99
+    }
+
+    #[test]
+    fn b_ralat_yang_betul() {
+        assert_eq!(kuantiti("100"), Err(Ralat::MelebihiHad(100)));
+    }
+
+    #[test]
+    fn c_dengan_tanda_soal() -> Result<(), Ralat> {
+        assert_eq!(kuantiti("9")? + kuantiti("1")?, 10);
         Ok(())
     }
 
     #[test]
-    fn test_parse_id_tidak_sah() {
-        let hasil = parse_id("abc");
-        assert!(hasil.is_err());
-    }
-
-    // ── Cara check specific error ─────────────────────────────
-    #[test]
-    fn test_gaji_negatif() {
-        let hasil = baca_gaji("-100");
-        assert_eq!(hasil, Err("Gaji tidak boleh negatif".into()));
+    #[should_panic]
+    fn d_mana_mana_panic() {
+        let had: u32 = "99 unit".parse().unwrap(); // tersilap di sini
+        assert!(kuantiti("100").unwrap() <= had);
     }
 
     #[test]
-    fn test_gaji_bukan_nombor() {
-        let hasil = baca_gaji("abc");
-        assert!(hasil.is_err());
-        let e = hasil.unwrap_err();
-        assert!(e.contains("bukan nombor sah"), "Mesej ralat: {}", e);
-    }
-
-    // ── unwrap_err dan expect_err ─────────────────────────────
-    #[test]
-    fn test_dengan_unwrap_err() {
-        let ralat = baca_gaji("xyz").unwrap_err();
-        assert!(ralat.contains("xyz"));
-    }
-
-    // ── Test untuk thiserror errors ──────────────────────────
-    #[derive(Debug, PartialEq, thiserror::Error)]
-    enum AppError {
-        #[error("Tidak dijumpai: {0}")]
-        TidakJumpai(String),
-        #[error("Nilai tidak sah: {0}")]
-        TidakSah(String),
-    }
-
-    fn cari_pekerja(id: u32) -> Result<String, AppError> {
-        match id {
-            1 => Ok("Ali".into()),
-            _ => Err(AppError::TidakJumpai(format!("ID {}", id))),
-        }
-    }
-
-    #[test]
-    fn test_cari_berjaya() -> Result<(), AppError> {
-        let nama = cari_pekerja(1)?;
-        assert_eq!(nama, "Ali");
-        Ok(())
-    }
-
-    #[test]
-    fn test_cari_tidak_jumpa() {
-        let hasil = cari_pekerja(999);
-        assert!(matches!(
-            hasil,
-            Err(AppError::TidakJumpai(m)) if m.contains("999")
-        ));
+    #[should_panic(expected = "MelebihiHad")]
+    fn e_panic_yang_dijangka() {
+        let had: u32 = "99 unit".parse().unwrap();
+        assert!(kuantiti("100").unwrap() <= had);
     }
 }
 ```
+
+```text
+running 5 tests
+test tests::a_ada_ralat ... ok
+test tests::b_ralat_yang_betul ... ok
+test tests::c_dengan_tanda_soal ... ok
+test tests::d_mana_mana_panic - should panic ... ok
+test tests::e_panic_yang_dijangka - should panic ... FAILED
+
+failures:
+
+---- tests::e_panic_yang_dijangka stdout ----
+
+thread 'tests::e_panic_yang_dijangka' (…) panicked at src\lib.rs:47:42:
+called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }
+note: panic did not contain expected string
+      panic message: "called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }"
+ expected substring: "MelebihiHad"
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+`a` dan `d` hijau atas sebab yang salah. `a` tidak pernah sampai ke had 99. `d` panic pada baris persediaannya sendiri. `e` menulis kesilapan yang sama, dan `expected` menangkapnya.
+
+- **Bandingkan varian**, bukan `is_err()`. Untuk itu, ralat anda perlu `#[derive(Debug, PartialEq)]`. Jika tidak boleh (contohnya ia mengandungi `io::Error`), guna `matches!`.
+- **`should_panic` sentiasa dengan `expected`.** Ia substring, jadi pilih bahagian yang tidak mudah berubah.
+- **`-> Result`** menjadikan persediaan yang panjang kemas. Kelemahannya: kegagalan melalui `?` tidak menunjukkan nombor baris. `unwrap()` menunjukkannya.
 
 ---
 
@@ -714,737 +559,937 @@ mod tests {
 tokio = { version = "1", features = ["full", "test-util"] }
 ```
 
+`#[tokio::test]` memberi setiap ujian runtime sendiri. Tiga ujian ini hijau, dan hanya satu daripadanya jujur:
+
 ```rust
-// Fungsi async yang perlu di-test
-async fn dapatkan_data(id: u32) -> Result<String, String> {
-    tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
-    if id == 0 { return Err("ID tidak sah".into()); }
-    Ok(format!("Data untuk ID {}", id))
+use std::time::Duration;
+
+pub async fn peringatan() -> &'static str {
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    "sudah sejam"
 }
 
-async fn proses_semua(ids: Vec<u32>) -> Vec<Result<String, String>> {
-    let mut hasil = Vec::new();
-    for id in ids {
-        hasil.push(dapatkan_data(id).await);
-    }
-    hasil
+pub async fn semak_pelayan() {
+    panic!("pelayan mati");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // ── Async test dengan #[tokio::test] ──────────────────────
-    #[tokio::test]
-    async fn test_async_berjaya() {
-        let hasil = dapatkan_data(1).await;
-        assert_eq!(hasil, Ok("Data untuk ID 1".into()));
-    }
-
-    #[tokio::test]
-    async fn test_async_gagal() {
-        let hasil = dapatkan_data(0).await;
-        assert!(hasil.is_err());
-        assert_eq!(hasil.unwrap_err(), "ID tidak sah");
-    }
-
-    // ── Async test yang return Result ─────────────────────────
-    #[tokio::test]
-    async fn test_async_result() -> Result<(), String> {
-        let hasil = dapatkan_data(42).await?;
-        assert!(hasil.contains("42"));
-        Ok(())
-    }
-
-    // ── Test timeout ──────────────────────────────────────────
-    #[tokio::test(flavor = "current_thread")]  // single-threaded runtime
-    async fn test_dengan_timeout() {
-        let hasil = tokio::time::timeout(
-            tokio::time::Duration::from_millis(100),
-            dapatkan_data(1)
-        ).await;
-
-        assert!(hasil.is_ok(), "Test timeout!");
-        assert_eq!(hasil.unwrap(), Ok("Data untuk ID 1".into()));
-    }
-
-    // ── Test concurrent ───────────────────────────────────────
-    #[tokio::test]
-    async fn test_proses_serentak() {
-        let ids = vec![1, 2, 3, 4, 5];
-        let hasil = proses_semua(ids).await;
-        assert_eq!(hasil.len(), 5);
-        assert!(hasil.iter().all(|r| r.is_ok()));
-    }
-
-    // ── Guna tokio::time::pause untuk test masa ───────────────
-    #[tokio::test]
-    async fn test_dengan_masa_palsu() {
-        tokio::time::pause(); // hentikan masa sebenar
-
+    #[tokio::test(start_paused = true)]
+    async fn sejam_dalam_sekelip_mata() {
         let mula = tokio::time::Instant::now();
+        assert_eq!(peringatan().await, "sudah sejam");
+        assert_eq!(mula.elapsed(), Duration::from_secs(3600));
+    }
 
-        tokio::time::advance(tokio::time::Duration::from_secs(5)).await;
+    #[tokio::test]
+    async fn task_yang_tidak_ditunggu() {
+        tokio::spawn(semak_pelayan());
+    }
 
-        let berlalu = mula.elapsed();
-        assert!(berlalu >= tokio::time::Duration::from_secs(5));
-        // Berlaku "seketika" walaupun ada 5 saat!
+    #[tokio::test]
+    async fn terlupa_await() {
+        let _ = semak_pelayan();
     }
 }
 ```
+
+```text
+running 3 tests
+test tests::sejam_dalam_sekelip_mata ... ok
+test tests::task_yang_tidak_ditunggu ... ok
+test tests::terlupa_await ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+- `start_paused` menggunakan jam palsu Tokio. Apabila semua task menunggu, jam itu melompat ke hadapan. Ia tidak mempengaruhi `std::time::Instant`.
+- Task yang di-*spawn* mungkin belum sempat berjalan apabila ujian tamat. Jika sempat pun, panicnya tinggal dalam `JoinHandle`. Tulis `handle.await.unwrap()`.
+- Tanpa `let _ =`, compiler memberi amaran tentang `.await` yang tertinggal. Dengan `let _ =`, compiler diam, tetapi `cargo clippy --all-targets` memberi amaran (`let_underscore_future`). Tambah `-- -D warnings` dalam CI supaya amaran itu menjadi merah. Tanpa `--all-targets`, clippy tidak membaca kod ujian.
+
+`sleep(200ms)` "supaya task sempat siap" ialah ujian rapuh. Tunggu isyarat, bukan masa. Contohnya, mock async, dan runtime multi-thread: [Async Rust Guide](async_rust_guide.md#10-testing-async-rust).
 
 ---
 
 # BAHAGIAN 7: Integration Tests 🔗
 
-## Test yang Akses Crate Seperti Pengguna
+Setiap fail dalam `tests/` ialah **crate berasingan** yang menggunakan library anda dari luar. Projek kecil ini, `potong`, ada library, program, dan dua cara mengujinya:
 
-```rust
-// tests/test_sistem_pekerja.rs
-// (fail dalam folder /tests - bukan dalam src/)
+**`src/lib.rs`**
 
-// Import crate yang ditest
-use nama_crate::{Pekerja, SistemPekerja, KonfigSistem};
-
-// Helper untuk integration test
-mod common;  // tests/common/mod.rs
-
-// ── Integration test ──────────────────────────────────────────
-
-#[test]
-fn test_workflow_pekerja_penuh() {
-    // Setup
-    let konfig = KonfigSistem::default();
-    let mut sistem = SistemPekerja::baru(konfig);
-
-    // Buat pekerja
-    let id = sistem.tambah_pekerja("Ali Ahmad", 4500.0).unwrap();
-    assert!(id > 0);
-
-    // Cari pekerja
-    let p = sistem.cari(id).unwrap();
-    assert_eq!(p.nama, "Ali Ahmad");
-
-    // Kemaskini
-    sistem.kemaskini_gaji(id, 5000.0).unwrap();
-    let p_kemas = sistem.cari(id).unwrap();
-    assert_eq!(p_kemas.gaji, 5000.0);
-
-    // Padam
-    sistem.padam(id).unwrap();
-    assert!(sistem.cari(id).is_none());
-}
-
-// tests/common/mod.rs
-pub fn buat_sistem_test() -> SistemPekerja {
-    let konfig = KonfigSistem {
-        pangkalan_data: ":memory:".into(), // SQLite in-memory
-        ..Default::default()
-    };
-    SistemPekerja::baru(konfig)
-}
-
-pub fn isi_data_test(sistem: &mut SistemPekerja) {
-    sistem.tambah_pekerja("Ali", 4500.0).unwrap();
-    sistem.tambah_pekerja("Siti", 3800.0).unwrap();
-    sistem.tambah_pekerja("Amin", 5000.0).unwrap();
+```rust,ignore
+pub fn ringkas(teks: &str, had: usize) -> String {
+    if teks.chars().count() <= had {
+        return teks.to_string();
+    }
+    teks.chars().take(had).chain(['…']).collect()
 }
 ```
+
+**`src/main.rs`**
+
+```rust,ignore
+fn main() {
+    let Some(teks) = std::env::args().nth(1) else {
+        eprintln!("guna: potong <teks>");
+        std::process::exit(2);
+    };
+    println!("{}", potong::ringkas(&teks, 5));
+}
+```
+
+**`tests/common/mod.rs`**
+
+```rust,ignore
+use std::process::{Command, Output};
+
+/// Jalankan program sebenar yang baru dibina oleh Cargo.
+pub fn jalankan(hujah: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_potong")).args(hujah).output().unwrap()
+}
+```
+
+**`tests/cli.rs`**
+
+```rust,ignore
+mod common;
+
+#[test]
+fn library_dari_luar() {
+    assert_eq!(potong::ringkas("beras", 5), "beras");
+    assert_eq!(potong::ringkas("berasa", 5), "beras…");
+}
+
+#[test]
+fn tanpa_hujah_keluar_dengan_kod_2() {
+    let hasil = common::jalankan(&[]);
+    assert_eq!(hasil.status.code(), Some(2));
+    assert!(hasil.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&hasil.stderr).contains("guna:"));
+}
+```
+
+`cargo test --test cli`:
+
+```text
+running 2 tests
+test library_dari_luar ... ok
+test tanpa_hujah_keluar_dengan_kod_2 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+- **`tests/common/mod.rs`**, bukan `tests/common.rs`. Yang kedua dianggap fail ujian sendiri, dan muncul sebagai `running 0 tests`.
+- **`CARGO_BIN_EXE_<nama>`** diisi oleh Cargo semasa compile. Anda menguji kod keluar dan stderr yang sebenar.
+- **`#[cfg(test)]` dalam library tidak dilihat dari sini** ([Ralat 4](#ralat-4-pembantu-cfgtest-dipanggil-dari-tests)). Library itu dikompil seperti biasa.
+- Kod dalam `main.rs` tidak boleh diimport. Pindahkan logik ke `lib.rs`: [Modules](modules_project_structure.md#bab-7-crate--library-vs-binary-).
 
 ---
 
 # BAHAGIAN 8: Doc Tests 📖
 
-## Test dalam Dokumentasi
+Contoh dalam `///` dikompil dan dijalankan sebagai program kecil yang berasingan:
 
 ```rust
-/// Kira jumlah elemen dalam slice.
-///
-/// # Examples
+/// Denda dalam sen, daripada bilangan hari lewat.
 ///
 /// ```
-/// let v = vec![1, 2, 3, 4, 5];
-/// assert_eq!(nama_crate::kira_jumlah(&v), 15);
+/// use perpustakaan::denda;
+///
+/// assert_eq!(denda("4")?, 80);
+/// # Ok::<(), std::num::ParseIntError>(())
 /// ```
 ///
-/// Slice kosong:
-/// ```
-/// let kosong: Vec<i32> = vec![];
-/// assert_eq!(nama_crate::kira_jumlah(&kosong), 0);
-/// ```
-pub fn kira_jumlah(v: &[i32]) -> i32 {
-    v.iter().sum()
-}
-
-/// Cari nilai dalam slice.
-///
-/// Returns `Some(index)` kalau dijumpai, `None` kalau tidak.
-///
-/// # Examples
-///
-/// ```
-/// let v = vec!["ali", "siti", "amin"];
-/// assert_eq!(nama_crate::cari(&v, "siti"), Some(1));
-/// assert_eq!(nama_crate::cari(&v, "zara"), None);
-/// ```
-///
-/// # Panics
-///
-/// Tidak akan panic dalam keadaan biasa.
-///
-/// # Doc test yang menunjukkan error (should panic):
+/// Teks yang bukan nombor ialah ralat:
 ///
 /// ```should_panic
-/// let v: Vec<i32> = vec![];
-/// let _ = v[0]; // Index out of bounds!
+/// perpustakaan::denda("empat").unwrap();
 /// ```
 ///
-/// ```compile_fail
-/// let x: i32 = "bukan nombor"; // Ini tidak akan compile
-/// ```
+/// Hari mesti teks:
 ///
-/// ```no_run
-/// // Ini hanya compile, tidak dijalankan (guna untuk I/O)
-/// let kandungan = std::fs::read_to_string("fail.txt").unwrap();
+/// ```compile_fail,E0308
+/// perpustakaan::denda(4);
 /// ```
-pub fn cari<T: PartialEq>(v: &[T], cari: &T) -> Option<usize> {
-    v.iter().position(|x| x == cari)
+pub fn denda(hari: &str) -> Result<u32, std::num::ParseIntError> {
+    Ok(hari.parse::<u32>()? * 20)
 }
 ```
 
-```bash
-# Jalankan doc tests sahaja
-cargo test --doc
+```text
+running 2 tests
+test src\lib.rs - denda (line 12) - should panic ... ok
+test src\lib.rs - denda (line 3) ... ok
 
-# Jalankan semua (unit + integration + doc)
-cargo test
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 ```
+
+(Contoh `compile_fail` berjalan dalam kumpulan berasingan di bawahnya, dan lulus juga.)
+
+| Tulis | Kesan |
+|---|---|
+| ` ``` ` | compile dan jalankan |
+| ` ```no_run ` | compile sahaja: rangkaian, fail, gelung selamanya |
+| ` ```should_panic ` | mesti panic |
+| ` ```compile_fail,E0308 ` | mesti gagal compile. Pada stable, kodnya **tidak** diperiksa: `E0277` di sini pun hijau |
+| ` ```ignore ` | langsung tidak diperiksa. Pilihan terakhir |
+| ` ```text ` | bukan Rust |
+| baris yang bermula dengan `# ` | dijalankan, tetapi disembunyikan dalam dokumentasi |
+
+Contoh itu perlu `use` nama crate anda, seperti pengguna sebenar ([Ralat 5](#ralat-5-doc-test-tanpa-use)). Doc test hanya untuk library, dan `cargo test --all-targets` melangkaunya: [Cargo](cargo.md#doc-tests).
 
 ---
 
 # BAHAGIAN 9: Mocking & Test Doubles 🎭
 
-## Mocking tanpa Crate
+Ujian tidak patut menghantar emel sebenar, atau menunggu hari Isnin. Kod yang boleh diuji **menerima** dunia luar sebagai hujah. Selalunya, closure sudah cukup:
 
 ```rust
-// Rust tidak ada mocking framework built-in
-// Cara paling idiomatic: gunakan TRAIT
+use std::time::{Duration, SystemTime};
 
-// ── Trait untuk dependency ────────────────────────────────────
-pub trait PenyimpanPekerja {
-    fn simpan(&mut self, pekerja: &Pekerja) -> Result<u32, String>;
-    fn cari(&self, id: u32) -> Option<Pekerja>;
-    fn padam(&mut self, id: u32) -> bool;
-}
-
-// ── Implementasi sebenar ──────────────────────────────────────
-pub struct DbPekerja {
-    pub pool: sqlx::MySqlPool,
-}
-
-impl PenyimpanPekerja for DbPekerja {
-    fn simpan(&mut self, pekerja: &Pekerja) -> Result<u32, String> {
-        // Query DB sebenar...
-        todo!()
-    }
-    fn cari(&self, id: u32) -> Option<Pekerja> { todo!() }
-    fn padam(&mut self, id: u32) -> bool { todo!() }
-}
-
-// ── Service yang bergantung pada trait ──────────────────────
-pub struct PekerjaService<S: PenyimpanPekerja> {
-    pub simpanan: S,
-}
-
-impl<S: PenyimpanPekerja> PekerjaService<S> {
-    pub fn baru(simpanan: S) -> Self { PekerjaService { simpanan } }
-
-    pub fn daftar_pekerja_baru(&mut self, nama: &str, gaji: f64) -> Result<Pekerja, String> {
-        if nama.trim().is_empty() {
-            return Err("Nama tidak boleh kosong".into());
+/// Cuba sehingga 3 kali. Pulangkan nombor rujukan, atau ralat terakhir.
+pub fn bayar(
+    sen: u32,
+    mut caj: impl FnMut(u32) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut hasil = caj(sen);
+    for _ in 0..2 {
+        if hasil.is_ok() {
+            break;
         }
-        if gaji < 0.0 {
-            return Err("Gaji tidak boleh negatif".into());
-        }
-        let p = Pekerja::baru(0, nama, gaji);
-        let id = self.simpanan.simpan(&p)?;
-        Ok(Pekerja { id, ..p })
+        hasil = caj(sen);
     }
+    hasil
 }
 
-// ── Test double (mock) ────────────────────────────────────────
+/// Kod OTP sah selama 5 minit.
+pub fn otp_sah(dicipta: SystemTime, sekarang: SystemTime) -> bool {
+    sekarang.duration_since(dicipta).is_ok_and(|umur| umur <= Duration::from_secs(300))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
-    // In-memory implementation untuk test
-    struct MockPenyimpan {
-        data:     HashMap<u32, Pekerja>,
-        id_seter: u32,
-        // Boleh tambah untuk track calls
-        simpan_dipanggil: u32,
-    }
-
-    impl MockPenyimpan {
-        fn baru() -> Self {
-            MockPenyimpan {
-                data:             HashMap::new(),
-                id_seter:         0,
-                simpan_dipanggil: 0,
-            }
-        }
-    }
-
-    impl PenyimpanPekerja for MockPenyimpan {
-        fn simpan(&mut self, pekerja: &Pekerja) -> Result<u32, String> {
-            self.id_seter += 1;
-            self.simpan_dipanggil += 1;
-            let id = self.id_seter;
-            self.data.insert(id, Pekerja { id, ..pekerja.clone() });
-            Ok(id)
-        }
-
-        fn cari(&self, id: u32) -> Option<Pekerja> {
-            self.data.get(&id).cloned()
-        }
-
-        fn padam(&mut self, id: u32) -> bool {
-            self.data.remove(&id).is_some()
-        }
-    }
-
-    // Fail mock untuk test error handling
-    struct MockPenyimpanGagal;
-
-    impl PenyimpanPekerja for MockPenyimpanGagal {
-        fn simpan(&mut self, _: &Pekerja) -> Result<u32, String> {
-            Err("Pangkalan data tidak bersambung".into())
-        }
-        fn cari(&self, _: u32) -> Option<Pekerja> { None }
-        fn padam(&mut self, _: u32) -> bool { false }
-    }
-
-    // ── Tests menggunakan mock ─────────────────────────────────
     #[test]
-    fn test_daftar_pekerja_berjaya() {
-        let mock = MockPenyimpan::baru();
-        let mut service = PekerjaService::baru(mock);
+    fn berhenti_selepas_berjaya() {
+        let mut panggilan = Vec::new();
+        let mut jawapan = [Err("sibuk".into()), Ok("RUJ-7".into())].into_iter();
 
-        let hasil = service.daftar_pekerja_baru("Ali Ahmad", 4500.0);
-        assert!(hasil.is_ok());
-        let p = hasil.unwrap();
-        assert_eq!(p.nama, "Ali Ahmad");
-        assert_eq!(p.gaji, 4500.0);
-        assert!(p.id > 0);
+        let hasil = bayar(500, |sen| {
+            panggilan.push(sen);
+            jawapan.next().expect("dipanggil terlalu banyak kali")
+        });
+
+        assert_eq!(hasil, Ok("RUJ-7".into()));
+        assert_eq!(panggilan, [500, 500]);
     }
 
     #[test]
-    fn test_daftar_nama_kosong_gagal() {
-        let mut service = PekerjaService::baru(MockPenyimpan::baru());
-        let hasil = service.daftar_pekerja_baru("", 4500.0);
-        assert!(hasil.is_err());
-        assert_eq!(hasil.unwrap_err(), "Nama tidak boleh kosong");
+    fn menyerah_selepas_tiga_kali() {
+        let mut kali = 0;
+        let hasil = bayar(500, |_| {
+            kali += 1;
+            Err(format!("gagal {kali}"))
+        });
+        assert_eq!(hasil, Err("gagal 3".into()));
     }
 
     #[test]
-    fn test_daftar_gaji_negatif_gagal() {
-        let mut service = PekerjaService::baru(MockPenyimpan::baru());
-        let hasil = service.daftar_pekerja_baru("Ali", -100.0);
-        assert!(hasil.is_err());
-    }
-
-    #[test]
-    fn test_daftar_pangkalan_data_gagal() {
-        let mut service = PekerjaService::baru(MockPenyimpanGagal);
-        let hasil = service.daftar_pekerja_baru("Ali", 4500.0);
-        assert!(hasil.is_err());
-        assert!(hasil.unwrap_err().contains("tidak bersambung"));
-    }
-
-    #[test]
-    fn test_simpan_dipanggil_sekali() {
-        let mock = MockPenyimpan::baru();
-        let mut service = PekerjaService::baru(mock);
-        service.daftar_pekerja_baru("Ali", 4500.0).unwrap();
-
-        // Akses mock untuk verify call count
-        assert_eq!(service.simpanan.simpan_dipanggil, 1);
+    fn otp_tamat_selepas_lima_minit() {
+        let dicipta = SystemTime::UNIX_EPOCH;
+        assert!(otp_sah(dicipta, dicipta + Duration::from_secs(300)));
+        assert!(!otp_sah(dicipta, dicipta + Duration::from_secs(301)));
     }
 }
 ```
 
----
+```text
+running 3 tests
+test tests::berhenti_selepas_berjaya ... ok
+test tests::menyerah_selepas_tiga_kali ... ok
+test tests::otp_tamat_selepas_lima_minit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+`otp_sah` menerima `sekarang`. Program sebenar memberi `SystemTime::now()`. Ujian memberi apa sahaja, dan tidak pernah tidur.
+
+| Nama | Buat apa | Contoh di atas |
+|---|---|---|
+| *stub* | memberi jawapan tetap | `Err("gagal …")` |
+| *spy* | mengingati bagaimana ia dipanggil | `panggilan` |
+| *fake* | versi kecil yang benar-benar berfungsi | `HashMap` sebagai pangkalan data |
+| *mock* | gagal sendiri jika jangkaan tidak dipenuhi | `mockall`, di bawah |
+
+Apabila ada beberapa method yang berkaitan, guna trait: `struct Servis<R: Repositori>`. Lihat [makmal](#-makmal-perpustakaan-yang-sentiasa-hijau) dan [CRUD Diuji Tanpa MySQL](crud.md#-makmal-crud-diuji-tanpa-mysql).
 
 ## Dengan Crate `mockall`
 
-```toml
-[dev-dependencies]
-mockall = "0.12"
-```
+`cargo add --dev mockall`. Ia menjana `MockPos` daripada trait:
 
 ```rust
-use mockall::{automock, predicate::*};
+#[cfg_attr(test, mockall::automock)]
+pub trait Pos {
+    fn hantar(&self, kepada: &str) -> bool;
+}
 
-#[automock]
-pub trait EmailSender {
-    fn hantar(&self, kepada: &str, subjek: &str, badan: &str) -> Result<(), String>;
+pub fn alukan(pos: &impl Pos, emel: &str) -> bool {
+    emel.contains('@') && pos.hantar(emel)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mockall::predicate::eq;
 
     #[test]
-    fn test_dengan_mockall() {
-        let mut mock = MockEmailSender::new();
+    fn emel_dihantar_sekali() {
+        let mut pos = MockPos::new();
+        pos.expect_hantar().with(eq("a@example.com")).times(1).return_const(true);
+        assert!(alukan(&pos, "a@example.com"));
+    }
 
-        // Setup expectation
-        mock.expect_hantar()
-            .with(eq("ali@email.com"), always(), always())
-            .times(1)  // mesti dipanggil TEPAT 1 kali
-            .returning(|_, _, _| Ok(()));
-
-        // Guna mock
-        let hasil = mock.hantar("ali@email.com", "Test", "Badan test");
-        assert!(hasil.is_ok());
-
-        // mockall auto-verify expectations bila di-drop
+    #[test]
+    fn alamat_rosak_tidak_dihantar() {
+        let mut pos = MockPos::new();
+        pos.expect_hantar().times(0);
+        assert!(!alukan(&pos, "bukan emel"));
     }
 }
 ```
 
+```text
+running 2 tests
+test tests::alamat_rosak_tidak_dihantar ... ok
+test tests::emel_dihantar_sekali ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Jangkaan `times(1)` disemak apabila mock itu di-drop. Berhati-hati: ujian yang menyenaraikan setiap panggilan mengikat kod kepada **cara** ia dibuat. Refactor yang betul pun menjadi merah. Periksa hasil dahulu, dan panggilan hanya apabila panggilan itu sendiri hasilnya (emel, bayaran).
+
 ---
 
-# BAHAGIAN 10: Mini Project — TDD KADA Service 🏗️
+# BAHAGIAN 10: Ujian untuk Ujian Anda 🔬
 
-## Test-Driven Development
+## Rosakkan Kod dengan Sengaja
+
+Itulah butang "uji" pada pengesan asap. Ubah **satu** benda dalam kod, jalankan `cargo test`, dan pulihkan:
+
+| Ubah | Jika masih hijau, anda tiada ujian untuk… |
+|---|---|
+| `>` ↔ `>=` | sempadan |
+| `+` → `-`, `&&` → `\|\|` | gabungan syarat |
+| nilai tetap: `800` → `801` | nilai sebenar |
+| buang satu baris | kesan baris itu |
+| `Err(A)` → `Err(B)` | sebab ralat |
+| badan fungsi → nilai lalai | fungsi itu langsung |
+
+Setiap perubahan itu dipanggil **mutan**. Mutan yang terselamat menunjukkan baris yang boleh rosak tanpa sesiapa tahu. Alat seperti `cargo-mutants` membuatnya secara automatik (tidak diuji dalam buku ini).
+
+Liputan kod (*coverage*) tidak menjawab soalan ini. Dalam senario kita, **setiap baris** `penghantaran` dijalankan oleh ujian. Tiada satu pun ujian melihat sempadannya.
+
+## Periksa Sifat, Bukan Contoh
+
+Anda memilih contoh yang anda terfikir. Bug tinggal dalam contoh yang anda tidak terfikir. `proptest` mencipta input rawak, dan anda menulis apa yang **sentiasa** benar:
 
 ```rust
-// Tulis TEST dulu, kemudian kod
-
-// src/kehadiran_service.rs
-
-use std::collections::HashMap;
-use chrono::{NaiveDate, NaiveDateTime, Utc};
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct RekodKehadiran {
-    pub id:           u32,
-    pub pekerja_id:   u32,
-    pub tarikh:       NaiveDate,
-    pub masa_masuk:   NaiveDateTime,
-    pub masa_keluar:  Option<NaiveDateTime>,
-}
-
-impl RekodKehadiran {
-    pub fn jam_bekerja(&self) -> Option<f64> {
-        let keluar = self.masa_keluar?;
-        let minit = (keluar - self.masa_masuk).num_minutes();
-        Some(minit as f64 / 60.0)
-    }
-
-    pub fn adalah_lewat(&self) -> bool {
-        // Lewat kalau masuk selepas 8:30 pagi
-        self.masa_masuk.time().hour() > 8
-            || (self.masa_masuk.time().hour() == 8
-                && self.masa_masuk.time().minute() > 30)
+/// Paling banyak `had` aksara dari permulaan teks.
+pub fn awal(teks: &str, had: usize) -> &str {
+    match teks.char_indices().nth(had) {
+        Some((i, _)) => &teks[..i],
+        None => teks,
     }
 }
 
-pub trait KehadiranRepository {
-    fn simpan(&mut self, rekod: RekodKehadiran) -> Result<u32, String>;
-    fn cari_oleh_pekerja(&self, pekerja_id: u32, tarikh: NaiveDate) -> Option<&RekodKehadiran>;
-    fn senarai_oleh_tarikh(&self, tarikh: NaiveDate) -> Vec<&RekodKehadiran>;
-    fn kemaskini_masa_keluar(&mut self, id: u32, masa: NaiveDateTime) -> Result<(), String>;
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
 
-pub struct KehadiranService<R: KehadiranRepository> {
-    repo:    R,
-    id_seter: u32,
-}
-
-impl<R: KehadiranRepository> KehadiranService<R> {
-    pub fn baru(repo: R) -> Self {
-        KehadiranService { repo, id_seter: 0 }
-    }
-
-    pub fn daftar_masuk(
-        &mut self,
-        pekerja_id:   u32,
-        masa_masuk:   NaiveDateTime,
-    ) -> Result<RekodKehadiran, String> {
-        let tarikh = masa_masuk.date();
-
-        // Semak dah masuk hari ini
-        if self.repo.cari_oleh_pekerja(pekerja_id, tarikh).is_some() {
-            return Err(format!("Pekerja {} sudah daftar masuk hari ini", pekerja_id));
+    proptest! {
+        #[test]
+        fn awal_yang_betul(teks in ".{0,20}", had in 0usize..25) {
+            let hasil = awal(&teks, had);
+            prop_assert!(teks.starts_with(hasil));
+            prop_assert_eq!(hasil.chars().count(), had.min(teks.chars().count()));
         }
-
-        self.id_seter += 1;
-        let rekod = RekodKehadiran {
-            id:          self.id_seter,
-            pekerja_id,
-            tarikh,
-            masa_masuk,
-            masa_keluar: None,
-        };
-
-        self.repo.simpan(rekod.clone())?;
-        Ok(rekod)
-    }
-
-    pub fn daftar_keluar(
-        &mut self,
-        pekerja_id:   u32,
-        masa_keluar:  NaiveDateTime,
-    ) -> Result<f64, String> {
-        let tarikh = masa_keluar.date();
-
-        let rekod = self.repo.cari_oleh_pekerja(pekerja_id, tarikh)
-            .ok_or_else(|| format!("Pekerja {} belum daftar masuk hari ini", pekerja_id))?;
-
-        if rekod.masa_keluar.is_some() {
-            return Err(format!("Pekerja {} sudah daftar keluar", pekerja_id));
-        }
-
-        if masa_keluar <= rekod.masa_masuk {
-            return Err("Masa keluar mesti selepas masa masuk".into());
-        }
-
-        let id = rekod.id;
-        self.repo.kemaskini_masa_keluar(id, masa_keluar)?;
-
-        let minit = (masa_keluar - rekod.masa_masuk).num_minutes();
-        Ok(minit as f64 / 60.0)
-    }
-
-    pub fn laporan_hari(&self, tarikh: NaiveDate) -> LaporanHarian {
-        let semua = self.repo.senarai_oleh_tarikh(tarikh);
-        let jumlah = semua.len();
-        let lewat = semua.iter().filter(|r| r.adalah_lewat()).count();
-        let sudah_keluar = semua.iter().filter(|r| r.masa_keluar.is_some()).count();
-
-        LaporanHarian { tarikh, jumlah, lewat, sudah_keluar }
     }
 }
+```
+
+```text
+running 1 test
+test tests::awal_yang_betul ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Satu ujian, 256 kes setiap larian. Ganti badannya dengan `&teks[..had.min(teks.len())]`, dan `proptest` menemui aksara berbilang bait yang memecahkannya. Ia kemudian mengecilkan kes itu, dan menyimpannya dalam `proptest-regressions/`. Commit folder itu.
+
+Sifat yang baik: pergi dan balik (`baca(tulis(x)) == x`), jumlah yang kekal, hasil yang tersusun, sama dengan versi mudah yang perlahan.
+
+## TDD: Merah, Hijau, Kemas
+
+1. **Merah.** Tulis ujian. Lihat ia gagal, **dengan mesej yang anda jangka**.
+2. **Hijau.** Kod paling mudah yang meluluskannya.
+3. **Kemas.** Ubah struktur. Ujian kekal hijau.
+
+Langkah 1 bukan upacara. Ia satu-satunya masa anda pasti ujian itu boleh merah. Jika anda menulis ujian selepas kod, rosakkan kod itu sebentar untuk mendapat bukti yang sama.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Kelima-lima ini hanya muncul dengan `cargo test`. `cargo build` tidak melihatnya.
+
+## Ralat 1: `assert_eq!` pada Jenis Sendiri
+
+```rust,ignore
+pub struct Hari(pub u32);
+
+#[test]
+fn sama() {
+    assert_eq!(Hari(1), Hari(1));
+}
+```
+
+```text
+error[E0369]: binary operation `==` cannot be applied to type `Hari`
+5 |     assert_eq!(Hari(1), Hari(1));
+note: an implementation of `PartialEq` might be missing for `Hari`
+error[E0277]: `Hari` doesn't implement `Debug`
+```
+
+**Kenapa:** `assert_eq!` perlu membandingkan (`PartialEq`), dan mencetak kedua-duanya jika gagal (`Debug`). **Betulkan:** `#[derive(Debug, PartialEq)]`. Untuk jenis yang bukan milik anda, bandingkan medannya, atau guna `matches!`.
+
+## Ralat 2: `async fn` dengan `#[test]`
+
+```rust,ignore
+#[test]
+async fn muat() {
+    assert_eq!(1 + 1, 2);
+}
+```
+
+```text
+error: async functions cannot be used for tests
+2 |   async fn muat() {
+  |  _`async` because of this
+```
+
+**Kenapa:** `async fn` memulangkan future, dan tiada runtime untuk menjalankannya. **Betulkan:** `#[tokio::test]`.
+
+## Ralat 3: `should_panic` yang Memulangkan `Result`
+
+```rust,ignore
+#[test]
+#[should_panic]
+fn ditolak() -> Result<(), String> {
+    Err("had dilebihi".into())
+}
+```
+
+```text
+error: functions using `#[should_panic]` must return `()`
+```
+
+**Kenapa:** `Err` bukan panic, jadi maksudnya kabur. **Betulkan:** simpan hasilnya, dan bandingkan: `assert_eq!(f(), Err("had dilebihi".into()));`. Ini lebih tepat juga.
+
+## Ralat 4: Pembantu `#[cfg(test)]` Dipanggil dari `tests/`
+
+**`src/lib.rs`**
+
+```rust,ignore
+#[cfg(test)]
+pub fn contoh() -> u32 {
+    5
+}
+```
+
+**`tests/luar.rs`**
+
+```rust,ignore
+use pembantu::contoh;
+
+#[test]
+fn guna() {
+    assert_eq!(contoh(), 5);
+}
+```
+
+```text
+error[E0432]: unresolved import `pembantu::contoh`
+  |            no `contoh` in the root
+note: found an item that was configured out
+1 | #[cfg(test)]
+  |       ---- the item is gated here
+```
+
+**Kenapa:** `cfg(test)` hanya hidup semasa library itu sendiri diuji. Bagi `tests/`, library dikompil seperti untuk pengguna. **Betulkan:** letak pembantu itu dalam `tests/common/mod.rs`.
+
+## Ralat 5: Doc Test Tanpa `use`
+
+```rust,ignore
+/// ```
+/// assert_eq!(denda(4), 80);
+/// ```
+pub fn denda(hari: u32) -> u32 {
+    hari * 20
+}
+```
+
+```text
+error[E0425]: cannot find function `denda` in this scope
+2 | assert_eq!(denda(4), 80);
+  |            ^^^^^ not found in this scope
+Couldn't compile the test.
+```
+
+**Kenapa:** contoh itu ialah program lain. Ia tidak berada di dalam module anda. **Betulkan:** `use nama_crate::denda;`. Pembaca dokumentasi pun memerlukan baris itu.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …ujian bergantung pada ujian lain berjalan dahulu? | Tiada jaminan susunan. Ia berjalan serentak. |
+| …saya mahu melihat `println!`? | Hanya ujian yang gagal menunjukkannya. `cargo test -- --nocapture` menunjukkan semua. |
+| …`cargo test -- -v`? | `error: Unrecognized option: 'v'`. Selepas `--`, bendera itu milik program ujian, bukan Cargo. |
+| …ujian membaca `data/contoh.csv`? | Folder kerjanya ialah punca package, tidak kira dari mana anda memanggil Cargo. |
+| …ujian mengambil masa seminit? | `#[ignore = "lambat"]`, dan `cargo test -- --include-ignored` dalam CI. Tanpa langkah CI itu, ia tidak pernah berjalan. |
+| …satu assertion gagal? | Ujian itu berhenti di situ. Ujian lain diteruskan. |
+| …`#[bench]`? | Nightly sahaja. Folder `benches/` dengan `criterion` berjalan di stable: [Benchmarking](benchmarking.md). |
+
+---
+
+# 🏗️ Makmal: Perpustakaan yang Sentiasa Hijau
+
+Kaunter pulangan perpustakaan ada lima fungsi dan lima ujian. Semuanya hijau. Ada **lima pepijat**, satu dalam setiap fungsi.
+
+Makmal ini terbalik. Anda bukan mencari pepijat dengan membaca kod. Anda membaiki **ujian** sehingga pepijat itu tidak boleh bersembunyi.
+
+## Kod Permulaan
+
+`cargo new --lib pulangan`, kemudian ganti `src/lib.rs`:
+
+```rust
+//! Kaunter pulangan perpustakaan. Semua wang dalam sen.
 
 #[derive(Debug, PartialEq)]
-pub struct LaporanHarian {
-    pub tarikh:        NaiveDate,
-    pub jumlah:        usize,
-    pub lewat:         usize,
-    pub sudah_keluar:  usize,
+pub enum Ralat {
+    Kosong,
+    BukanNombor,
+    TerlaluLama(u32),
 }
 
-// ─── Tests ─────────────────────────────────────────────────────
+#[derive(Debug, Clone, PartialEq)]
+pub struct Peminjam {
+    pub nama: String,
+    pub emel: String,
+    pub hari_lewat: u32,
+}
+
+/// Bilangan hari lewat daripada borang. Lebih daripada 365 hari: `TerlaluLama`.
+pub fn baca_hari(teks: &str) -> Result<u32, Ralat> {
+    let teks = teks.trim();
+    if teks.is_empty() {
+        return Err(Ralat::Kosong);
+    }
+    let hari = teks.parse::<u8>().map_err(|_| Ralat::BukanNombor)?.into();
+    if hari > 365 {
+        return Err(Ralat::TerlaluLama(hari));
+    }
+    Ok(hari)
+}
+
+/// Sehingga 3 hari lewat: percuma. Lebih daripada itu: 20 sen bagi setiap hari lewat,
+/// termasuk tiga hari pertama.
+pub fn denda(hari: u32) -> u32 {
+    if hari < 3 { 0 } else { hari * 20 }
+}
+
+/// Yuran proses buku hilang: RM5.00.
+const YURAN_PROSES: u32 = 50;
+
+/// Bayaran buku hilang: harga buku campur yuran proses.
+pub fn buku_hilang(harga: u32) -> u32 {
+    harga + YURAN_PROSES
+}
+
+/// `n` peminjam yang paling lewat, yang paling lama dahulu.
+pub fn paling_lewat(senarai: &[Peminjam], n: usize) -> Vec<Peminjam> {
+    let mut susun = senarai.to_vec();
+    susun.sort_by_key(|p| p.hari_lewat);
+    susun.truncate(n);
+    susun
+}
+
+pub trait Pos {
+    fn hantar(&mut self, kepada: &str, mesej: &str) -> Result<(), String>;
+}
+
+/// Hantar peringatan ke emel setiap peminjam yang lewat. Pulangkan bilangan yang berjaya.
+pub fn ingatkan(senarai: &[Peminjam], pos: &mut impl Pos) -> usize {
+    senarai
+        .iter()
+        .filter(|p| p.hari_lewat > 0)
+        .filter(|p| pos.hantar(&p.nama, &format!("Lewat {} hari", p.hari_lewat)).is_ok())
+        .count()
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveTime;
 
-    // ── Mock Repository ───────────────────────────────────────
-    #[derive(Default)]
-    struct MockRepo {
-        data:    HashMap<u32, RekodKehadiran>,
-        id_seter: u32,
+    fn peminjam(nama: &str, hari_lewat: u32) -> Peminjam {
+        Peminjam { nama: nama.into(), emel: format!("{nama}@example.com"), hari_lewat }
     }
 
-    impl KehadiranRepository for MockRepo {
-        fn simpan(&mut self, rekod: RekodKehadiran) -> Result<u32, String> {
-            let id = rekod.id;
-            self.data.insert(id, rekod);
-            Ok(id)
-        }
+    #[test]
+    fn hari_terlalu_lama_ditolak() {
+        assert!(baca_hari("400").is_err());
+    }
 
-        fn cari_oleh_pekerja(&self, pekerja_id: u32, tarikh: NaiveDate) -> Option<&RekodKehadiran> {
-            self.data.values()
-                .find(|r| r.pekerja_id == pekerja_id && r.tarikh == tarikh)
-        }
+    #[test]
+    fn denda_selepas_tempoh_percuma() {
+        assert_eq!(denda(1), 0);
+        assert_eq!(denda(10), 200);
+    }
 
-        fn senarai_oleh_tarikh(&self, tarikh: NaiveDate) -> Vec<&RekodKehadiran> {
-            self.data.values()
-                .filter(|r| r.tarikh == tarikh)
-                .collect()
-        }
+    #[test]
+    fn buku_hilang_campur_yuran() {
+        assert_eq!(buku_hilang(3000), 3000 + YURAN_PROSES);
+    }
 
-        fn kemaskini_masa_keluar(&mut self, id: u32, masa: NaiveDateTime) -> Result<(), String> {
-            self.data.get_mut(&id)
-                .map(|r| r.masa_keluar = Some(masa))
-                .ok_or_else(|| "Rekod tidak dijumpai".into())
+    #[test]
+    fn paling_lewat_di_atas() {
+        let senarai = [peminjam("aina", 9), peminjam("badrul", 2), peminjam("chong", 30)];
+        let atas = paling_lewat(&senarai, 1);
+        for dua in atas.windows(2) {
+            assert!(dua[0].hari_lewat >= dua[1].hari_lewat);
         }
     }
 
-    fn buat_service() -> KehadiranService<MockRepo> {
-        KehadiranService::baru(MockRepo::default())
-    }
+    struct PosPalsu;
 
-    fn dt(tarikh: &str, jam: u32, minit: u32) -> NaiveDateTime {
-        NaiveDateTime::new(
-            NaiveDate::parse_from_str(tarikh, "%Y-%m-%d").unwrap(),
-            NaiveTime::from_hms_opt(jam, minit, 0).unwrap(),
-        )
-    }
-
-    fn tarikh(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
-    }
-
-    // ── Unit Tests ────────────────────────────────────────────
-
-    #[test]
-    fn test_daftar_masuk_berjaya() {
-        let mut svc = buat_service();
-        let masa = dt("2024-01-15", 8, 0);
-
-        let rekod = svc.daftar_masuk(1, masa).unwrap();
-
-        assert_eq!(rekod.pekerja_id, 1);
-        assert_eq!(rekod.masa_masuk, masa);
-        assert!(rekod.masa_keluar.is_none());
-        assert!(!rekod.adalah_lewat()); // 8:00 = tepat masa
+    impl Pos for PosPalsu {
+        fn hantar(&mut self, _kepada: &str, _mesej: &str) -> Result<(), String> {
+            Ok(())
+        }
     }
 
     #[test]
-    fn test_daftar_masuk_lewat() {
-        let mut svc = buat_service();
-        let masa = dt("2024-01-15", 9, 15); // 9:15 AM = lewat
-
-        let rekod = svc.daftar_masuk(1, masa).unwrap();
-        assert!(rekod.adalah_lewat());
-    }
-
-    #[test]
-    fn test_daftar_masuk_dua_kali_gagal() {
-        let mut svc = buat_service();
-        svc.daftar_masuk(1, dt("2024-01-15", 8, 0)).unwrap();
-
-        let hasil = svc.daftar_masuk(1, dt("2024-01-15", 10, 0));
-        assert!(hasil.is_err());
-        assert!(hasil.unwrap_err().contains("sudah daftar masuk"));
-    }
-
-    #[test]
-    fn test_daftar_keluar_berjaya() {
-        let mut svc = buat_service();
-        svc.daftar_masuk(1, dt("2024-01-15", 8, 0)).unwrap();
-
-        let jam = svc.daftar_keluar(1, dt("2024-01-15", 17, 0)).unwrap();
-        assert_eq!(jam, 9.0); // 9 jam bekerja
-    }
-
-    #[test]
-    fn test_daftar_keluar_tanpa_masuk_gagal() {
-        let mut svc = buat_service();
-        let hasil = svc.daftar_keluar(99, dt("2024-01-15", 17, 0));
-        assert!(hasil.is_err());
-        assert!(hasil.unwrap_err().contains("belum daftar masuk"));
-    }
-
-    #[test]
-    fn test_daftar_keluar_sebelum_masuk_gagal() {
-        let mut svc = buat_service();
-        svc.daftar_masuk(1, dt("2024-01-15", 8, 0)).unwrap();
-
-        let hasil = svc.daftar_keluar(1, dt("2024-01-15", 7, 0));
-        assert!(hasil.is_err());
-        assert!(hasil.unwrap_err().contains("selepas masa masuk"));
-    }
-
-    #[test]
-    fn test_laporan_harian() {
-        let mut svc = buat_service();
-        let tarikh_test = tarikh("2024-01-15");
-
-        svc.daftar_masuk(1, dt("2024-01-15", 8, 0)).unwrap();
-        svc.daftar_masuk(2, dt("2024-01-15", 9, 30)).unwrap(); // lewat!
-        svc.daftar_masuk(3, dt("2024-01-15", 7, 45)).unwrap(); // awal
-        svc.daftar_keluar(1, dt("2024-01-15", 17, 0)).unwrap();
-
-        let laporan = svc.laporan_hari(tarikh_test);
-        assert_eq!(laporan.jumlah, 3);
-        assert_eq!(laporan.lewat, 1);        // pekerja 2
-        assert_eq!(laporan.sudah_keluar, 1); // pekerja 1 sahaja
-    }
-
-    // ── Edge cases ────────────────────────────────────────────
-
-    #[test]
-    fn test_jam_kerja_tepat_8_jam() {
-        let mut svc = buat_service();
-        svc.daftar_masuk(1, dt("2024-01-15", 8, 0)).unwrap();
-        let jam = svc.daftar_keluar(1, dt("2024-01-15", 16, 0)).unwrap();
-        assert_eq!(jam, 8.0);
-    }
-
-    #[test]
-    fn test_pekerja_lain_boleh_masuk_hari_sama() {
-        let mut svc = buat_service();
-        svc.daftar_masuk(1, dt("2024-01-15", 8, 0)).unwrap();
-
-        // Pekerja 2 boleh masuk — bukan pekerja 1!
-        let hasil = svc.daftar_masuk(2, dt("2024-01-15", 8, 30));
-        assert!(hasil.is_ok());
+    fn yang_lewat_diingatkan() {
+        let senarai = [peminjam("aina", 9), peminjam("badrul", 0)];
+        assert_eq!(ingatkan(&senarai, &mut PosPalsu), 1);
     }
 }
 ```
 
+`cargo test`:
+
+```text
+running 5 tests
+test tests::buku_hilang_campur_yuran ... ok
+test tests::denda_selepas_tempoh_percuma ... ok
+test tests::hari_terlalu_lama_ditolak ... ok
+test tests::paling_lewat_di_atas ... ok
+test tests::yang_lewat_diingatkan ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Di bawahnya, Cargo juga mencetak `Doc-tests pulangan` dengan `running 0 tests`. Kali ini itu memang betul: crate ini belum ada doc test.
+
+## Langkah 1: Hijau → Merah
+
+Ubah **ujian sahaja**. Jangan sentuh kod di atas `#[cfg(test)]`, walaupun anda sudah nampak pepijatnya. Kebenaran ialah ulasan `///`.
+
+1. **`hari_terlalu_lama_ditolak`**: ditolak atas sebab apa?
+2. **`denda_selepas_tempoh_percuma`**: di mana sempadannya?
+3. **`buku_hilang_campur_yuran`**: jangkaan itu datang dari mana?
+4. **`paling_lewat_di_atas`**: berapa kali gelung itu berpusing?
+5. **`yang_lewat_diingatkan`**: surat itu sampai kepada siapa?
+
+**Output yang dijangka:** kelima-limanya merah.
+
+```text
+running 5 tests
+test tests::buku_hilang_campur_yuran ... FAILED
+test tests::denda_selepas_tempoh_percuma ... FAILED
+test tests::hari_terlalu_lama_ditolak ... FAILED
+test tests::paling_lewat_di_atas ... FAILED
+test tests::yang_lewat_diingatkan ... FAILED
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+## Langkah 2: Merah → Hijau
+
+Sekarang betulkan **kod sahaja**, satu fungsi pada satu masa. Setiap pembaikan patut menghijaukan tepat satu ujian. Akhirnya:
+
+```text
+running 5 tests
+test tests::buku_hilang_campur_yuran ... ok
+test tests::denda_selepas_tempoh_percuma ... ok
+test tests::hari_terlalu_lama_ditolak ... ok
+test tests::paling_lewat_di_atas ... ok
+test tests::yang_lewat_diingatkan ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+Output yang sama seperti permulaan. Itulah maksud makmal ini: warna sahaja tidak menceritakan apa-apa.
+
+## Langkah 3: Tekan Butang Uji
+
+Buat setiap perubahan ini pada kod yang sudah betul, satu demi satu, dan pulihkan. Ujian anda mesti merah setiap kali:
+
+| Tukar | Kepada |
+|---|---|
+| `hari > 365` | `hari >= 365` |
+| `hari * 20` | `(hari - 3) * 20` |
+| `susun.truncate(n);` | *(buang baris itu)* |
+| `hari_lewat > 0` | `hari_lewat > 1` |
+| `.is_ok())` | `.is_err())` |
+
+<details>
+<summary>💡 Petunjuk 1 — hari</summary>
+
+[Bahagian 5](#bahagian-5-test-dengan-error-result-): bandingkan varian. Uji kedua-dua belah sempadan: nilai terakhir yang diterima, dan yang pertama ditolak.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — denda</summary>
+
+"Sehingga 3 hari" bermaksud hari ke-3 masih percuma. Hari 1 dan 10 berada jauh dari sempadan itu.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — buku hilang</summary>
+
+Jika `YURAN_PROSES` salah, jangkaan anda salah dengan cara yang sama. Kira RM30 + RM5 dengan tangan.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — paling lewat</summary>
+
+`windows(2)` pada senarai satu elemen tidak memberi apa-apa. Bandingkan keseluruhan hasil dengan `assert_eq!`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — pos</summary>
+
+`PosPalsu` membuang kedua-dua hujahnya. Beri ia `Vec<(String, String)>`. Kemudian buat ia menolak satu alamat: apa yang patut dikira?
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+**Ujian** (`peminjam` kekal):
+
+```rust,ignore
+#[test]
+fn hari_terlalu_lama_ditolak() {
+    assert_eq!(baca_hari("365"), Ok(365));
+    assert_eq!(baca_hari("366"), Err(Ralat::TerlaluLama(366)));
+}
+
+#[test]
+fn denda_selepas_tempoh_percuma() {
+    assert_eq!(denda(3), 0); // hari percuma terakhir
+    assert_eq!(denda(4), 80); // hari berbayar pertama
+}
+
+#[test]
+fn buku_hilang_campur_yuran() {
+    assert_eq!(buku_hilang(3000), 3500); // dikira dengan tangan: RM30 + RM5
+}
+
+#[test]
+fn paling_lewat_di_atas() {
+    let senarai = [peminjam("aina", 9), peminjam("badrul", 2), peminjam("chong", 30)];
+    assert_eq!(paling_lewat(&senarai, 2), [peminjam("chong", 30), peminjam("aina", 9)]);
+}
+
+/// Mengingati setiap surat, dan menolak alamat yang mengandungi "rosak".
+#[derive(Default)]
+struct PosPalsu {
+    surat: Vec<(String, String)>,
+}
+
+impl Pos for PosPalsu {
+    fn hantar(&mut self, kepada: &str, mesej: &str) -> Result<(), String> {
+        self.surat.push((kepada.into(), mesej.into()));
+        if kepada.contains("rosak") { Err("alamat ditolak".into()) } else { Ok(()) }
+    }
+}
+
+#[test]
+fn yang_lewat_diingatkan() {
+    let senarai = [peminjam("aina", 9), peminjam("badrul", 0), peminjam("chong", 1), peminjam("rosak", 4)];
+    let mut pos = PosPalsu::default();
+
+    let berjaya = ingatkan(&senarai, &mut pos);
+
+    assert_eq!(berjaya, 2);
+    assert_eq!(
+        pos.surat,
+        [
+            ("aina@example.com".to_string(), "Lewat 9 hari".to_string()),
+            ("chong@example.com".to_string(), "Lewat 1 hari".to_string()),
+            ("rosak@example.com".to_string(), "Lewat 4 hari".to_string()),
+        ]
+    );
+}
+```
+
+**Kod**, lima perubahan:
+
+| Fungsi | Salah | Betul |
+|---|---|---|
+| `baca_hari` | `parse::<u8>().map_err(\|_\| Ralat::BukanNombor)?.into();` | `parse::<u32>().map_err(\|_\| Ralat::BukanNombor)?;` |
+| `denda` | `if hari < 3 {` | `if hari <= 3 {` |
+| `buku_hilang` | `YURAN_PROSES: u32 = 50;` | `YURAN_PROSES: u32 = 500;` |
+| `paling_lewat` | `susun.sort_by_key(\|p\| p.hari_lewat);` | `susun.sort_by_key(\|p\| std::cmp::Reverse(p.hari_lewat));` |
+| `ingatkan` | `pos.hantar(&p.nama,` | `pos.hantar(&p.emel,` |
+
+**Kenapa begini:**
+
+- **`baca_hari`** menggunakan `u8`, yang berhenti pada 255. `"400"` memang ditolak, sebagai `BukanNombor`. `"300"`, yang sah, turut ditolak. `is_err()` tidak dapat membezakannya.
+- **Jangkaan ditulis sebagai nombor, bukan formula.** Ujian yang mengira jawapan dengan cara yang sama seperti kod hanya membuktikan kod itu sama dengan dirinya.
+- **Dua surat berjaya dan satu ditolak.** Versi pertama penyelesaian ini ada satu berjaya dan satu ditolak. Mutan `.is_ok()` → `.is_err()` terselamat, kerana kedua-duanya mengira 1. Mutasi menemui lubang dalam ujian **kami**.
+- **Sekurang-kurangnya dua mutan masih hidup.** Buang `.trim()`, atau tukar `Ralat::Kosong` kepada `BukanNombor`: semua ujian kekal hijau. Itu Cabaran 1.
+</details>
+
+## 🏆 Cabaran
+
+1. Bunuh dua mutan yang masih hidup itu. Berapa ujian yang anda perlukan?
+2. Ubah lagi kod yang betul dengan cara anda sendiri. Cari satu mutan yang belum disebut di sini dan masih hidup.
+3. Dua peminjam lewat 9 hari. Siapa dahulu? Tulis keputusan itu dalam `///`, kemudian dalam ujian.
+4. Tulis `proptest` untuk `paling_lewat`: hasilnya tersusun, panjangnya `n` atau kurang, dan tiada peminjam yang tertinggal lebih lewat daripada yang dipilih.
+5. Tambah doc test untuk `denda` yang menunjukkan hari ke-3 dan hari ke-4.
+
 ---
 
-# 📋 Rujukan Pantas — Test Cheat Sheet
+# ✅ Semak Kefahaman
 
-## Attributes
+**1. Pilihan berganda.** `assert_eq!(cukai(10_000), 10_000 * KADAR / 100);`. Apa masalahnya?
 
-```rust
-#[test]                           // test function
-#[cfg(test)]                      // compile hanya dalam test mode
-#[should_panic]                   // test perlu panic
-#[should_panic(expected = "msg")] // panic dengan pesan tertentu
-#[ignore]                         // skip test
-#[ignore = "sebab"]               // skip dengan nota
-#[tokio::test]                    // async test
-```
+- A) Tiada  B) Jangkaan patut di sebelah kiri  C) `KADAR` yang salah tidak dikesan  D) Perlu `f64`
 
-## Assertion Macros
+<details><summary>Jawapan</summary>
+
+**C.** Kod dan ujian menggunakan nilai yang sama. Tulis `600`, dan ulasan "6% daripada RM100". Susunan kiri dan kanan hanyalah gaya.
+</details>
+
+**2. Ramal output.** Berapa yang lulus?
 
 ```rust
-assert!(expr)                     // expr mesti true
-assert!(expr, "msg {}", val)      // dengan mesej custom
-assert_eq!(a, b)                  // a == b
-assert_eq!(a, b, "msg")
-assert_ne!(a, b)                  // a != b
-assert!(matches!(opt, Some(n) if n > 0))  // pattern matching
+pub fn bahagi(a: i32, b: i32) -> i32 {
+    a / b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "divide by zero")]
+    fn a() {
+        bahagi(1, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "zero")]
+    fn b() {
+        bahagi(0, 1);
+    }
+
+    #[test]
+    fn c() {
+        assert_eq!(bahagi(7, 2), 3);
+    }
+}
 ```
 
-## Jalankan Test
+<details><summary>Jawapan</summary>
 
-```bash
-cargo test                        # semua test
-cargo test nama                   # filter nama
-cargo test -- --nocapture         # tunjuk println!
-cargo test -- --ignored           # jalankan yang di-ignore
-cargo test -- --test-threads=1    # satu thread
-cargo test --doc                  # doc tests sahaja
-cargo test --test fail_test       # integration test sahaja
-cargo test --lib                  # unit test sahaja
-```
+Dua: `a` dan `c`. `b` tidak panic langsung, jadi ia gagal: `test did not panic as expected`. Pembahagian integer membuang baki, jadi 7 / 2 ialah 3.
+</details>
 
-## Best Practices
+**3. Cari bug.** `#[test] fn t() { let p = "ujian.db"; cipta(p); assert!(kira(p) > 0); std::fs::remove_file(p).unwrap(); }`
 
-```
-✔ Satu test = satu behavior yang ditest
-✔ Nama test: test_[fungsi]_[scenario]_[hasil dijangka]
-✔ Arrange → Act → Assert
-✔ Test edge cases: kosong, sifar, negatif, sangat besar
-✔ Guna fixtures untuk mengelak repetition
-✔ Test happy path DAN error path
-✔ Mock dependencies untuk unit test yang benar-benar unit
-✔ Integration test untuk workflow penuh
-✔ Doc test untuk contoh dalam dokumentasi
-```
+<details><summary>Jawapan</summary>
+
+Tiga. Nama tetap berlanggar dengan ujian lain. `remove_file` tidak berjalan jika assertion gagal, jadi larian seterusnya bermula dengan fail lama. Dan `> 0` terlalu longgar: berapa yang sebenarnya dijangka? Guna `tempfile::tempdir()` dan `assert_eq!`.
+</details>
+
+**4. Betulkan.** Ujian ini kadang-kadang gagal dalam CI: `tokio::spawn(kerja(tx)); sleep(Duration::from_millis(100)).await; assert!(rx.try_recv().is_ok());`
+
+<details><summary>Jawapan</summary>
+
+Ia berharap 100 ms cukup. Tunggu mesej itu sendiri: `assert!(rx.recv().await.is_some())` untuk channel `mpsc` Tokio. Balut dengan `timeout` supaya kegagalan tidak menjadi tergantung.
+</details>
+
+**5. Terangkan.** Rakan anda bangga dengan liputan 100%. Kenapa itu belum cukup?
+
+<details><summary>Jawapan</summary>
+
+Liputan mengira baris yang **dijalankan**, bukan baris yang **diperiksa**. Kekalkan setiap panggilan tetapi buang semua semakannya, dan liputannya masih 100%. Liputan rendah menunjukkan apa yang pasti belum diuji. Liputan tinggi tidak membuktikan sebaliknya.
+</details>
+
+**6. Senario.** Anda menerima projek tanpa ujian, dan perlu mengubah satu fungsi 200 baris. Dari mana bermula?
+
+<details><summary>Jawapan</summary>
+
+Tulis ujian yang merekodkan kelakuan **sekarang**, termasuk yang pelik, melalui antara muka luarnya. Rosakkan fungsi itu sebentar untuk memastikan ujian itu merah. Baru ubah. Jika anda jumpa pepijat lama, betulkan dalam commit yang berasingan.
+</details>
 
 ---
 
-*Test yang baik adalah dokumentasi yang boleh dijalankan.*
-*Rust compiler adalah test pertama — test adalah kedua.* 🦀
+# 📌 Intipati
+
+- Ujian hijau hanya bernilai jika ia boleh merah. Buktikan: rosakkan kod sebentar.
+- Uji **kedua-dua belah** sempadan.
+- Tulis jangkaan sebagai nilai, bukan sebagai formula yang sama.
+- Bandingkan varian ralat. `should_panic` perlu `expected`.
+- Ujian berkongsi satu proses. Jangan kongsi `static`, fail, atau env.
+- Terima jam, emel dan rangkaian sebagai hujah.
+- Baca bilangan ujian, bukan hanya warnanya.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Benchmarking](benchmarking.md) | **Seterusnya:** kod itu betul. Adakah ia laju? |
+| [Debugging](debugging_guide.md) | Menukar aduan kepada ujian yang gagal |
+| [Cargo](cargo.md) | Apa yang dijalankan oleh setiap bentuk `cargo test` |
+| [Drop & Lifecycle](drop_lifecycle.md) | Pembersihan yang berjalan walaupun ujian panic |
+| [Async Rust Guide](async_rust_guide.md) | Mock async, jam palsu, runtime multi-thread |
+| [CRUD](crud.md) | Fake repository untuk aplikasi web |
+
+---
+
+# 📋 Rujukan Pantas: Ujian
+
+| Mahu | Tulis |
+|---|---|
+| ujian biasa | `#[test] fn nama_yang_jelas() { … }` |
+| nilai | `assert_eq!(hasil, jangkaan, "untuk {kes:?}")` |
+| corak | `assert!(matches!(x, Err(Ralat::Had(_))), "dapat {x:?}")` |
+| panic | `#[should_panic(expected = "sebahagian mesej")]` |
+| persediaan dengan `?` | `fn t() -> Result<(), Box<dyn Error>>` |
+| pembantu yang menunjuk baris pemanggil | `#[track_caller] fn semak(…)` |
+| variasi satu medan | `Pekerja { aktif: false, ..contoh() }` |
+| folder sementara | `let d = tempfile::tempdir()?;` |
+| async | `#[tokio::test]`, dengan `start_paused = true` untuk masa |
+| program sebenar | `Command::new(env!("CARGO_BIN_EXE_nama"))` |
+| lambat | `#[ignore = "sebab"]`, dan `--include-ignored` dalam CI |
+| satu ujian tepat | `cargo test tests::nama -- --exact` |
+
+---
+
+*Pelanggan RM100.00 mendapat penghantaran percumanya. Bulan depan seseorang menukar `>=` kembali kepada `>`, dan kali ini CI yang mengadu.* 🦀
