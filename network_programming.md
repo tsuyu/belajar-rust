@@ -1116,6 +1116,211 @@ fn cuba<T>(kali: u32, mula: Duration, mut kerja: impl FnMut() -> io::Result<T>) 
 4. Klien menghantar satu bait setiap 500 ms. `SABAR` tidak pernah tercapai. Bagaimana anda menghadkan **seluruh mesej**?
 5. Tulis proksi TCP: terima sambungan, sambung ke pelayan lain, dan salin kedua-dua arah dengan `tokio::io::copy_bidirectional`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`cargo add tokio --features full`. `tulis_mesej` dan `cuba` tidak berubah. Kekalkan `baca_mesej` yang lama untuk pemeriksa, dan tambah versi async di sebelahnya:
+
+```rust,ignore
+async fn baca_mesej_async(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Option<Vec<u8>>> {
+    let mut kepala = [0; 4];
+    if r.read(&mut kepala[..1]).await? == 0 {
+        return Ok(None);
+    }
+    r.read_exact(&mut kepala[1..]).await?;
+    let panjang = u32::from_be_bytes(kepala) as usize;
+    if panjang > HAD {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("mesej {panjang} bait")));
+    }
+    let mut isi = vec![0; panjang];
+    r.read_exact(&mut isi).await?;
+    Ok(Some(isi))
+}
+
+async fn layan(mut strim: tokio::net::TcpStream) -> io::Result<()> {
+    while let Some(isi) = timeout(SABAR, baca_mesej_async(&mut strim)).await?? {
+        let mut bingkai = Vec::new();
+        tulis_mesej(&mut bingkai, &isi.to_ascii_uppercase())?; // Vec pun `Write`
+        timeout(SABAR, strim.write_all(&bingkai)).await??;
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn pelayan(pendengar: TcpListener) {
+    pendengar.set_nonblocking(true).unwrap(); // wajib sebelum from_std
+    let pendengar = tokio::net::TcpListener::from_std(pendengar).unwrap();
+    let tempat = Arc::new(Semaphore::new(100));
+    loop {
+        let izin = tempat.clone().acquire_owned().await.expect("semaphore tidak ditutup");
+        let Ok((strim, _)) = pendengar.accept().await else { continue };
+        tokio::spawn(async move {
+            let _ = layan(strim).await;
+            drop(izin); // tempat dipulangkan selepas klien pergi
+        });
+    }
+}
+```
+
+```rust,ignore
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+```
+
+`#[tokio::main]` pada fungsi selain `main` menjadikannya fungsi biasa yang membina runtime sendiri. Jadi `hidupkan` masih boleh memanggilnya dalam thread, dan pemeriksa lulus 6/6 tanpa diubah. Dalam program sebenar, letakkannya pada `main` sahaja.
+
+Izin diambil **sebelum** `accept`. Klien ke-101 menunggu dalam barisan sistem operasi, dan tidak menggunakan memori anda. Dengan `Semaphore::new(1)`, klien yang diam menghalang semua orang semula.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Letakkan ID itu dalam 8 bait pertama **isi**. `tulis_mesej` dan `baca_mesej` tidak perlu tahu tentangnya:
+
+```rust,ignore
+type Ingatan = Arc<Mutex<HashMap<u64, Vec<u8>>>>;
+
+/// Isi = 8 bait ID + permintaan. ID yang sama mendapat balasan yang sama, tanpa kerja semula.
+fn jawab(ingatan: &Ingatan, isi: &[u8], kerja: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<Vec<u8>> {
+    let (id, permintaan) = isi.split_first_chunk::<8>().ok_or(io::ErrorKind::InvalidData)?;
+    let mut ingatan = ingatan.lock().unwrap();
+    let balasan = ingatan.entry(u64::from_be_bytes(*id)).or_insert_with(|| kerja(permintaan));
+    Ok([id.as_slice(), balasan].concat())
+}
+```
+
+Cipta satu `Ingatan::default()` dalam `pelayan`, beri setiap thread satu `clone`, dan dalam `layan`:
+
+```rust,ignore
+        tulis_mesej(&mut strim, &jawab(&ingatan, &isi, |p| p.to_ascii_uppercase())?)?;
+```
+
+```rust,ignore
+    #[test]
+    fn id_sama_kerja_sekali() {
+        let (ingatan, mut kali) = (Ingatan::default(), 0);
+        let isi = [&7u64.to_be_bytes()[..], b"bayar 100"].concat();
+        for _ in 0..2 {
+            let balas = jawab(&ingatan, &isi, |_| { kali += 1; b"ok".to_vec() }).unwrap();
+            assert_eq!(balas[8..], *b"ok");
+        }
+        assert_eq!(kali, 1);
+        assert!(jawab(&ingatan, b"pendek", |_| vec![]).is_err());
+    }
+```
+
+- Ingatan itu dikongsi oleh **semua** sambungan. Klien yang mencuba semula biasanya datang melalui sambungan baharu.
+- Kunci dipegang semasa `kerja`. Jika tidak, dua permintaan dengan ID yang sama boleh lulus semakan itu serentak. Harganya: semua orang menunggu satu kerja yang perlahan. Jika kerja itu lama, beri setiap ID [kuncinya sendiri](interior_mutability.md#-cabaran).
+- `tanya` dalam pemeriksa mesti menghantar ID juga, dan melangkau 8 bait dalam balasan.
+- Peta ini hanya membesar, dan hilang apabila pelayan dimulakan semula. Untuk wang, simpan ID dalam pangkalan data, dalam **transaksi yang sama** dengan bayaran itu, dan padam yang lama.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+`cargo add rand`, kemudian ganti baris `thread::sleep` dalam `cuba`:
+
+```rust,ignore
+                thread::sleep(tunggu + rand::random_range(Duration::ZERO..=tunggu / 2));
+```
+
+Apabila pelayan mati, seribu klien gagal pada saat yang sama. Tanpa rawak, mereka kembali serentak selepas 1 s, kemudian 2 s, dan menjatuhkannya semula setiap kali. Rawak menyebarkan mereka.
+
+Rawak itu **ditambah** di atas `tunggu`, jadi masa menunggu paling sedikit tidak berubah, dan pemeriksa (sekurang-kurangnya 60 ms) kekal lulus. Pilihan lain ialah `random_range(Duration::ZERO..=tunggu)` sahaja. Ia menyebarkan klien dengan lebih rata, tetapi seorang klien yang malang boleh menghabiskan semua percubaannya hampir serta-merta.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`set_read_timeout` mengehadkan setiap `read`, dan setiap bait yang tiba memulakan jam semula. Dengan 1,028 bait dan 500 ms setiap satu, satu mesej boleh memegang thread anda lebih lapan minit. Simpan satu **saat tamat**, dan kira bakinya sebelum setiap `read`:
+
+```rust,ignore
+/// Membaca daripada strim, sehingga `tamat` sahaja.
+struct Sebelum<'a> {
+    strim: &'a mut TcpStream,
+    tamat: Instant,
+}
+
+impl Read for Sebelum<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let baki = self.tamat.saturating_duration_since(Instant::now());
+        if baki.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.strim.set_read_timeout(Some(baki))?;
+        self.strim.read(buf)
+    }
+}
+
+fn layan(mut strim: TcpStream) -> io::Result<()> {
+    strim.set_write_timeout(Some(SABAR))?;
+    while let Some(isi) = baca_mesej(&mut Sebelum { tamat: Instant::now() + SABAR, strim: &mut strim })? {
+        tulis_mesej(&mut strim, &isi.to_ascii_uppercase())?;
+    }
+    Ok(())
+}
+```
+
+`baca_mesej` tidak berubah, kerana ia menerima apa-apa `impl Read`. Klien yang perlahan itu kini diputuskan selepas 600 ms, dan pemeriksa kekal 6/6.
+
+- Semakan `is_zero` perlu: `set_read_timeout(Some(Duration::ZERO))` ialah ralat.
+- Jam bermula semasa menunggu mesej, jadi masa klien berdiam antara dua mesej turut dikira. Jika klien anda memang lama diam, guna dua had: satu yang panjang untuk bait pertama, dan satu yang pendek selepasnya.
+- Dalam Tokio, `timeout(SABAR, baca_mesej_async(…))` (jawapan 1) sudah mengehadkan seluruh mesej. Tiada kod tambahan.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+use std::net::SocketAddr;
+use tokio::io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+async fn proksi(pendengar: TcpListener, tujuan: SocketAddr) {
+    loop {
+        let Ok((mut klien, _)) = pendengar.accept().await else { continue };
+        tokio::spawn(async move {
+            let Ok(mut pelayan) = TcpStream::connect(tujuan).await else { return };
+            let _ = copy_bidirectional(&mut klien, &mut pelayan).await; // Ok((naik, turun)) dalam bait
+        });
+    }
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    // Pelayan sebenar: baca sehingga habis, balas dalam huruf besar
+    let belakang = TcpListener::bind("127.0.0.1:0").await?;
+    let tujuan = belakang.local_addr()?;
+    tokio::spawn(async move {
+        let (mut strim, _) = belakang.accept().await.unwrap();
+        let mut isi = Vec::new();
+        strim.read_to_end(&mut isi).await.unwrap();
+        strim.write_all(&isi.to_ascii_uppercase()).await.unwrap();
+    });
+
+    let depan = TcpListener::bind("127.0.0.1:0").await?;
+    let alamat = depan.local_addr()?;
+    tokio::spawn(proksi(depan, tujuan));
+
+    let mut klien = TcpStream::connect(alamat).await?;
+    klien.write_all(b"apa khabar").await?;
+    klien.shutdown().await?; // habis menulis, tetapi masih membaca
+    let mut balas = String::new();
+    klien.read_to_string(&mut balas).await?;
+    assert_eq!(balas, "APA KHABAR");
+    Ok(())
+}
+```
+
+Proksi itu tidak memahami protokolnya. Ia menyalin bait, jadi ia juga berfungsi untuk pelayan makmal ini. `copy_bidirectional` meneruskan penutupan **satu arah**: apabila klien selesai menulis, pelayan melihat hujung strim, tetapi balasannya masih boleh pulang. Dua `tokio::io::copy` di dalam `select!` akan memotong balasan itu.
+
+Yang masih kurang: had masa untuk `connect`, had bilangan klien, dan had untuk pasangan yang diam. Pelayan di belakang juga melihat alamat **proksi**, bukan alamat klien.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

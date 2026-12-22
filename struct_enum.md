@@ -2441,9 +2441,8 @@ mod tests {
 ## 🏆 Cabaran
 
 1. **Variant baharu.** Tambah `Status::Berhenti { tarikh: String, sebab: String }` pada enum
-   `Status`, kemudian betulkan `label`, `adalah_aktif` dan mana-mana `match` lain. Kenapa
-   compiler menunjukkan setiap tempat yang perlu dikemas kini? Banding dengan menyimpan status
-   dalam `String`.
+   `Status`, kemudian betulkan `label` dan `adalah_aktif`. Compiler menunjukkan salah satu
+   daripadanya sahaja: yang mana, dan kenapa? Banding dengan menyimpan status dalam `String`.
 2. **Ralat tersuai.** Gantikan `Result<(), String>` dalam `tambah` dan `naik_gred`
    dengan enum `DaftarError { NoDuplikat(String), TidakAktif(String), TidakDijumpai(String) }`
    dan laksanakan `Display` untuknya. Method `main` perlu memaparkan ralat melalui `{}`.
@@ -2462,6 +2461,197 @@ mod tests {
    mencetak staf aktif dikumpulkan mengikut `Bahagian` tanpa menggunakan `HashMap` (petua:
    `match` pada setiap variant `Bahagian` atau susun `Vec<&Staf>`), kemudian bandingkan dengan
    penyelesaian berasaskan `HashMap` dalam [HashMap](hashmap.md).
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Compiler menunjukkan `label`, kerana `match` di situ menyenaraikan setiap variant:
+
+```text
+error[E0004]: non-exhaustive patterns: `&Status::Berhenti { .. }` not covered
+```
+
+```rust,ignore
+            Status::Berhenti { tarikh, sebab } => format!("Berhenti {tarikh}: {sebab}"),
+```
+
+`adalah_aktif` terlepas. `!matches!(&self.status, Status::Bersara)` bermaksud "semua kecuali Bersara", dan variant baharu termasuk dalam "semua". Kod itu compile, dan staf yang sudah berhenti terus muncul dalam laporan aktif serta dikira gajinya. Senaraikan setiap variant di sini juga:
+
+```rust,ignore
+    fn adalah_aktif(&self) -> bool {
+        match &self.status {
+            Status::Tetap | Status::Kontrak { .. } | Status::Percubaan { .. } => true,
+            Status::Bersara | Status::Berhenti { .. } => false,
+        }
+    }
+```
+
+`matches!` dan `_` sesuai apabila jawapan untuk variant masa depan memang jelas. Untuk gaji, ia tidak jelas.
+
+Dengan `String`, tiada satu pun tempat ditunjukkan. `"berhenti"`, `"Berhenti"` dan `"behenti"` semuanya sah, dan tarikh serta sebabnya memerlukan medan lain yang boleh kosong.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+use std::fmt;
+
+#[derive(Debug, PartialEq)]
+enum DaftarError {
+    NoDuplikat(String),
+    TidakAktif(String),
+    TidakDijumpai(String),
+}
+
+impl fmt::Display for DaftarError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            DaftarError::NoDuplikat(no) => write!(f, "no pekerja '{no}' sudah wujud"),
+            DaftarError::TidakAktif(no) => write!(f, "staf '{no}' tidak aktif"),
+            DaftarError::TidakDijumpai(no) => write!(f, "staf '{no}' tidak dijumpai"),
+        }
+    }
+}
+
+impl std::error::Error for DaftarError {}
+
+impl DaftarStaf {
+    fn tambah(&mut self, staf: Staf) -> Result<(), DaftarError> {
+        if self.senarai.iter().any(|s| s.no == staf.no) {
+            return Err(DaftarError::NoDuplikat(staf.no));
+        }
+        self.senarai.push(staf);
+        Ok(())
+    }
+
+    fn naik_gred(&mut self, no: &str, gred_baru: Gred) -> Result<(), DaftarError> {
+        match self.senarai.iter_mut().find(|s| s.no == no) {
+            Some(s) if s.adalah_aktif() => {
+                s.gred = gred_baru;
+                Ok(())
+            }
+            Some(_) => Err(DaftarError::TidakAktif(no.to_string())),
+            None => Err(DaftarError::TidakDijumpai(no.to_string())),
+        }
+    }
+}
+```
+
+`main` tidak berubah, dan outputnya sama: `{e}` kini memanggil `Display` anda. Tiga `contains(…)` dalam ujian pula tidak lagi compile, dan gantinya lebih kuat. `e.contains("sudah wujud")` memeriksa ejaan mesej; ini memeriksa **sebabnya**:
+
+```rust,ignore
+        assert_eq!(e, DaftarError::NoDuplikat("BAYU001".into()));
+```
+
+Pemanggil juga boleh `match` pada sebab itu, contohnya untuk memberi HTTP 409 bagi duplikat dan 404 bagi yang tidak dijumpai.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+#[derive(Debug, Clone)]
+struct Staf<'a> {
+    no: &'a str,
+    nama: &'a str,
+    // … medan lain sama
+}
+
+impl<'a> Staf<'a> {
+    fn baru(no: &'a str, nama: &'a str, bahagian: Bahagian, gred: Gred) -> Self {
+        Staf { no, nama, bahagian, gred, status: Status::Tetap, emel: None }
+    }
+    // … method lain tidak berubah
+}
+
+struct DaftarStaf<'a> {
+    senarai: Vec<Staf<'a>>,
+}
+```
+
+Dalam `impl<'a> DaftarStaf<'a>`, dua signature berubah: `tambah(&mut self, staf: Staf<'a>)` dan `cari(&self, no: &str) -> Option<&Staf<'a>>`. `main` tidak berubah langsung, dan itu mengelirukan: `"BAYU001"` ialah literal, jadi ia hidup selama program berjalan.
+
+Harganya muncul dengan buffer sebenar:
+
+```rust,ignore
+    let teks = String::from("BAYU001,Ali Ahmad\nBAYU002,Siti Hawa"); // contohnya daripada fail
+    let mut daftar = DaftarStaf::baru();
+    for (no, nama) in teks.lines().filter_map(|b| b.split_once(',')) {
+        daftar.tambah(Staf::baru(no, nama, Bahagian::ICT, Gred::Gred19)).unwrap();
+    }
+    drop(teks); // E0505: masih dipinjam oleh `daftar`
+    daftar.laporan();
+```
+
+Fungsi `muat(laluan) -> DaftarStaf<'_>` yang membaca fail di dalamnya juga mustahil: `teks` mati di hujung fungsi itu. Daftar staf hidup lebih lama daripada buffer inputnya, jadi `String` ialah pilihan yang betul. Pinjaman sesuai untuk struct yang hidup sekejap, contohnya satu baris CSV yang sedang dibaca.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+    use std::mem::{offset_of, size_of};
+    println!("Staf {} Option<Staf> {}", size_of::<Staf>(), size_of::<Option<Staf>>());
+    println!("Status {} Option<u64> {}", size_of::<Status>(), size_of::<Option<u64>>());
+    println!("bahagian {} status {} emel {}", offset_of!(Staf, bahagian), offset_of!(Staf, status), offset_of!(Staf, emel));
+```
+
+rustc 1.100.1, 64-bit Windows:
+
+| | lalai | `#[repr(C)]` pada `Staf` |
+|---|---|---|
+| `Staf` | 104 | 104 |
+| `Option<Staf>` | 104 | 104 |
+| offset `no`, `nama` | 0, 24 | 0, 24 |
+| offset `bahagian`, `gred` | 96, 97 | 48, 49 |
+| offset `status`, `emel` | 72, 48 | 56, 80 |
+
+- **`Option<Staf>` sama saiz.** `Staf` mengandungi `String`, dan kapasiti `String` tidak pernah melebihi `isize::MAX`. Nilai yang mustahil itu menjadi `None`. Tag `Status` (24 bait, sama seperti `String` di dalamnya) disimpan dengan cara yang sama.
+- **`Option` menjadi lebih besar jika tiada nilai yang mustahil.** `u64` menggunakan semua coraknya, jadi `Option<u64>` ialah 16 bait.
+- **`repr(C)` mengekalkan susunan anda.** Dua medan 1 bait di tengah diikuti 6 bait padding. Susunan lalai menolaknya ke hujung, tetapi 6 bait itu masih diperlukan supaya saiznya gandaan 8. Jadi jumlahnya kebetulan sama di sini. Dalam [Di Bawah Tabir](#-di-bawah-tabir-susun-atur-struct-enum-dan-niche), ia 40 lawan 48.
+
+Nombor lalai boleh berubah dengan versi compiler. Jangan tulis kod yang bergantung padanya.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+impl DaftarStaf {
+    fn laporan_mengikut_bahagian(&self) {
+        let mut aktif: Vec<&Staf> = self.senarai.iter().filter(|s| s.adalah_aktif()).collect();
+        aktif.sort_by_key(|s| s.bahagian.nama());
+        for kumpulan in aktif.chunk_by(|a, b| a.bahagian == b.bahagian) {
+            println!("{} ({})", kumpulan[0].bahagian.nama(), kumpulan.len());
+            for s in kumpulan {
+                println!("  {}", s.ringkasan());
+            }
+        }
+    }
+}
+```
+
+```text
+ICT (2)
+  [BAYU001] Ali Ahmad | ICT | Gred44 | RM4890.00 | Tetap | ali@example.com
+  [BAYU002] Siti Hawa | ICT | Gred44 | RM4890.00 | Tetap | -
+Kewangan (1)
+  [BAYU003] Amin Razak | Kewangan | Gred29 | RM2394.00 | Kontrak hingga 2026-06-30 | -
+Pengurusan (1)
+  [BAYU004] Zara Lina | Pengurusan | Gred19 | RM1680.00 | Percubaan 3 bulan | zara@example.com
+```
+
+`chunk_by` hanya mengumpulkan yang **bersebelahan**, jadi `sort_by_key` mesti datang dahulu. Hanya pointer yang disusun, bukan `Staf`. Susunan asal di dalam setiap bahagian kekal, kerana `sort_by_key` stabil.
+
+| | Susun + `chunk_by` | `HashMap<&str, Vec<&Staf>>` |
+|---|---|---|
+| Susunan bahagian | tetap | rawak; kunci perlu disusun sebelum dicetak |
+| `Vec` yang dibuat | satu | satu bagi setiap bahagian |
+| Sesuai untuk | cetak sekali lalu | mencari satu bahagian berulang kali |
+
+</details>
 
 ---
 

@@ -2119,13 +2119,268 @@ mod ujian {
 1. **Rempuhan cache.** Dalam `dapatkan`, bila MISS, ambil `SET kunci-kerja NX EX 5`; hanya pemenang
    membaca DB, yang lain tunggu sebentar dan cuba cache semula. Uji dengan 50 task serentak: `db.bacaan()`
    mesti 1.
-2. **Kunci teragih yang selamat.** `kunci(nama)` dengan `SET lock:nama <token> NX EX 30` dan
+2. **Kunci teragih yang selamat.** `ambil_kunci(nama, saat)` dengan `SET lock:nama <token> NX EX 30` dan
    `lepas(nama, token)` dengan Lua yang hanya `DEL` jika token sepadan. Kenapa `DEL` terus tidak selamat?
 3. **Tetingkap gelongsor.** Had kadar dengan sorted set: `ZADD` masa permintaan, `ZREMRANGEBYSCORE`
    yang lama, `ZCARD` — semuanya dalam Lua.
 4. **Leaderboard.** Top 10 dengan `ZRANGE … REV WITHSCORES` dan kedudukan pengguna dengan `ZREVRANK`.
 5. **Axum.** Bungkus `Cache` dalam `AppState` dan dedahkan `GET /pekerja/{id}`; pulangkan header
    `X-Cache: HIT|MISS`.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Dengan `ambil_kunci` dan `lepas` daripada jawapan 2. Dalam `impl Cache`, ganti `dapatkan` dan tambah dua kaedah:
+
+```rust,ignore
+    pub async fn dapatkan(&self, db: &PangkalanPalsu, id: u32) -> Result<(Pekerja, Sumber), RalatCache> {
+        let kunci = self.kunci(&format!("pekerja:{id}"));
+        let kerja = format!("isi:{id}");
+        loop {
+            if let Some(p) = self.baca(&kunci).await? {
+                return Ok((p, Sumber::Cache));
+            }
+            let Some(token) = self.ambil_kunci(&kerja, 5).await? else {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                continue; // orang lain sedang mengisi: cuba cache semula
+            };
+            let hasil = self.isi(db, id, &kunci).await; // tanpa `?`: kunci mesti dilepaskan dahulu
+            self.lepas(&kerja, &token).await?;
+            return hasil;
+        }
+    }
+
+    /// Hanya pemenang kunci memanggil ini.
+    async fn isi(&self, db: &PangkalanPalsu, id: u32, kunci: &str) -> Result<(Pekerja, Sumber), RalatCache> {
+        if let Some(p) = self.baca(kunci).await? {
+            return Ok((p, Sumber::Cache)); // pemenang sebelum kita sudah mengisinya
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await; // meniru DB sebenar
+        let pekerja = db.cari(id).ok_or(RalatCache::TidakDijumpai(id))?;
+        let mut conn = self.pool.get().await?;
+        let _: () = conn.set_ex(kunci, serde_json::to_string(&pekerja)?, self.ttl).await?;
+        Ok((pekerja, Sumber::PangkalanData))
+    }
+
+    async fn baca(&self, kunci: &str) -> Result<Option<Pekerja>, RalatCache> {
+        let mut conn = self.pool.get().await?;
+        let json: Option<String> = conn.get(kunci).await?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+```
+
+```rust,ignore
+    #[tokio::test(flavor = "multi_thread")]
+    async fn lima_puluh_serentak_satu_bacaan() {
+        use std::sync::Arc;
+        let cache = Arc::new(cache_ujian().await);
+        let db = Arc::new(PangkalanPalsu::baru(data_awal()));
+        let tugas: Vec<_> = (0..50)
+            .map(|_| {
+                let (c, d) = (cache.clone(), db.clone());
+                tokio::spawn(async move { c.dapatkan(&d, 1).await.unwrap() })
+            })
+            .collect();
+        for t in tugas {
+            assert_eq!(t.await.unwrap().0.id, 1);
+        }
+        assert_eq!(db.bacaan(), 1);
+        cache.kosongkan().await.unwrap();
+    }
+```
+
+Baris 50 ms itu penting. `PangkalanPalsu` menjawab serta-merta, jadi ujian ini lulus walaupun dengan `dapatkan` yang asal: task pertama sudah mengisi cache sebelum yang lain sempat menyambung. Letakkan baris yang sama sebelum `db.cari` dalam versi asal, dan ujian itu gagal: 35 hingga 50 bacaan di komputer kami.
+
+**Bacaan cache kedua, di dalam `isi`, bukan berlebihan.** Satu task boleh melihat MISS, tertidur sebentar, kemudian memenangi kunci **selepas** pemenang pertama selesai dan melepaskannya. Tanpa semakan itu, ia membaca DB sekali lagi: ujian ini gagal dalam kira-kira 10 daripada 60 larian. Ujian yang lulus sekali tidak membuktikan perlumbaan tiada, jadi ulang ia berpuluh-puluh kali.
+
+`EX 5` ialah jaring keselamatan: jika pemenang mati di tengah jalan, yang lain menunggu paling lama lima saat.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+const SKRIP_LEPAS: &str = r#"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"#;
+```
+
+```rust,ignore
+    // dalam impl Cache
+    /// `Some(token)` jika kunci diperoleh, `None` jika orang lain memegangnya.
+    pub async fn ambil_kunci(&self, nama: &str, saat: u64) -> Result<Option<String>, RalatCache> {
+        let token = uuid::Uuid::new_v4().to_string();
+        let mut conn = self.pool.get().await?;
+        let dapat: Option<String> = redis::cmd("SET")
+            .arg(self.kunci(&format!("lock:{nama}")))
+            .arg(&token)
+            .arg("NX").arg("EX").arg(saat)
+            .query_async(&mut conn)
+            .await?;
+        Ok(dapat.map(|_| token))
+    }
+
+    /// `false` jika kunci itu bukan milik kita lagi.
+    pub async fn lepas(&self, nama: &str, token: &str) -> Result<bool, RalatCache> {
+        let mut conn = self.pool.get().await?;
+        let dipadam: i64 = redis::Script::new(SKRIP_LEPAS)
+            .key(self.kunci(&format!("lock:{nama}")))
+            .arg(token)
+            .invoke_async(&mut conn)
+            .await?;
+        Ok(dipadam == 1)
+    }
+```
+
+`DEL` terus tidak selamat kerana kunci boleh tamat semasa anda masih bekerja:
+
+```text
+saat  0  A ambil kunci (EX 30)
+saat 30  kerja A belum siap; kunci tamat
+saat 31  B ambil kunci
+saat 35  A siap, DEL            → kunci B yang dipadam
+saat 36  C ambil kunci          → B dan C bekerja serentak
+```
+
+`GET` kemudian `DEL` dari Rust pun tidak cukup: kunci boleh tamat **di antara** kedua-duanya. Skrip Lua menjalankan kedua-duanya sebagai satu langkah. Mulai Redis 8.4, `DELEX kunci IFEQ token` membuat perkara yang sama tanpa skrip.
+
+Token tidak menyelesaikan semuanya. Pada saat 31 hingga 35, A dan B masih bekerja serentak. Gunakan kunci ini untuk **mengelakkan kerja berganda**. Jika kerja berganda merosakkan data, seperti dua bayaran, penjaganya mesti berada dalam pangkalan data: `UNIQUE` atau transaksi.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+const SKRIP_GELONGSOR: &str = r#"
+local t = redis.call('TIME')
+local kini = t[1] * 1000000 + t[2]                    -- mikrosaat, jam Redis
+local mula = kini - tonumber(ARGV[1]) * 1000000
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', mula)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], kini, ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[1])
+return 1
+"#;
+```
+
+```rust,ignore
+    pub async fn had_gelongsor(&self, pengecam: &str, had: u64, saat: u64) -> Result<bool, RalatCache> {
+        let mut conn = self.pool.get().await?;
+        let ok: i64 = redis::Script::new(SKRIP_GELONGSOR)
+            .key(self.kunci(&format!("gelongsor:{pengecam}")))
+            .arg(saat)
+            .arg(had)
+            .arg(uuid::Uuid::new_v4().to_string()) // ahli mesti unik
+            .invoke_async(&mut conn)
+            .await?;
+        Ok(ok == 1)
+    }
+```
+
+Had 3 sesaat, satu permintaan pada 0 s dan dua pada 0.7 s, kemudian tiga lagi pada 1.1 s:
+
+```text
+tetingkap tetap    : ✔   ✔ ✔   ✔ ✔ ✔      (5 dalam 0.4 s)
+tetingkap gelongsor: ✔   ✔ ✔   ✔ ✘ ✘
+```
+
+- Dengan masa sebagai ahli, dua permintaan pada mikrosaat yang sama menjadi **satu** ahli, dan had itu bocor. Sebab itu ada UUID.
+- Permintaan yang ditolak tidak direkodkan. Klien yang terus mencuba masih mendapat gilirannya. Jika anda mahu menghukum klien begitu, letakkan `ZADD` sebelum semakan.
+- Setiap permintaan yang dibenarkan disimpan. Had 10,000 seminit bermaksud 10,000 ahli bagi setiap klien. Untuk had yang besar, [token bucket](#pattern-3-rate-limiting) hanya menyimpan dua nombor.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+    pub async fn tambah_mata(&self, nama: &str, mata: i64) -> Result<(), RalatCache> {
+        let mut conn = self.pool.get().await?;
+        let _: () = conn.zincr(self.kunci("mata"), nama, mata).await?;
+        Ok(())
+    }
+
+    pub async fn sepuluh_teratas(&self) -> Result<Vec<(String, i64)>, RalatCache> {
+        let mut conn = self.pool.get().await?;
+        Ok(redis::cmd("ZRANGE")
+            .arg(self.kunci("mata")).arg(0).arg(9)
+            .arg("REV").arg("WITHSCORES")
+            .query_async(&mut conn)
+            .await?)
+    }
+
+    /// 1 = tempat pertama. `None` jika nama itu tiada dalam senarai.
+    pub async fn kedudukan(&self, nama: &str) -> Result<Option<u64>, RalatCache> {
+        let mut conn = self.pool.get().await?;
+        let k: Option<u64> = conn.zrevrank(self.kunci("mata"), nama).await?;
+        Ok(k.map(|k| k + 1))
+    }
+```
+
+- `ZREVRANK` bermula daripada 0, dan memberi *nil* bagi nama yang tiada. Tanpa `Option`, nama yang tiada menjadi ralat jenis.
+- Mata yang sama disusun mengikut nama, dan `REV` membalikkan susunan itu juga: dengan 50 mata setiap seorang, `siti` berada di atas `ali`, dan kedudukan mereka 1 dan 2.
+- Untuk kedudukan yang dikongsi, kira berapa orang yang **lebih tinggi**: `ZCOUNT mata (50 +inf`, tambah satu. Kedua-duanya mendapat tempat 1.
+- Skor ialah `f64`. Integer tepat sehingga 2⁵³, jadi mata selamat, tetapi jangan simpan wang yang besar di sini.
+
+`ZREVRANK` ialah O(log N). Itulah sebabnya sorted set sesuai: mencari kedudukan seorang daripada sejuta pemain dalam SQL bermaksud mengira semua orang di atasnya.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+use axum::{Json, Router, extract::{Path, State}, http::StatusCode, response::{IntoResponse, Response}, routing::get};
+use std::sync::Arc;
+
+#[derive(Clone)]
+struct AppState {
+    cache: Arc<Cache>,
+    db: Arc<PangkalanPalsu>,
+}
+
+impl IntoResponse for RalatCache {
+    fn into_response(self) -> Response {
+        if let RalatCache::TidakDijumpai(_) = self {
+            return (StatusCode::NOT_FOUND, self.to_string()).into_response();
+        }
+        eprintln!("cache: {self}"); // butiran ke log sahaja
+        (StatusCode::SERVICE_UNAVAILABLE, "Perkhidmatan sementara tidak tersedia").into_response()
+    }
+}
+
+async fn satu_pekerja(State(s): State<AppState>, Path(id): Path<u32>) -> Result<impl IntoResponse, RalatCache> {
+    let (pekerja, sumber) = s.cache.dapatkan(&s.db, id).await?;
+    let x_cache = match sumber {
+        Sumber::Cache => "HIT",
+        Sumber::PangkalanData => "MISS",
+    };
+    Ok(([("x-cache", x_cache)], Json(pekerja)))
+}
+
+fn app(state: AppState) -> Router {
+    Router::new().route("/pekerja/{id}", get(satu_pekerja)).with_state(state)
+}
+```
+
+Dalam `main`: `axum::serve(listener, app(AppState { cache: Arc::new(cache), db: Arc::new(db) }))`.
+
+```text
+GET /pekerja/1   → 200, x-cache: MISS
+GET /pekerja/1   → 200, x-cache: HIT
+GET /pekerja/99  → 404
+Redis berhenti   → 503
+```
+
+`Arc` diperlukan kerana Axum meng-`clone` state bagi setiap permintaan, dan `PangkalanPalsu` tidak boleh di-`clone`. `Pool` sendiri sudah berkongsi sambungannya.
+
+Baris terakhir itu patut mengganggu anda: DB masih hidup, tetapi laman mati kerana **cache** mati. Cache ialah pecutan, bukan keperluan. Dalam `dapatkan`, anggap ralat Redis sebagai MISS, log ia, dan baca DB. Pastikan DB mampu menanggung semua trafik itu dahulu.
+
+</details>
 
 ---
 

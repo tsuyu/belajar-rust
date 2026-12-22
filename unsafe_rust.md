@@ -1,7 +1,7 @@
 # ☢️ Unsafe Rust: Janji yang Anda Pegang Sendiri
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Smart Pointers](smart_pointers.md), [References & Lifetimes](references_lifetimes.md)
 >
@@ -1334,6 +1334,185 @@ mod stok {
 3. Tambah `pub fn tutup(self)`. Kenapa badannya boleh kosong?
 4. Tulis `stok_c` dalam C sebenar, dengan crate `cc`. Berapa baris dalam `mod stok` yang berubah? (Petunjuk: `stok_buka` menerima semua nombor, jadi ia layak ditulis `pub safe fn`.)
 5. Tulis ujian yang membuka 100 stok, dan membuktikan `stok_terbuka()` kembali kepada 0 walaupun satu daripadanya panic.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+| | `laporan(2)` | `laporan(0)` |
+|---|---|---|
+| Apa berlaku | satu stok tidak ditutup | `stok_buka(0)` memulangkan null, dan `stok_tambah` mencipta `&mut *s` |
+| Jenis | bocor: **membazir** | rujukan daripada null: **UB** |
+| Miri | program selesai, kemudian Miri mengadu tentang memori yang bocor | `Undefined Behavior`, pada baris `&mut *s` |
+
+Kedua-duanya berakhir dengan ralat dalam Miri, jadi baca jenisnya, bukan warnanya. Kebocoran bukan UB (`mem::forget` ialah fungsi selamat), dan `MIRIFLAGS=-Zmiri-ignore-leaks` mematikan aduan itu. Tiada bendera yang menjadikan `laporan(0)` sah.
+
+Kami tidak menjalankan Miri untuk jawapan ini. Teks yang tepat anda lihat sendiri. Yang kami jalankan ialah `laporan(0)` secara biasa:
+
+- **Debug:** `null reference produced`, dan proses dihentikan. Itu semakan tambahan dalam binaan debug, bukan jaminan.
+- **Release:** proses mati dengan kod `0xc0000005` (*access violation*), tanpa sebarang mesej daripada Rust.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+let mut s = Stok::buka(3)?;
+s.tambah("teh", 10)?;
+s.tambah("teh", 5)?;
+println!("{:?}", s.kira("teh")); // Some(10)
+```
+
+Lima yang kedua diterima, menggunakan satu tempat daripada `had`, tetapi tidak pernah dikira. Library itu mencari rekod **pertama** yang sepadan.
+
+Bukan pepijat dalam pembungkus: tiada invarian yang pecah, dan pembungkus menyampaikan jawapan library dengan tepat. Tetapi kontrak C tidak menyebut apa-apa tentang nama berulang, jadi pengguna anda tidak akan menjangkanya. Tulis ia:
+
+```rust,ignore
+        /// Nama yang sama **tidak** digabungkan. Setiap panggilan menggunakan satu tempat,
+        /// dan `kira` membaca rekod yang pertama sahaja. Semak dengan `kira` dahulu.
+        pub fn tambah(&mut self, nama: &str, kuantiti: u32) -> Result<(), Ralat> {
+```
+
+Menolaknya dengan `Err(Ralat::SudahAda)` juga munasabah. Itu peraturan **anda**, bukan peraturan library, jadi ia masih perlu ditulis. Yang tidak patut dibuat ialah menjumlahkannya secara senyap: library tiada fungsi untuk mengubah rekod lama.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+        /// Tutup sekarang, tanpa menunggu hujung skop.
+        pub fn tutup(self) {}
+```
+
+`self` tanpa `&` memindahkan `Stok` ke dalam fungsi itu. Apabila fungsi tamat, pemiliknya tamat, dan `Drop` memanggil `stok_tutup`. Ini sama dengan `drop(stok)`, yang badannya juga kosong.
+
+Jika anda menulis `stok_tutup(self.s.as_ptr())` di dalam badannya, stok ditutup **dua kali**: sekali di situ, dan sekali oleh `Drop`.
+
+Pemanggil tidak boleh tersilap: `s.tutup(); s.kira("teh");` tidak compile (E0382).
+
+Badan itu tidak lagi kosong jika penutupan boleh **gagal**. `Drop` tidak boleh memulangkan `Result`, jadi `tutup(self) -> Result<…>` ialah tempat untuk melaporkannya.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+**Sifar** baris dalam `mod stok`. `cargo add --build cc`, dan `build.rs` yang sama seperti dalam [Bab 6](#menyertakan-fail-c-sendiri), dengan `c/stok.c` dan `compile("stok")`.
+
+**`c/stok.c`**
+
+```c
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { char *nama; int n; } Rekod;
+typedef struct { int had, bil; Rekod *rekod; } StokC;
+
+static volatile long terbuka;
+#ifdef _MSC_VER
+#include <intrin.h>
+#define TAMBAH(p, n) _InterlockedExchangeAdd(p, n)
+#else
+#define TAMBAH(p, n) __atomic_fetch_add(p, n, __ATOMIC_SEQ_CST)
+#endif
+
+StokC *stok_buka(int had) {
+    if (had <= 0) return NULL;
+    StokC *s = malloc(sizeof *s);
+    Rekod *r = calloc(had, sizeof *r);
+    if (!s || !r) { free(s); free(r); return NULL; }
+    *s = (StokC){ had, 0, r };
+    TAMBAH(&terbuka, 1);
+    return s;
+}
+
+void stok_tutup(StokC *s) {
+    for (int i = 0; i < s->bil; i++) free(s->rekod[i].nama);
+    free(s->rekod);
+    free(s);
+    TAMBAH(&terbuka, -1);
+}
+
+int stok_tambah(StokC *s, const char *nama, int n) {
+    if (s->bil == s->had) return -1;
+    size_t saiz = strlen(nama) + 1;
+    char *salinan = malloc(saiz);
+    if (!salinan) return -1;
+    memcpy(salinan, nama, saiz);
+    s->rekod[s->bil++] = (Rekod){ salinan, n };
+    return 0;
+}
+
+int stok_kira(const StokC *s, const char *nama) {
+    for (int i = 0; i < s->bil; i++)
+        if (strcmp(s->rekod[i].nama, nama) == 0) return s->rekod[i].n;
+    return -1;
+}
+
+int stok_terbuka(void) { return TAMBAH(&terbuka, 0); }
+```
+
+Ganti `mod stok_c`:
+
+```rust,ignore
+mod stok_c {
+    use std::ffi::{c_char, c_int};
+
+    #[repr(C)]
+    pub struct StokC {
+        _sulit: [u8; 0], // hanya C tahu isinya
+    }
+
+    unsafe extern "C" {
+        pub safe fn stok_buka(had: c_int) -> *mut StokC;
+        pub fn stok_tutup(s: *mut StokC);
+        pub fn stok_tambah(s: *mut StokC, nama: *const c_char, n: c_int) -> c_int;
+        pub fn stok_kira(s: *const StokC, nama: *const c_char) -> c_int;
+        pub safe fn stok_terbuka() -> c_int;
+    }
+}
+```
+
+Dua janji di sini mudah dipecahkan tanpa disedari:
+
+- **C mesti menyalin `nama`.** `CString` dalam `tambah` mati sebaik sahaja `tambah` tamat. Jika C menyimpan penunjuk itu sahaja, `kira` kemudian membaca memori yang sudah dibebaskan.
+- **`safe fn` memerlukan kiraan atomic.** Kod selamat boleh memanggil `stok_buka` dari dua thread, setiap satu dengan stoknya sendiri. Dengan `terbuka++` biasa, itu data race: dalam satu ujian kami dengan lapan thread, 873 stok "masih terbuka" walaupun semuanya sudah ditutup. `volatile` sahaja tidak mencukupi.
+
+Kami menjalankannya dengan MSVC. Cabang `#else` untuk `gcc` dan `clang` tidak diuji.
+
+Miri tidak boleh menjalankan versi ini, kerana ia tidak boleh memanggil library C. Simpan versi Rust untuk ujian.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semua_ditutup_walaupun_panic() {
+        let mut semua: Vec<Stok> = (0..100).map(|_| Stok::buka(1).unwrap()).collect();
+        assert_eq!(stok_c::stok_terbuka(), 100);
+
+        let hasil = std::panic::catch_unwind(move || {
+            semua[42].tambah("teh", 1).unwrap();
+            semua[42].tambah("kopi", 1).unwrap(); // penuh: panic
+        });
+
+        assert!(hasil.is_err());
+        assert_eq!(stok_c::stok_terbuka(), 0);
+    }
+}
+```
+
+- `move` memindahkan `semua` ke dalam closure, jadi panic berlaku semasa 100 stok masih terbuka. Unwinding men-drop `Vec` itu, dan setiap `Stok` menutup dirinya.
+- Semakan `100` berada **di luar** `catch_unwind`. Jika ia di dalam, kegagalannya hanyalah satu lagi panic yang ditangkap, dan ujian tetap hijau.
+- Pastikan ujian ini boleh merah: buang `stok_tutup` daripada `Drop`, dan ia gagal dengan `left: 100`, `right: 0`.
+
+`TERBUKA` dikongsi oleh seluruh proses, dan `cargo test` menjalankan ujian serentak. Ujian lain yang membuka `Stok` akan mengganggu kiraan ini ([Ujian Berkongsi Satu Proses](unit_testing.md#ujian-berkongsi-satu-proses)). Kaunter itu milik library, jadi anda tidak boleh memberi setiap ujian kaunternya sendiri. Di sini `cargo test -- --test-threads=1` mencukupi, kerana setiap ujian menutup semua stoknya sebelum ujian seterusnya bermula.
+
+</details>
 
 ---
 

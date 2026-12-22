@@ -921,6 +921,146 @@ Dan dalam `main`:
 3. Tambah arahan `buang <nombor>`. Selepas itu `id = senarai.len() + 1` boleh memberi dua kerja nombor yang sama. Kenapa? Betulkan.
 4. Bina program lain dari kosong: buku telefon (nama dan nombor), atau kalkulator yang menolak pembahagian dengan sifar.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+            Ok(Arahan::Papar) => {
+                if senarai.is_empty() {
+                    println!("Tiada kerja lagi. Cuba: tambah Beli susu");
+                }
+                for k in &senarai {
+                    let tanda = if k.siap { 'x' } else { ' ' };
+                    println!("[{tanda}] {} {}", k.id, k.tajuk);
+                }
+            }
+```
+
+Tiada `else` diperlukan: gelung `for` pada senarai kosong memang tidak berjalan. Program yang senyap membuat orang tertanya sama ada ia rosak, jadi beritahu mereka, dan tunjukkan langkah seterusnya.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah `Tolong,` dalam `enum Arahan`, kemudian `cargo run`:
+
+```text
+error[E0004]: non-exhaustive patterns: `Ok(Arahan::Tolong)` not covered
+```
+
+Compiler menunjuk kepada `match` dalam `main`. Tambah cabangnya:
+
+```rust,ignore
+            Ok(Arahan::Tolong) => papar_tolong(),
+```
+
+```rust,ignore
+fn papar_tolong() {
+    println!("Arahan: tambah <tajuk> | selesai <nombor> | papar | tolong | keluar");
+}
+```
+
+Kini ia compile, tetapi `tolong` masih dijawab "arahan tidak dikenali". Tempat kedua ialah `baca_arahan`, dan di situ compiler hanya memberi amaran: ``variant `Tolong` is never constructed``. `match` itu memeriksa **teks**, dan cabang `_` sudah menerima semua teks yang lain. Tambah:
+
+```rust,ignore
+        "tolong" => Ok(Arahan::Tolong),
+```
+
+Panggil `papar_tolong()` pada permulaan `main` juga, menggantikan `println!` yang lama, supaya senarai arahan ditulis di satu tempat sahaja.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tambah tiga kerja: nombornya 1, 2, 3. Buang nombor 1. Tinggal dua kerja, jadi kerja seterusnya mendapat 2 + 1 = **3**, nombor yang sudah dipakai. `len()` mengira kerja yang ada sekarang, bukan kerja yang pernah ada.
+
+Simpan nombor seterusnya sendiri, dan jangan sekali-kali mengurangkannya. Di atas `loop`:
+
+```rust,ignore
+    let mut id_seterusnya = 1;
+```
+
+Dua cabang dalam `main`:
+
+```rust,ignore
+            Ok(Arahan::Tambah(tajuk)) => {
+                let id = id_seterusnya;
+                id_seterusnya += 1;
+                println!("Ditambah: {id} {tajuk}");
+                senarai.push(Kerja { id, tajuk, siap: false });
+            }
+            Ok(Arahan::Buang(id)) => {
+                if buang(&mut senarai, id) {
+                    println!("Dibuang: {id}");
+                } else {
+                    println!("Tiada kerja nombor {id}");
+                }
+            }
+```
+
+Tambah `Buang(usize),` dalam `enum`, cabang `"buang"` dalam `baca_arahan` (sama seperti `"selesai"`), `buang <nombor>` dalam senarai arahan jawapan 2, dan fungsi ini:
+
+```rust,ignore
+/// Buang kerja daripada senarai. `false` jika tiada kerja dengan nombor itu.
+fn buang(senarai: &mut Vec<Kerja>, id: usize) -> bool {
+    for i in 0..senarai.len() {
+        if senarai[i].id == id {
+            senarai.remove(i); // buang item pada kedudukan i
+            return true; // berhenti: senarai sudah lebih pendek
+        }
+    }
+    false
+}
+```
+
+`tanda_siap` menerima `&mut [Kerja]`, tetapi `buang` memerlukan `&mut Vec<Kerja>`: yang pertama boleh mengubah isi, hanya yang kedua boleh mengubah **panjang**.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Mulakan dengan bahagian yang tidak membaca papan kekunci, supaya ia mudah diuji. Untuk kalkulator:
+
+```rust
+fn kira(a: f64, tanda: char, b: f64) -> Result<f64, String> {
+    match tanda {
+        '+' => Ok(a + b),
+        '-' => Ok(a - b),
+        '*' => Ok(a * b),
+        '/' => {
+            if b == 0.0 {
+                Err("tidak boleh bahagi dengan sifar".to_string())
+            } else {
+                Ok(a / b)
+            }
+        }
+        _ => Err(format!("tanda tidak dikenali: {tanda}")),
+    }
+}
+
+fn main() {
+    assert_eq!(kira(10.0, '/', 4.0), Ok(2.5));
+    assert!(kira(10.0, '/', 0.0).is_err());
+    assert!(kira(10.0, '?', 4.0).is_err());
+}
+```
+
+Semakan sifar itu perlu ditulis sendiri. Pembahagian `f64` dengan sifar tidak panic: ia memberi `inf`. (Untuk nombor bulat, ia panic.)
+
+Kemudian salin `loop` dan `read_line` daripada makmal, dan ganti `baca_arahan` dengan fungsi yang memulangkan `Result<(f64, char, f64), String>`.
+
+Untuk buku telefon, `HashMap<String, String>` memegang nama dan nombor. Guna `String` untuk nombor telefon, bukan `u32`: `012…` akan kehilangan sifar di depannya.
+
+Apa pun yang anda pilih, semak dengan empat soalan daripada makmal ini:
+
+1. Input kosong, input salah, dan nama yang tiada: adakah setiap satu mendapat sebab yang betul?
+2. Adakah ia berhenti apabila input tamat (`echo papar | cargo run`)?
+3. Adakah `unwrap()` tinggal pada apa-apa yang ditaip pengguna?
+4. Bolehkah anda menulis satu `#[test]` tanpa menaip apa-apa?
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

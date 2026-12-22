@@ -1402,6 +1402,142 @@ mod tests {
    yang membandingkan tanpa mengira huruf besar/kecil. Bincangkan kesan `to_lowercase()` pada
    panjang bait dan bila `eq_ignore_ascii_case` mencukupi (hanya untuk ASCII).
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Tukar `const DATA` kepada pembacaan fail. Jadual kekal seperti asal:
+
+```rust,ignore
+fn main() -> std::io::Result<()> {
+    let senarai = {
+        let isi = std::fs::read_to_string("nama.csv")?;
+        proses(&isi)
+    }; // `isi` di-drop di sini
+    // … jadual yang sama …
+    Ok(())
+}
+```
+
+`senarai` masih sah kerana setiap medan `Ringkasan` ialah `String` miliknya sendiri. `proses` membaca `isi`, dan tidak menyimpan satu pinjaman pun daripadanya.
+
+Dengan `Ringkasan<'a>` yang meminjam:
+
+- `proses` menjadi `fn proses(teks: &str) -> Vec<Ringkasan<'_>>`.
+- Blok di atas tidak lagi compile: E0597, `` `isi` does not live long enough ``. `isi` mesti diisytiharkan **di luar** blok, dan hidup selama `senarai`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Meminjam baris yang **sudah dinormalkan** tidak boleh: `rapikan_ruang` membina `String` baharu di dalam `proses`, dan `String` itu mati di hujung fungsi. Compiler memberi E0515.
+
+Meminjam terus daripada `DATA` boleh, kerana `trim` hanya memendekkan slice:
+
+```rust,ignore
+#[derive(Debug)]
+struct Ringkasan<'a> {
+    nama: &'a str,
+    singkatan: String,
+    paparan: String,
+}
+
+fn proses(teks: &str) -> Vec<Ringkasan<'_>> {
+    bersihkan_baris(teks)
+        .into_iter()
+        .map(|nama| Ringkasan { nama, singkatan: singkatan(nama), paparan: pendek_aksara(nama, 12) })
+        .collect()
+}
+```
+
+Hadnya: slice hanya boleh menunjuk kepada bait yang **sudah ada**, secara bersambung. Ruang di hujung boleh dibuang. Ruang berganda di tengah tidak, jadi baris kedua kekal `SITI   Hawa`. `singkatan` dan `paparan` pula teks baharu, jadi ia mesti dimiliki.
+
+Ujian `proses_menghasilkan_data_dimiliki` tidak lagi compile (E0597). Ujian itu tidak salah: ia menguji janji yang baru anda lepaskan.
+
+Jalan tengah ialah `nama: Cow<'a, str>`: pinjam jika baris itu sudah kemas, bina `String` hanya jika ada ruang berganda.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+fn statistik(senarai: &[Ringkasan]) -> (usize, usize, Option<&str>) {
+    let perkataan = senarai.iter().map(|r| r.nama.split_whitespace().count()).sum();
+    let bukan_ascii = senarai.iter().filter(|r| !r.nama.is_ascii()).count();
+    let mut nama: Vec<&str> = senarai.iter().map(|r| r.nama.as_str()).collect();
+    nama.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    (perkataan, bukan_ascii, nama.first().copied())
+}
+```
+
+Untuk data makmal: `(10, 1, Some("Ali bin Ahmad"))`. `Vec<&str>` yang disusun, bukan `senarai`, jadi susunan jadual tidak berubah.
+
+- Tanpa `to_lowercase`, semua huruf besar datang sebelum semua huruf kecil: `"Zara"` sebelum `"ali"`.
+- `cmp` membandingkan kod aksara, bukan abjad manusia: `"Élodie"` datang **selepas** `"Zara"`. Susunan mengikut bahasa memerlukan collation, contohnya crate `icu_collator`.
+- Untuk yang pertama sahaja, `min_by_key(|n| n.to_lowercase())` sudah cukup, tanpa menyusun.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+/// Paling banyak `max` aksara, termasuk "...".
+fn pendek_aksara(teks: &str, max: usize) -> String {
+    if teks.chars().count() <= max {
+        return teks.to_string();
+    }
+    let titik = hadapan_aksara("...", max); // max < 3: tiada ruang untuk tiga titik
+    let asal = hadapan_aksara(teks, max - titik.len());
+    format!("{asal}{titik}")
+}
+```
+
+```rust,ignore
+    #[test]
+    fn elipsis_dikira_dalam_had() {
+        assert_eq!(pendek_aksara("Kopi ☕ panas", 8), "Kopi ...");
+        assert_eq!(pendek_aksara("Kopi ☕ panas", 12), "Kopi ☕ panas"); // muat, tidak dipotong
+        for max in 0..15 {
+            assert!(pendek_aksara("Kopi ☕ panas", max).chars().count() <= max);
+        }
+    }
+```
+
+`max - 3` yang ditulis terus akan panic dalam build debug apabila `max` ialah 0, 1 atau 2. `titik.len()` mengira bait, tetapi titik ialah ASCII, jadi bait dan aksara sama banyak.
+
+Kontraknya berubah, jadi dua jangkaan dalam ujian lama turut berubah: `max = 6` memberi `"Kop..."`, dan `hasil[0].paparan` menjadi `"Ali bin A..."`. Dalam jadual, baris 3 pula menjadi `Aminah bi...`.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+fn cari_nama<'a>(senarai: &'a [Ringkasan], cari: &str) -> Option<&'a Ringkasan> {
+    let cari = cari.to_lowercase(); // sekali sahaja, di luar gelung
+    senarai.iter().find(|r| r.nama.to_lowercase() == cari)
+}
+```
+
+`cari_nama(&senarai, "siti hawa")` menjumpai `SITI Hawa`, dan `"élodie tan"` menjumpai `Élodie Tan`.
+
+`to_lowercase` boleh mengubah **panjang**, jadi kedudukan bait daripada hasilnya tidak boleh digunakan pada teks asal:
+
+```rust
+fn main() {
+    assert_eq!("İ".len(), 2);
+    assert_eq!("İ".to_lowercase().len(), 3); // i + titik bergabung
+
+    assert!("SITI".eq_ignore_ascii_case("siti"));
+    assert!(!"ÉLODIE".eq_ignore_ascii_case("élodie")); // É bukan ASCII
+}
+```
+
+`eq_ignore_ascii_case` tidak membuat `String` baharu. Guna ia untuk teks yang memang ASCII: nama header HTTP, kod negeri, sambungan fail. Nama orang bukan salah satunya.
+
+`to_lowercase` pun bukan jawapan lengkap: `"STRASSE"` dan `"straße"` tetap berbeza. Jika ini penting, simpan versi yang sudah dinormalkan, atau serahkan perbandingan kepada collation pangkalan data.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

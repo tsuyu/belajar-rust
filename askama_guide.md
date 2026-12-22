@@ -1,7 +1,7 @@
 # 🎨 Askama: HTML yang Diperiksa Pengkompil
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Axum Guide](axum_guide.md)
 >
@@ -1033,6 +1033,227 @@ struct Senarai<'a> {
 3. Buat macro `medan(label, nama, nilai, ralat)` untuk borang, dan guna ia tiga kali.
 4. Pulangkan hanya jadual apabila permintaan datang daripada HTMX (`HX-Request`), dengan `blocks`.
 5. Tulis templat e-mel dalam dua versi: `.html` dan `.txt`, daripada struct data yang sama.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Guna `asas.html` daripada [BAB 4](#bab-4-satu-rangka-banyak-halaman-), dan tambah satu blok untuk skrip, tepat sebelum `</body>`:
+
+```html
+  {% block skrip %}{% endblock %}
+```
+
+`templates/senarai.html`:
+
+```html
+{% extends "asas.html" %}
+
+{% block tajuk %}Staf | {{ super() }}{% endblock %}
+
+{% block isi %}
+<h1>Staf</h1>
+<p>Carian: {{ cari }}</p>
+{% if staf.is_empty() -%}
+<p>Tiada staf dijumpai.</p>
+{%- else -%}
+<ul>
+{%- for s in staf %}
+  <li>{{ s.nama }} {{ s.gaji_sen|ringgit }}
+  {%- if let Some(laman) = s.laman_selamat() %} <a href="{{ laman }}">laman</a>{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<a href="?cari={{ cari|urlencode_strict }}&amp;halaman=2">Seterusnya</a>
+{% endblock %}
+
+{% block skrip %}<script src="/static/staf.js" data-carian="{{ cari }}"></script>{% endblock %}
+```
+
+Dalam Rust, hanya atribut itu berubah:
+
+```rust,ignore
+#[derive(Template)]
+#[template(path = "senarai.html")] // jenis fail menentukan escape, jadi `ext` tidak diperlukan
+struct Senarai<'a> {
+    cari: &'a str,
+    staf: &'a [Staf],
+}
+```
+
+`mod filters` kekal di sebelah struct itu, bukan di sebelah template. Pemeriksa masih memberi 6/6: ia menguji HTML yang keluar, bukan tempat template itu disimpan.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Di atas jawapan 1. Tambah `semasa: usize` dan `jumlah: usize` pada `Senarai`, dan ganti pautan "Seterusnya":
+
+```html
+<nav>
+{%- for n in 1..=jumlah %}
+  {% if n == semasa -%}
+  <b aria-current="page">{{ n }}</b>
+  {%- else -%}
+  <a href="?cari={{ cari|urlencode_strict }}&amp;halaman={{ n }}">{{ n }}</a>
+  {%- endif %}
+{%- endfor %}
+</nav>
+```
+
+Bilangan halaman dikira dalam Rust. Senarai kosong masih mempunyai satu halaman:
+
+```rust,ignore
+const SAIZ: usize = 20;
+
+fn bil_halaman(jumlah_staf: usize) -> usize {
+    jumlah_staf.div_ceil(SAIZ).max(1)
+}
+```
+
+Untuk carian `R&D ict` pada halaman 2 daripada 3:
+
+```text
+<nav>
+  <a href="?cari=R%26D%20ict&amp;halaman=1">1</a>
+  <b aria-current="page">2</b>
+  <a href="?cari=R%26D%20ict&amp;halaman=3">3</a>
+</nav>
+```
+
+Tanpa `urlencode_strict`, `&` dalam `R&D` memulakan parameter baharu, dan halaman 2 mencari `R` sahaja. Pemeriksa makmal memanggil `halaman(cari, staf)` tanpa nombor halaman, jadi beri `semasa: 1, jumlah: 2` di situ.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use askama::Template;
+
+#[derive(Template)]
+#[template(
+    ext = "html",
+    source = r#"
+{%- macro medan(label, nama, nilai, ralat) %}
+<label for="{{ nama }}">{{ label }}</label>
+<input id="{{ nama }}" name="{{ nama }}" value="{{ nilai }}"{% if ralat.is_some() %} aria-invalid="true"{% endif %}>
+{%- if let Some(mesej) = ralat %}
+<small>{{ mesej }}</small>
+{%- endif %}
+{%- endmacro -%}
+<form method="post">
+{{- medan("Nama", "nama", self.nama, self.ralat_nama) }}
+{{- medan("Emel", "emel", self.emel, self.ralat_emel) }}
+{{- medan("Laman", "laman", self.laman, None::<&str>) }}
+</form>"#
+)]
+struct Borang<'a> {
+    nama: &'a str,
+    emel: &'a str,
+    laman: &'a str,
+    ralat_nama: Option<&'a str>,
+    ralat_emel: Option<&'a str>,
+}
+
+fn main() {
+    let html = Borang {
+        nama: r#"Siti "R&D""#,
+        emel: "siti@",
+        laman: "",
+        ralat_nama: None,
+        ralat_emel: Some("Emel tidak lengkap"),
+    }
+    .render()
+    .unwrap();
+    println!("{html}");
+    assert_eq!(html.matches("<label").count(), 3);
+    assert_eq!(html.matches("aria-invalid").count(), 1);
+    assert!(html.contains("<small>Emel tidak lengkap</small>"));
+    assert!(html.contains(r#"value="Siti &#34;R&#38;D&#34;""#));
+}
+```
+
+**`self.` di situ penting.** Askama mengikat parameter satu demi satu. Apabila ia sampai ke `nilai`, `nama` sudah bermaksud **parameter** `nama`, iaitu `"nama"`. Dengan `medan("Nama", "nama", nama, …)`, kotak itu berisi perkataan `nama` dan bukan `Siti`, tanpa ralat. Kami terkena perangkap ini semasa menulis jawapan ini.
+
+`ralat` yang terlupa dihantar tidak compile: ``missing argument when calling macro `medan`: `ralat` ``. Nilai yang ditaip pengguna di-escape di dalam macro seperti biasa.
+
+Apabila dua halaman memerlukannya, pindahkan macro itu ke `templates/borang.html` dan tulis `{% import "borang.html" as borang %}`: [BAB 4](#bab-4-satu-rangka-banyak-halaman-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Di atas jawapan 1. Dalam `senarai.html`, balut bahagian `{% if staf.is_empty() %}` hingga `{% endif %}`:
+
+```html
+<div id="jadual">
+{%- block jadual %}
+…
+{%- endblock %}
+</div>
+```
+
+```rust,ignore
+#[template(path = "senarai.html", blocks = ["jadual"])]
+```
+
+Kemudian handler Axum, dengan `papar` daripada [BAB 7](#bab-7-hantar-ke-pelayar-):
+
+```rust,ignore
+async fn senarai(kepala: HeaderMap, State(staf): State<Arc<Vec<Staf>>>) -> Response {
+    let ada = |nama: &str| kepala.contains_key(nama);
+    let s = Senarai { cari: "", staf: &staf };
+    let serpihan = ada("hx-request") && !ada("hx-boosted") && !ada("hx-history-restore-request");
+    let respons = if serpihan { papar(StatusCode::OK, s.as_jadual()) } else { papar(StatusCode::OK, s) };
+    ([(header::VARY, "HX-Request, HX-Boosted, HX-History-Restore-Request")], respons).into_response()
+}
+```
+
+- `Vary` wajib, dan ia mesti menyebut **ketiga-tiga** header yang dibaca oleh kod itu. Satu URL kini memberi dua jawapan. Tanpa `Vary`, cache boleh menghantar serpihan kepada orang yang membuka halaman penuh. Dengan `HX-Request` sahaja, serpihan itu masih boleh sampai kepada pautan `hx-boost`.
+- HTMX juga menghantar `HX-Request` bagi pautan `hx-boost` dan apabila ia memulihkan sejarah pelayar. Kedua-duanya memerlukan halaman penuh.
+- `<div id="jadual">` berada **di luar** blok. HTMX menggantikan isinya (`hx-target="#jadual"`), jadi serpihan itu tidak sepatutnya membawa `div` yang sama lagi.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+use askama::Template;
+
+struct Kelulusan<'a> {
+    nama: &'a str,
+    sebab: &'a str,
+    hari: u8,
+}
+
+#[derive(Template)]
+#[template(ext = "html", source = "<p>Hai {{ k.nama }},</p>\n<p>Cuti {{ k.hari }} hari ({{ k.sebab }}) diluluskan.</p>")]
+struct EmelHtml<'a> {
+    k: &'a Kelulusan<'a>,
+}
+
+#[derive(Template)]
+#[template(ext = "txt", source = "Hai {{ k.nama }},\n\nCuti {{ k.hari }} hari ({{ k.sebab }}) diluluskan.\n")]
+struct EmelTeks<'a> {
+    k: &'a Kelulusan<'a>,
+}
+
+fn main() {
+    let k = Kelulusan { nama: "Siti", sebab: "kursus R&D", hari: 2 };
+    let html = EmelHtml { k: &k }.render().unwrap();
+    let teks = EmelTeks { k: &k }.render().unwrap();
+    assert!(html.contains("(kursus R&#38;D)"));
+    assert!(teks.contains("(kursus R&D)")); // .txt tidak di-escape
+}
+```
+
+Dalam projek sebenar, tulis `path = "kelulusan.html"` dan `path = "kelulusan.txt"`. Sambungan fail menentukan escape: `.txt` tidak di-escape, dan itu betul, kerana pembaca e-mel teks akan memaparkan `&#38;` seadanya.
+
+Data berada dalam satu struct, jadi medan baharu ditambah sekali. Template yang lupa menggunakannya **tidak** ditangkap oleh compiler, jadi uji bahawa kedua-dua versi mengandungi maklumat yang penting.
+
+Hantar kedua-duanya dalam satu mesej `multipart/alternative`, dengan teks **dahulu** dan HTML terakhir. Pembaca e-mel memilih bahagian terakhir yang ia fahami.
+
+</details>
 
 ---
 

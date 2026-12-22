@@ -1346,6 +1346,118 @@ fn proses(dokumen: &[Dokumen], pekerja: usize) -> Vec<(u32, Result<usize, String
 4. Tambah `[profile.dev]` dengan `panic = "abort"` dalam `Cargo.toml`, dan jalankan penyelesaian anda. Apa yang berubah?
 5. Satu dokumen menyebabkan `analisis` tidak pernah tamat. Apa yang `proses` boleh buat, dan apa yang ia tidak boleh buat?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```text
+0 dokumen, 0 perkataan
+kira-kira 0 ms
+```
+
+Tiada pekerja, jadi tiada kerja, dan kod keluar ialah 0. Panic akan menghentikan program dan memberitahu anda. Laporan ini kelihatan seperti hari yang tiada dokumen, dan seseorang akan mempercayainya.
+
+Jadikan sifar mustahil:
+
+```rust,ignore
+use std::num::NonZeroUsize;
+
+fn proses(dokumen: &[Dokumen], pekerja: NonZeroUsize) -> Vec<(u32, Result<usize, String>)> {
+```
+
+Di dalamnya, `(0..pekerja.get())`. Dalam `main`:
+
+```rust,ignore
+    let pekerja = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    let hasil = proses(&dokumen(), pekerja);
+```
+
+`proses(&dokumen(), 0)` kini ralat compile. `available_parallelism` sudah memulangkan `NonZeroUsize`, jadi tiada penukaran diperlukan. Jika nombor itu datang daripada fail konfigurasi, `"0".parse::<NonZeroUsize>()` memberi `Err` semasa program bermula.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+**Tiga**, daripada lapan:
+
+```text
+pekerja mati: 2
+3 dokumen, 14 perkataan
+kira-kira 300 ms
+```
+
+Kedua-dua pekerja menyiapkan dokumen 1 dan 2. Seorang mati pada dokumen 3 sementara seorang lagi menyiapkan dokumen 4, kemudian dia mati pada dokumen 5. Dokumen 6, 7 dan 8 masih dalam channel, dan tiada siapa yang tinggal untuk mengambilnya.
+
+Melepaskan kunci lebih awal menghentikan *poisoning*, tetapi setiap dokumen yang rosak masih membunuh seorang pekerja. Bilangan pekerja menjadi bilangan dokumen rosak yang anda mampu. Dengan empat pekerja, bug yang sama hanya menunggu dokumen rosak yang keempat. Sebab itu Langkah 3 menjadikan panic satu `Err`, bukan satu kematian.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+`cargo add rayon`:
+
+```rust,ignore
+use rayon::prelude::*;
+
+fn proses(dokumen: &[Dokumen]) -> Vec<(u32, Result<usize, String>)> {
+    dokumen.par_iter().map(|dok| (dok.id, analisis_selamat(dok))).collect()
+}
+```
+
+`sort_by_key` tidak lagi diperlukan **di sini**. `collect` mengekalkan susunan **input**, walaupun item siap mengikut susunan lain. Dokumen kita sudah tersusun mengikut `id`. Jika input tidak tersusun dan anda mahukan susunan `id`, anda masih perlu menyusunnya.
+
+- `analisis_selamat` masih diperlukan. Tanpanya, panic daripada satu dokumen sampai kepada pemanggil, dan tujuh hasil yang lain hilang.
+- Parameter `pekerja` hilang. Rayon menggunakan satu pool bagi seluruh program, sebesar bilangan CPU, jadi masalah dalam cabaran 1 turut hilang.
+- `analisis` di sini hanya tidur. Jika kerja sebenar anda juga menunggu (fail, rangkaian), ia menduduki thread pool yang dikongsi itu. Rayon untuk mengira, bukan untuk menunggu.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Program mati pada dokumen 3, sebelum mencetak apa-apa laporan. Mesej panic masih muncul, kemudian Cargo melaporkan (Windows):
+
+```text
+error: process didn't exit successfully: `…\dokumen.exe` (exit code: 0xc0000409, STATUS_STACK_BUFFER_OVERRUN)
+```
+
+Nama itu mengelirukan: tiada buffer yang melimpah. Begitulah Windows melaporkan `abort`. Di Linux, program yang sama berakhir dengan `Aborted (core dumped)` daripada shell, dan kod keluar 134.
+
+Dengan `abort`, panic tidak membuka stack. `catch_unwind` tiada apa-apa untuk ditangkap, `join` tidak sempat memberi `Err`, dan tiada `Drop` yang berjalan. Seluruh proses mati, bukan satu thread sahaja.
+
+`cargo test` pula **tetap lulus**, kerana ia mengabaikan tetapan ini. Ujian untuk `analisis_selamat` akan hijau sementara program sebenar mati. Jika program anda bergantung pada `catch_unwind` (Tokio dan Rayon juga menangkap panic dengan cara ini), jangan tetapkan `panic = "abort"`, dan tulis sebabnya dalam `Cargo.toml`.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+`proses` boleh **berhenti menunggu**. Ia tidak boleh **menghentikan** thread itu.
+
+Beri `Dokumen` `#[derive(Clone)]`, tambah `mpsc` pada `use std::sync`, dan panggil fungsi ini daripada pekerja sebagai `analisis_berhad(dok.clone(), Duration::from_millis(500))`:
+
+```rust,ignore
+fn analisis_berhad(dok: Dokumen, had: Duration) -> Result<usize, String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(analisis_selamat(&dok)); // penerima mungkin sudah berhenti menunggu
+    });
+    rx.recv_timeout(had).unwrap_or_else(|_| Err(format!("tidak siap dalam {} ms", had.as_millis())))
+}
+```
+
+```text
+dokumen 3 gagal: end byte index 10 is not a char boundary; it is inside 'é' (bytes 9..11 of string)
+dokumen 5 gagal: tidak siap dalam 500 ms
+8 dokumen, 26 perkataan
+```
+
+- `thread::spawn`, bukan `s.spawn`. `thread::scope` mesti menunggu semua thread di dalamnya, jadi ia sendiri akan tergantung. Sebab itu juga dokumen itu di-`clone`: thread yang ditinggalkan mungkin hidup lebih lama daripada senarai asal.
+- Thread yang ditinggalkan **masih berjalan**, dan mungkin masih membakar satu CPU, sehingga program tamat. Sepuluh dokumen begini bermaksud sepuluh thread.
+- Rust tidak menyediakan cara untuk membunuh thread. Thread itu mungkin sedang memegang kunci, dan tiada siapa akan melepaskannya.
+
+Jika ia mesti benar-benar dihentikan, jalankan `analisis` dalam **proses** lain, dan panggil `Child::kill` apabila masanya tamat. Jika kod itu milik anda, lebih mudah: semak satu `AtomicBool` di dalam gelungnya, dan keluar sendiri.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

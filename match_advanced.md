@@ -1,7 +1,7 @@
 # 🎯 Match & Pattern Matching: Lengan Mana yang Menang?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 1 · Asas** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 1 · Asas** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Struct & Enum](struct_enum.md)
 >
@@ -1475,6 +1475,210 @@ jika (5 < x) maka -y lain (1 / 0) = -3
 3. Cetak dengan kurungan yang minimum: `(x + y) * 2`, tetapi `x + y * 2`.
 4. Tulis `fn nama_diguna(e: &Expr) -> Vec<&str>`, tanpa ulangan.
 5. Tulis penghurai yang menukar teks `"3 + 4 * 2"` kepada `Expr`, dengan keutamaan yang betul.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+**Dua** tempat, kedua-duanya E0004: `match op` dalam `Display` dan `match op` dalam `kira`.
+
+```rust,ignore
+// Display
+Op::Baki => '%',
+
+// kira
+Op::Bahagi | Op::Baki if b == 0 => return Err(Ralat::BahagiSifar),
+Op::Bahagi => a.checked_div(b),
+Op::Baki => Some(a.wrapping_rem(b)),
+```
+
+Pengkompil tidak menunjuk tempat ketiga: guard `b == 0`. Jika anda hanya menambah `Op::Baki => a.checked_rem(b)`, kod itu compile, tetapi `7 % 0` memberi `Limpah`. Exhaustive bermaksud setiap varian ada lengan. Ia tidak bermaksud lengan itu betul.
+
+Kenapa `wrapping_rem`? `i64::MIN % -1` ialah 0, dan 0 muat. `checked_rem` memberi `None` untuk pasangan itu.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah `Biar(&'static str, Box<Expr>, Box<Expr>)` pada `Expr`. Pengkompil menunjuk tiga tempat:
+
+```rust,ignore
+// Display
+Expr::Biar(s, nilai, badan) => write!(f, "biar {s} = {nilai} dalam {badan}"),
+
+// nilaikan
+Expr::Biar(s, nilai, badan) => {
+    let mut dalam = nama.clone();
+    dalam.insert(s, nilaikan(nilai, nama)?);
+    nilaikan(badan, &dalam)
+}
+
+// ringkas
+Expr::Biar(s, nilai, badan) => Expr::Biar(s, Box::new(ringkas(*nilai)), Box::new(ringkas(*badan))),
+```
+
+- `nilai` dikira dengan `nama` yang **luar**, jadi `biar x = x + 1 dalam x` berfungsi.
+- `clone` memastikan nama itu hilang selepas `badan`. Jika anda mengubah peta yang sama, `x` yang asal akan tertimpa.
+- `ringkas` tidak membuang `Biar`, walaupun `badan` tidak menggunakan nama itu. `biar a = 1 / 0 dalam 2` ialah ralat, dan ralat mesti kekal.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Setiap ekspresi ada kekuatan. Kurungan hanya perlu apabila anak lebih longgar daripada yang diminta oleh induknya. Ganti seluruh `impl fmt::Display for Expr`:
+
+```rust,ignore
+fn cetak(e: &Expr, min: u8, f: &mut fmt::Formatter) -> fmt::Result {
+    let kuat = match e {
+        Expr::Jika(..) => 0,
+        Expr::Dua(Op::Kurang, ..) => 1,
+        Expr::Dua(Op::Tambah | Op::Tolak, ..) => 2,
+        Expr::Dua(Op::Kali | Op::Bahagi, ..) => 3,
+        Expr::Negatif(_) | Expr::Tetap(_) | Expr::Nama(_) => 4,
+    };
+    if kuat < min {
+        write!(f, "(")?;
+        cetak(e, 0, f)?;
+        return write!(f, ")");
+    }
+    match e {
+        Expr::Tetap(Nombor(n)) => write!(f, "{n}"),
+        Expr::Tetap(Bool(b)) => write!(f, "{b}"),
+        Expr::Nama(s) => write!(f, "{s}"),
+        Expr::Negatif(e) => {
+            write!(f, "-")?;
+            cetak(e, 4, f)
+        }
+        Expr::Dua(op, a, b) => {
+            let simbol = match op {
+                Op::Tambah => '+',
+                Op::Tolak => '-',
+                Op::Kali => '*',
+                Op::Bahagi => '/',
+                Op::Kurang => '<',
+            };
+            cetak(a, kuat, f)?;
+            write!(f, " {simbol} ")?;
+            cetak(b, kuat + 1, f)
+        }
+        Expr::Jika(s, y, t) => write!(f, "jika {s} maka {y} lain {t}"),
+    }
+}
+
+impl fmt::Display for Expr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        cetak(self, 0, f)
+    }
+}
+```
+
+Jika anda sudah membuat jawapan 1 dan 2: `Op::Baki` berkekuatan 3, sama seperti `Kali`, dan `Expr::Biar(..)` berkekuatan 0, sama seperti `Jika`.
+
+`kuat + 1` di sebelah kanan ialah bahagian yang mudah terlepas. `(10 - 3) - 2` tidak perlu kurungan, tetapi `10 - (3 - 2)` perlu, walaupun kedua-dua operatornya sama kuat.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+fn nama_diguna(e: &Expr) -> Vec<&str> {
+    fn kumpul<'a>(e: &'a Expr, hasil: &mut Vec<&'a str>) {
+        match e {
+            Expr::Tetap(_) => {}
+            Expr::Nama(s) if hasil.contains(s) => {}
+            Expr::Nama(s) => hasil.push(s),
+            Expr::Negatif(e) => kumpul(e, hasil),
+            Expr::Dua(_, a, b) => {
+                kumpul(a, hasil);
+                kumpul(b, hasil);
+            }
+            Expr::Jika(syarat, ya, tidak) => {
+                for e in [syarat, ya, tidak] {
+                    kumpul(e, hasil);
+                }
+            }
+        }
+    }
+    let mut hasil = Vec::new();
+    kumpul(e, &mut hasil);
+    hasil
+}
+```
+
+Satu `Vec` dihantar ke semua cabang, jadi ulangan dapat dikesan di seluruh pokok, dan susunannya ikut kemunculan pertama. `contains` mencari satu demi satu. Itu memadai untuk beberapa nama; untuk beribu-ribu, guna `HashSet`.
+
+Kedua-dua cabang `Jika` dikira, walaupun hanya satu yang akan dinilai. Fungsi ini menjawab "nama apa yang **mungkin** diperlukan".
+
+Jika anda sudah menambah `Biar`, nama yang diikatnya tidak perlu dibekalkan dari luar:
+
+```rust,ignore
+Expr::Biar(s, nilai, badan) => {
+    kumpul(nilai, hasil);
+    for n in nama_diguna(badan) {
+        if n != *s && !hasil.contains(&n) {
+            hasil.push(n);
+        }
+    }
+}
+```
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Setiap fungsi memulangkan ekspresi **dan** teks yang tinggal. `min` ialah kekuatan paling rendah yang boleh diambil:
+
+```rust,ignore
+fn ungkapan(teks: &'static str, min: u8) -> Option<(Expr, &'static str)> {
+    let (mut kiri, mut baki) = atom(teks)?;
+    loop {
+        baki = baki.trim_start();
+        let (op, kuat) = match baki.as_bytes() {
+            [b'<', ..] => (Op::Kurang, 1),
+            [b'+', ..] => (Op::Tambah, 2),
+            [b'-', ..] => (Op::Tolak, 2),
+            [b'*', ..] => (Op::Kali, 3),
+            [b'/', ..] => (Op::Bahagi, 3),
+            _ => return Some((kiri, baki)),
+        };
+        if kuat < min {
+            return Some((kiri, baki)); // biar pemanggil yang mengambilnya
+        }
+        let (kanan, selepas) = ungkapan(&baki[1..], kuat + 1)?;
+        (kiri, baki) = (dua(op, kiri, kanan), selepas);
+    }
+}
+
+/// Nombor, nama, atau `( … )`.
+fn atom(teks: &'static str) -> Option<(Expr, &'static str)> {
+    let teks = teks.trim_start();
+    if let Some(dalam) = teks.strip_prefix('(') {
+        let (e, baki) = ungkapan(dalam, 1)?;
+        return Some((e, baki.strip_prefix(')')?));
+    }
+    let hujung = teks.find(|c: char| !c.is_alphanumeric()).unwrap_or(teks.len());
+    let (kata, baki) = teks.split_at(hujung);
+    let e = match kata.as_bytes() {
+        [] => return None,
+        [b'0'..=b'9', ..] => num(kata.parse().ok()?),
+        _ => Expr::Nama(kata),
+    };
+    Some((e, baki))
+}
+
+fn hurai(teks: &'static str) -> Option<Expr> {
+    match ungkapan(teks, 1)? {
+        (e, "") => Some(e),
+        _ => None, // ada baki, seperti "3 4"
+    }
+}
+```
+
+`hurai("3 + 4 * 2")` memberi `(3 + (4 * 2))`, iaitu 11. Selepas `+`, bahagian kanan hanya menerima operator berkekuatan 3 ke atas, jadi ia mengambil `4 * 2` sekali gus. `kuat + 1` yang sama menjadikan `10 - 3 - 2` bermaksud `(10 - 3) - 2`.
+
+`&'static str` datang daripada `Nama(&'static str)` dalam makmal. Untuk teks daripada pengguna, tukar varian itu kepada `Nama(String)`. Tanda negatif di hadapan (`-x`) dan `jika` belum disokong; kedua-duanya milik `atom`.
+
+</details>
 
 ---
 

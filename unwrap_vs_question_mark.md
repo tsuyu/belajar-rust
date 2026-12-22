@@ -1266,6 +1266,161 @@ fn kod_keluar(laporan: &Laporan) -> u8 {
 4. Pisahkan `tolak` ke stderr dan ringkasan ke stdout. Apa yang berubah untuk `bayaran > laporan.txt`?
 5. Ambil satu projek Rust anda. Hidupkan `unwrap_used`. Bagi setiap amaran, tulis satu perkataan: bug, dunia, item, atau permulaan.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+impl Ralat {
+    /// Adakah baris seterusnya pun akan gagal?
+    fn hentikan(&self) -> bool {
+        match self {
+            Ralat::Putus | Ralat::CakeraPenuh => true,
+            Ralat::Format(_)
+            | Ralat::AkaunTiada(_)
+            | Ralat::BakiKurang(_)
+            | Ralat::JumlahDitolak(_) => false,
+        }
+    }
+}
+```
+
+Dalam `proses`:
+
+```rust,ignore
+            Err(e) if e.hentikan() => {
+                laporan.terhenti = Some((i + 1, e));
+                break;
+            }
+            Err(e) => laporan.tolak.push((i + 1, e)),
+```
+
+Sekarang compiler memberi E0004 pada **dua** tempat apabila `CakeraPenuh` ditambah: `Display`, dan `hentikan`. `Display` memang sudah mengingatkan anda sebelum ini, tetapi ia hanya bertanya "apa mesejnya?". Yang baru ialah soalan "patutkah kita berhenti?". Dahulu soalan itu dijawab senyap: "tidak".
+
+`Err(e)` masih ada di hujung `proses`, tetapi ia tidak lagi membuat keputusan.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+`ref` ialah keyword, jadi medan itu `rujukan`. Tambah:
+
+- `rujukan: String` pada `Pindahan`, dan lajur pertama dalam `baca` (4 lajur; kosong → `Ralat::Format`),
+- `diproses: BTreeSet<String>` pada `Buku`,
+- `dilangkau: usize` pada `Laporan`.
+
+```rust,ignore
+    /// Ok(false): rujukan ini sudah diproses, tiada apa-apa berubah.
+    fn pindah(&mut self, p: &Pindahan) -> Result<bool, Ralat> {
+        if self.putus_selepas == 0 {
+            return Err(Ralat::Putus);
+        }
+        if self.diproses.contains(&p.rujukan) {
+            return Ok(false);
+        }
+        // … semakan dan perubahan baki: sama seperti penyelesaian …
+        self.putus_selepas -= 1;
+        self.diproses.insert(p.rujukan.clone());
+        Ok(true)
+    }
+```
+
+Dalam `proses`, `Ok(())` menjadi dua lengan:
+
+```rust,ignore
+            Ok(true) => laporan.berjaya += 1,
+            Ok(false) => laporan.dilangkau += 1,
+```
+
+```rust,ignore
+    #[test]
+    fn fail_yang_sama_dua_kali() {
+        let mut b = buku(10);
+        let fail = "A1;1;2;300\nA2;1;2;9000\nA3;1;2;100";
+        assert_eq!(proses(&mut b, fail).berjaya, 2);
+        let l = proses(&mut b, fail);
+        assert_eq!((l.berjaya, l.dilangkau, l.tolak.len()), (0, 2, 1));
+        assert_eq!(b.baki, BTreeMap::from([(1, 600), (2, 400)]));
+    }
+```
+
+- Rujukan disimpan **selepas** pindahan berjaya. `A2` yang ditolak boleh dicuba lagi esok, selepas masalahnya dibetulkan.
+- `fail` dalam `main` dan ujian lama perlu lajur rujukan, dan setiap `Pindahan { … }`, `Buku { … }` dan `Laporan { … }` perlu medan baru.
+- Cetak `laporan.dilangkau` dalam `main`. Jika tidak, fail yang dijalankan dua kali kelihatan seperti fail yang kosong.
+- `BTreeSet` itu hilang apabila program tamat. Dalam sistem sebenar, rujukan ialah lajur `UNIQUE` dalam jadual pindahan, dan ditulis dalam **transaksi yang sama** dengan baki. Jika tidak, program yang mati di antara keduanya akan membayar dua kali.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Mula mengira selepas 20 baris. Tambah varian `FailMencurigakan` pada `Ralat` (compiler akan meminta mesejnya dalam `Display`), dan:
+
+```rust,ignore
+const SAMPEL: usize = 20;
+```
+
+Ganti lengan `Err(e)` yang terakhir dalam `proses`:
+
+```rust,ignore
+            Err(e) => {
+                laporan.tolak.push((i + 1, e));
+                if i + 1 >= SAMPEL && laporan.tolak.len() * 2 > i + 1 {
+                    laporan.terhenti = Some((i + 1, Ralat::FailMencurigakan));
+                    break;
+                }
+            }
+```
+
+Tanpa had minimum, fail dalam makmal ini berhenti pada baris 3: dua daripada tiga sudah ditolak. Beberapa baris pertama terlalu sedikit untuk membuat kesimpulan. Nombor 20 itu pilihan, bukan kiraan. Yang penting, fail yang salah dihentikan pada baris 20, bukan pada baris 50,000.
+
+Akibatnya, fail yang lebih pendek daripada 20 baris tidak pernah dihentikan. Dan pindahan yang sudah masuk sebelum berhenti **kekal**. Jika itu tidak boleh diterima, panggil `baca` pada semua baris dahulu, dan mula memindahkan wang hanya jika kebanyakannya sah. Fail yang salah hampir selalu gagal di situ, sebelum satu sen pun bergerak.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+    for (no, sebab) in &laporan.tolak {
+        eprintln!("ditolak, baris {no}: {sebab}");
+    }
+    if let Some((no, sebab)) = &laporan.terhenti {
+        eprintln!("TERHENTI pada baris {no}: {sebab}");
+    }
+```
+
+`>` hanya mengalihkan stdout. Selepas `bayaran > laporan.txt`, fail itu mengandungi:
+
+```text
+berjaya: 2
+jumlah semua baki: 70000 sen
+kod keluar: 1
+```
+
+dan empat baris `ditolak, …` masih muncul di skrin. Dengan `println!`, kesemuanya masuk ke dalam fail, dan orang yang menjalankannya tidak nampak apa-apa.
+
+Untuk memisahkan kedua-duanya: `bayaran > laporan.txt 2> tolak.txt`. Jika kedua-duanya menuju ke fail yang sama (`> semua.txt 2>&1`), setiap baris yang ditolak tetap ada nombor barisnya, jadi ia boleh difahami tanpa bergantung pada susunan.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Tetapannya ada dalam [Bab 8](#bab-8-audit-kod-lama-). Untuk setiap amaran, tanya "siapa boleh berbuat sesuatu?", seperti dalam [Bab 1](#bab-1-siapa-yang-memutuskan-).
+
+| Kod | Perkataan | Tindakan |
+|---|---|---|
+| `v.iter().max().unwrap()`, selepas `if v.is_empty() { return … }` | bug | `expect("v tidak kosong: disemak di atas")` |
+| `fs::read_to_string(laluan).unwrap()` dalam satu fungsi | dunia | `?`, dengan nama fail dalam ralatnya |
+| `baris.parse::<i64>().unwrap()` dalam gelung | item | `match`: catat nombor baris, teruskan |
+| `env::var("DATABASE_URL").unwrap()` dalam `main` | permulaan | mesej yang menyebut nama tetapan itu, kemudian keluar |
+
+Cara menilai hasil anda:
+
+- Untuk setiap "bug", anda mesti dapat menulis teks `expect` yang **membuktikan** ia mustahil. Jika ayat itu bermula dengan "sepatutnya", ia sebenarnya "dunia".
+- Jika hampir semuanya "bug", semak semula: data daripada pengguna, fail dan rangkaian tidak pernah "bug".
+- Mulakan pembetulan dengan "item". Satu `unwrap` di situ membuang semua baris selepasnya.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -1606,6 +1606,294 @@ fn simpan(fail: impl Write, baris: &[&str]) -> io::Result<()> {
 4. Beri `Transaksi` satu `titik_simpan()`, supaya sebahagian kerja boleh dibatalkan tanpa membatalkan semuanya.
 5. Tulis kumpulan thread kecil yang menunggu semua pekerjanya dalam `Drop`. Apa yang berlaku jika seorang pekerja panic, dan `Drop` anda memanggil `join().unwrap()`?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Kolam itu mengira sambungan yang **wujud**, bukan yang bebas sahaja. Sambungan yang rosak mengurangkan kiraan itu, jadi ada ruang untuk membuka yang baharu.
+
+```rust,ignore
+use std::cell::Cell;
+
+struct Sambungan {
+    id: u32,
+    rosak: bool,
+}
+
+struct Kolam {
+    bebas: RefCell<Vec<Sambungan>>,
+    wujud: Cell<u32>, // yang bebas + yang sedang dipinjam
+    had: u32,
+    id_akhir: Cell<u32>,
+}
+
+impl Kolam {
+    fn baharu(had: u32) -> Self {
+        Kolam { bebas: RefCell::default(), wujud: Cell::new(0), had, id_akhir: Cell::new(0) }
+    }
+
+    fn guna<T>(&self, kerja: impl FnOnce(&mut Sambungan) -> Result<T, String>) -> Result<T, String> {
+        let bebas = self.bebas.borrow_mut().pop();
+        let sambungan = match bebas {
+            Some(s) => s,
+            None if self.wujud.get() < self.had => self.buka(),
+            None => return Err("kolam habis".into()),
+        };
+        let mut pinjaman = Pinjaman { kolam: self, sambungan: Some(sambungan) };
+        kerja(pinjaman.sambungan.as_mut().expect("masih dipinjam"))
+    }
+
+    fn buka(&self) -> Sambungan {
+        self.wujud.set(self.wujud.get() + 1);
+        self.id_akhir.set(self.id_akhir.get() + 1);
+        Sambungan { id: self.id_akhir.get(), rosak: false }
+    }
+}
+
+struct Pinjaman<'a> {
+    kolam: &'a Kolam,
+    sambungan: Option<Sambungan>, // None hanya selepas drop
+}
+
+impl Drop for Pinjaman<'_> {
+    fn drop(&mut self) {
+        let Some(s) = self.sambungan.take() else { return };
+        if s.rosak || std::thread::panicking() {
+            self.kolam.wujud.set(self.kolam.wujud.get() - 1);
+        } else {
+            self.kolam.bebas.borrow_mut().push(s);
+        }
+    }
+}
+```
+
+- Yang baharu dibuka oleh `guna` **seterusnya**, bukan oleh `Drop`. Membuka sambungan boleh gagal, dan `Drop` tidak boleh memulangkan ralat.
+- `kerja` yang panic mungkin meninggalkan query separuh jalan, jadi sambungan itu dianggap rosak. `Err` biasa ("SQL salah") tidak: sambungannya masih elok.
+- `main` dan dua ujian kolam perlu mengikut: `Kolam { bebas: … }` menjadi `Kolam::baharu(1)`, dan `|id|` menjadi `|s|` dengan `s.id`. Sambungan pertama kini sentiasa `#1`, bukan 7. Selepas panic, `bebas` kosong, dan `guna` yang seterusnya mendapat `#2`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+struct ProgressGuard {
+    nama: &'static str,
+    siap: bool,
+}
+
+impl ProgressGuard {
+    fn mula(nama: &'static str) -> Self {
+        ProgressGuard { nama, siap: false }
+    }
+
+    fn siap(mut self) {
+        self.siap = true;
+    }
+}
+
+impl Drop for ProgressGuard {
+    fn drop(&mut self) {
+        let status = if self.siap { "SIAP" } else { "GAGAL" };
+        println!("[{status}] {}", self.nama);
+    }
+}
+
+fn jumlah(nama: &'static str, teks: &str) -> Result<u32, std::num::ParseIntError> {
+    let g = ProgressGuard::mula(nama);
+    let mut n = 0;
+    for t in teks.split(',') {
+        n += t.parse::<u32>()?;
+    }
+    g.siap();
+    Ok(n)
+}
+
+fn main() {
+    assert_eq!(jumlah("Januari", "10,20"), Ok(30));
+    assert!(jumlah("Februari", "10,tiga").is_err());
+}
+```
+
+```text
+[SIAP] Januari
+[GAGAL] Februari
+```
+
+`Drop` tidak dapat melihat `Err`. Bagi `Drop`, `?` ialah `return` biasa, sama seperti berjaya. Jadi terbalikkan soalannya: anggap **gagal**, melainkan kod itu sendiri memanggil `siap()`. Panic turut mendapat `[GAGAL]`, dan `thread::panicking()` hanya diperlukan jika anda mahu membezakan panic daripada `Err`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use std::path::{Path, PathBuf};
+use std::{env, fs, io, process};
+
+struct FolderSementara {
+    laluan: PathBuf,
+    ditutup: bool,
+}
+
+impl FolderSementara {
+    fn baharu(nama: &str) -> io::Result<Self> {
+        let laluan = env::temp_dir().join(format!("{nama}-{}", process::id()));
+        fs::create_dir(&laluan)?; // gagal jika sudah wujud: jangan ambil folder orang lain
+        Ok(FolderSementara { laluan, ditutup: false })
+    }
+
+    fn laluan(&self) -> &Path {
+        &self.laluan
+    }
+
+    /// Padam sekarang, dan beritahu pemanggil jika gagal.
+    fn tutup(mut self) -> io::Result<()> {
+        self.ditutup = true; // Drop tidak perlu mencuba lagi
+        fs::remove_dir_all(&self.laluan)
+    }
+}
+
+impl Drop for FolderSementara {
+    fn drop(&mut self) {
+        if self.ditutup {
+            return;
+        }
+        if let Err(e) = fs::remove_dir_all(&self.laluan) {
+            eprintln!("tidak dapat memadam {}: {e}", self.laluan.display());
+        }
+    }
+}
+
+fn main() -> io::Result<()> {
+    let f = FolderSementara::baharu("belajar-eksport")?;
+    let laluan = f.laluan().to_path_buf();
+    fs::write(laluan.join("gaji.csv"), "Ali,70")?;
+    drop(f);
+    assert!(!laluan.exists());
+
+    let f = FolderSementara::baharu("belajar-eksport")?;
+    fs::remove_dir(&laluan)?; // orang lain memadamnya dahulu
+    assert!(f.tutup().is_err());
+    Ok(())
+}
+```
+
+Dalam `Drop`, log dan teruskan. Folder yang tertinggal hanya memenuhkan cakera; panic di situ boleh menghentikan seluruh proses jika program sudah sedang panic. Pemanggil yang **perlu** tahu, contohnya kerana folder itu mengandungi data gaji, memanggil `tutup()?`.
+
+Folder juga tertinggal apabila proses dibunuh ([Bab 10](#bab-10-bila-drop-tidak-berjalan-)), jadi bersihkan sisa lama semasa program bermula. Dalam projek sebenar, crate `tempfile` sudah menyediakan semua ini, termasuk `close()` yang memulangkan `Result`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+impl Transaksi<'_> {
+    fn titik_simpan(&mut self) -> Transaksi<'_> {
+        Transaksi::mula(self.baki)
+    }
+}
+```
+
+Titik simpan ialah transaksi di dalam transaksi, dan guard yang sama sudah tahu caranya:
+
+```rust,ignore
+    #[test]
+    fn sebahagian_dibatalkan() {
+        let mut b = baki();
+        let mut t = Transaksi::mula(&mut b);
+        t.baki.insert("Ali", 70);
+        {
+            let s = t.titik_simpan();
+            s.baki.insert("Ali", 0);
+        } // tiada `sahkan`: kembali ke 70
+        let s = t.titik_simpan();
+        s.baki.insert("Siti", 30);
+        s.sahkan();
+        t.sahkan();
+        assert_eq!(b, Baki::from([("Ali", 70), ("Siti", 30)]));
+    }
+```
+
+`s` meminjam `t` dengan `&mut`, jadi compiler menolak `t.sahkan()` selagi `s` masih digunakan. Titik simpan yang sudah disahkan pun turut hilang jika `t` tidak disahkan: `t` menyimpan salinan dari permulaan.
+
+Setiap titik simpan menyalin seluruh `Baki`. Untuk peta yang besar, simpan nilai lama bagi kunci yang berubah sahaja.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::{self, JoinHandle};
+
+type Kerja = Box<dyn FnOnce() + Send>;
+
+struct Kumpulan {
+    hantar: Option<mpsc::Sender<Kerja>>,
+    pekerja: Vec<JoinHandle<()>>,
+}
+
+impl Kumpulan {
+    fn baharu(bilangan: usize) -> Self {
+        let (hantar, terima) = mpsc::channel::<Kerja>();
+        let terima = Arc::new(Mutex::new(terima));
+        let pekerja = (0..bilangan)
+            .map(|_| {
+                let terima = Arc::clone(&terima);
+                thread::spawn(move || {
+                    loop {
+                        let kerja = terima.lock().unwrap().recv(); // kunci dilepaskan di `;`
+                        let Ok(kerja) = kerja else { break };
+                        kerja();
+                    }
+                })
+            })
+            .collect();
+        Kumpulan { hantar: Some(hantar), pekerja }
+    }
+
+    fn jalan(&self, kerja: impl FnOnce() + Send + 'static) {
+        let hantar = self.hantar.as_ref().expect("wujud sehingga drop");
+        hantar.send(Box::new(kerja)).expect("pekerja masih hidup");
+    }
+}
+
+impl Drop for Kumpulan {
+    fn drop(&mut self) {
+        drop(self.hantar.take()); // tutup channel dahulu
+        for p in self.pekerja.drain(..) {
+            if p.join().is_err() {
+                eprintln!("seorang pekerja panic");
+            }
+        }
+    }
+}
+
+fn main() {
+    let siap = Arc::new(AtomicU32::new(0));
+    let kumpulan = Kumpulan::baharu(4);
+    for _ in 0..100 {
+        let siap = Arc::clone(&siap);
+        kumpulan.jalan(move || {
+            siap.fetch_add(1, Relaxed);
+        });
+    }
+    drop(kumpulan); // menunggu semuanya
+    assert_eq!(siap.load(Relaxed), 100);
+}
+```
+
+Tanpa `self.hantar.take()`, `recv` menunggu kerja seterusnya selama-lamanya, dan `join` menunggu `recv`.
+
+Dengan `join().unwrap()`, seorang pekerja yang panic menyebabkan salah satu daripada dua ini:
+
+- **`Drop` berjalan seperti biasa:** thread utama turut panic, dari dalam `drop`. Pekerja selebihnya tidak ditunggu.
+- **`Drop` berjalan semasa thread utama sudah panic:** panic kedua, dan proses itu **abort**. Tiada `Drop` lain yang berjalan.
+
+Sebab itu `Drop` di atas hanya melaporkannya. Jika pemanggil perlu tahu, beri `tunggu(self) -> Result<(), …>`, seperti `tutup` dalam jawapan 3. Pekerja yang panic juga tidak diganti, jadi kumpulan itu mengecil. `catch_unwind(AssertUnwindSafe(kerja))` di dalam gelung mengekalkannya, tetapi `join` kemudian memberi `Ok`: log panic itu di situ.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

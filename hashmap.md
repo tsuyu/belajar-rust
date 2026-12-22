@@ -1,7 +1,7 @@
 # 🗺️ HashMap: Kunci Ialah Identiti
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Collections: Peta Besar](collection.md), [Vector](vector.md)
 >
@@ -1008,6 +1008,168 @@ fn kunci(teks: &str) -> String {
 2. Tambah `buang(&mut self, kad)`. Apa yang patut berlaku jika kad itu masih ada kredit?
 3. Simpan sejarah setiap kad: `HashMap<String, Vec<Transaksi>>`. Bolehkah baki dikira daripadanya? Yang mana satu kebenarannya?
 4. Cari tiga kad dengan kredit tertinggi. Ujian anda mesti lulus setiap kali, walaupun ada seri.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`kunci` tidak berubah, tetapi kini hanya `NoKad::baru` yang memanggilnya:
+
+```rust,ignore
+/// Nombor kad yang sudah dibakukan, dan tidak kosong.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct NoKad(String);
+
+impl NoKad {
+    fn baru(teks: &str) -> Result<NoKad, String> {
+        let k = kunci(teks);
+        if k.is_empty() {
+            return Err(format!("nombor kad tidak sah: {teks:?}"));
+        }
+        Ok(NoKad(k))
+    }
+}
+```
+
+Peta menjadi `HashMap<NoKad, Kad>`. `daftar` menerima `NoKad`, dan method lain menerima `&NoKad`:
+
+```rust,ignore
+    fn pindah(&mut self, dari: &NoKad, ke: &NoKad, sen: u64) -> Result<(), String> {
+        if dari == ke {
+            return Err("kad yang sama".to_string());
+        }
+        let baki_dari = self.baki(dari).ok_or_else(|| format!("tiada kad {}", dari.0))?;
+        let baki_ke = self.baki(ke).ok_or_else(|| format!("tiada kad {}", ke.0))?;
+        let Some(tinggal) = baki_dari.checked_sub(sen) else {
+            return Err(format!("baki {} tidak cukup", dari.0));
+        };
+        self.tetapkan(dari, tinggal)?;
+        self.tetapkan(ke, baki_ke + sen)
+    }
+```
+
+**Enam** panggilan dalam `impl Kantin` hilang, iaitu semuanya. Pemanggil menulis `k.tambah(&NoKad::baru("A-102")?, 1000)`, dan teks `"--"` ditolak di situ, sebelum sampai ke kantin.
+
+Yang lebih penting daripada bilangannya: `self.kad.get("a102")` tidak lagi compile, jadi tiada method baru yang boleh terlupa membakukan. Letak `NoKad` dalam module sendiri supaya `NoKad(…)` tidak boleh ditulis terus: [Satu Pintu untuk Kunci Teks](#satu-pintu-untuk-kunci-teks).
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+    /// Buang kad yang sudah kosong.
+    fn buang(&mut self, kad: &str) -> Result<(), String> {
+        match self.kad.entry(kunci(kad)) {
+            Entry::Occupied(e) if e.get().sen > 0 => {
+                Err(format!("kad {} masih ada {} sen", e.key(), e.get().sen))
+            }
+            Entry::Occupied(e) => {
+                e.remove();
+                Ok(())
+            }
+            Entry::Vacant(e) => Err(format!("tiada kad {}", e.key())),
+        }
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn buang_hanya_kad_kosong() {
+        let mut k = kantin();
+        assert_eq!(k.buang("B1"), Err("kad B1 masih ada 50 sen".to_string()));
+        assert_eq!(k.baki("B1"), Some(50)); // tidak berubah
+        k.pindah("B1", "A1", 50).unwrap();
+        assert_eq!(k.buang("b-1"), Ok(()));
+        assert_eq!(k.buang("B1"), Err("tiada kad B1".to_string()));
+    }
+```
+
+Tolak. Kredit itu wang murid, dan `buang` tidak tahu ke mana ia patut pergi. Pemanggil mesti memutuskannya dahulu, dengan `pindah` atau bayaran balik. Memulangkan baki daripada `buang` juga boleh, tetapi pemanggil yang tidak melihat jawapan itu akan menghilangkan wang secara senyap.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Ya, baki boleh dikira daripada sejarah, tetapi sejarah tidak boleh dikira daripada baki. Jadi **sejarah ialah kebenaran**, dan `sen` hanyalah jumlah yang disimpan supaya tidak perlu dikira setiap kali. Buang `tetapkan`, dan biarkan satu fungsi mengubah kedua-duanya:
+
+```rust,ignore
+enum Transaksi {
+    Tambah(u64),
+    Terima { dari: String, sen: u64 },
+    Hantar { ke: String, sen: u64 },
+}
+
+/// Baki, dikira semula daripada sejarah.
+fn kira(sejarah: &[Transaksi]) -> u64 {
+    let mut baki = 0;
+    for t in sejarah {
+        match t {
+            Transaksi::Tambah(sen) | Transaksi::Terima { sen, .. } => baki += sen,
+            Transaksi::Hantar { sen, .. } => baki -= sen,
+        }
+    }
+    baki
+}
+
+// dalam impl Kantin, dengan medan baru `sejarah: HashMap<String, Vec<Transaksi>>`:
+    /// Satu-satunya tempat yang mengubah baki. `k` sudah dibakukan.
+    fn rekod(&mut self, k: &str, t: Transaksi) -> Result<u64, String> {
+        let Some(kad) = self.kad.get_mut(k) else {
+            return Err(format!("tiada kad {k}"));
+        };
+        let sejarah = self.sejarah.entry(k.to_string()).or_default();
+        sejarah.push(t);
+        kad.sen = kira(sejarah);
+        Ok(kad.sen)
+    }
+```
+
+`tambah` menjadi satu baris, `self.rekod(&kunci(kad), Transaksi::Tambah(sen))`. `pindah`, selepas semakan kad yang sama:
+
+```rust,ignore
+        let baki_dari = self.baki(&d).ok_or_else(|| format!("tiada kad {d}"))?;
+        self.baki(&k).ok_or_else(|| format!("tiada kad {k}"))?;
+        if baki_dari < sen {
+            return Err(format!("baki {d} tidak cukup"));
+        }
+        self.rekod(&d, Transaksi::Hantar { ke: k.clone(), sen })?;
+        self.rekod(&k, Transaksi::Terima { dari: d, sen })?;
+        Ok(())
+```
+
+`kira` melihat seluruh sejarah kad itu setiap kali. Untuk beberapa ratus transaksi, tidak mengapa. Jika ia menjadi perlahan, tambah atau tolak `sen` terus dalam `rekod`, dan simpan `kira` untuk ujian yang membandingkan kedua-duanya selepas setiap operasi. Inilah [dua collection, satu kebenaran](collection.md#bab-8-dua-collection-satu-kebenaran-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+    /// `n` kad dengan kredit tertinggi. Seri disusun mengikut nombor kad.
+    fn tertinggi(&self, n: usize) -> Vec<(&str, u64)> {
+        let mut v: Vec<(&str, u64)> = self.kad.iter().map(|(k, kad)| (k.as_str(), kad.sen)).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        v.truncate(n);
+        v
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn tiga_tertinggi_walaupun_seri() {
+        for _ in 0..50 {
+            let mut k = kantin(); // peta baru, susunan dalaman baru
+            for kad in ["C1", "C2", "C3"] {
+                k.daftar(kad, "Z").unwrap();
+                k.tambah(kad, 200).unwrap();
+            }
+            assert_eq!(k.tertinggi(3), [("A1", 500), ("A2", 200), ("C1", 200)]);
+        }
+    }
+```
+
+Empat kad ada 200 sen, dan hanya dua yang masuk. Tanpa `.then(…)`, susunan `HashMap` yang memilih, dan ia berbeza bagi setiap peta. Gelung 50 kali itu menangkapnya: ujian yang berjalan sekali boleh lulus secara kebetulan. Untuk sejuta kad, [heap saiz tiga](binaryheap.md#bab-5-sepuluh-terbaik-daripada-sejuta-) tidak perlu menyusun semuanya.
+
+</details>
 
 ---
 

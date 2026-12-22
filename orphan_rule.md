@@ -1818,14 +1818,179 @@ mod tests {
 
 ## 🏆 Cabaran
 
-1. **Newtype untuk `IpAddr`** — implement `serde::Serialize` yang menyerialkan IP sebagai teks
-   `"192.168.1.1"`, kemudian bandingkan dengan `#[serde(with = ...)]` (Bab 8).
+1. **Newtype untuk `IpAddr`** — serde sudah menyerialkan `IpAddr` sebagai teks `"192.168.1.1"`. Tulis
+   newtype yang menopeng bahagian akhirnya, `"192.168.1.x"`, kemudian bandingkan dengan
+   `#[serde(with = ...)]` (Bab 8).
 2. **Sealed trait** — buat trait `DapatDisimpan` yang hanya boleh dilaksanakan untuk `i64`, `String`
    dan `bool` (Bab 9), dan buktikan crate lain tidak boleh menambahnya.
 3. **`OptionExt`** — tambah `.atau_ralat(mesej)` pada `Option<T>` yang memulangkan
    `Result<T, String>`.
 4. **Modul prelude** — pindahkan `TeksExt` dan `StatistikExt` ke `mod pustaka` dengan
    `pub mod prelude { pub use super::{TeksExt, StatistikExt}; }`, dan import dengan satu baris.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Orphan rule menghalang anda mengubah bentuk JSON bagi `IpAddr`: jenis itu milik `std`, `Serialize` milik serde, dan serde sudah menulis impl-nya. Newtype memberi anda bentuk kedua:
+
+```rust
+use serde::{Serialize, Serializer};
+use std::net::IpAddr;
+
+fn topeng(ip: &IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            format!("{a}.{b}.{c}.x")
+        }
+        IpAddr::V6(v6) => {
+            let [a, b, c, ..] = v6.segments();
+            format!("{a:x}:{b:x}:{c:x}::x")
+        }
+    }
+}
+
+struct IpTopeng(IpAddr);
+
+impl Serialize for IpTopeng {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&topeng(&self.0))
+    }
+}
+
+mod ip_topeng {
+    pub fn serialize<S: serde::Serializer>(ip: &std::net::IpAddr, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&super::topeng(ip))
+    }
+}
+
+#[derive(Serialize)]
+struct Log {
+    asal: IpAddr,
+    #[serde(with = "ip_topeng")]
+    satu: IpAddr,
+    banyak: Vec<IpTopeng>,
+}
+
+fn main() {
+    let ip: IpAddr = "203.0.113.7".parse().unwrap();
+    let log = Log { asal: ip, satu: ip, banyak: vec![IpTopeng(ip), IpTopeng("2001:db8:1::7".parse().unwrap())] };
+    assert_eq!(
+        serde_json::to_string(&log).unwrap(),
+        r#"{"asal":"203.0.113.7","satu":"203.0.113.x","banyak":["203.0.113.x","2001:db8:1::x"]}"#
+    );
+}
+```
+
+| | Newtype | `with` |
+|---|---|---|
+| Jenis medan | `IpTopeng`; perlu `.0` untuk method `IpAddr` | kekal `IpAddr` |
+| `Vec`, `Option`, `HashMap` | berfungsi | tidak: fungsi itu hanya menerima `&IpAddr` (E0308) |
+| Terlupa | compiler menolak `IpAddr` di tempat `IpTopeng` | senyap: IP penuh keluar |
+
+Baris terakhir penting untuk data sensitif, jadi di sini kami memilih newtype. `with` sesuai untuk satu dua medan yang hanya perlu format lain.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+**`simpanan/src/lib.rs`**
+
+```rust,ignore
+mod tertutup {
+    pub trait Tertutup {}
+    impl Tertutup for i64 {}
+    impl Tertutup for String {}
+    impl Tertutup for bool {}
+}
+
+/// Hanya `i64`, `String` dan `bool`.
+///
+/// ```compile_fail
+/// struct Wang(i64);
+/// impl simpanan::DapatDisimpan for Wang {
+///     fn ke_teks(&self) -> String { self.0.to_string() }
+/// }
+/// ```
+pub trait DapatDisimpan: tertutup::Tertutup {
+    fn ke_teks(&self) -> String;
+}
+
+impl DapatDisimpan for i64 {
+    fn ke_teks(&self) -> String { self.to_string() }
+}
+impl DapatDisimpan for String {
+    fn ke_teks(&self) -> String { self.clone() }
+}
+impl DapatDisimpan for bool {
+    fn ke_teks(&self) -> String { if *self { "1" } else { "0" }.to_string() }
+}
+```
+
+Buktinya ialah blok `compile_fail` itu. `cargo test` menjalankan setiap contoh dalam `///` sebagai **crate lain**, dan ujian itu lulus hanya jika contoh itu gagal compile. Ujian dalam `mod tests` tidak membuktikan apa-apa, kerana ia berada dalam crate yang sama.
+
+`compile_fail` lulus bagi **apa-apa** ralat, termasuk salah eja. Jadi uji ujian itu: buang `: tertutup::Tertutup`, dan ia mesti gagal.
+
+Dari crate lain, kedua-dua jalan tertutup:
+
+```text
+error[E0277]: the trait bound `Wang: simpanan::tertutup::Tertutup` is not satisfied
+error[E0603]: module `tertutup` is private
+```
+
+Yang pertama untuk `impl DapatDisimpan for Wang`. Yang kedua jika ia cuba `impl simpanan::tertutup::Tertutup for Wang` dahulu.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+trait OptionExt<T> {
+    fn atau_ralat(self, mesej: impl Into<String>) -> Result<T, String>;
+}
+
+impl<T> OptionExt<T> for Option<T> {
+    fn atau_ralat(self, mesej: impl Into<String>) -> Result<T, String> {
+        self.ok_or_else(|| mesej.into())
+    }
+}
+
+fn umur(borang: &[(&str, &str)]) -> Result<u32, String> {
+    let (_, teks) = borang.iter().find(|(k, _)| *k == "umur").atau_ralat("umur tiada")?;
+    teks.parse().ok().atau_ralat(format!("umur tidak sah: {teks}"))
+}
+
+fn main() {
+    assert_eq!(umur(&[("umur", "42")]), Ok(42));
+    assert_eq!(umur(&[]), Err("umur tiada".to_string()));
+    assert_eq!(umur(&[("umur", "dua")]), Err("umur tidak sah: dua".to_string()));
+}
+```
+
+`ok_or_else` menukar `&str` kepada `String` hanya apabila nilainya `None`. Tetapi `format!(…)` di tempat panggilan tetap dijalankan setiap kali, termasuk apabila tiada ralat. Jika ia berada dalam gelung yang panas, guna `ok_or_else(|| format!(…))` terus.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+mod pustaka {
+    pub mod prelude {
+        pub use super::{StatistikExt, TeksExt};
+    }
+
+    // … TeksExt, StatistikExt dan impl-nya, tanpa perubahan …
+}
+
+use pustaka::prelude::*;
+```
+
+`main` dan ujian tidak berubah: `use super::*` dalam `mod tests` membawa masuk apa yang di-`use` oleh fail itu juga.
+
+Buang baris `use` itu, dan setiap panggilan gagal dengan E0599: method extension trait hanya wujud apabila trait-nya dalam skop. Itulah tujuan prelude: satu baris bagi semua trait yang pengguna perlukan. Letakkan **trait** sahaja di dalamnya. Nama biasa seperti `Ralat` atau `Senarai` yang datang melalui `*` sukar dijejaki asalnya.
+
+</details>
 
 ---
 

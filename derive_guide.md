@@ -2573,7 +2573,7 @@ fn main() {
 
     println!("== Katalog ==");
     for p in katalog.senarai() {
-        println!("{:?}", p);
+        println!("{}", p);
     }
     println!(
         "Jumlah nilai: RM{}.{:02}",
@@ -2581,11 +2581,11 @@ fn main() {
         katalog.jumlah_nilai_sen() % 100
     );
     match katalog.cari("P002") {
-        Some(p) => println!("Cari P002: {:?}", p),
+        Some(p) => println!("Cari P002: {}", p),
         None => println!("Cari P002: tiada"),
     }
     match katalog.cari("P999") {
-        Some(p) => println!("Cari P999: {:?}", p),
+        Some(p) => println!("Cari P999: {}", p),
         None => println!("Cari P999: tiada"),
     }
 
@@ -2613,7 +2613,7 @@ fn main() {
     let unik = produk_unik(&contoh);
     println!("{} produk unik", unik.len());
     for p in &unik {
-        println!("{:?}", p);
+        println!("{}", p);
     }
 
     println!("\n== Default & Debug ==");
@@ -3123,6 +3123,232 @@ mod tests {
    Tulis `Debug` manual yang mencetak `pengguna` dan `<disorok>`, serta `PartialEq`
    yang mengabaikan `masa` dan `token`. Tulis ujian yang membuktikan rahsia tidak
    pernah muncul dalam output dan dua log dengan masa berbeza dianggap sama.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Buang `PartialEq, Eq, Hash` daripada derive `Produk`, kemudian:
+
+```rust,ignore
+use std::hash::{Hash, Hasher};
+
+impl PartialEq for Produk {
+    fn eq(&self, lain: &Self) -> bool {
+        self.kod == lain.kod
+    }
+}
+
+impl Eq for Produk {}
+
+impl Hash for Produk {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.kod.hash(h);
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn kunci_ikut_kod() {
+        let mut stok: HashMap<Produk, u32> = HashMap::new();
+        stok.insert(produk("P001", "Kopi", 1250), 5);
+        stok.insert(produk("P001", "Kopi O", 1400), 9); // kod sama
+        assert_eq!(stok.len(), 1);
+        let (kunci, bilangan) = stok.iter().next().unwrap();
+        assert_eq!((kunci.nama.as_str(), *bilangan), ("Kopi", 9));
+    }
+```
+
+Lihat baris terakhir: nilai diganti, tetapi **kunci lama kekal**. Peta itu masih menyebut "Kopi".
+
+Kontraknya: jika `a == b`, hash mereka mesti sama. Derive `Hash` memasukkan `nama` dan `harga_sen`, jadi dua produk yang "sama" mendapat hash berbeza dan biasanya jatuh ke bucket berbeza. `HashMap` akan menyimpan kedua-duanya. Tiada ralat dan tiada panic. Clippy menangkapnya: `derived_hash_with_manual_eq`.
+
+`Ord` dalam makmal kini turut melanggar kontraknya: ia berkata dua produk dengan kod sama tetapi harga berbeza **tidak** `Equal`. Pindahkan susunan harga keluar daripada `Ord`: jadikan `cmp` membandingkan `kod` sahaja, dan namakan susunan itu.
+
+```rust,ignore
+fn harga_menurun(a: &Produk, b: &Produk) -> Ordering {
+    b.harga_sen.cmp(&a.harga_sen).then_with(|| a.nama.cmp(&b.nama)).then_with(|| a.kod.cmp(&b.kod))
+}
+```
+
+`senarai` menggunakan `v.sort_by(|a, b| harga_menurun(a, b))`; `produk_unik` dan ujian susunan menggunakan `sort_by(harga_menurun)`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StatusStok {
+    Tersedia(u32),
+    Habis,
+}
+
+impl Default for StatusStok {
+    fn default() -> Self {
+        StatusStok::Habis
+    }
+}
+
+impl StatusStok {
+    fn boleh_jual(&self) -> bool {
+        matches!(self, StatusStok::Tersedia(n) if *n > 0)
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn status_stok() {
+        assert_eq!(StatusStok::default(), StatusStok::Habis);
+        assert!(StatusStok::Tersedia(3).boleh_jual());
+        assert!(!StatusStok::Tersedia(0).boleh_jual());
+        assert!(!StatusStok::Habis.boleh_jual());
+    }
+```
+
+`Tersedia(0)` masih boleh dibina, jadi `boleh_jual` mesti menyemak nombornya. Untuk menjadikannya mustahil, guna `Tersedia(NonZeroU32)`.
+
+`impl Default` itu boleh diganti dengan `#[default]` di atas `Habis` dan `Default` dalam derive; clippy pun mencadangkannya (`derivable_impls`). `#[default]` hanya sah pada varian unit. Jika lalainya `Tersedia(10)`, impl manual diperlukan.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+`#[derive(Ord)]` memerlukan setiap medan `Ord`, dan `f64` tidak: `NaN` tidak lebih kecil, tidak lebih besar, dan tidak sama dengan apa-apa. `#[derive(Eq)]` dan `#[derive(Hash)]` pada `Produk` turut gagal, atas sebab yang sama.
+
+```rust
+use std::cmp::Ordering;
+
+#[derive(Debug, Clone, Copy)]
+struct Harga(f64);
+
+impl Ord for Harga {
+    fn cmp(&self, lain: &Self) -> Ordering {
+        self.0.total_cmp(&lain.0)
+    }
+}
+
+impl PartialOrd for Harga {
+    fn partial_cmp(&self, lain: &Self) -> Option<Ordering> {
+        Some(self.cmp(lain))
+    }
+}
+
+impl PartialEq for Harga {
+    fn eq(&self, lain: &Self) -> bool {
+        self.cmp(lain) == Ordering::Equal // bukan derive: mesti sepadan dengan cmp
+    }
+}
+
+impl Eq for Harga {}
+
+fn main() {
+    let mut h = [Harga(2.5), Harga(f64::NAN), Harga(0.8)];
+    h.sort(); // tiada panic
+    assert_eq!(h, [Harga(0.8), Harga(2.5), Harga(f64::NAN)]);
+
+    assert!(Harga(0.1 + 0.2) != Harga(0.3)); // 0.30000000000000004
+    assert_eq!(10 + 20, 30); // sen
+}
+```
+
+`PartialEq` tidak di-derive kerana ia tidak bersetuju dengan `total_cmp`: bagi derive, `NaN != NaN` dan `-0.0 == 0.0`.
+
+Baris kedua terakhir ialah sebab sebenar untuk kembali kepada sen. `Ord` yang betul membolehkan anda **menyusun** `f64`, tetapi dua harga yang sepatutnya sama masih berbeza. `HashSet`, `==` dan jumlah semuanya terkesan. Untuk wang, kekalkan `harga_sen: u32`: [Currency Handling](currency_handling_rust.md).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+use serde::{Deserialize, Serialize};
+
+// tambah Serialize, Deserialize pada derive Kategori dan Produk
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Produk {
+    kod: String,
+    nama: String,
+    harga_sen: u32,
+    kategori: Kategori,
+    catatan: Option<String>,
+}
+```
+
+```rust,ignore
+    #[test]
+    fn json_pergi_balik() {
+        let json = r#"{"kod":"P001","nama":"Kopi","harga_sen":1250,"kategori":"Makanan"}"#;
+        let p: Produk = serde_json::from_str(json).unwrap();
+        assert_eq!(p.catatan, None); // tiada dalam input, dan itu sah
+
+        let semula: Produk = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p, semula);
+
+        let silap = json.replace("nama", "nma");
+        let ralat = serde_json::from_str::<Produk>(&silap).unwrap_err().to_string();
+        assert!(ralat.starts_with("unknown field `nma`, expected one of `kod`, `nama`"));
+    }
+```
+
+Tambah `catatan: None` di setiap tempat `Produk { … }` dibina.
+
+- Medan `Option` yang tiada dalam JSON menjadi `None`. Medan wajib yang tiada memberi ``missing field `nama` ``, dan **seluruh** permintaan ditolak. Jadi `Option` ialah untuk maklumat yang pemanggil memang boleh tinggalkan, bukan cara mengelakkan ralat bagi medan yang anda perlukan.
+- Tanpa `deny_unknown_fields`, medan yang salah eja diabaikan. Itu berbahaya pada medan `Option`: `"cattan"` diterima, dan `catatan` senyap-senyap menjadi `None`.
+- `deny_unknown_fields` juga menolak pelanggan yang lebih baharu daripada pelayan anda. Guna ia untuk fail tetapan dan API dalaman. Selebihnya: [Serde](serde.md).
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+use std::fmt;
+use std::time::Instant;
+
+struct LogAudit {
+    masa: Instant,
+    pengguna: String,
+    token: String,
+}
+
+impl fmt::Debug for LogAudit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let LogAudit { masa: _, pengguna, token: _ } = self;
+        f.debug_struct("LogAudit")
+            .field("pengguna", pengguna)
+            .field("token", &"<disorok>")
+            .finish_non_exhaustive() // ".." menandakan ada medan yang tidak dipaparkan
+    }
+}
+
+impl PartialEq for LogAudit {
+    fn eq(&self, lain: &Self) -> bool {
+        self.pengguna == lain.pengguna
+    }
+}
+
+fn main() {
+    let a = LogAudit { masa: Instant::now(), pengguna: "ali".into(), token: "rahsia-123".into() };
+    let kemudian = a.masa + std::time::Duration::from_secs(60);
+    let b = LogAudit { masa: kemudian, pengguna: "ali".into(), token: "rahsia-456".into() };
+
+    assert_eq!(format!("{a:?}"), r#"LogAudit { pengguna: "ali", token: "<disorok>", .. }"#);
+    for teks in [format!("{a:?}"), format!("{a:#?}"), format!("{:?}", Some(&a))] {
+        assert!(!teks.contains("rahsia-123"));
+    }
+    assert!(a.masa != b.masa && a == b);
+}
+```
+
+Dalam projek anda, pindahkan isi `main` ke dalam dua `#[test]`. Ujian itu memeriksa `{:#?}` dan `Some(&a)` juga, kerana log sebenar jarang mencetak struct itu secara terus.
+
+`let LogAudit { … } = self` tanpa `..` membuat compiler berhenti apabila medan baharu ditambah (E0027). Seseorang mesti memutuskan sama ada medan itu rahsia.
+
+Berhati-hati dengan `PartialEq` begini: `==` kini bermaksud "pengguna yang sama", bukan "log yang sama". Ia sesuai untuk ujian. Untuk kod biasa, method bernama seperti `pengguna_sama(&self, lain)` lebih jelas.
+
+</details>
 
 ---
 

@@ -1,7 +1,7 @@
 # 🧠 Smart Pointers: Siapa Pemilik Terakhir?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Ownership](ownership.md), [Trait System](trait_system.md)
 >

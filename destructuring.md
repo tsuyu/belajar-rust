@@ -1744,11 +1744,132 @@ Buang `#![allow(unused)]`, kemudian `cargo test` → `5 passed` (ujian sudah ada
 ## 🏆 Cabaran
 
 1. Tambah medan `had_masa: u32` pada `Tetapan`. Compiler menunjuk **dua** tempat dalam kod (E0063 dan E0027) dan satu lagi dalam
-   ujian. Kemudian tukar `papar` kepada `{ nama, port, .. }` dan cuba lagi. Penggera mana yang hilang?
+   ujian. Kemudian tukar `papar` kepada `{ nama, port, pool_max, .. }` dan cuba lagi. Penggera mana yang hilang?
 2. `beza` akan mencetak kata laluan jika ia berubah. Tambah satu lengan supaya hasilnya `~ kata_laluan: ***`, dan satu ujian.
 3. Sokong koma di dalam petikan: `["a,b", "c"]` → dua item.
 4. **Protokol binari:** `fn urai(paket: &[u8]) -> Option<(u8, &[u8])>` untuk paket `[jenis, panjang, isi…]`, dengan
    `[jenis, panjang, isi @ ..]` dan guard yang memastikan `isi.len()` sama dengan `panjang`.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+E0027 dalam `papar`. E0063 dalam `Tetapan::daripada` kekal, kerana membina struct memerlukan semua medan. Tetapi sebaik sahaja anda membetulkannya:
+
+```rust,ignore
+        let n = nombor(peta, "had_masa", 30)?;
+        let Ok(had_masa) = u32::try_from(n) else {
+            return Err(Salah::Julat { kunci: "had_masa", nilai: n });
+        };
+        Ok(Tetapan {
+            nama: teks(peta, "nama")?,
+            port,
+            pool_max,
+            kata_laluan: teks(peta, "kata_laluan")?,
+            had_masa,
+        })
+```
+
+program itu compile, dan baris log diam-diam tidak menyebut `had_masa`. Tiada siapa bertanya: patutkah medan ini dipaparkan, atau ia rahsia? Tanpa `..`, soalan itu ditanya setiap kali struct berubah:
+
+```rust,ignore
+fn papar(t: &Tetapan) -> String {
+    let Tetapan { nama, port, pool_max, kata_laluan: _, had_masa } = t;
+    format!("{nama}: port={port} pool_max={pool_max} had_masa={had_masa} kata_laluan=***")
+}
+```
+
+Ujian `papar_tidak_membocorkan_rahsia` perlu dikemas kini juga: medan baru itu, dan teks yang dijangka.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Lengan ini mesti yang **pertama**:
+
+```rust,ignore
+        .filter_map(|k| match (lama.get(k), baru.get(k)) {
+            (a, b) if k.as_str() == "kata_laluan" => (a != b).then(|| format!("~ {k}: ***")),
+            (None, Some(b)) => Some(format!("+ {k} = {b}")),
+```
+
+```rust,ignore
+    #[test]
+    fn beza_tidak_membocorkan_rahsia() {
+        let (lama, _) = muat("kata_laluan = \"lama123\"");
+        let (baru, _) = muat("kata_laluan = \"baru456\"");
+        assert_eq!(beza(&lama, &baru), ["~ kata_laluan: ***"]);
+        assert_eq!(beza(&Peta::new(), &baru), ["~ kata_laluan: ***"]); // ditambah
+        assert_eq!(beza(&lama, &Peta::new()), ["~ kata_laluan: ***"]); // dibuang
+        assert!(beza(&lama, &lama).is_empty());
+    }
+```
+
+Jika lengan itu diletakkan pada `(Some(a), Some(b))` sahaja, kata laluan yang **ditambah** atau **dibuang** masih dicetak penuh oleh dua lengan di atasnya.
+
+Ada satu lagi kebocoran: `kata_laluan = 12345` tanpa petikan memberi `Salah::Jenis { dapat: Nombor(12345), .. }`, dan `main` mencetaknya. Bagi kunci rahsia, jangan bawa nilainya dalam ralat.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+/// Pisah pada koma, kecuali koma di dalam petikan.
+fn pisah(teks: &str) -> impl Iterator<Item = &str> {
+    let mut dalam_petikan = false;
+    teks.split(move |c| {
+        dalam_petikan ^= c == '"'; // setiap petikan membuka atau menutup
+        c == ',' && !dalam_petikan
+    })
+}
+```
+
+Dalam `urai_nilai`, lengan senarai menggunakannya:
+
+```rust,ignore
+        [b'[', .., b']'] => pisah(&teks[1..teks.len() - 1])
+            .map(urai_nilai)
+            .collect::<Option<Vec<_>>>()
+            .map(Nilai::Senarai),
+```
+
+`["a,b", "c"]` kini dua item. Ujian `senarai_kosong_dan_item_rosak` akan gagal pada baris terakhirnya, dan itu betul: peraturannya sudah berubah. Gantikan baris itu:
+
+```rust,ignore
+        let t = |s: &str| Nilai::Teks(s.into());
+        assert_eq!(urai_nilai("[\"a,b\", \"c\"]"), Some(Nilai::Senarai(vec![t("a,b"), t("c")])));
+        assert_eq!(urai_nilai("[\"a,b, \"c\"]"), None); // petikan tidak ditutup
+```
+
+Satu `bool` memadai kerana format ini tidak menyokong `\"` di dalam teks. Jika anda memerlukannya, guna crate `toml`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+fn urai(paket: &[u8]) -> Option<(u8, &[u8])> {
+    match paket {
+        [jenis, panjang, isi @ ..] if isi.len() == usize::from(*panjang) => Some((*jenis, isi)),
+        _ => None,
+    }
+}
+
+fn main() {
+    assert_eq!(urai(&[7, 3, b'a', b'b', b'c']), Some((7, &b"abc"[..])));
+    assert_eq!(urai(&[7, 0]), Some((7, &[][..]))); // isi kosong sah
+    assert_eq!(urai(&[7, 3, b'a']), None); // terpotong
+    assert_eq!(urai(&[7, 1, b'a', b'b']), None); // ada baki
+    assert_eq!(urai(&[7]), None);
+    assert_eq!(urai(&[]), None);
+}
+```
+
+`panjang` datang daripada pengirim, jadi ia hanya satu dakwaan. Guard itu membandingkannya dengan apa yang benar-benar sampai, dan tiada `paket[2..2 + n]` yang boleh panic.
+
+Besarkan `panjang` kepada `usize`, bukan `isi.len() as u8`: isi sepanjang 256 bait akan menjadi 0, dan paket yang rosak itu diterima.
+
+</details>
 
 ---
 

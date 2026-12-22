@@ -146,8 +146,8 @@ argon2     = "0.6"
 # Kripto/rawak
 rand       = "0.10"
 subtle     = "2.6"     # perbandingan masa-tetap (ConstantTimeEq)
-hmac       = "0.12"    # token CSRF bertandatangan
-sha2       = "0.10"
+hmac       = "0.13"    # token CSRF bertandatangan
+sha2       = "0.11"
 hex        = "0.4"
 
 # Sesi (lihat Session Management)
@@ -1777,6 +1777,205 @@ mod tests {
    `ConnectInfo` ialah `127.0.0.1`.
 5. **Naik taraf parameter.** Selepas berjaya log masuk, kalau parameter dalam hash lama lebih lemah
    daripada semasa, hash semula kata laluan dan simpan.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`cargo add totp-rs`. Kod 6 digit hanya mempunyai sejuta kemungkinan, jadi pengawal percubaan ialah separuh daripada kerja ini:
+
+```rust,ignore
+use totp_rs::{Builder, Secret, Totp};
+
+/// Setiap pengguna ada rahsianya sendiri, disimpan dalam DB dan ditunjukkan sekali sebagai kod QR.
+fn totp(rahsia_base32: &str) -> Totp {
+    let rahsia = Secret::try_from_base32(rahsia_base32).expect("base32");
+    Builder::new().with_secret(rahsia).build().expect("rahsia terlalu pendek")
+}
+
+/// Panggil HANYA selepas kata laluan betul. `terakhir` = langkah masa terakhir yang diterima (dari DB).
+fn semak_kod(
+    p: &mut PengawalLogMasuk, totp: &Totp, terakhir: &mut u64, nama: &str, kod: &str, sekarang: u64,
+) -> Result<(), &'static str> {
+    let kunci = format!("{nama}#totp"); // kaunter sendiri, tanpa IP
+    if p.semak(&kunci, "", sekarang) != Keputusan::Dibenarkan {
+        return Err("terlalu banyak percubaan");
+    }
+    match totp.check(kod, sekarang) {
+        Some(langkah) if langkah > *terakhir => {
+            *terakhir = langkah;
+            p.rekod_berjaya(&kunci, "");
+            Ok(())
+        }
+        _ => {
+            p.rekod_gagal(&kunci, "", sekarang);
+            Err("kod salah atau sudah digunakan")
+        }
+    }
+}
+```
+
+- **Kaunter sendiri.** Penyerang yang tahu kata laluan boleh mengulang langkah pertama dengan jayanya, dan `rekod_berjaya` membersihkan kaunternya. Dengan kaunter yang dikongsi, ia mendapat percubaan kod tanpa had.
+- **Tanpa IP.** Hanya orang yang tahu kata laluan sampai ke langkah ini, jadi orang luar tidak boleh mengunci akaun mangsa. Penyerang yang bertukar IP pula tidak mendapat lima percubaan baharu.
+- **Satu kod, sekali guna.** `check` memulangkan nombor langkah masa, dan crate itu tidak mengingatinya untuk anda. Tanpa `langkah > *terakhir`, kod yang dilihat di bahu mangsa masih sah selama kira-kira seminit.
+- Di antara dua langkah itu, simpan `menunggu_kod` dalam sesi, **bukan** identiti pengguna. Panggil `cycle_id()` dan simpan identiti hanya selepas `Ok(())`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+use std::{collections::HashSet, fs, io};
+
+fn muat_sekat(laluan: &str) -> io::Result<HashSet<String>> {
+    let teks = String::from_utf8_lossy(&fs::read(laluan)?).to_lowercase();
+    let panjang = |k: &&str| k.chars().count() >= PANJANG_MIN;
+    Ok(teks.lines().map(str::trim).filter(panjang).map(String::from).collect())
+}
+```
+
+`semak_kata_laluan` menerima satu parameter lagi, `sekat: &HashSet<String>`, dan semakannya menjadi `if sekat.contains(&kecil)`. Muatkan dalam `main` dan gunakan `?`: aplikasi yang tidak menemui senarainya patut gagal bermula, bukan berjalan tanpa semakan.
+
+Masa satu semakan bagi kata laluan yang **tiada** dalam senarai, di komputer kami (`--release`):
+
+| Baris | Muat | `HashSet` | `Vec` |
+|---|---|---|---|
+| 10,000 | 27 ms | 20–50 ns | 5–13 µs |
+| 1,000,000 | 0.5 s | 24 ns | 6 ms |
+
+Masa `HashSet` hampir tidak berubah apabila senarai membesar 100 kali. Masa `Vec` membesar bersamanya. Berbanding satu hash Argon2 (28 ms), semakan ini percuma.
+
+- Senarai sebenar mengandungi bait yang bukan UTF-8. `from_utf8_lossy` meneruskan, sedangkan `read_to_string` memberi ralat.
+- Kata yang lebih pendek daripada 15 aksara dibuang semasa memuat. Ia sudah ditolak oleh semakan panjang, dan membuangnya menjimatkan kebanyakan memori.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Crate `hmac`, `sha2`, `subtle`, `rand` dan `hex` sudah ada dalam `Cargo.toml` [Bahagian 1](#cargotoml-untuk-security).
+
+```rust,ignore
+use hmac::{Hmac, KeyInit, Mac};
+use rand::Rng;
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+
+fn tanda(rahsia: &[u8], id_sesi: &str, rawak: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(rahsia).expect("sebarang panjang diterima");
+    mac.update(id_sesi.as_bytes());
+    mac.update(b"!"); // pemisah: ("ab", "c") tidak sama dengan ("a", "bc")
+    mac.update(rawak.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+pub fn jana_token(rahsia: &[u8], id_sesi: &str) -> String {
+    let mut bait = [0u8; 16];
+    rand::rng().fill_bytes(&mut bait);
+    let rawak = hex::encode(bait);
+    format!("{}.{rawak}", tanda(rahsia, id_sesi, &rawak))
+}
+
+pub fn token_sah(rahsia: &[u8], id_sesi: &str, token: &str) -> bool {
+    let Some((mac, rawak)) = token.split_once('.') else { return false };
+    tanda(rahsia, id_sesi, rawak).as_bytes().ct_eq(mac.as_bytes()).into()
+}
+```
+
+```rust,ignore
+#[test]
+fn token_terikat_pada_sesi() {
+    let r = b"kunci-ujian-32-bait-atau-lebih-ya";
+    let t = jana_token(r, "sesi-A");
+    assert!(token_sah(r, "sesi-A", &t));
+    assert!(!token_sah(r, "sesi-B", &t)); // token penyerang sendiri tidak berguna
+    assert!(!token_sah(b"kunci lain", "sesi-A", &t));
+    assert!(!token_sah(r, "sesi-A", &t.replace('.', ".0")));
+    assert!(!token_sah(r, "sesi-A", ""));
+}
+```
+
+Tiada apa-apa perlu disimpan di pelayan: token itu membuktikan dirinya. ID sesi di dalam HMAC ialah bahagian yang penting. Tanpanya, penyerang mengambil token yang sah daripada sesinya **sendiri**, dan menggunakannya terhadap mangsa.
+
+- Rahsia sekurang-kurangnya 32 bait rawak, dari [config](config_management.md#bab-4-rahsia-), dan sama bagi semua instans aplikasi.
+- `cycle_id()` menukar ID sesi, jadi borang yang dibuka sebelum log masuk ditolak selepasnya. Jana token yang baharu bagi setiap halaman.
+- `KeyInit` ialah import baharu dalam hmac 0.13. Tutorial untuk 0.12 hanya mengimport `Hmac` dan `Mac`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+use axum::extract::{ConnectInfo, FromRequestParts};
+use axum::http::{StatusCode, request::Parts};
+use std::net::{IpAddr, SocketAddr};
+
+struct IpKlien(IpAddr);
+
+impl<S: Send + Sync> FromRequestParts<S> for IpKlien {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(bahagian: &mut Parts, _: &S) -> Result<Self, StatusCode> {
+        let sambungan = bahagian.extensions.get::<ConnectInfo<SocketAddr>>();
+        let ip = sambungan.ok_or(StatusCode::INTERNAL_SERVER_ERROR)?.0.ip().to_canonical();
+        if !ip.is_loopback() {
+            return Ok(IpKlien(ip)); // bukan proxy kita: abaikan header itu
+        }
+        let kepala = bahagian.headers.get_all("x-forwarded-for").iter().next_back();
+        let terakhir = kepala
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit(',').next())
+            .and_then(|s| s.trim().parse().ok());
+        Ok(IpKlien(terakhir.unwrap_or(ip)))
+    }
+}
+```
+
+**Ambil nilai terakhir, bukan yang pertama.** nginx dengan `$proxy_add_x_forwarded_for` **menambah** IP klien di hujung header yang sudah ada:
+
+```text
+Penyerang menghantar : X-Forwarded-For: 1.2.3.4
+nginx meneruskan     : X-Forwarded-For: 1.2.3.4, 203.0.113.9
+```
+
+Nilai pertama ditulis oleh penyerang. Jika anda menggunakannya, ia menukar nombor itu pada setiap permintaan, dan had kadar anda tidak pernah tercapai. Dengan dua proxy berturutan, nilai yang betul ialah yang kedua dari hujung.
+
+- Jalankan pelayan dengan `app.into_make_service_with_connect_info::<SocketAddr>()`. Tanpanya, `ConnectInfo` tiada dan extractor ini memberi 500.
+- Sesetengah proxy menulis `203.0.113.9:51234`. `parse` kepada `IpAddr` gagal, dan semua orang kembali berkongsi `127.0.0.1`. Log nilai yang gagal di-`parse`, dan semak satu permintaan sebenar selepas deploy.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+fn perlu_hash_semula(hash_phc: &str) -> bool {
+    let Ok(h) = PasswordHash::new(hash_phc) else { return false };
+    let Ok(lama) = argon2::Params::try_from(&h) else { return true };
+    let argon = Argon2::default();
+    let kini = argon.params();
+    (lama.m_cost(), lama.t_cost(), lama.p_cost()) != (kini.m_cost(), kini.t_cost(), kini.p_cost())
+}
+
+/// `hash_db` mewakili lajur dalam jadual pengguna.
+fn log_masuk(kata: &str, hash_db: &mut String) -> bool {
+    if !sahkan(kata, hash_db) {
+        return false;
+    }
+    if perlu_hash_semula(hash_db) {
+        *hash_db = hash(kata);
+    }
+    true
+}
+```
+
+Log masuk yang berjaya ialah satu-satunya saat anda memegang kata laluan sebenar. Hash lama tidak boleh dinaik taraf tanpanya.
+
+- Kami membandingkan dengan `!=`, bukan "lebih lemah". 46 MiB dengan `t=1` dan 19 MiB dengan `t=2` kedua-duanya diterima OWASP, jadi tiada satu nombor yang menentukan siapa lebih kuat. Peraturan "ikut polisi semasa" lebih mudah diuji.
+- `sahkan` membaca parameter daripada hash itu sendiri, jadi hash lama terus berfungsi sehingga pemiliknya log masuk.
+- Dalam SQL: `UPDATE pengguna SET hash = ? WHERE id = ? AND hash = ?`, dengan hash lama sebagai syarat. Jika pengguna menukar kata laluannya pada saat yang sama, naik taraf ini tidak menimpanya.
+- Jika `UPDATE` itu gagal, log dan teruskan. Pengguna sudah membuktikan dirinya.
+- Akaun yang tidak pernah log masuk kekal dengan hash lama. Selepas beberapa bulan, paksa tetapan semula kata laluan bagi akaun itu.
+
+</details>
 
 ---
 

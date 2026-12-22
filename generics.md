@@ -1974,6 +1974,153 @@ mod tests {
    paling minimum yang diperlukan. Kemudian cuba panggil setiap method pada `Rak<Vec<u8>>`
    dan `Rak<Produk>`; catat method mana yang wujud dan mana yang tidak, bersama sebabnya.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+impl<T: PartialOrd> Rak<T> {
+    fn terbesar_ref(&self) -> Option<&T> {
+        self.item.iter().reduce(|besar, x| if x > besar { x } else { besar })
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn terbesar_ref_string() {
+        let mut r: Rak<String> = Rak::baru();
+        assert_eq!(r.terbesar_ref(), None);
+        for s in ["epal", "zaitun", "anggur"] {
+            r.simpan(s.to_string());
+        }
+        assert_eq!(r.terbesar_ref().map(String::as_str), Some("zaitun"));
+        assert_eq!(r.bilangan(), 3); // rak masih lengkap
+    }
+```
+
+| | `terbesar() -> Option<T>` | `terbesar_ref() -> Option<&T>` |
+|---|---|---|
+| Bound | `PartialOrd + Copy` | `PartialOrd` |
+| `Rak<String>` | ✘ | ✔ |
+| Selepas dipanggil | rak bebas digunakan | rak dipinjam selagi hasilnya digunakan |
+
+Baris terakhir ialah harganya: `r.simpan(…)` semasa rujukan itu masih digunakan memberi E0502. `reduce` memberi `None` bagi rak kosong, jadi `?` tidak diperlukan. `iter().max()` tidak sesuai kerana ia menuntut `Ord`, dan `f64` tidak mempunyainya.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+fn nombor_pilih(naik: bool, had: i32) -> impl Iterator<Item = i32> {
+    (0..had).filter_map(move |n| {
+        if naik { (n % 2 == 0).then_some(n) } else { Some(n * 2) }
+    })
+}
+
+fn nombor_pilih_box(naik: bool, had: i32) -> Box<dyn Iterator<Item = i32>> {
+    if naik {
+        Box::new((0..had).filter(|n| n % 2 == 0))
+    } else {
+        Box::new((0..had).map(|n| n * 2))
+    }
+}
+```
+
+`nombor_pilih(true, 6)` memberi `0, 2, 4`. `nombor_pilih(false, 6)` memberi `0, 2, 4, 6, 8, 10`. Versi `Box` memberi jawapan yang sama.
+
+Dalam versi pertama, `if` berada **di dalam** closure. Hanya ada satu closure, jadi hanya ada satu jenis. `move` perlu kerana `naik` ialah parameter yang hilang apabila fungsi pulang (E0373).
+
+`filter_map` menyemak `naik` bagi setiap nombor, tetapi tiada alokasi dan tiada `dyn`. `Box` menyemaknya sekali, dengan satu alokasi dan satu panggilan vtable bagi setiap `next`. Pilih `filter_map` apabila kedua-dua cabang serupa bentuknya, seperti di sini. Pilih [`Box`](#ralat-5-e0308--dua-cabang-impl-iterator-mempunyai-jenis-berbeza) apabila menggabungkannya menjadikan closure itu sukar dibaca.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+struct Tetap<T, const N: usize> {
+    data: [T; N],
+}
+
+impl<T, const N: usize> Tetap<T, N> {
+    fn baru(data: [T; N]) -> Self {
+        Tetap { data }
+    }
+
+    fn panjang(&self) -> usize {
+        N
+    }
+
+    fn pertama(&self) -> Option<&T> {
+        self.data.first()
+    }
+}
+
+fn main() {
+    let t = Tetap::baru([1, 2, 3]);
+    assert_eq!((t.panjang(), t.pertama()), (3, Some(&1)));
+
+    let kosong = Tetap::<u8, 0>::baru([]);
+    assert_eq!((kosong.panjang(), kosong.pertama()), (0, None));
+
+    assert_eq!(size_of::<Tetap<u8, 3>>(), 3); // tiga u8, tiada tempat untuk N
+}
+```
+
+`N` ialah sebahagian daripada **jenis**. `Tetap<i32, 3>` dan `Tetap<i32, 4>` ialah dua jenis berbeza, dan compiler menjana satu `panjang` bagi setiap satu. Dalam yang pertama, `N` sudah diganti dengan `3`. Bandingkan dengan `Vec`: panjangnya berubah semasa program berjalan, jadi ia mesti disimpan.
+
+`pertama` memulangkan `Option` kerana `N` boleh jadi 0. Lihat [Array](array.md#bab-6-const-generic--fungsi-untuk-semua-panjang-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+impl<T> FromIterator<T> for Rak<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Rak { item: iter.into_iter().collect() }
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn kumpul_ke_rak() {
+        let r: Rak<i32> = (1..=3).collect();
+        assert_eq!(r.ringkasan(), "Rak (3 item): 1, 2, 3");
+        let r: Rak<&str> = ["epal", "zaitun"].into_iter().collect();
+        assert_eq!(r.bilangan(), 2);
+    }
+```
+
+`collect` hanya menuntut satu bound: `B: FromIterator<Self::Item>`. `B` datang daripada anotasi `let r: Rak<i32>`, dan compiler mencari impl yang sepadan. `Iterator` tidak pernah tahu tentang `Rak`.
+
+Ada dua generic di sini. `T` pada **trait** ialah jenis item; ia parameter supaya satu koleksi boleh dibina daripada beberapa jenis item (`String` boleh dikumpul daripada `char` dan juga `&str`). `I` pada **method** ialah sumbernya: julat, array atau `Vec`, asalkan itemnya `T`.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+| Method | Bound minimum | `Rak<Vec<u8>>` | `Rak<Produk>` |
+|---|---|:---:|:---:|
+| `baru`, `simpan`, `bilangan`, `kosong`, `muat` | tiada | ✔ | ✔ |
+| `ringkasan`, `papar` | `Display` | ✘ | ✔ |
+| `mengandungi` | `PartialEq` | ✔ | ✔ |
+| `terbesar`, `terkecil` | `PartialOrd + Copy` | ✘ tiada `Copy` | ✘ tiada kedua-duanya |
+| `terbesar_ref` (jawapan 1) | `PartialOrd` | ✔ | ✘ |
+
+`Vec<u8>` boleh dibandingkan, tetapi tiada `Display`: compiler tidak tahu bagaimana anda mahu memaparkannya. `Produk` ialah sebaliknya: ia ada `Display` yang ditulis tangan dan `PartialEq`, tetapi tiada `PartialOrd`.
+
+Method yang "tidak wujud" dilaporkan bersama bound yang gagal:
+
+```text
+error[E0599]: the method `terbesar` exists for struct `Rak<Produk>`, but its trait bounds were not satisfied
+```
+
+`Copy` pada `terbesar` boleh dilonggarkan kepada `Clone`, dengan `iter().cloned()`. Ia kemudian menerima `Vec<u8>`, tetapi menyalin **setiap** item semasa mencari. `terbesar_ref` tidak menyalin apa-apa. Jika pemanggil memerlukan nilai milik sendiri, ia boleh menulis `r.terbesar_ref().cloned()`: satu salinan sahaja.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -1178,6 +1178,120 @@ fn main() {
 4. **Label loop.** Proses beberapa rumah × 12 bulan dalam loop bersarang, dan hentikan
    semua pemprosesan dengan `break 'label` bila jumpa bacaan meter rosak.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+const KADAR_SST: u32 = 8; // peratus
+
+/// Cukai atas bahagian bil untuk kWj melebihi 600, dalam sen.
+fn kira_sst(kwj: u32) -> u32 {
+    if kwj <= BLOK_3 {
+        0
+    } else {
+        let bahagian = (kwj - BLOK_3) * KADAR_4;
+        (bahagian * KADAR_SST + 50) / 100
+    }
+}
+```
+
+Dalam `main`: `let bil = kira_bil(kwj) + kira_sst(kwj);`. Untuk 800 kWj, bahagian yang dicukai ialah 200 × 55 = 11000 sen, cukainya 880 sen, dan bilnya menjadi RM351.80.
+
+Kenapa `+ 50`? Pembahagian integer membuang bakinya. Untuk 602 kWj, cukainya 8.80 sen. `880 / 100` memberi 8, tetapi `(880 + 50) / 100` memberi 9.
+
+`if` itu juga perlu. Tanpanya, `kwj - BLOK_3` untuk 150 kWj menjadi negatif, dan `u32` tidak boleh menyimpannya. Darab dengan 8 pula melimpah lebih awal daripada bil itu sendiri, pada kira-kira 9.8 juta kWj: gabungkan dengan Jawapan 3.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+fn main() {
+    let bacaan = [(1000, 1150), (1150, 1400), (1400, 1390), (1390, 2190)];
+    let mut jumlah_semua = 0;
+
+    for (awal, akhir) in bacaan {
+        if akhir < awal {
+            println!("AMARAN: bacaan akhir {akhir} kurang daripada {awal}, dilangkau");
+            continue;
+        }
+        let kwj = akhir - awal; // selamat: akhir >= awal
+        let bil = kira_bil(kwj);
+        jumlah_semua += bil;
+        println!("{:>6}  {:<11} {:>10}", kwj, kategori(kwj), format_rm(bil));
+    }
+    println!("Jumlah semua bil: {}", format_rm(jumlah_semua));
+}
+```
+
+```text
+   150  rendah         RM33.00
+   250  sederhana      RM60.50
+AMARAN: bacaan akhir 1390 kurang daripada 1400, dilangkau
+   800  tinggi        RM343.00
+Jumlah semua bil: RM436.50
+```
+
+Semakan itu mesti datang **sebelum** penolakan. `1390 - 1400` untuk `u32` panic dalam debug, dan menjadi nombor yang sangat besar dalam release.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tukar setiap `u32` dalam penyelesaian makmal kepada `u64`: semua `const`, parameter, dan jenis pulangan. Badan fungsi tidak berubah.
+
+```rust,ignore
+const KADAR_4: u64 = 55; // begitu juga BLOK_*, KADAR_* dan CAJ_MINIMUM
+
+fn kira_bil(kwj: u64) -> u64 {
+    // … sama …
+}
+```
+
+Kini `format_rm(kira_bil(100_000_000))` memberi `RM54999903.00` dalam debug **dan** release. Anda tidak boleh menukar separuh sahaja: Rust tidak mencampurkan `u32` dengan `u64`, dan memberi E0308 (atau E0277 pada `*`) di tempat yang tertinggal.
+
+`u64` menolak had itu jauh ke atas, tetapi tidak membuangnya. Jika `kwj` datang daripada pengguna, `baki.checked_mul(KADAR_4)` memberi `None` dan bukan jawapan yang salah. Cara mengendalikan `None` ada dalam [Option & Result](option_result.md).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+const HAD_WARAS: u32 = 100_000; // lebih daripada ini, meternya rosak
+
+fn main() {
+    let rumah = [
+        [150; 12], // 150 kWj setiap bulan
+        [210, 220, 205, 230, 999_999, 215, 210, 220, 205, 230, 240, 215],
+        [90; 12],
+    ];
+
+    'semua: for (r, tahun) in rumah.iter().enumerate() {
+        let mut jumlah = 0;
+        for (b, kwj) in tahun.iter().enumerate() {
+            if *kwj > HAD_WARAS {
+                println!("rumah {}, bulan {}: meter rosak ({kwj}), henti", r + 1, b + 1);
+                break 'semua;
+            }
+            jumlah += kira_bil(*kwj);
+        }
+        println!("rumah {}: {} setahun", r + 1, format_rm(jumlah));
+    }
+}
+```
+
+```text
+rumah 1: RM396.00 setahun
+rumah 2, bulan 5: meter rosak (999999), henti
+```
+
+`break` tanpa label hanya keluar dari gelung bulan. Baris `rumah 2: … setahun` kemudian akan dicetak dengan empat bulan sahaja, dan ia kelihatan seperti jumlah yang sah. Rumah 3 juga akan diproses.
+
+Untuk melangkau rumah yang rosak dan meneruskan dengan rumah seterusnya, tulis `continue 'semua;`.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -1535,6 +1535,125 @@ Buang `#![allow(dead_code)]`, kemudian `cargo test` → `4 passed` (ujian sudah 
 3. **Fail sebenar:** baca dengan `BufReader::lines()`. Baris yang gagal dibaca (`Err`) mesti dilaporkan, bukan
    menamatkan gelung.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Dua tempat itu menerima varian baru tanpa bertanya:
+
+- `_ => None` dalam `tahap`: `"FATAL"` terus dilaporkan sebagai `TahapTidakDikenali`.
+- `matches!(e.tahap, Tahap::Error)` dalam `main`: `Fatal` tidak dikira sebagai ralat.
+
+Yang pertama tidak boleh dibuat exhaustive, kerana `match` itu melihat `&str`, dan teks boleh jadi apa sahaja. Tambah `"FATAL" => Some(Tahap::Fatal)` sendiri. Yang kedua boleh:
+
+```rust,ignore
+impl Tahap {
+    fn ialah_ralat(self) -> bool {
+        match self {
+            Tahap::Error | Tahap::Fatal => true,
+            Tahap::Info | Tahap::Warn => false,
+        }
+    }
+}
+```
+
+Dalam `main`: `.filter(|e| e.tahap.ialah_ralat())`. Varian seterusnya akan memberi E0004 di sini.
+
+Amaran `dead_code` bukan pengganti. Ia hilang sebaik sahaja `tahap` membina `Fatal`, walaupun kiraan ralat masih salah.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+fn cuba_hingga<E>(maks: u32, mut f: impl FnMut() -> Result<(), E>) -> Result<(), E> {
+    let mut percubaan = 1;
+    while let Err(e) = f() {
+        if percubaan >= maks {
+            return Err(e);
+        }
+        percubaan += 1;
+    }
+    Ok(())
+}
+
+fn main() {
+    let mut kali = 0;
+    let hasil = cuba_hingga(5, || {
+        kali += 1;
+        if kali < 3 { Err(format!("gagal #{kali}")) } else { Ok(()) }
+    });
+    assert_eq!((hasil, kali), (Ok(()), 3)); // berhenti sebaik sahaja berjaya
+
+    let mut kali = 0;
+    let hasil = cuba_hingga(3, || {
+        kali += 1;
+        Err::<(), _>(format!("gagal #{kali}"))
+    });
+    assert_eq!((hasil, kali), (Err("gagal #3".to_string()), 3));
+}
+```
+
+- `f` ialah `FnMut`, kerana operasi yang dicuba semula biasanya mengubah sesuatu.
+- `maks` 0 tetap mencuba sekali. Tanpa percubaan, tiada ralat terakhir untuk dipulangkan.
+- `while let Err(e)` membuang nilai `Ok`, jadi bentuk ini hanya sesuai untuk `Result<(), E>`. Untuk `Result<T, E>`, guna `loop` dengan `match`, dan `Ok(x) => return Ok(x)`.
+- Untuk rangkaian, tambah jeda antara percubaan: [Retry dengan Backoff](async.md#retry-dengan-backoff).
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tambah `GagalDibaca(std::io::ErrorKind)` pada `Rosak`. `io::Error` sendiri tiada `PartialEq`, tetapi `ErrorKind` ada.
+
+```rust,ignore
+use std::io::{BufRead, ErrorKind};
+
+fn muat_dari(sumber: impl BufRead) -> (Vec<Entri>, Vec<(usize, Rosak)>) {
+    let mut entri = Vec::new();
+    let mut rosak = Vec::new();
+    for (i, baris) in sumber.lines().enumerate() {
+        let baris = match baris {
+            Ok(b) => b,
+            Err(e) => {
+                rosak.push((i + 1, Rosak::GagalDibaca(e.kind())));
+                if e.kind() == ErrorKind::InvalidData {
+                    continue; // bukan UTF-8: baris seterusnya masih boleh dibaca
+                }
+                break; // cakera atau rangkaian: ralat yang sama boleh berulang tanpa henti
+            }
+        };
+        let baris = baris.trim();
+        if baris.is_empty() || baris.starts_with('#') {
+            continue;
+        }
+        match urai(baris) {
+            Ok(e) => entri.push(e),
+            Err(r) => rosak.push((i + 1, r)),
+        }
+    }
+    (entri, rosak)
+}
+
+fn muat(teks: &str) -> (Vec<Entri>, Vec<(usize, Rosak)>) {
+    muat_dari(teks.as_bytes())
+}
+```
+
+```rust,ignore
+    #[test]
+    fn baris_bukan_utf8_dilaporkan() {
+        let (entri, rosak) = muat_dari(&b"[1] INFO a: x\n\xff\xfe\n[2] INFO b: y\n"[..]);
+        assert_eq!(entri.len(), 2);
+        assert_eq!(rosak, [(2, Rosak::GagalDibaca(ErrorKind::InvalidData))]);
+    }
+```
+
+Untuk fail: `muat_dari(BufReader::new(File::open("servis.log")?))`. `&[u8]` juga `BufRead`, jadi ujian tidak memerlukan fail, dan ujian lama terus menguji kod yang sama melalui `muat`.
+
+`break` itu tidak senyap: sebabnya sudah masuk ke dalam `rosak`. Tanpanya, sumber yang sentiasa gagal memberi `Err` selama-lamanya, dan `rosak` membesar sehingga memori habis.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

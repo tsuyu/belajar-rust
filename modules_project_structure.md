@@ -1651,6 +1651,142 @@ impl Bank {
 3. Buang `mod wang;` daripada `lib.rs`. Kemudian buang `mod tests` daripada `akaun.rs`. Yang mana memberi ralat, dan yang mana senyap?
 4. Pecahkan `tabung` kepada workspace: `tabung-teras` dan `tabung-cli`. Apa jadi kepada setiap `pub(crate)`?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+**`src/bin/baki.rs`**
+
+```rust,ignore
+use tabung::{Bank, Ralat};
+
+fn main() -> Result<(), Ralat> {
+    let mut bank = Bank::default();
+    for (id, sen) in [(1, 12_000), (2, 3_450)] {
+        bank.buka(id);
+        bank.akaun_mut(id)?.masuk(sen)?;
+    }
+    for (id, a) in bank.semua() {
+        println!("akaun {id}: {}", tabung::rm(a.baki_sen()));
+    }
+    Ok(())
+}
+```
+
+Yang tertinggal ialah **`rm`**. Akaun, bank dan ralat semuanya boleh dicapai, tetapi baki keluar sebagai `i64`, dan tiada cara untuk mencetaknya seperti program asal:
+
+```text
+error[E0603]: function `rm` is private
+```
+
+Dua perubahan membukanya: `pub fn rm` dalam `wang.rs`, dan `pub use wang::rm;` dalam `lib.rs` (menggantikan `use wang::rm;`). Jika hanya `lib.rs` ditukar, anda mendapat [E0364](#ralat-5-e0364--pub-use-lebih-luas-daripada-itemnya).
+
+```text
+$ cargo run --bin baki
+akaun 1: RM120.00
+akaun 2: RM34.50
+```
+
+`--bin` kini wajib, kerana ada dua binary. `cargo run` tanpanya memberi ralat, melainkan anda menulis `default-run = "tabung"` dalam `[package]`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Masalahnya ialah `&mut Akaun` yang keluar dari `Bank`. Sesiapa yang memegang `&mut T` boleh menggantikan **keseluruhan** `T`, dan medan private tidak menghalangnya. Jadi jangan serahkan `&mut` langsung. Dalam `bank.rs`, buang `pub` daripada `akaun_mut`, dan beri dua operasi:
+
+```rust,ignore
+    fn akaun_mut(&mut self, id: u32) -> Result<&mut Akaun, Ralat> {
+        self.akaun.get_mut(&id).ok_or(Ralat::TiadaAkaun(id))
+    }
+
+    pub fn masuk(&mut self, id: u32, sen: i64) -> Result<(), Ralat> {
+        self.akaun_mut(id)?.masuk(sen)
+    }
+
+    pub fn keluar(&mut self, id: u32, sen: i64) -> Result<(), Ralat> {
+        self.akaun_mut(id)?.keluar(sen)
+    }
+```
+
+Semua pemanggil luar bertukar daripada `bank.akaun_mut(id)?.masuk(sen)` kepada `bank.masuk(id, sen)`: `run`, `src/bin/baki.rs`, `tests/awam.rs`, dan doc test. Kini:
+
+```text
+error[E0624]: method `akaun_mut` is private
+```
+
+Membuang `Default` daripada `Akaun` tidak mencukupi. Dengan `&mut` dari dua `Bank`, `std::mem::swap` masih boleh menukar dua akaun tanpa mencipta satu pun.
+
+Doc test `compile_fail` dalam `akaun.rs` menggunakan `akaun_mut`. Ia **kekal hijau**, tetapi atas sebab yang salah: kini `akaun_mut` yang ditolak, bukan medan itu. Tukar badannya supaya ia menguji medan semula:
+
+```rust,ignore
+/// ```compile_fail,E0616
+/// let mut bank = tabung::Bank::default();
+/// bank.buka(1);
+/// bank.akaun(1)?.baki_sen = 500;
+/// # Ok::<(), tabung::Ralat>(())
+/// ```
+```
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+**`mod wang;` memberi ralat**, kerana dua fail lain menggunakannya:
+
+```text
+error[E0432]: unresolved import `wang`
+error[E0432]: unresolved import `crate::wang`
+```
+
+**`mod tests` senyap.** `cargo test` masih hijau. Yang berubah hanyalah bilangannya: ujian unit turun daripada 1 kepada 0.
+
+Compiler hanya mengadu tentang nama yang **digunakan** tetapi tiada. Tiada siapa memanggil `tests`, jadi tiada siapa merinduinya. Hal yang sama berlaku jika ujian itu berada dalam fail sendiri dan baris `mod tests;` yang hilang: fail itu masih ada dalam folder, tetapi tidak dikompil.
+
+Sebab itu, selepas memindahkan ujian, bandingkan **bilangan** ujian dengan sebelumnya. Warna hijau sahaja tidak cukup.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```text
+tabung/
+├── Cargo.toml              [workspace], resolver = "3"
+├── tabung-teras/           library
+│   ├── src/                lib.rs, akaun.rs, akaun/sejarah.rs, bank.rs, ralat.rs, wang.rs
+│   └── tests/awam.rs
+└── tabung-cli/             binary
+    └── src/main.rs         badan run()
+```
+
+```bash
+cargo new tabung-teras --lib --vcs none
+cargo new tabung-cli --vcs none
+cargo add tabung-teras --path tabung-teras -p tabung-cli
+```
+
+Setiap `pub(crate)` masih compile, tetapi maksudnya **menyempit**: "crate" kini `tabung-teras` sahaja. Hanya satu item dalam makmal ini yang terkesan, iaitu `rm`. `run` berpindah ke `tabung-cli` kerana ia mencetak, dan ia memerlukan `rm`:
+
+```text
+error[E0432]: unresolved import `tabung_teras::rm`
+```
+
+Jadi `rm` mesti menjadi `pub` dan masuk ke dalam fasad, seperti jawapan 1. `ralat.rs` masih menggunakannya melalui `crate::wang::rm` tanpa perubahan. `pub(super)` pada `Sejarah` juga tidak terkesan.
+
+```rust,ignore
+use tabung_teras::{Bank, Ralat, rm};
+
+fn main() -> Result<(), Ralat> {
+    let mut bank = Bank::default();
+    // … selebihnya sama seperti badan `run`
+```
+
+Itulah gunanya pecahan ini: compiler memaksa anda memutuskan apa yang benar-benar awam. Jika `run` dibiarkan dalam `tabung-teras`, tiada satu pun `pub(crate)` perlu berubah, tetapi library itu terus mencetak ke skrin.
+
+Nama crate juga berubah. Tukar `tabung::` kepada `tabung_teras::` dalam `tests/awam.rs` dan **kedua-dua** doc test. Yang `compile_fail` tidak akan mengingatkan anda: dengan nama crate yang salah, ia tetap gagal compile, jadi ia tetap hijau.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

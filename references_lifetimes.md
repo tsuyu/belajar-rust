@@ -1916,12 +1916,126 @@ mod tests {
    boleh digunakan di sini?
 2. **Struct dua lifetime.** Bina `Petikan<'a, 'b> { baris: &'a str, label: &'b str }` di mana
    `baris` datang daripada `analyser` dan `label` daripada pemboleh ubah tempatan. Buktikan
-   ia boleh dipinjam keluar walaupun `label` di-drop kemudian.
+   `baris` boleh dibawa keluar walaupun `label` sudah di-drop.
 3. **`Cow<'a, str>`.** Ubah `Dokumen<'a>` supaya `tajuk` boleh sama ada `&'a str` atau
    `String` dimiliki. Bila `Cow` lebih sesuai daripada `&'a str` atau `String` sahaja?
 4. **Analisis keratan.** Tambah `fn antara<'a>(teks: &'a str, mula: usize, tamat: usize) ->
    Option<&'a str>` yang memulangkan `None` jika julat di luar sempadan atau bukan sempadan
    aksara UTF-8. Uji dengan teks mengandungi aksara berbilang bait.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+use std::collections::HashSet;
+
+impl<'a> Analyser<'a> {
+    /// Nama penulis unik, mengikut susunan kemunculan pertama.
+    fn senarai_penulis(&self) -> Vec<&'a str> {
+        let mut dilihat = HashSet::new();
+        self.dokumen.iter().map(|d| d.penulis).filter(|p| dilihat.insert(*p)).collect()
+    }
+}
+```
+
+`HashSet` memerlukan `Hash` dan `Eq`, dan `&str` mempunyai kedua-duanya. Ia membandingkan **teks**, bukan alamat, jadi dua `"ICT Unit"` daripada sumber berlainan tetap dikira satu.
+
+`d.penulis` ialah `&'a str`, dan menyalinnya hanya menyalin pointer dan panjang. Kerana jenis pulangannya `&'a str`, senarai itu masih sah selepas `analyser` di-drop, asalkan teks asal masih hidup. Jika anda menulis `Vec<&str>`, elision mengikatnya kepada `&self`, dan ia mati bersama `analyser`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+struct Petikan<'a, 'b> {
+    baris: &'a str,
+    label: &'b str,
+}
+
+impl<'a> Petikan<'a, '_> {
+    fn baris(&self) -> &'a str {
+        self.baris
+    }
+}
+
+fn main() {
+    let kandungan = String::from("padi\nbenih padi\nbaja");
+    let baris = {
+        let label = String::from("carian 1");
+        let p = Petikan { baris: kandungan.lines().nth(1).unwrap(), label: &label };
+        assert_eq!(format!("{}: {}", p.label, p.baris), "carian 1: benih padi");
+        p.baris()
+    }; // `p` dan `label` di-drop di sini
+    assert_eq!(baris, "benih padi");
+}
+```
+
+Yang boleh keluar ialah `baris`, bukan `Petikan` itu sendiri: `p` masih memegang `&label`. Dalam makmal, `baris` datang daripada `cari_ayat_dengan(d.kandungan, "BAYU")`.
+
+Buktinya ialah versi yang gagal. Tukar kepada `Petikan<'a>` dengan kedua-dua medan `&'a str`, dan blok yang sama memberi E0597: `` `label` does not live long enough ``. Satu lifetime memaksa kedua-dua medan mengikut yang paling pendek. Lihat juga [Struct dengan Multiple Lifetimes](#struct-dengan-multiple-lifetimes).
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+use std::borrow::Cow;
+
+#[derive(Debug)]
+struct Dokumen<'a> {
+    tajuk: Cow<'a, str>,
+    kandungan: &'a str,
+    penulis: &'a str,
+}
+
+impl<'a> Dokumen<'a> {
+    fn baru(tajuk: impl Into<Cow<'a, str>>, kandungan: &'a str, penulis: &'a str) -> Self {
+        Dokumen { tajuk: tajuk.into(), kandungan, penulis }
+    }
+}
+```
+
+`impl Into<Cow<'a, str>>` menerima kedua-duanya, jadi `main` tidak berubah:
+
+```rust,ignore
+Dokumen::baru("Panduan", teks, "ICT Unit");                 // Cow::Borrowed
+Dokumen::baru(format!("Laporan {tahun}"), teks, "ICT Unit"); // Cow::Owned
+```
+
+Satu tempat rosak: ujian pertama, `a.terpanjang().map(|d| d.tajuk)`, memberi E0308: ia menjangka `Option<&str>`, dan kini mendapat `Option<Cow<'_, str>>`. Tulis `.map(|d| d.tajuk.as_ref())`.
+
+| Tajuk anda | Guna |
+|---|---|
+| sentiasa ada dalam teks asal | `&'a str` |
+| sentiasa dibina semasa program berjalan | `String` |
+| biasanya dipinjam, kadang-kadang dibina | `Cow<'a, str>` |
+
+`Cow` ada harganya: setiap pembaca perlu melalui `as_ref()` atau `&*`, dan lifetime `'a` masih ada. Jika kebanyakan tajuk dibina, `String` lebih ringkas.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+fn antara<'a>(teks: &'a str, mula: usize, tamat: usize) -> Option<&'a str> {
+    teks.get(mula..tamat)
+}
+
+fn main() {
+    let teks = "Kopi ☕ panas"; // ☕ mengambil bait 5, 6 dan 7
+    assert_eq!(antara(teks, 0, 4), Some("Kopi"));
+    assert_eq!(antara(teks, 5, 8), Some("☕"));
+    assert_eq!(antara(teks, 5, 6), None); // di tengah ☕
+    assert_eq!(antara(teks, 0, 99), None); // luar sempadan
+    assert_eq!(antara(teks, 4, 2), None); // terbalik
+    assert_eq!(antara(teks, 14, 14), Some("")); // hujung teks: kosong, tetapi sah
+}
+```
+
+`str::get` sudah membuat ketiga-tiga semakan. `&teks[mula..tamat]` membuat semakan yang sama, tetapi panic. Ingat bahawa `mula` dan `tamat` ialah kedudukan **bait**. Untuk "aksara ke-3 hingga ke-5", cari kedudukan baitnya dahulu dengan `char_indices`.
+
+</details>
 
 ---
 

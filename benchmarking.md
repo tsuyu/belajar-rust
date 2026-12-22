@@ -318,8 +318,9 @@ Found 6 outliers among 100 measurements (6.00%)
 | `outliers` | Sampel yang luar biasa (gangguan OS, program lain). Sedikit adalah normal |
 | `Gnuplot not found` | Hanya mengenai graf; ukuran tidak terjejas |
 
-**Bandingkan dengan versi lama:** `cargo bench -- --save-baseline sebelum`, ubah kod, kemudian
-`cargo bench -- --baseline sebelum`.
+**Bandingkan dengan versi lama:** `cargo bench --bench keahlian -- --save-baseline sebelum`,
+ubah kod, kemudian `cargo bench --bench keahlian -- --baseline sebelum`. Tanpa `--bench`, ujian
+dalam `src/lib.rs` turut menerima pilihan itu dan berhenti dengan `Unrecognized option`.
 
 ## Kumpulan dan Input: Lihat Bentuknya
 
@@ -856,6 +857,137 @@ saiz di antaranya (128, 256, 512).
 4. **Profil.** Bina projek makmal dengan `--profile profiling` dan jalankan di bawah samply atau
    cargo-flamegraph. Fungsi mana yang paling lebar?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`cargo add --dev rustc-hash`. `FxHashSet<u32>` sebenarnya `HashSet<u32, FxBuildHasher>`, jadi `ada_set` perlu menerima apa-apa hasher:
+
+```rust,ignore
+use std::hash::BuildHasher;
+
+pub fn ada_set<S: BuildHasher>(set: &HashSet<u32, S>, x: u32) -> bool {
+    set.contains(&x)
+}
+```
+
+```rust,ignore
+        let fx: rustc_hash::FxHashSet<u32> = senarai.iter().copied().collect();
+        kumpulan.bench_with_input(BenchmarkId::new("fxhash", n), &n, |b, _| {
+            b.iter(|| ada_set(black_box(&fx), black_box(cari)))
+        });
+```
+
+Di komputer kami, ketiga-tiganya diukur dalam larian yang sama:
+
+| n | `Vec::contains` | `HashSet` lalai | `FxHashSet` |
+|---|---|---|---|
+| 8 | 7.3 ns | 13.8 ns | 2.9 ns |
+| 64 | 6.7 ns | 14.0 ns | 3.1 ns |
+| 1 000 | 97 ns | 14.5 ns | 2.9 ns |
+| 100 000 | 9.4 µs | 13.9 ns | 2.9 ns |
+
+Kedua-dua set tidak bergantung pada `n`. Bezanya hampir semuanya kos mengira hash. Dengan hasher yang murah, set menang walaupun pada 8 elemen, jadi titik silang dalam Tugasan 3 hilang.
+
+Itu bukan sebab untuk menukar semuanya. Jimatnya kira-kira 11 ns setiap carian, dan hanya penting jika anda mencari berjuta kali. ID dalaman: boleh. Kunci daripada borang atau URL: kekalkan hasher lalai.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Menghantar array kepada `ada_vec` tidak menguji apa-apa: ia menjadi `&[u32]`, dan kod yang sama berjalan. Panjangnya mesti berada dalam **jenis**:
+
+```rust,ignore
+pub fn ada_array(senarai: &[u32; 8], x: u32) -> bool {
+    senarai.contains(&x)
+}
+```
+
+```rust,ignore
+    let a: [u32; 8] = std::array::from_fn(|i| i as u32 * 7);
+    let v = a.to_vec();
+    kumpulan.bench_function("vec", |b| b.iter(|| ada_vec(black_box(&v), black_box(49))));
+    kumpulan.bench_function("array_slice", |b| b.iter(|| ada_vec(black_box(&a), black_box(49))));
+    kumpulan.bench_function("array", |b| b.iter(|| ada_array(black_box(&a), black_box(49))));
+```
+
+| Ukuran, di komputer kami | Masa |
+|---|---|
+| `Vec` melalui `&[u32]` | 7.0 ns |
+| array melalui `&[u32]` | 7.1 ns |
+| array melalui `&[u32; 8]` | 1.7 ns |
+| `vec![black_box(7u32); 8]`, termasuk membuangnya | 61 ns |
+| `[black_box(7u32); 8]` | 10 ns |
+
+Data dalam `Vec` tidak lebih perlahan untuk dibaca. Yang membantu ialah compiler **tahu** panjangnya 8, jadi tiada gelung dan tiada semakan panjang: empat nilai pertama dibandingkan serentak, dan baki empat satu demi satu. Kos `Vec` yang sebenar ialah peruntukan memori semasa ia dibina.
+
+Jika senarai itu dibina sekali semasa program bermula, perbezaan ini tidak akan kelihatan. Guna array apabila panjangnya memang tetap, kerana itu fakta tentang data anda.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```bash
+cargo bench --bench keahlian -- vec_contains --save-baseline sebelum
+# tukar ada_vec
+cargo bench --bench keahlian -- vec_contains --baseline sebelum
+```
+
+`--bench keahlian` perlu. Tanpanya, Cargo turut menjalankan ujian dalam `src/lib.rs`, dan ia berhenti dengan `error: Unrecognized option: 'save-baseline'`.
+
+```rust,ignore
+pub fn ada_vec(senarai: &[u32], x: u32) -> bool {
+    for &y in senarai {
+        if y == x {
+            return true;
+        }
+    }
+    false
+}
+```
+
+Ya, criterion mengesannya, dan perubahan itu besar. Di komputer kami:
+
+| n | `contains` | gelung `for` | `change` | Keputusan criterion |
+|---|---|---|---|---|
+| 8 | 7.2 ns | 4.9 ns | −34% | `Performance has improved.` |
+| 64 | 7.0 ns | 38.7 ns | +462% | `Performance has regressed.` |
+| 1 000 | 97 ns | 503 ns | +404% | `Performance has regressed.` |
+| 100 000 | 9.3 µs | 48.7 µs | +423% | `Performance has regressed.` |
+
+Kod sumber std menunjukkan sebabnya. Untuk nombor, `contains` membandingkan 16 elemen `u32` sekali gus, tanpa berhenti di tengah kumpulan, supaya compiler boleh menggunakan SIMD. Gelung kita boleh keluar pada **setiap** elemen, jadi compiler mesti menyemaknya satu demi satu. Pada 8 elemen, tiada kumpulan 16 yang penuh, jadi SIMD tidak membantu, dan gelung yang ringkas menang.
+
+Jalankan perbandingan sekali **tanpa** mengubah kod juga. Kami mendapat `−5.3%, Performance has improved` pada n = 8, walaupun tiada apa-apa berubah. Pada benchmark beberapa nanosaat, jangan percaya perubahan sekecil itu. Lima kali ganda, boleh.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Projek ini ialah library, jadi yang diprofil ialah program benchmark itu sendiri. Selepas `[profile.profiling]` ditambah ([Bab 6](#bab-6-profiling--di-mana-masa-dihabiskan-)):
+
+```bash
+cargo bench --bench keahlian --profile profiling --no-run
+#   Executable benches\keahlian.rs (…\keahlian-….exe)
+samply record <laluan itu> --bench --profile-time 5 vec_contains/100000
+samply record <laluan itu> --bench --profile-time 5 hashset/100000
+```
+
+`--profile-time 5` menjalankan benchmark itu selama 5 saat **tanpa** analisis statistik. Tanpanya, kerja criterion sendiri akan memenuhi graf anda.
+
+Kami menjalankan program itu, tetapi bukan profiler, jadi lebar sebenar mesti anda lihat sendiri. Kami menyemak kod mesin yang dihasilkan untuk mengetahui nama yang patut dicari:
+
+| Benchmark | Cari |
+|---|---|
+| `vec_contains/100000` | `benchproj::ada_vec`, hampir seluruh lebar. Setiap panggilan mengimbas 100,000 elemen |
+| `hashset/100000` | `benchproj::ada_set`. SipHash sudah disalin (*inline*) ke dalamnya, jadi buka baris kodnya untuk melihat berapa banyak masa pergi kepada pengiraan hash |
+| `binary_search/100000` | `benchproj::ada_tersusun` |
+
+Nama itu berubah mengikut kod. Selepas `ada_set` dijadikan generik (cabaran 1), ia hilang: isinya disalin ke dalam `Bencher::iter`, dan `BuildHasher::hash_one` pula muncul sebagai fungsi tersendiri. Jadi jika `Bencher::iter` kelihatan lebar, itu bukan semestinya kos criterion.
+
+Jika yang paling lebar ialah sesuatu yang tidak anda jangka, itulah hasil yang berguna. Jika ia tepat seperti jangkaan, anda sudah tahu di mana untuk mula.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman
@@ -981,7 +1113,7 @@ CRITERION 0.8
   b.iter_batched(|| sedia(), |input| f(input), BatchSize::SmallInput)    // drop diukur
   b.iter_batched_ref(|| sedia(), |input| f(input), BatchSize::SmallInput) // drop tidak diukur
   cargo bench                  cargo bench -- penapis
-  cargo bench -- --save-baseline lama      cargo bench -- --baseline lama
+  cargo bench --bench NAMA -- --save-baseline lama      … -- --baseline lama
   lalai: warm-up 3 s, ukur 5 s, 100 sampel, p < 0.05, hingar 1%
 
 DIVAN 0.1

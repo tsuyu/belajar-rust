@@ -363,6 +363,8 @@ jumlah RM7700, 2 baris ditolak:
 
 Pembacaan **diteruskan** selepas ralat, dan setiap ralat tahu barisnya. `line: 4` ialah nombor baris dalam **fail**. `record 2` ialah nombor rekod. Kedua-duanya berbeza kerana nama Ali mengandungi baris baharu. Jadi jangan kira sendiri dengan `enumerate()`: guna `e.position()`.
 
+> ⚠️ `position()` diambil **sebelum** baris kosong dilangkau. `line` kurang satu bagi setiap baris kosong yang dilangkau tepat sebelum rekod itu. Dalam fail daripada Excel, yang setiap barisnya berakhir dengan `\r\n`, ia **sentiasa** kurang satu, kerana `\n` itu belum dibaca. Teks `line: …` dalam mesej ralat crate itu turut tersasar bagi fail begini. `baris_fail` dalam [Makmal](#-makmal-import-gaji) membetulkannya.
+
 `field 2` dikira dari **0**: lajur ketiga.
 
 ## Apa yang Perlu Dibuat dengan Ralat?
@@ -1067,7 +1069,7 @@ Tulis struct `Baris` yang mempunyai `#[derive(Deserialize)]`, dan biar `csv` mem
 <details>
 <summary>💡 Petunjuk 3: nombor baris</summary>
 
-`enumerate()` memberi nombor rekod. Nama Ali mengandungi baris baharu, jadi ia tersasar. `e.position()` memberi yang sebenar.
+`enumerate()` memberi nombor rekod. Nama Ali mengandungi baris baharu, jadi ia tersasar. `e.position()` memberi baris dalam fail. Cuba juga fail dengan `\r\n`: apa yang perlu ditambah?
 </details>
 
 <details>
@@ -1132,6 +1134,13 @@ fn baca_sen(teks: &str) -> Option<u64> {
     ringgit.checked_mul(100)?.checked_add(sen)
 }
 
+/// Nombor baris dalam fail. `line()` diambil sebelum `\n` (daripada `\r\n`) dan baris kosong dilangkau.
+fn baris_fail(teks: &str, kedudukan: Option<&csv::Position>) -> u64 {
+    let Some(p) = kedudukan else { return 0 };
+    let dilangkau = teks.as_bytes()[p.byte() as usize..].iter().take_while(|b| matches!(b, b'\r' | b'\n'));
+    p.line() + dilangkau.filter(|b| **b == b'\n').count() as u64
+}
+
 /// `Err` jika fail itu sendiri tidak boleh digunakan.
 fn import(teks: &str) -> Result<Import, String> {
     let mut pembaca = csv::Reader::from_reader(teks.as_bytes());
@@ -1146,7 +1155,7 @@ fn import(teks: &str) -> Result<Import, String> {
     for baris in pembaca.deserialize::<Baris>() {
         match baris {
             Ok(b) => hasil.sah.push(Pekerja { no: b.no, nama: b.nama, sen: b.gaji.0 }),
-            Err(e) => hasil.ralat.push((e.position().map_or(0, |p| p.line()), e.to_string())),
+            Err(e) => hasil.ralat.push((baris_fail(teks, e.position()), e.to_string())),
         }
     }
     Ok(hasil)
@@ -1190,6 +1199,210 @@ fn eksport(senarai: &[Pekerja]) -> Result<String, String> {
 4. Bandingkan gaji bulan ini dengan bulan lepas: siapa baharu, siapa keluar, dan gaji siapa berubah?
 5. Jadikan `import` menerima `impl Read`, dan uji dengan fail satu juta baris. Adakah memorinya bertambah? Kenapa?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`deserialize()` tidak memberi kedudukan bagi baris yang **sah**. Baca rekod dahulu, kemudian tukar kepada `Baris`. Tambah `use std::collections::HashMap;`, dan ganti gelung dalam `import`:
+
+```rust,ignore
+    let tajuk = kepala.clone();
+    let mut hasil = Import { sah: vec![], ralat: vec![] };
+    let mut calon = vec![];
+    let mut baris_no: HashMap<String, Vec<u64>> = HashMap::new();
+    for rekod in pembaca.records() {
+        let dibaca = rekod.and_then(|r| Ok((baris_fail(teks, r.position()), r.deserialize::<Baris>(Some(&tajuk))?)));
+        match dibaca {
+            Ok((baris, b)) => {
+                baris_no.entry(b.no.clone()).or_default().push(baris);
+                calon.push((baris, Pekerja { no: b.no, nama: b.nama, sen: b.gaji.0 }));
+            }
+            Err(e) => hasil.ralat.push((baris_fail(teks, e.position()), e.to_string())),
+        }
+    }
+    for (baris, p) in calon {
+        match &baris_no[&p.no][..] {
+            [_] => hasil.sah.push(p),
+            semua => hasil.ralat.push((baris, format!("no {} muncul pada baris {semua:?}", p.no))),
+        }
+    }
+    hasil.ralat.sort_by_key(|r| r.0);
+    Ok(hasil)
+```
+
+Fail dengan no `7` pada baris 2, 4 dan 5 memberi tiga ralat, masing-masing `no 7 muncul pada baris [2, 4, 5]`. Tiada seorang pun daripadanya dibayar.
+
+`HashSet` yang menolak kemunculan **kedua** nampak lebih mudah, tetapi ia membayar yang pertama. Program tidak tahu baris mana yang betul. Sebab itu keputusan ditangguhkan sehingga semua baris dibaca.
+
+Baris yang gagal dibaca tidak dikira. Jika salah satu daripada dua baris `7` mempunyai gaji `xx`, yang satu lagi diterima, dan pendua itu hanya muncul selepas HR membetulkan `xx`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+/// Pemisah yang memberi semua lajur wajib. Hanya baris tajuk dibaca.
+fn pemisah(teks: &str) -> Option<u8> {
+    [b',', b';'].into_iter().find(|&p| {
+        let mut pembaca = csv::ReaderBuilder::new().delimiter(p).from_reader(teks.as_bytes());
+        pembaca.headers().is_ok_and(|k| LAJUR.iter().all(|l| k.iter().any(|x| x == *l)))
+    })
+}
+```
+
+Baris pertama `import` menjadi:
+
+```rust,ignore
+    let mut pembaca =
+        csv::ReaderBuilder::new().delimiter(pemisah(teks).unwrap_or(b',')).from_reader(teks.as_bytes());
+```
+
+Mengira `;` dan `,` dalam tajuk gagal bagi tajuk seperti `no,nama,gaji,"catatan; ulasan; lain"`. Soalan yang betul ialah pemisah mana yang memberi lajur yang kita perlukan. Jika kedua-duanya gagal, `,` digunakan, dan mesej "lajur tiada" yang lama masih muncul.
+
+Semakan "fail yang salah bentuk ditolak" kini gagal, dan ia memang patut gagal: ia menganggap `no;nama;gaji` salah, sedangkan cabaran ini menerimanya. Buang fail itu daripada `bentuk`.
+
+Fail dengan `;` biasanya menulis `3500,00`. `Wang` menolak setiap baris itu dengan bising, dan itu lebih baik daripada meneka. Terima koma perpuluhan hanya jika HR mengesahkannya.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Dengan `use std::collections::HashMap;`:
+
+```rust,ignore
+/// `ralat.csv`: baris, sebab, dan teks asal baris itu.
+fn tulis_ralat(teks: &str, ralat: &[(u64, String)]) -> Result<String, csv::Error> {
+    let sebab: HashMap<u64, &str> = ralat.iter().map(|(b, s)| (*b, s.as_str())).collect();
+    let mut penulis = csv::Writer::from_writer(vec![]);
+    penulis.write_record(["baris", "sebab", "asal"])?;
+
+    // flexible: baris yang kurang medan pun mesti dibaca semula
+    let mut pembaca = csv::ReaderBuilder::new().flexible(true).from_reader(teks.as_bytes());
+    pembaca.headers()?;
+    let mut rekod = csv::StringRecord::new();
+    let mut mula = pembaca.position().byte() as usize;
+    while pembaca.read_record(&mut rekod)? {
+        let akhir = pembaca.position().byte() as usize;
+        let baris = baris_fail(teks, rekod.position());
+        if let Some(sebab) = sebab.get(&baris) {
+            let asal = teks[mula..akhir].trim_matches(['\r', '\n']);
+            penulis.write_record([&baris.to_string(), *sebab, asal])?;
+        }
+        mula = akhir;
+    }
+    let bait = penulis.into_inner().map_err(|e| e.into_error())?;
+    Ok(String::from_utf8(bait).expect("semua medan ialah UTF-8"))
+}
+```
+
+Ralat hanya menyimpan nombor baris, jadi fail itu dibaca sekali lagi. `teks.lines().nth(baris - 1)` tidak cukup: rekod dengan baris baharu di dalam nama akan terpotong.
+
+`e.to_string()` menyebut `record 2 (line: 4, byte: 32)`, yang tidak bermakna bagi HR. Beri sebab yang pendek dalam `import`:
+
+```rust,ignore
+fn sebab(e: &csv::Error) -> String {
+    match e.kind() {
+        csv::ErrorKind::Deserialize { err, .. } => err.kind().to_string(),
+        csv::ErrorKind::UnequalLengths { expected_len, len, .. } => format!("ada {len} medan, sepatutnya {expected_len}"),
+        _ => e.to_string(),
+    }
+}
+```
+
+```text
+baris,sebab,asal
+5,"bukan jumlah wang: ""xx""","3,Amin,xx"
+6,"ada 2 medan, sepatutnya 3","4,Zara"
+```
+
+HR membetulkan lajur `asal`, dan menyalinnya ke bawah tajuk asal. Jika mereka mahu menghantar semula `ralat.csv` itu terus, tulis `no`, `nama` dan `gaji` sebagai lajur berasingan selepas `sebab`: `import` mencari lajur ikut nama, dan mengabaikan yang lain. Sel yang bermula dengan `=` atau `-` masih [berbahaya dalam Excel](#formula-yang-menyamar).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Dengan `use std::collections::BTreeMap;`:
+
+```rust,ignore
+#[derive(Debug, Default)]
+struct Beza<'a> {
+    baharu: Vec<&'a Pekerja>,
+    keluar: Vec<&'a Pekerja>,
+    berubah: Vec<(&'a Pekerja, &'a Pekerja)>, // (bulan lepas, bulan ini)
+}
+
+fn banding<'a>(lepas: &'a Import, kini: &'a Import) -> Result<Beza<'a>, String> {
+    let rosak = lepas.ralat.len() + kini.ralat.len();
+    if rosak > 0 {
+        return Err(format!("{rosak} baris rosak. Betulkan dahulu"));
+    }
+    let mut dahulu: BTreeMap<&str, &Pekerja> = lepas.sah.iter().map(|p| (p.no.as_str(), p)).collect();
+    let mut beza = Beza::default();
+    for p in &kini.sah {
+        match dahulu.remove(p.no.as_str()) {
+            None => beza.baharu.push(p),
+            Some(l) if l.sen != p.sen => beza.berubah.push((l, p)),
+            Some(_) => {}
+        }
+    }
+    beza.keluar = dahulu.into_values().collect(); // yang tidak diambil
+    Ok(beza)
+}
+```
+
+- Padankan dengan `no`, bukan nama. Dua orang boleh bernama Ali, dan nama boleh dieja semula.
+- Kenapa menolak fail yang ada ralat? Orang yang gajinya tertulis `xx` bulan ini tiada dalam `sah`, dan akan dilaporkan sebagai **keluar**.
+- Ia menganggap setiap `no` unik. Jawapan 1 menjaminnya.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Kekalkan `import(teks: &str)` untuk pemeriksa, pindahkan kerjanya, dan buang `baris_fail`:
+
+```rust,ignore
+fn import(teks: &str) -> Result<Import, String> {
+    import_dari(teks.as_bytes())
+}
+
+fn import_dari(sumber: impl std::io::Read) -> Result<Import, String> {
+    let mut hasil = Import { sah: vec![], ralat: vec![] };
+    let ralat = setiap(sumber, |p| hasil.sah.push(p))?;
+    hasil.ralat = ralat;
+    Ok(hasil)
+}
+
+/// Beri setiap pekerja kepada `guna`, kemudian lupakan ia.
+fn setiap(sumber: impl std::io::Read, mut guna: impl FnMut(Pekerja)) -> Result<Vec<(u64, String)>, String> {
+    let mut pembaca = csv::Reader::from_reader(sumber);
+    let kepala = pembaca.headers().map_err(|e| e.to_string())?;
+    if let Some(tiada) = LAJUR.iter().find(|l| !kepala.iter().any(|k| k == **l)) {
+        return Err(format!("lajur `{tiada}` tiada. Yang ada: {kepala:?}"));
+    }
+    let mut ralat = vec![];
+    for baris in pembaca.deserialize::<Baris>() {
+        match baris {
+            Ok(b) => guna(Pekerja { no: b.no, nama: b.nama, sen: b.gaji.0 }),
+            Err(e) => ralat.push((e.position().map_or(0, |p| p.line()), e.to_string())),
+        }
+    }
+    Ok(ralat)
+}
+```
+
+Memori puncak di komputer kami, dengan fail yang dibaca melalui `File`:
+
+| Baris (saiz fail) | `import_dari` | `setiap`, menambah jumlah sahaja |
+|---|---|---|
+| 10,000 (0.3 MB) | 1.5 MB | 9 KB |
+| 1,000,000 (31 MB) | 99 MB | 9 KB |
+
+Ya, memori `import_dari` bertambah, tetapi bukan kerana pembacaan. `impl Read` hanya menjamin fail itu tidak perlu dimuatkan sekali gus. `sah: Vec<Pekerja>` masih menyimpan setiap orang. Hanya `setiap` memberi memori yang tetap, dan `ralat` pula masih bertambah jika semua baris rosak.
+
+Harganya: `baris_fail` memerlukan seluruh teks, jadi nombor baris bagi fail `\r\n` kembali kurang satu.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman
@@ -1228,7 +1441,7 @@ Setiap `Writer` baharu menulis tajuk bersama struct pertamanya. Tulis tajuk hany
 
 <details><summary>Jawapan</summary>
 
-Satu rekod boleh meliputi beberapa baris, dan baris kosong dilangkau. `enumerate()` mengira rekod. Pengguna mencari **baris** dalam editor.
+Satu rekod boleh meliputi beberapa baris, dan baris kosong dilangkau. `enumerate()` mengira rekod. Pengguna mencari **baris** dalam editor. Bagi baris kosong dan fail `\r\n`, `position()` masih memerlukan `baris_fail` daripada Makmal.
 </details>
 
 **6. Senario.** Program anda mengira jumlah 2 GB CSV, dan mati kerana kehabisan memori. Kodnya: `let semua: Vec<T> = r.deserialize().collect::<Result<_, _>>()?;`
@@ -1271,7 +1484,7 @@ Ganti `collect` dengan gelung yang menambah jumlah. Memorinya menjadi beberapa k
 | baca teks atau `Read` | `csv::Reader::from_reader(teks.as_bytes())` |
 | ke struct | `for x in r.deserialize::<T>() { let x = x?; }` |
 | semua, atau ralat pertama | `r.deserialize().collect::<Result<Vec<T>, _>>()?` |
-| nombor baris bagi ralat | `e.position().map(\|p\| p.line())` |
+| nombor baris bagi ralat | `e.position().map(\|p\| p.line())`. Fail `\r\n`: kurang satu |
 | tajuk | `r.headers()?.clone()` |
 | pemisah `;` | `csv::ReaderBuilder::new().delimiter(b';')` |
 | buang ruang | `.trim(csv::Trim::All)` |

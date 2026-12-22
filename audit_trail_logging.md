@@ -1165,6 +1165,253 @@ fn log_masuk(nama: &str, kata_laluan: &str) -> bool {
 4. Tambah *trigger* SQLite yang menolak `UPDATE` dan `DELETE` pada `audit` dengan `RAISE(ABORT, …)`.
 5. Tambah lajur `hash`: SHA-256 bagi rekod ini dan `hash` sebelumnya. Tulis `semak_rantai` yang mencari rekod pertama yang diubah.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Tambah medan pada `Pelaku`, lajur `id_minta TEXT NOT NULL` dalam `CREATE TABLE audit`, dan `id_minta` pada `INSERT` dalam `audit` (satu lagi `?`, dan `.bind(p.id_minta)`):
+
+```rust,ignore
+#[derive(Clone, Copy)]
+struct Pelaku<'a> {
+    nama: &'a str,
+    pentadbir: bool,
+    pelayar: &'a str,
+    id_minta: &'a str, // sudah disemak oleh middleware
+}
+```
+
+Untuk log, letakkan ia pada span, bukan pada setiap `info!`:
+
+```rust,ignore
+#[tracing::instrument(skip_all, fields(id_minta = p.id_minta, staf = staf))]
+async fn ubah_gaji(pool: &SqlitePool, p: Pelaku<'_>, staf: i64, baharu: i64) -> Result<(), Ralat> {
+```
+
+Dengan satu `tracing::info!("gaji diubah")` selepas `commit`:
+
+```text
+ INFO ubah_gaji{id_minta="r-1" staf=1}: gaji diubah
+```
+
+Dalam pemeriksa, `mei` dan `ali` memerlukan medan baharu itu. ID datang daripada middleware dalam [Bab 2](#id-bagi-setiap-permintaan), yang juga menghadkan bentuk dan panjangnya. Import malam tiada permintaan HTTP: jana satu ID bagi setiap larian.
+
+Dengan ID yang sama di kedua-dua tempat, satu rekod audit yang pelik membawa anda terus ke semua baris log bagi permintaan itu.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+`cargo add serde --features derive`, `cargo add serde_json`. Bahagian yang penting ialah satu fungsi:
+
+```rust
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Serialize)]
+struct Staf {
+    nama: String,
+    emel: String,
+    jawatan: String,
+    gaji_sen: i64,
+    aktif: bool,
+}
+
+/// (lama, baharu), hanya medan yang berubah. `None` jika tiada.
+fn beza(lama: &Staf, baharu: &Staf) -> Result<Option<(Value, Value)>, serde_json::Error> {
+    let (lama, baharu) = (serde_json::to_value(lama)?, serde_json::to_value(baharu)?);
+    let (mut l, mut b) = (Map::new(), Map::new());
+    for (medan, nilai) in baharu.as_object().into_iter().flatten() {
+        if lama[medan] != *nilai {
+            l.insert(medan.clone(), lama[medan].clone());
+            b.insert(medan.clone(), nilai.clone());
+        }
+    }
+    Ok((!b.is_empty()).then(|| (l.into(), b.into())))
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    let lama = Staf {
+        nama: "Siti".into(),
+        emel: "siti@example.com".into(),
+        jawatan: "Kerani".into(),
+        gaji_sen: 280_000,
+        aktif: true,
+    };
+    let baharu = Staf { jawatan: "Penyelia".into(), gaji_sen: 310_000, ..lama.clone() };
+
+    let jangkaan = (
+        json!({ "jawatan": "Kerani", "gaji_sen": 280_000 }),
+        json!({ "jawatan": "Penyelia", "gaji_sen": 310_000 }),
+    );
+    assert_eq!(beza(&lama, &baharu)?, Some(jangkaan));
+    assert_eq!(beza(&lama, &lama)?, None);
+    Ok(())
+}
+```
+
+`None` menggantikan `if lama != baharu` dalam `ubah_gaji`: tiada beza, tiada `UPDATE`, tiada rekod. Jika ada, bind kedua-duanya sebagai teks (`l.to_string()`). Lajurnya menjadi `TEXT` dalam SQLite, atau `JSON` dalam MySQL, dan `rekod` dalam pemeriksa mesti membacanya sebagai `String`.
+
+Medan keenam yang ditambah bulan depan diaudit dengan sendirinya. Itu juga bahayanya: hash kata laluan **jangan** berada dalam struct ini. Untuk pertukaran kata laluan, tulis tindakan `TUKAR_KATA_LALUAN` tanpa nilai.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Jadual makmal tiada masa. Tambah lajur ini dalam `CREATE TABLE audit`:
+
+```sql
+pada TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+```
+
+`cargo add chrono chrono-tz`, kemudian:
+
+```rust,ignore
+use chrono::NaiveDateTime;
+use chrono_tz::Asia::Kuala_Lumpur;
+
+type Baris = (String, String, Option<i64>, Option<i64>, String);
+
+async fn sejarah(pool: &SqlitePool, staf: i64) -> Result<Vec<String>, Ralat> {
+    let sql = "SELECT oleh, tindakan, lama, baharu, pada FROM audit WHERE staf = ? ORDER BY id";
+    let baris: Vec<Baris> = sqlx::query_as(sql).bind(staf).fetch_all(pool).await?;
+    let ringgit = |sen: i64| format!("{}.{:02}", sen / 100, sen % 100);
+
+    let mut ayat = Vec::new();
+    for (oleh, tindakan, lama, baharu, pada) in baris {
+        let utc = NaiveDateTime::parse_from_str(&pada, "%Y-%m-%d %H:%M:%S").map_err(|e| Ralat::Db(e.to_string()))?;
+        let pada = utc.and_utc().with_timezone(&Kuala_Lumpur).format("%d/%m/%Y %H:%M");
+        ayat.push(match (lama, baharu) {
+            (Some(l), Some(b)) => format!("{oleh} menukar {} kepada {} pada {pada}", ringgit(l), ringgit(b)),
+            _ => format!("{oleh}: {tindakan} pada {pada}"), // DITOLAK tiada nilai
+        });
+    }
+    Ok(ayat)
+}
+```
+
+```text
+mei menukar 4500.00 kepada 4600.00 pada 16/01/2026 01:30
+ali: DITOLAK pada 16/01/2026 01:31
+```
+
+`CURRENT_TIMESTAMP` dalam SQLite ialah **UTC**. Tanpa `with_timezone`, ayat pertama menyebut 15 Januari, 17:30.
+
+Biar pangkalan data mengisi masa, bukan pemanggil. Rekod yang ditolak mesti disebut juga. `unwrap_or(0)` akan menulis "ali menukar 0.00 kepada 0.00", sesuatu yang tidak pernah berlaku.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```sql
+CREATE TRIGGER audit_tiada_update BEFORE UPDATE ON audit
+BEGIN SELECT RAISE(ABORT, 'audit tidak boleh diubah'); END;
+
+CREATE TRIGGER audit_tiada_delete BEFORE DELETE ON audit
+BEGIN SELECT RAISE(ABORT, 'audit tidak boleh dipadam'); END;
+
+CREATE TRIGGER audit_tiada_ganti BEFORE INSERT ON audit
+WHEN EXISTS (SELECT 1 FROM audit WHERE id = NEW.id)
+BEGIN SELECT RAISE(ABORT, 'audit tidak boleh diganti'); END;
+```
+
+Trigger ketiga mudah terlepas. Hasil ujian kami:
+
+| Perintah | Dua trigger | Tiga trigger |
+|---|---|---|
+| `UPDATE audit SET oleh = 'x'` | ditolak | ditolak |
+| `DELETE FROM audit` | ditolak | ditolak |
+| `INSERT OR REPLACE INTO audit (id, …) VALUES (1, …)` | **berjaya**: rekod 1 bertukar | ditolak |
+| `DROP TABLE audit` | **berjaya** | **berjaya** |
+
+`REPLACE` memadam baris lama tanpa menjalankan trigger `DELETE`, melainkan `PRAGMA recursive_triggers` dihidupkan pada sambungan itu.
+
+Baris terakhir menunjukkan hadnya. Sesiapa yang boleh menulis ke fail SQLite boleh membuang jadual, atau trigger itu sendiri. Trigger menangkap kesilapan dan kod yang cuai. Untuk penyerang, gunakan `GRANT` pada pelayan pangkalan data ([Bab 8](#bab-8-rekod-yang-tidak-boleh-diubah-)) dan salinan di mesin lain.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+`cargo add sha2`, dan `hash TEXT NOT NULL` dalam `CREATE TABLE audit`:
+
+```rust,ignore
+use sha2::{Digest, Sha256};
+
+fn cincang(
+    sebelum: &str,
+    (oleh, tindakan, pelayar): (&str, &str, &str),
+    (staf, lama, baharu): (i64, Option<i64>, Option<i64>),
+) -> String {
+    let nombor = |n: Option<i64>| n.map_or("-".to_string(), |n| n.to_string());
+    let mut h = Sha256::new();
+    for medan in [sebelum, oleh, tindakan, pelayar, &staf.to_string(), &nombor(lama), &nombor(baharu)] {
+        h.update(format!("{}:{medan}", medan.len())); // panjang: ("ab", "c") bukan ("a", "bc")
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+```
+
+Badan `audit`:
+
+```rust,ignore
+    let pelayar: String = p.pelayar.chars().take(40).collect(); // hash apa yang DISIMPAN
+    let sebelum: Option<String> =
+        sqlx::query_scalar("SELECT hash FROM audit ORDER BY id DESC LIMIT 1").fetch_optional(&mut *db).await?;
+    let hash = cincang(&sebelum.unwrap_or_default(), (p.nama, tindakan, &pelayar), (staf, lama, baharu));
+    sqlx::query("INSERT INTO audit (oleh, tindakan, staf, lama, baharu, pelayar, hash) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(p.nama)
+        .bind(tindakan)
+        .bind(staf)
+        .bind(lama)
+        .bind(baharu)
+        .bind(pelayar)
+        .bind(hash)
+        .execute(db)
+        .await?;
+    Ok(())
+```
+
+Kini `audit` membaca, kemudian menulis. Laluan `DITOLAK` memerlukan transaksinya sendiri, jika tidak dua penolakan serentak boleh menyambung kepada rekod yang sama:
+
+```rust,ignore
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?; // kunci penulis dahulu
+        audit(&mut tx, p, "DITOLAK", staf, None, None).await?;
+        tx.commit().await?;
+        return Err(Ralat::TidakDibenarkan);
+```
+
+Gunakan `begin_with("BEGIN IMMEDIATE")` untuk transaksi `ubah_gaji` juga. Transaksi biasa bermula sebagai pembaca, dan dengan banyak permintaan serentak sebahagiannya gagal dengan `database is locked`.
+
+```rust,ignore
+type Rekod = (i64, String, String, String, i64, Option<i64>, Option<i64>, String);
+
+/// `id` rekod pertama yang tidak sepadan. `None`: rantai utuh.
+async fn semak_rantai(pool: &SqlitePool) -> Result<Option<i64>, Ralat> {
+    let sql = "SELECT id, oleh, tindakan, pelayar, staf, lama, baharu, hash FROM audit ORDER BY id";
+    let semua: Vec<Rekod> = sqlx::query_as(sql).fetch_all(pool).await?;
+    let mut sebelum = String::new();
+    for (id, oleh, tindakan, pelayar, staf, lama, baharu, hash) in semua {
+        if hash != cincang(&sebelum, (&oleh, &tindakan, &pelayar), (staf, lama, baharu)) {
+            return Ok(Some(id));
+        }
+        sebelum = hash;
+    }
+    Ok(None)
+}
+```
+
+Rekod yang diubah ditemui pada `id`-nya sendiri. Rekod yang dipadam dari tengah ditemui pada rekod **selepasnya**.
+
+Tiga perkara tidak ditemui:
+
+- satu atau beberapa rekod **terakhir** yang dipadam;
+- seluruh rantai yang dikira semula oleh orang yang tahu caranya, kerana SHA-256 tiada rahsia;
+- lajur yang tidak masuk ke dalam `cincang`. Jika anda menambah `pada` atau `id_minta`, cincang ia juga. `pada` kemudian mesti diisi oleh Rust, supaya nilainya diketahui sebelum `INSERT`.
+
+Hantar hash terakhir ke tempat lain setiap hari, atau gunakan HMAC dengan kunci yang tidak disimpan dalam pangkalan data itu.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -1635,6 +1635,234 @@ fn jawab(p: &Pengguna) -> Result<String, String> {
 4. Baca `tetapan.toml` daripada cakera. Ralat mesti menyebut nama fail, dan fail yang tiada mesti dibezakan daripada fail yang rosak.
 5. Tulis satu ujian yang membaca, menulis dan membaca semula setiap varian `Bayaran`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Tambah satu medan pada `Pengguna`, dengan `use std::collections::BTreeMap;`:
+
+```rust,ignore
+#[derive(Debug, Serialize, Deserialize)]
+struct Pengguna {
+    nama: String,
+    hash: String,
+    #[serde(default)]
+    peranan: Peranan,
+    /// Medan yang belum dikenali. Disimpan semula, tidak pernah dihantar.
+    #[serde(flatten)]
+    lain: BTreeMap<String, serde_json::Value>,
+}
+```
+
+```rust,ignore
+    #[test]
+    fn medan_asing_kekal_dalam_storan_sahaja() {
+        let p = muat(r#"{"nama":"Ali","hash":"h","peranan":"pelanggan","telefon":"012"}"#).unwrap();
+        assert!(simpan(&p).unwrap().contains(r#""telefon":"012""#));
+        assert!(!jawab(&p).unwrap().contains("telefon"));
+    }
+```
+
+`jawab` tidak perlu disentuh. `PenggunaAwam` memilih medannya sendiri, jadi `telefon` tidak bocor. Jika `jawab` masih menghantar `Pengguna` terus, `flatten` akan menghantar **semua** yang tidak dikenali kepada pelayar.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Andaikan V2 menambah `aktif`, yang wajib. Kod lain hanya melihat bentuk terbaharu, iaitu `Pengguna`:
+
+```rust,ignore
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "versi")]
+enum Rekod {
+    V1(PenggunaV1),
+    V2(Pengguna),
+}
+
+#[derive(Serialize, Deserialize)]
+struct PenggunaV1 {
+    nama: String,
+    hash: String,
+    #[serde(default)]
+    peranan: Peranan,
+}
+
+/// Versi 2.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Pengguna {
+    nama: String,
+    hash: String,
+    peranan: Peranan,
+    aktif: bool,
+}
+
+impl From<PenggunaV1> for Pengguna {
+    fn from(l: PenggunaV1) -> Self {
+        Pengguna { nama: l.nama, hash: l.hash, peranan: l.peranan, aktif: true }
+    }
+}
+
+fn simpan(p: &Pengguna) -> Result<String, String> {
+    serde_json::to_string(&Rekod::V2(p.clone())).map_err(|e| e.to_string())
+}
+
+fn muat(teks: &str) -> Result<Pengguna, String> {
+    let mut nilai: serde_json::Value = serde_json::from_str(teks).map_err(|e| e.to_string())?;
+    if let Some(medan) = nilai.as_object_mut() {
+        medan.entry("versi").or_insert("V1".into()); // ditulis sebelum versi wujud
+    }
+    match serde_json::from_value(nilai).map_err(|e| e.to_string())? {
+        Rekod::V1(lama) => Ok(lama.into()),
+        Rekod::V2(p) => Ok(p),
+    }
+}
+```
+
+Dua baris dengan `entry` itu mudah terlupa. Tanpanya, setiap rekod yang sudah ada dalam storan ditolak dengan `missing field versi`, kerana ia ditulis sebelum tag itu wujud. Pemeriksa kekal 6/6.
+
+`muat` menerima V1 dan V2, tetapi `simpan` hanya menulis V2. Rekod lama bertukar sendiri kali seterusnya ia disimpan. `V3` nanti memerlukan satu `From<Pengguna…>` lagi, bukan `if` di seluruh program.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+`cargo add serde_path_to_error`, kemudian:
+
+```rust,ignore
+fn terima(teks: &str) -> Result<Pesanan, String> {
+    let mut d = serde_json::Deserializer::from_str(teks);
+    let pesanan = serde_path_to_error::deserialize(&mut d).map_err(|e| e.to_string())?;
+    d.end().map_err(|e| e.to_string())?;
+    Ok(pesanan)
+}
+```
+
+Dengan `{"kuantiti":1,"bayaran":{"jenis":"kad","no_akhir":4242}}` (nombor, bukan teks), hasilnya mengecewakan:
+
+```text
+bayaran: invalid type: integer `4242`, expected a string at line 1 column 56
+```
+
+Laluan berhenti di `bayaran`. Untuk mencari tag, serde menyimpan seluruh objek itu dahulu, dan membacanya semula di luar pandangan `serde_path_to_error`. Medan mana yang salah? Tiada siapa menyebutnya.
+
+Baca melalui struct biasa, dan tukar kepada enum selepas itu. JSON yang **keluar** masih mengikut `tag`:
+
+```rust,ignore
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "jenis", rename_all = "snake_case", try_from = "BayaranMentah")]
+enum Bayaran {
+    Tunai,
+    Kad { no_akhir: String },
+    Fpx { bank: String },
+}
+
+#[derive(Deserialize)]
+struct BayaranMentah {
+    jenis: String,
+    no_akhir: Option<String>,
+    bank: Option<String>,
+}
+
+impl TryFrom<BayaranMentah> for Bayaran {
+    type Error = String;
+
+    fn try_from(b: BayaranMentah) -> Result<Self, String> {
+        match b.jenis.as_str() {
+            "tunai" => Ok(Bayaran::Tunai),
+            "kad" => Ok(Bayaran::Kad { no_akhir: b.no_akhir.ok_or("kad memerlukan no_akhir")? }),
+            "fpx" => Ok(Bayaran::Fpx { bank: b.bank.ok_or("fpx memerlukan bank")? }),
+            lain => Err(format!("jenis bayaran tidak dikenali: {lain:?}")),
+        }
+    }
+}
+```
+
+```text
+bayaran.no_akhir: invalid type: integer `4242`, expected a string at line 1 column 54
+bayaran: kad memerlukan no_akhir at line 1 column 40
+```
+
+Medan yang **tiada** masih dilaporkan pada induknya: tiada tempat dalam JSON untuk ditunjuk. Sebab itu mesejnya menyebut `no_akhir` sendiri.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+use std::{fmt, fs, io, path::{Path, PathBuf}};
+
+#[derive(Debug)]
+enum RalatTetapan {
+    Tiada(PathBuf),
+    Baca(PathBuf, io::Error), // ada, tetapi tidak boleh dibaca: kebenaran, bukan UTF-8, folder
+    Rosak(PathBuf, String),
+}
+
+impl fmt::Display for RalatTetapan {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            RalatTetapan::Tiada(p) => write!(f, "{} tiada", p.display()),
+            RalatTetapan::Baca(p, e) => write!(f, "{} tidak boleh dibaca: {e}", p.display()),
+            RalatTetapan::Rosak(p, e) => write!(f, "{} rosak:\n{e}", p.display()),
+        }
+    }
+}
+
+fn baca_fail(laluan: &Path) -> Result<Tetapan, RalatTetapan> {
+    let teks = fs::read_to_string(laluan).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => RalatTetapan::Tiada(laluan.into()),
+        _ => RalatTetapan::Baca(laluan.into(), e),
+    })?;
+    baca_tetapan(&teks).map_err(|e| RalatTetapan::Rosak(laluan.into(), e))
+}
+```
+
+Kini pemanggil boleh memilih. Satu dasar yang munasabah: fail yang tiada mendapat lalai kedai, dan yang lain menghentikan program.
+
+```rust,ignore
+let tetapan = match baca_fail(Path::new("tetapan.toml")) {
+    Err(RalatTetapan::Tiada(p)) => {
+        eprintln!("{} tiada, lalai digunakan", p.display());
+        Tetapan::default()
+    }
+    lain => lain.map_err(|e| e.to_string())?,
+};
+```
+
+Jangan gabungkan kedua-duanya. Fail yang rosak bermakna seseorang **cuba** menetapkan sesuatu, dan lalai akan menyembunyikan kesilapannya.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Tambah `PartialEq` pada derive `Bayaran`, kemudian:
+
+```rust,ignore
+    #[test]
+    fn setiap_bayaran_pusing_balik() {
+        let kes = [
+            (r#"{"jenis":"tunai"}"#, Bayaran::Tunai),
+            (r#"{"jenis":"kad","no_akhir":"4242"}"#, Bayaran::Kad { no_akhir: "4242".into() }),
+            (r#"{"jenis":"fpx","bank":"Bank Contoh"}"#, Bayaran::Fpx { bank: "Bank Contoh".into() }),
+        ];
+        for (teks, jangkaan) in kes {
+            // Varian baharu tidak compile di sini. Tambah ia dalam `kes` juga.
+            match &jangkaan {
+                Bayaran::Tunai | Bayaran::Kad { .. } | Bayaran::Fpx { .. } => {}
+            }
+            let dibaca: Bayaran = serde_json::from_str(teks).unwrap();
+            assert_eq!(dibaca, jangkaan);
+            let ditulis = serde_json::to_string(&dibaca).unwrap();
+            assert_eq!(ditulis, teks);
+            assert_eq!(serde_json::from_str::<Bayaran>(&ditulis).unwrap(), jangkaan);
+        }
+    }
+```
+
+Teks JSON ditulis dengan tangan, dan itu bahagian yang penting. Ujian yang hanya menulis kemudian membaca semula tetap lulus jika anda menukar `rename_all`: kedua-dua arah bertukar bersama, sedangkan JSON pelanggan tidak.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

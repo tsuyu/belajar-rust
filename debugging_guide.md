@@ -1237,6 +1237,137 @@ Ujian baru, di dalam `mod tests`:
    `expect("…")` yang lebih membantu.
 3. Buat repo contoh dengan enam commit, rosakkan satu di tengah, dan cari ia dengan `git bisect run`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Pilih bug 3 atau 4. Kedua-duanya memberi output yang **sama** (`diskaun RM0.00` pada resit petang), jadi rakan anda tidak boleh meneka daripada output sahaja. Beri mereka kod dan peraturan kedai, bukan nama bug itu.
+
+Kunci jawapan, apabila satu bug sahaja dimasukkan semula ke dalam penyelesaian:
+
+| Bug | Resit petang | Ujian yang merah |
+|---|---|---|
+| 1 | `jumlah  RM0.00` | `jumlah_dua_item` |
+| 2 | panic | `baris_kosong_dilangkau` |
+| 3 | `diskaun RM0.00` | `diskaun_rm200`, `diskaun_di_sempadan` |
+| 4 | `diskaun RM0.00` | `diskaun_di_sempadan` sahaja |
+
+Semak dua ruang dalam jadual mereka:
+
+- **Jangka** mesti nombor yang dikira dengan tangan (RM10.00), bukan "ada diskaun".
+- **Punca** mesti menerangkan kenapa, contohnya "10 / 100 ialah 0 dalam integer". "Tambah kurungan" ialah pembetulan, bukan punca.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah baris itu pada `PAGI`:
+
+```text
+thread 'main' (…) panicked at src/main.rs:18:40:
+called `Result::unwrap()` on an `Err` value: ParseIntError { kind: InvalidDigit }
+```
+
+Tidak cukup. Nombor 18 ialah baris dalam **kod**, iaitu `harga_sen`. Mesej itu tidak menyebut data langsung. Dengan `expect("harga_sen mesti nombor bulat")`:
+
+```text
+harga_sen mesti nombor bulat: ParseIntError { kind: InvalidDigit }
+```
+
+Kini medannya jelas, tetapi baris data masih tiada. `expect` hanya menerima teks yang tetap. Untuk menyertakan nilai, guna `unwrap_or_else` dengan `panic!`:
+
+```rust,ignore
+fn urai(nombor: usize, baris: &str) -> Item {
+    let bahagian: Vec<&str> = baris.split(',').collect();
+    let angka = |i: usize, medan: &str| -> i64 {
+        let teks = bahagian[i];
+        teks.parse().unwrap_or_else(|e| panic!("baris {nombor}: {medan} {teks:?}: {e}"))
+    };
+    Item {
+        nama: bahagian[0].to_string(),
+        kuantiti: angka(1, "kuantiti"),
+        harga_sen: angka(2, "harga_sen"),
+    }
+}
+```
+
+Dalam `baca`, kira baris **sebelum** baris kosong dilangkau. Jika tidak, nombornya tidak sepadan dengan nombor dalam editor:
+
+```rust,ignore
+    for (i, baris) in teks.lines().enumerate() {
+        if baris.trim().is_empty() {
+            continue;
+        }
+        items.push(urai(i + 1, baris));
+    }
+```
+
+```text
+baris 3: harga_sen "2S0": invalid digit found in string
+```
+
+Program itu masih berhenti pada baris pertama yang rosak. Untuk melaporkan semuanya, `urai` patut memulangkan `Result`: lihat [Error Handling](error_handling.md).
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Dalam Git Bash atau Linux. Commit 4 menukar `>=` kepada `>`:
+
+```bash
+cargo new --lib kedai
+cd kedai
+cat > src/lib.rs <<'TAMAT'
+/// 10% bagi belian RM100.00 ke atas.
+pub fn diskaun(sen: i64) -> i64 {
+    if sen >= 10_000 { sen / 10 } else { 0 }
+}
+TAMAT
+cargo generate-lockfile
+git add -A
+git commit -qm "versi 1"
+for n in 2 3 4 5 6; do
+    echo "// versi $n" >> src/lib.rs
+    if [ $n = 4 ]; then sed -i 's/>=/>/' src/lib.rs; fi
+    git commit -qam "versi $n"
+done
+```
+
+Ujiannya dalam fail baru yang **tidak** di-commit, supaya ia kekal apabila Git bertukar commit:
+
+**`tests/sempadan.rs`**
+
+```rust,ignore
+#[test]
+fn rm100_dapat_diskaun() {
+    assert_eq!(kedai::diskaun(10_000), 1_000);
+}
+```
+
+```text
+$ git bisect start HEAD HEAD~5
+$ git bisect run cargo test -q --test sempadan
+Bisecting: 2 revisions left to test after this (roughly 1 step)
+[8179cb30…] versi 3
+Bisecting: 0 revisions left to test after this (roughly 1 step)
+[eb6b13e6…] versi 5
+Bisecting: 0 revisions left to test after this (roughly 0 steps)
+[aba73256…] versi 4
+aba73256… is the first bad commit
+    versi 4
+$ git bisect reset
+```
+
+(Baris daripada `cargo test` dipotong.) Tiga larian untuk enam commit: versi 3 baik, versi 5 rosak, versi 4 rosak. Yang tinggal hanya versi 4.
+
+`git bisect run` hanya membaca kod keluar: 0 bermaksud baik, dan 1 hingga 127 bermaksud rosak, kecuali 125, yang bermaksud "langkau commit ini". Commit yang **tidak compile** juga memberi kod bukan sifar, jadi ia akan dituduh. Jika sejarah anda mengandungi commit sebegitu:
+
+```bash
+git bisect run sh -c 'cargo build -q || exit 125; cargo test -q --test sempadan'
+```
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

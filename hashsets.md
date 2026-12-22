@@ -885,6 +885,147 @@ Kosong ∩ apa-apa = kosong. Mula dengan `None`, dan jadikan set yang pertama se
 3. Tulis `siapa_boleh(&self, halaman) -> Vec<String>`, tersusun. Apa jawapannya untuk halaman yang tidak dikenali?
 4. Cari peranan yang **berlebihan**: semua izinnya sudah diberi oleh satu peranan lain. Apa yang berlaku jika dua peranan memberi izin yang sama?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Peta `peranan` dalam `Sistem` hilang, dan `match` mengambil tempatnya:
+
+```rust,ignore
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Peranan {
+    Penulis,
+    Penyemak,
+    Admin,
+}
+
+impl Peranan {
+    fn izin(self) -> HashSet<Izin> {
+        match self {
+            Peranan::Penulis => HashSet::from([Baca, Tulis]),
+            Peranan::Penyemak => HashSet::from([Baca, Lulus]),
+            Peranan::Admin => HashSet::from([Baca, Tulis, Padam, Lulus]),
+        }
+    }
+}
+```
+
+`pengguna` menjadi `HashMap<String, HashSet<Peranan>>`, `tukar` dan `sepunya` menerima `&[Peranan]`, `Perubahan` menjadi `(Vec<Peranan>, Vec<Peranan>)`, dan `sepunya` memanggil `p.izin()`. `Sistem::izin` pula tidak lagi perlu bertanya sama ada peranan itu wujud:
+
+```rust,ignore
+    fn izin(&self, nama: &str) -> HashSet<Izin> {
+        let mut hasil = HashSet::new();
+        if let Some(senarai) = self.pengguna.get(nama) {
+            for p in senarai {
+                hasil.extend(p.izin());
+            }
+        }
+        hasil
+    }
+```
+
+Baris dengan peranan `"tiada"` dalam `izin_sepunya` tidak lagi boleh ditulis. Itu berita baik: keadaan yang diujinya tidak boleh wujud, jadi compiler menguji setiap pemanggil, bukan satu contoh sahaja. Peranan baru yang terlupa diberi izin juga tidak compile, kerana `match` itu tidak lengkap.
+
+Ujian untuk nama dan halaman yang tidak dikenali **kekal**, kerana kedua-duanya masih teks dari luar. Peranan yang dibaca daripada database pun teks, dan ditukar kepada `Peranan` di satu tempat, yang memberi `Err` untuk nama yang tidak dikenali.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Beza (*difference*), pada langkah **terakhir** `izin`, selepas semua peranan digabungkan. Dengan medan baru `larangan: HashMap<String, HashSet<Izin>>`:
+
+```rust,ignore
+    /// Semua izin pengguna, daripada semua peranannya, tolak larangannya.
+    fn izin(&self, nama: &str) -> HashSet<Izin> {
+        let mut hasil = HashSet::new();
+        if let Some(senarai) = self.pengguna.get(nama) {
+            for p in senarai {
+                if let Some(izin) = self.peranan.get(p) {
+                    hasil.extend(izin);
+                }
+            }
+        }
+        match self.larangan.get(nama) {
+            Some(larangan) => &hasil - larangan,
+            None => hasil,
+        }
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn larangan_mengatasi_semua_peranan() {
+        let mut s = Sistem::contoh();
+        s.larangan.insert("Siti".to_string(), HashSet::from([Baca]));
+        assert_eq!(s.izin("Siti"), HashSet::from([Tulis, Lulus]));
+        assert_eq!(s.kurang("Siti", "draf"), Some(vec![Baca]));
+        assert!(!s.boleh("Siti", "draf"));
+    }
+```
+
+Siti mendapat `Baca` daripada **dua** peranan. Jika larangan ditolak terlalu awal, peranan yang digabungkan selepasnya memberikannya semula. `boleh` dan `kurang` tidak perlu diubah, kerana kedua-duanya bertanya kepada `izin`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+    /// Pengguna berdaftar yang boleh membuka halaman ini, tersusun.
+    fn siapa_boleh(&self, halaman: &str) -> Vec<String> {
+        tersusun(self.pengguna.keys().filter(|nama| self.boleh(nama, halaman)).cloned())
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn senarai_yang_boleh() {
+        let s = Sistem::contoh();
+        assert_eq!(s.siapa_boleh("terbit"), ["Mei", "Siti"]);
+        assert_eq!(s.siapa_boleh("utama"), ["Ali", "Mei", "Siti"]);
+        assert!(s.siapa_boleh("rahsia").is_empty());
+    }
+```
+
+Untuk halaman yang tidak dikenali: tiada sesiapa. Itu datang terus daripada `boleh`, jadi kedua-dua fungsi tidak boleh bercanggah. Ia juga selamat: senarai kosong tidak membuka apa-apa.
+
+Kelemahannya, "halaman tidak wujud" dan "tiada siapa ada izin" kelihatan sama. Jika senarai ini dipaparkan kepada pentadbir, pulangkan `Option<Vec<String>>` seperti `kurang`, supaya nama halaman yang salah eja disedari. Ingat juga bahawa `utama` terbuka kepada pelawat yang tiada dalam `pengguna`, dan mereka tidak disenaraikan.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+    /// (peranan, peranan lain yang sudah memberi semua izinnya)
+    fn berlebihan(&self) -> Vec<(&'static str, &'static str)> {
+        let mut hasil = Vec::new();
+        for (a, izin_a) in &self.peranan {
+            for (b, izin_b) in &self.peranan {
+                // Izin yang sama: kekalkan nama yang pertama mengikut abjad
+                if izin_a.is_subset(izin_b) && (izin_a != izin_b || b < a) {
+                    hasil.push((*a, *b));
+                }
+            }
+        }
+        tersusun(hasil.into_iter())
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn peranan_kembar_kekal_satu() {
+        let mut s = Sistem::contoh();
+        assert_eq!(s.berlebihan(), [("penulis", "admin"), ("penyemak", "admin")]);
+        s.peranan = HashMap::from([("editor", HashSet::from([Tulis])), ("penulis", HashSet::from([Tulis]))]);
+        assert_eq!(s.berlebihan(), [("penulis", "editor")]);
+    }
+```
+
+Setiap set ialah subset kepada set yang sama dengannya. Dengan `is_subset` sahaja, dua peranan kembar menuduh satu sama lain, dan jika anda membuang kedua-duanya, izin itu hilang. Pemecah seri memastikan satu kekal. Ia juga menghalang satu peranan daripada dilaporkan meliputi dirinya sendiri.
+
+"Berlebihan" bukan bermaksud "boleh dibuang". `penulis` diliputi oleh `admin`, tetapi memberi `admin` kepada semua penulis ialah lubang keselamatan. Laporan ini berguna untuk seorang pengguna yang memegang **kedua-dua** peranan itu.
+
+</details>
+
 Di laman web sebenar, semakan ini berada di server, pada setiap permintaan: [Web Security](web_security.md#role-based-access-control).
 
 ---

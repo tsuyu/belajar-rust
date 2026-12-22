@@ -1109,6 +1109,159 @@ Harganya:
 4. Buang `siap` sepenuhnya: pekerja memulangkan kiraannya, dan `main` memanggil `join`. Berapa banyak atomic yang tinggal?
 5. Buat papan pemuka mencetak jumlah semasa setiap 10 ms.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Di komputer kami, median 25 larian dengan `--release`:
+
+| `KELOMPOK` | Masa | Paling banyak ketinggalan |
+|---|---|---|
+| 1 | 186 ms | 0 |
+| 16 | 16 ms | 120 |
+| 256 | 3.5 ms | 2,040 |
+| 1024 | 1.7 ms | 8,184 |
+| 65536 | 1.6 ms | 524,280 |
+
+Ketinggalan ialah `8 × (KELOMPOK - 1)`: setiap pekerja boleh memegang satu kelompok yang hampir penuh.
+
+Faedahnya berhenti di sekitar 1024. Selepas itu atomic sudah terlalu jarang disentuh untuk memberi kesan, dan masa yang tinggal ialah gelung itu sendiri dan kos memulakan thread. 65536 tidak memberi apa-apa, tetapi angkanya 64 kali lebih basi. Pilih nilai **paling kecil** yang sudah cukup laju. Jika anda mahu papan pemuka yang lebih segar, 256 pun sudah 50 kali lebih laju daripada asal.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah ini di dalam gelung (`for i in 0..SETIAP`):
+
+```rust,ignore
+                    if pekerja == 3 && i == 500_000 {
+                        panic!("pekerja 3 rosak");
+                    }
+```
+
+Program itu **tidak pernah tamat**. Pekerja 3 mati sebelum sampai ke `siap.fetch_add`, jadi `siap` berhenti pada 7, dan papan pemuka berpusing menunggu yang kelapan. `thread::scope` pula menunggu papan pemuka.
+
+`Drop` berjalan walaupun semasa panic:
+
+```rust,ignore
+/// Menaikkan `siap` apabila pekerja keluar, dengan apa cara sekalipun.
+struct Siap<'a>(&'a AtomicUsize);
+
+impl Drop for Siap<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Release);
+    }
+}
+```
+
+Dalam pekerja, letakkan ini sebagai baris **pertama**, dan buang `metrik.siap.fetch_add(1, Release)` di hujung:
+
+```rust,ignore
+                let _siap = Siap(&metrik.siap);
+```
+
+```text
+7499712 permintaan
+```
+
+Kemudian `thread::scope` sendiri panic (`a scoped thread panicked`), jadi program tetap berakhir dengan kod ralat.
+
+- `let _ = Siap(…)` tidak berfungsi: nilai itu dibuang serta-merta, dan `siap` naik sebelum kerja bermula.
+- 499,712 ialah 488 kelompok penuh. Baki 288 kiraan pekerja 3 hilang bersamanya.
+- `siap` kini bermaksud "sudah keluar", bukan "berjaya". Jika papan pemuka perlu tahu bezanya, naikkan satu lagi kaunter apabila `thread::panicking()` benar di dalam `drop`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+`Release` pada `store`, dan `Acquire` pada setiap `load`:
+
+```rust,ignore
+                metrik.siap[pekerja].store(true, Release);
+```
+
+```rust,ignore
+            while !metrik.siap.iter().all(|s| s.load(Acquire)) {
+                thread::yield_now();
+            }
+```
+
+Pasangannya sama seperti tadi, tetapi kini ada **lapan** pasangan. Papan pemuka membaca `true` daripada pekerja 5 dengan `Acquire`, jadi ia nampak semua yang ditulis pekerja 5 sebelum `store` itu. Setiap bendera hanya menjamin pekerjanya sendiri, dan `all` tidak tamat sehingga kelapan-lapannya dibaca `true`.
+
+`store` biasa mencukupi di sini, sedangkan pada satu kaunter ia tidak. Setiap bendera ada **seorang** penulis, jadi tiada rantai yang boleh putus.
+
+Bendera ini tidak perlu dijarakkan. Setiap satu ditulis sekali sahaja, jadi tiada perebutan cache line yang berpanjangan.
+
+Kami tidak menjalankan Miri untuk jawapan ini. Pada x86, ordering yang salah pun biasanya memberi angka yang betul, jadi semak versi anda dengan arahan Miri dalam Langkah 4: setiap seed mesti mencetak 24.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+**Sifar.**
+
+```rust
+use std::hint::black_box;
+use std::thread;
+
+const PEKERJA: usize = 8;
+const SETIAP: u64 = if cfg!(miri) { 3 } else { 1_000_000 };
+
+fn main() {
+    let jumlah: u64 = thread::scope(|s| {
+        let kumpulan: Vec<_> = (0..PEKERJA)
+            .map(|pekerja| {
+                s.spawn(move || {
+                    let mut n = 0;
+                    for _ in 0..SETIAP {
+                        black_box(pekerja); // kerja sebenar di sini
+                        n += 1;
+                    }
+                    n
+                })
+            })
+            .collect();
+        kumpulan.into_iter().map(|p| p.join().unwrap()).sum()
+    });
+    assert_eq!(jumlah, PEKERJA as u64 * SETIAP);
+}
+```
+
+`join` sudah melakukan kerja `Release` dan `Acquire`: semua yang ditulis oleh thread itu kelihatan selepas `join` pulang. Pekerja yang panic juga tidak lagi menggantung program, kerana `join` memberi `Err`.
+
+Inilah bentuk yang patut dicuba **dahulu**. Atomic diperlukan hanya apabila seseorang mahu melihat jumlah itu **sebelum** kerja tamat, seperti dalam cabaran 5.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+        s.spawn(move || {
+            while metrik.siap.load(Acquire) < PEKERJA {
+                println!("setakat ini: {}", metrik.jumlah());
+                thread::sleep(Duration::from_millis(10));
+            }
+            println!("{} permintaan", metrik.jumlah());
+        });
+```
+
+Lapan juta permintaan siap dalam kira-kira 2 ms, sebelum cetakan kedua. Naikkan `SETIAP` kepada `100_000_000` untuk melihatnya. Satu larian di komputer kami:
+
+```text
+setakat ini: 4015104
+setakat ini: 119052288
+setakat ini: 244696064
+…
+setakat ini: 793273856
+800000000 permintaan
+```
+
+- `Relaxed` mencukupi untuk angka sementara. Ia mungkin ketinggalan, tetapi tidak pernah berundur, kerana semua orang bersetuju tentang susunan perubahan pada **satu** atomic.
+- Jangan guna angka itu untuk membuat keputusan "sudah habis". Hanya `siap` dengan `Acquire` boleh menjawabnya.
+- `sleep` menggantikan `yield_now`, jadi satu teras CPU tidak lagi dibakar untuk menunggu. Harganya: laporan akhir boleh lewat sehingga 10 ms.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

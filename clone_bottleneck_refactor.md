@@ -1341,6 +1341,149 @@ fn potong(jualan: &mut [Jualan], item: &str) {
 4. Jadikan enam semakan itu enam `#[test]`. Tukar pengira kepada `static AtomicUsize`, dan jalankan `cargo test` beberapa kali.
 5. Pasang `dhat` pada projek anda sendiri. Apakah tiga baris teratas? Adakah anda menjangkanya?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+/// Jualan paling mahal. Jika seri, yang PERTAMA.
+fn terbesar(jualan: &[Jualan]) -> Option<&Jualan> {
+    jualan.iter().rev().max_by_key(|j| j.sen)
+}
+```
+
+Dalam `main`, satu baris: jawapan yang dibandingkan kini satu pinjaman, dan had boleh turun kepada 0.
+
+```rust,ignore
+        ("terbesar", c == Some(&Jualan { item: "nasi".into(), sen: 700 }), c_kali, 0),
+```
+
+`c` kini meminjam `jualan`, jadi `jualan` tidak boleh diubah atau dipindahkan selagi `c` masih digunakan. Dalam `main` ini tiada masalah, kerana `kedai` memegang salinannya sendiri. Jika pemanggil perlu menyimpan jualan itu lama, dia yang memanggil `.cloned()`, dan dia yang membayar.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+/// Harga setiap jualan, dikumpulkan mengikut item.
+fn ikut_item(jualan: Vec<Jualan>) -> HashMap<String, Vec<u32>> {
+    let mut m: HashMap<String, Vec<u32>> = HashMap::new();
+    for j in jualan {
+        m.entry(j.item).or_default().push(j.sen); // `item` berpindah menjadi kunci
+    }
+    m
+}
+```
+
+Kunci `HashMap` ialah `String` yang dimiliki. Daripada `&[Jualan]`, `String` itu hanya boleh diperoleh dengan menyalinnya. Dengan `Vec<Jualan>`, `String` yang sudah wujud berpindah terus ke dalam peta. Lapan jualan makmal ini memerlukan 4 alokasi: satu untuk peta, dan satu `Vec<u32>` bagi setiap item.
+
+`entry(j.item)` menghabiskan `String` itu walaupun kuncinya sudah ada. Di sini ia tidak merugikan: `String` lebihan hanya dibuang, tiada yang baharu dibuat. Pemanggil yang masih memerlukan jualannya pula perlu `clone` dahulu, jadi ambil `Vec` hanya jika pemanggil biasanya sudah selesai dengannya.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+thread_local! {
+    static KALI: Cell<usize> = const { Cell::new(0) };
+    static BAIT: Cell<usize> = const { Cell::new(0) };
+}
+```
+
+Dalam `alloc`, tambah `BAIT.set(BAIT.get() + l.size());`. Kemudian:
+
+```rust,ignore
+/// Pulangkan hasil `f`, bilangan alokasi, dan jumlah bait yang diminta.
+fn kira<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+    let (kali, bait) = (KALI.get(), BAIT.get());
+    let hasil = f();
+    (hasil, KALI.get() - kali, BAIT.get() - bait)
+}
+```
+
+Setiap `let (a, a_kali)` dalam `main` menjadi `let (a, a_kali, a_bait)`. Kod permulaan, kemudian penyelesaian:
+
+| Fungsi | Alokasi | Bait | Bait selepas refactor |
+|---|---|---|---|
+| `nama_panjang` | 9 | 130 | 110 |
+| `jumlah` | 9 | 177 | 159 |
+| `terbesar` | 10 | **289** | 4 |
+| `resit` | **17** | 279 | 128 |
+| `diskaun` | 3 | 55 | 0 |
+| `tutup` | 9 | 285 | 0 |
+
+`terbesar`, dengan `tutup` hampir sama. Kedua-duanya menyalin seluruh senarai, 32 bait bagi setiap `Jualan` ditambah teksnya. `resit` membuat alokasi paling banyak, tetapi setiap satunya kecil. Bilangan menunjukkan kerja allocator; bait menunjukkan kerja menyalin. Kedua-duanya membesar dengan senarai.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn jualan() -> Vec<Jualan> {
+        let hari = [("nasi", 650), ("teh", 180), ("nasi", 700), ("kopi", 700)];
+        hari.map(|(item, sen)| Jualan { item: item.into(), sen }).into()
+    }
+
+    #[test]
+    fn terbesar_satu_alokasi() {
+        let j = jualan();
+        let (hasil, kali) = kira(|| terbesar(&j));
+        assert_eq!(hasil, Some(Jualan { item: "nasi".into(), sen: 700 }));
+        assert!(kali <= 1, "{kali} alokasi");
+    }
+
+    #[test]
+    fn tutup_tanpa_alokasi() {
+        let mut k = Kedai { jualan: jualan(), promosi: vec![] };
+        let (hasil, kali) = kira(|| k.tutup());
+        assert_eq!((hasil.len(), k.jualan.len()), (4, 0));
+        assert_eq!(kali, 0);
+    }
+}
+```
+
+Empat yang lain mengikut bentuk yang sama. Dengan `thread_local!`, keenam-enamnya lulus dalam setiap larian. Kemudian tukar pengira itu:
+
+```rust,ignore
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+static KALI: AtomicUsize = AtomicUsize::new(0);
+// alloc: KALI.fetch_add(1, Relaxed);
+// kira:  KALI.load(Relaxed)
+```
+
+Di komputer kami, 168 daripada 300 larian gagal, dan ujian yang gagal bertukar-tukar. `jumlah`, yang hanya membuat 4 alokasi, pernah mendapat 13.
+
+`cargo test` menjalankan ujian dalam beberapa thread, dan satu `static` mengira alokasi **semua** thread. Setiap ujian menerima alokasi ujian di sebelahnya. `cargo test -- --test-threads=1` lulus 300 kali daripada 300, tetapi hanya selagi semua orang ingat menulisnya. Kembalikan `thread_local!`, seperti dalam [Jadikan Ia Ujian](#jadikan-ia-ujian): ujian yang kadang-kadang merah akhirnya diabaikan.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Pasang ia seperti dalam [dhat: Baris Mana?](#dhat-baris-mana), jalankan build *debug* dengan data yang menyerupai data sebenar, dan buka `dhat-heap.json`. **Tulis tekaan anda dahulu.** Kemudian susun ikut `Total (blocks)`, dan sekali lagi ikut `Total (bytes)`. Untuk program contoh dalam bahagian itu:
+
+| Baris | Blok | Bait |
+|---|---|---|
+| `main.rs:9`, `item.to_string()` | 10,000 | 35,000 |
+| `main.rs:16`, `"nasi teh ".repeat(5000)` | 1 | 45,000 |
+| `main.rs:16`, buffer `println!` | 1 | 1,024 |
+
+Ikut bait, `repeat` di tempat pertama, dan ia bukan masalah: itu datanya sendiri, dibuat sekali. Ikut blok, `to_string()` menang dengan jauh. Itulah yang patut dibaiki.
+
+Untuk setiap baris teratas dalam projek anda, tanya:
+
+1. Adakah bilangannya membesar dengan data, atau tetap? Yang tetap biasanya boleh dibiarkan.
+2. Adakah nilai itu disimpan, atau dibuang serta-merta? Yang dibuang ialah calon pinjaman.
+3. Adakah baris itu dalam laluan yang panas? `dhat` tidak mengukur masa, jadi sahkan dengan profiler.
+
+Jika baris teratas berada dalam library, naik ke atas dalam susunan panggilan sehingga anda menjumpai kod anda sendiri. Jika fail itu tidak muncul, `_profiler` tidak di-drop: `process::exit` dan `Ctrl+C` melangkaunya.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

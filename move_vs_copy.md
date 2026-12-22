@@ -1365,6 +1365,104 @@ Tugasan 1 dalam `impl Titik`, selebihnya dalam `impl Kaunter`:
    dengan E0509: betulkan dengan `mem::take`.
 3. Jenis `Giliran(u32)` untuk nombor giliran yang hanya boleh digunakan **sekali**. Patutkah ia `Copy`?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+impl Kaunter {
+    /// Tutup kaunter: serahkan pekerja dan log yang belum diambil.
+    fn tutup(self) -> (Vec<Pekerja>, Vec<String>) {
+        (self.pekerja, self.log)
+    }
+}
+```
+
+Panggil `kaunter.masuk(..)` selepasnya:
+
+```text
+error[E0382]: borrow of moved value: `kaunter`
+…
+note: `Kaunter::tutup` takes ownership of the receiver `self`, which moves `kaunter`
+```
+
+`tutup(self)` memindahkan kaunter ke dalam fungsi itu, jadi pemanggil tidak lagi memegang apa-apa. Itu bagus kerana kehadiran yang direkod selepas kaunter ditutup akan hilang. Dengan `tutup(&mut self)`, kesilapan itu compile, dan log yang ditambah selepasnya tidak pernah diambil sesiapa.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+impl Drop for Kaunter {
+    fn drop(&mut self) {
+        if !self.log.is_empty() {
+            eprintln!("AWAS: {} log belum diambil", self.log.len());
+        }
+    }
+}
+```
+
+`tutup` daripada jawapan 1 kini ditolak:
+
+```text
+error[E0509]: cannot move out of type `Kaunter`, which implements the `Drop` trait
+```
+
+`drop` menerima `&mut self` yang **lengkap**, jadi tiada medan boleh dikeluarkan dahulu. Tukar medan itu dengan yang kosong:
+
+```rust,ignore
+impl Kaunter {
+    fn tutup(mut self) -> (Vec<Pekerja>, Vec<String>) {
+        (std::mem::take(&mut self.pekerja), std::mem::take(&mut self.log))
+    }
+}
+```
+
+`Drop` masih berjalan di hujung `tutup`, tetapi `log` sudah kosong, jadi ia senyap. Kaunter yang dibuang **tanpa** `tutup` atau `ambil_log` pula memberi amaran. Tiada salinan dibuat: `take` memindahkan `Vec` itu dan meninggalkan `Vec::new()`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tidak, dan jangan beri `Clone` juga. Nilai `Copy` boleh digunakan seberapa banyak kali yang anda mahu: setiap penggunaan ialah salinan.
+
+```rust
+mod giliran {
+    pub struct Giliran(u32); // medan private; tiada Copy, tiada Clone
+
+    #[derive(Default)]
+    pub struct Mesin {
+        terakhir: u32,
+    }
+
+    impl Mesin {
+        pub fn ambil(&mut self) -> Giliran {
+            self.terakhir += 1;
+            Giliran(self.terakhir)
+        }
+    }
+
+    /// Mengambil nilai, bukan pinjaman: nombor itu habis di sini.
+    pub fn layan(g: Giliran) -> u32 {
+        g.0
+    }
+}
+
+use giliran::{Mesin, layan};
+
+fn main() {
+    let mut mesin = Mesin::default();
+    let (a, b) = (mesin.ambil(), mesin.ambil());
+    assert_eq!(layan(b), 2);
+    assert_eq!(layan(a), 1);
+    // layan(a); // E0382: use of moved value
+}
+```
+
+`u32` di dalamnya memang `Copy`, tetapi itu tidak menjadikan `Giliran` `Copy`: anda yang memilih, dengan `derive`. Medan private pula perlu kerana tanpanya, sesiapa boleh menulis `Giliran(2)` sekali lagi, dan "sekali sahaja" tidak lagi benar.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -1429,7 +1429,7 @@ Jangan ubah `main`, `trait Syif` atau struct. Baca komen `///`: ia ialah spesifi
 <details>
 <summary>✅ Penyelesaian</summary>
 
-Gantikan lima `impl` ini, dan **padam** `impl Malam`:
+Gantikan tujuh `impl` ini, dan **padam** `impl Malam`:
 
 ```rust,ignore
 impl Sub for Masa {
@@ -1550,6 +1550,171 @@ note: an implementation of `Add` might be missing for `Masa`
 3. Tulis `fn pertindihan(j: &[Julat]) -> Vec<(usize, usize)>` dengan `partial_cmp`. Berapa perbandingan untuk 100 syif? Bolehkah dikurangkan jika senarainya disusun mengikut `mula`?
 4. Jadikan `Syif: Any`, dan kira berapa `Malam` dalam `Vec<Box<dyn Syif>>`. Kemudian buang `Any` dan tambah satu method. Yang mana lebih anda suka?
 5. `Hari` bermula dengan `Isnin = 1`. Tulis `TryFrom<i64>` untuknya, dan `fn hari(self) -> Hari` untuk `Masa`.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Tambah `Add` pada baris `use std::ops`, kemudian:
+
+```rust,ignore
+impl Add<Tempoh> for Masa {
+    type Output = Masa;
+    fn add(self, t: Tempoh) -> Masa {
+        Masa(self.0 + t.0)
+    }
+}
+
+impl Sub<Tempoh> for Masa {
+    type Output = Masa;
+    fn sub(self, t: Tempoh) -> Masa {
+        Masa(self.0 - t.0)
+    }
+}
+
+impl Julat {
+    fn anjak(self, t: Tempoh) -> Julat {
+        Julat { mula: self.mula + t, tamat: self.tamat + t }
+    }
+}
+```
+
+`Masa` kini mempunyai dua `Sub`. Jenis di sebelah kanan memilih satu: `Masa - Masa` ialah `Tempoh`, `Masa - Tempoh` ialah `Masa`. `anjak` tidak memerlukan versi "ke belakang", kerana `Tempoh` boleh negatif.
+
+`Masa + Masa` masih ditolak, tetapi ralatnya bertukar daripada E0369 kepada E0308 (``expected `Tempoh`, found `Masa` ``). Compiler kini tahu apa yang boleh ditambah.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+impl<'a> std::iter::Sum<&'a Tempoh> for Tempoh {
+    fn sum<I: Iterator<Item = &'a Tempoh>>(iter: I) -> Tempoh {
+        Tempoh(iter.map(|t| t.0).sum())
+    }
+}
+```
+
+`.iter()` menghasilkan `&Tempoh`, jadi yang diperlukan ialah `Sum<&Tempoh>`. Jika anda menulis `impl Sum for Tempoh` sahaja, compiler memberi E0277: ``a value of type `Tempoh` cannot be made by summing an iterator over elements of type `&Tempoh` ``. `std` menulis kedua-duanya untuk nombor. Tambah yang kedua hanya apabila ada kod yang menjumlahkan `Tempoh` tanpa `&`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+fn bertindih(a: &Julat, b: &Julat) -> bool {
+    use std::cmp::Ordering::Equal;
+    matches!(a.partial_cmp(b), None | Some(Equal))
+}
+
+fn pertindihan(j: &[Julat]) -> Vec<(usize, usize)> {
+    let mut hasil = Vec::new();
+    for a in 0..j.len() {
+        for b in a + 1..j.len() {
+            if bertindih(&j[a], &j[b]) {
+                hasil.push((a, b));
+            }
+        }
+    }
+    hasil
+}
+```
+
+Perangkapnya ialah `Some(Equal)`. Dua syif yang **sama** jelas bertindih, tetapi `partial_cmp` tidak memberi `None` untuknya. Semakan dengan `is_none()` sahaja terlepas syif yang didaftarkan dua kali.
+
+100 syif memerlukan 100 × 99 / 2 = **4950** perbandingan. Jika disusun, gelung dalaman boleh berhenti awal:
+
+```rust,ignore
+fn pertindihan_cepat(j: &[Julat]) -> Vec<(usize, usize)> {
+    let mut susun: Vec<usize> = (0..j.len()).collect();
+    susun.sort_by_key(|&i| (j[i].mula, j[i].tamat));
+    let mut hasil = Vec::new();
+    for (n, &a) in susun.iter().enumerate() {
+        for &b in &susun[n + 1..] {
+            if j[a] < j[b] {
+                break; // b dan semua selepasnya bermula selepas a tamat
+            }
+            if bertindih(&j[a], &j[b]) {
+                hasil.push((a.min(b), a.max(b)));
+            }
+        }
+    }
+    hasil.sort();
+    hasil
+}
+```
+
+Bagi 100 syif yang tidak bertindih, gelung dalaman kini berjalan **99** kali. Jika semuanya bertindih, ia kekal 4950: memang ada 4950 pasangan untuk dilaporkan. Yang disusun ialah indeks, supaya jawapannya masih merujuk kepada kedudukan asal.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Dengan `Any`, trait hanya berubah pada baris pertamanya:
+
+```rust,ignore
+use std::any::Any;
+
+trait Syif: Any + fmt::Display {
+    // … method tidak berubah …
+}
+
+fn bilangan_malam(syif: &[Box<dyn Syif>]) -> usize {
+    syif.iter()
+        .filter(|s| {
+            let s: &dyn Any = s.as_ref(); // isi kotak, bukan kotaknya
+            s.is::<Malam>()
+        })
+        .count()
+}
+```
+
+Dengan satu method, tanpa badan lalai:
+
+```rust,ignore
+    // dalam trait Syif; `true` dalam impl Malam, `false` dalam impl Siang
+    fn malam(&self) -> bool;
+```
+
+```rust,ignore
+fn bilangan_malam(syif: &[Box<dyn Syif>]) -> usize {
+    syif.iter().filter(|s| s.malam()).count()
+}
+```
+
+Kami memilih method. Bayangkan `struct MalamCuti` ditambah tahun depan. Versi `Any` compile dan mengiranya sebagai bukan malam, tanpa amaran. Versi method tidak compile (E0046) sehingga penulisnya menjawab soalan itu. Sebab itulah `malam` tidak diberi badan lalai.
+
+Versi `Any` juga ada satu perangkap: dalam `for s in syif`, terlupa `as_ref()` tetap compile, dan kiraannya sentiasa 0. Lihat [Bab 5](#kembali-ke-jenis-asal-dengan-any).
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+impl TryFrom<i64> for Hari {
+    type Error = String;
+    fn try_from(n: i64) -> Result<Hari, String> {
+        use Hari::*;
+        [Isnin, Selasa, Rabu, Khamis, Jumaat, Sabtu, Ahad]
+            .into_iter()
+            .find(|h| *h as i64 == n)
+            .ok_or_else(|| format!("hari mesti 1 hingga 7, bukan {n}"))
+    }
+}
+
+impl Masa {
+    fn hari(self) -> Hari {
+        let n = self.0.div_euclid(24 * 60).rem_euclid(7) + 1;
+        Hari::try_from(n).expect("rem_euclid(7) + 1 sentiasa 1 hingga 7")
+    }
+}
+```
+
+`Hari` ke `i64` ialah `as`, kerana ia sentiasa berjaya. Arah sebaliknya boleh gagal, jadi ia `TryFrom`.
+
+`Masa` boleh negatif: `jam(Isnin, 0, 0) - Tempoh(1)` ialah Ahad 23:59. `div_euclid` membundar ke bawah, jadi `Masa(-1)` memberi Ahad. Dengan `/` dan `%` biasa, `-1 / 1440` ialah `0`, dan jawapannya menjadi Isnin.
+
+</details>
 
 ---
 

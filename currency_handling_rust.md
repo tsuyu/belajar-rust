@@ -1192,6 +1192,184 @@ fn tukar(amaun: i64, dari: MataWang, ke: MataWang, kadar: i64) -> i64 {
 4. Baca kadar tukaran seperti `"4.2356"` ke dalam `i64` × 1,000,000, tanpa `f64`.
 5. Tulis ujian dengan 1,000 set pemberat rawak bagi `agih`: [Unit Testing](unit_testing.md).
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Salin `Sen` dan operatornya dari [Bab 1](#bab-1-sen-dalam-kotak-). Lima daripada enam tandatangan berubah, dan juga keempat-empat medan `Ringkasan`:
+
+```rust,ignore
+fn papar(sen: Sen) -> String
+fn peratus(sen: Sen, mata_asas: i64) -> Sen
+fn invois(baris: &[(Sen, i64)], diskaun: i64, cukai: i64) -> Ringkasan
+fn agih(jumlah: Sen, pemberat: &[u32]) -> Option<Vec<Sen>>
+fn tunai(sen: Sen) -> Sen
+fn tukar(amaun: i64, dari: MataWang, ke: MataWang, kadar: i64) -> i64 // kekal
+```
+
+`tukar` tidak patut menerima `Sen`: yen tiada sen. Nilainya ialah "unit terkecil bagi `dari`", dan jenis yang betul untuknya ialah `Wang<M>` atau `Wang { unit, mata_wang }` dari [Bab 4](#bab-4-mata-wang-ialah-jenis-).
+
+Badan fungsi hampir tidak berubah. `.0` hanya muncul di tempat nombor dibundarkan:
+
+```rust,ignore
+fn peratus(sen: Sen, mata_asas: i64) -> Sen {
+    Sen(bahagi(i128::from(sen.0) * i128::from(mata_asas), 10_000))
+}
+
+fn invois(baris: &[(Sen, i64)], diskaun: i64, cukai: i64) -> Ringkasan {
+    let subtotal: Sen = baris.iter().map(|&(h, k)| h * k).sum();
+    let diskaun = peratus(subtotal, diskaun);
+    let bersih = subtotal - diskaun;
+    let cukai = peratus(bersih, cukai);
+    Ringkasan { subtotal, diskaun, cukai, jumlah: bersih + cukai }
+}
+```
+
+Dahulu `peratus(800, harga)` compile, dan kebetulan memberi jawapan yang betul kerana darab boleh diterbalikkan. `tunai(kuantiti)` juga compile. Kini kedua-duanya ralat `E0308`. Yang masih boleh tertukar ialah `diskaun` dan `cukai`: kedua-duanya kadar. Jika itu merisaukan, beri medan bernama, bukan satu lagi pembungkus.
+
+Pemeriksa perlu diubah: setiap amaun di dalamnya menjadi `Sen(…)`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+/// (diskaun, cukai) bagi setiap baris. Jumlahnya tepat sama dengan `r`.
+/// `None` jika semua baris sifar, atau satu baris negatif atau melebihi RM42 juta.
+fn pecah(baris: &[(i64, i64)], r: &Ringkasan) -> Option<Vec<(i64, i64)>> {
+    let pemberat: Vec<u32> = baris.iter().map(|(h, k)| u32::try_from(h * k).ok()).collect::<Option<_>>()?;
+    let diskaun = agih(r.diskaun, &pemberat)?;
+    let cukai = agih(r.cukai, &pemberat)?;
+    Some(diskaun.into_iter().zip(cukai).collect())
+}
+```
+
+```rust,ignore
+    #[test]
+    fn pulangan_setiap_baris_berjumlah_tepat() {
+        let baris = [(333, 1), (333, 1), (333, 1)];
+        let r = invois(&baris, 1_000, 800); // subtotal 999, diskaun 100, cukai 72
+        let bahagian = pecah(&baris, &r).unwrap();
+        assert_eq!(bahagian, [(34, 24), (33, 24), (33, 24)]);
+        let pulangan: i64 = baris.iter().zip(&bahagian).map(|((h, k), (d, c))| h * k - d + c).sum();
+        assert_eq!(pulangan, r.jumlah);
+    }
+```
+
+Yang diagihkan ialah diskaun yang **sudah dibundarkan**, bukan 10% yang dikira semula bagi setiap baris. `peratus(333, 1_000)` memberi 33 tiga kali, iaitu 99, dan satu sen hilang.
+
+Cukai mesti diagih juga, kerana pelanggan yang memulangkan satu barang mendapat cukainya semula. Simpan kedua-dua nombor itu pada baris invois semasa ia dicetak. Pulangan tiga bulan kemudian membaca nombor itu, dan tidak mengiranya semula.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+#[derive(Clone, Copy)]
+enum Cara {
+    Tunai,
+    Kad,
+}
+
+/// (pelarasan pembundaran, amaun yang dibayar)
+fn bayar(jumlah: i64, cara: Cara) -> (i64, i64) {
+    let dibayar = match cara {
+        Cara::Tunai => tunai(jumlah),
+        Cara::Kad => jumlah,
+    };
+    (dibayar - jumlah, dibayar)
+}
+```
+
+Bagi tiga pinggan nasi ayam tadi:
+
+```text
+Jumlah                    RM19.12
+Pelarasan pembundaran    -RM0.02
+Tunai                     RM19.10
+```
+
+Jangan tambah medan itu pada `Ringkasan`. Invois ditetapkan sebelum pelanggan memilih cara membayar, dan cukai dikira atas RM19.12, bukan RM19.10. Pelarasan ialah milik **bayaran**.
+
+Simpan pelarasan itu dalam lejar sebagai baris sendiri. Pada akhir hari, jumlah invois tambah jumlah pelarasan mesti sama dengan wang dalam laci.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+/// "4.2356" → 4_235_600. `None` jika bukan kadar positif dengan paling banyak 6 tempat perpuluhan.
+fn baca_kadar(teks: &str) -> Option<i64> {
+    let teks = teks.trim();
+    let (bulat, pecahan) = teks.split_once('.').unwrap_or((teks, "0"));
+    let digit = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    if !digit(bulat) || !digit(pecahan) || pecahan.len() > 6 {
+        return None;
+    }
+    format!("{bulat}{pecahan:0<6}").parse().ok().filter(|&kadar: &i64| kadar > 0)
+}
+
+fn main() {
+    assert_eq!(baca_kadar("4.2356"), Some(4_235_600));
+    assert_eq!(baca_kadar("0.0067"), Some(6_700));
+    assert_eq!(baca_kadar("149"), Some(149_000_000));
+    for salah in ["", "4.", ".5", "4,2356", "-4.2", "+4.2", "1e3", "0", "0.000000", "4.23561234", "99999999999999"] {
+        assert_eq!(baca_kadar(salah), None, "{salah}");
+    }
+}
+```
+
+`{pecahan:0<6}` mengisi sifar di **kanan**: `"2356"` menjadi `"235600"`. Selepas itu titik boleh dibuang, dan digitnya dibaca sebagai satu integer.
+
+Tujuh tempat perpuluhan ditolak, bukan dipotong. Kadar yang dipotong senyap-senyap tidak lagi sama dengan kadar yang diumumkan oleh bank. Jika anda memerlukan mata wang yang sangat kecil, seperti rupiah kepada dinar, besarkan skalanya bagi semua kadar.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+`cargo add rand --dev`, kemudian:
+
+```rust,ignore
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
+
+    #[test]
+    fn agih_seribu_set_rawak() {
+        let mut rng = StdRng::seed_from_u64(42); // benih tetap: kegagalan boleh diulang
+        for _ in 0..1_000 {
+            let orang = rng.random_range(1..=20);
+            let had = if rng.random_bool(0.5) { 3 } else { u32::MAX }; // 0..=3 memberi banyak sifar
+            let pemberat: Vec<u32> = (0..orang).map(|_| rng.random_range(0..=had)).collect();
+            let jumlah = rng.random_range(-1_000_000_000_000_000..=1_000_000_000_000_000);
+            let kes = format!("agih({jumlah}, &{pemberat:?})");
+
+            let semua: i128 = pemberat.iter().map(|&p| i128::from(p)).sum();
+            let Some(bahagian) = agih(jumlah, &pemberat) else {
+                assert_eq!(semua, 0, "{kes}");
+                continue;
+            };
+            assert_eq!(bahagian.len(), pemberat.len(), "{kes}");
+            assert_eq!(bahagian.iter().sum::<i64>(), jumlah, "{kes}");
+            for (&s, &p) in bahagian.iter().zip(&pemberat) {
+                // |s - bahagian tepat| < 1 sen, didarab `semua` supaya kekal integer
+                let beza = i128::from(s) * semua - i128::from(jumlah) * i128::from(p);
+                assert!(beza.abs() < semua, "{kes}");
+            }
+        }
+    }
+}
+```
+
+Ujian ini tidak tahu satu pun jawapan yang betul. Ia hanya tahu apa yang **sentiasa** benar: jumlahnya tepat, dan tiada sesiapa tersasar satu sen atau lebih.
+
+Rosakkan `agih` untuk memastikan ujian itu berguna. Tanpa gelung sen terakhir, semakan jumlah gagal. Jika semua baki diberi kepada orang pertama, jumlahnya betul, dan hanya semakan kedua yang menangkapnya.
+
+`proptest` menulis gelung ini untuk anda, dan mengecilkan kes yang gagal: [Unit Testing](unit_testing.md#periksa-sifat-bukan-contoh).
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

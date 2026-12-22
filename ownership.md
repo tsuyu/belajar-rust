@@ -1674,7 +1674,11 @@ fn main() {
 5. `ikut_kategori`: pulangkan `Vec` pinjaman, disusun ikut id (susunan `HashMap` tidak
    tetap).
 6. `nilai_total`: jumlah `nilai_stok()` semua produk.
-7. **Bonus:** tulis sendiri `fn termahal(&**Tingkah laku dijangka.** Bila semua `todo!()` diganti dengan betul, `main` di atas
+7. **Bonus:** tulis sendiri `termahal`, yang mencari produk dengan harga tertinggi. Tentukan
+   receiver dan jenis pulangannya. Kemudian tulis struct `Transaksi` yang **memegang**
+   `&mut Inventori`, dengan method `jual`.
+
+**Tingkah laku dijangka.** Bila semua `todo!()` diganti dengan betul, `main` di atas
 mencetak (output sebenar):
 
 ```text
@@ -1688,14 +1692,6 @@ Dibuang: Pensil 2B
 [1] Beras 5kg — RM12.90 (stok: 50)
 [2] Minyak 1L — RM6.50 (stok: 30)
 Nilai inventori: RM1215.00
-```
-
-transaksi
-
-=== Eksport (clone) ===
-  3 produk disalin
-
-Nilai inventori: RM1085.50
 ```
 
 <details>
@@ -1959,8 +1955,8 @@ Nilai inventori: RM1085.50
 
 ## 🏆 Cabaran Akhir
 
-Gabungkan ownership dengan apa yang anda tahu setakat ini. Tiada penyelesaian disediakan:
-gunakan compiler sebagai guru anda.
+Gabungkan ownership dengan apa yang anda tahu setakat ini. Gunakan compiler sebagai guru
+pertama anda, dan jawapan di bawah sebagai yang kedua.
 
 1. **Text Buffer:** struct dengan `String` dalaman. Method `tambah(&mut self, &str)`,
    `panjang(&self) -> usize`, dan `selesai(self) -> String` yang *menghabiskan* buffer
@@ -1974,6 +1970,222 @@ gunakan compiler sebagai guru anda.
    meminjam graph. (Selepas [Collections](collection.md).)
 5. ⭐ **Event System:** `Vec<Box<dyn Fn()>>` untuk pendengar acara. (Selepas
    [Closures](closures_iterators.md) dan [Trait System](trait_system.md).)
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust
+struct TextBuffer {
+    teks: String,
+}
+
+impl TextBuffer {
+    fn baru() -> Self {
+        TextBuffer { teks: String::new() }
+    }
+
+    fn tambah(&mut self, s: &str) {
+        self.teks.push_str(s);
+    }
+
+    fn panjang(&self) -> usize {
+        self.teks.len() // bait, bukan aksara
+    }
+
+    fn selesai(self) -> String {
+        self.teks // move keluar: tiada salinan
+    }
+}
+
+fn main() {
+    let mut b = TextBuffer::baru();
+    b.tambah("Nasi ");
+    b.tambah("lemak");
+    assert_eq!(b.panjang(), 10);
+    assert_eq!(b.selesai(), "Nasi lemak");
+}
+```
+
+Tambah `b.tambah("!")` selepas `selesai()`, dan compiler berkata:
+
+```text
+error[E0382]: borrow of moved value: `b`
+…
+note: `TextBuffer::selesai` takes ownership of the receiver `self`, which moves `b`
+```
+
+`selesai(self)` mengambil pemilikan. "Jangan guna buffer yang sudah selesai" kini diperiksa semasa compile, tanpa medan `sudah_selesai: bool`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+struct Kalkulator {
+    stack: Vec<f64>,
+}
+
+impl Kalkulator {
+    fn push(&mut self, n: f64) {
+        self.stack.push(n);
+    }
+
+    fn pop(&mut self) -> Option<f64> {
+        self.stack.pop()
+    }
+
+    /// `false`, dan stack tidak berubah, jika operasi tidak dikenali atau nilai tidak cukup.
+    fn kira(&mut self, op: char) -> bool {
+        let [.., a, b] = self.stack[..] else {
+            return false;
+        };
+        let hasil = match op {
+            '+' => a + b,
+            '-' => a - b,
+            '*' => a * b,
+            '/' => a / b,
+            _ => return false,
+        };
+        self.stack.truncate(self.stack.len() - 2);
+        self.push(hasil);
+        true
+    }
+}
+
+fn main() {
+    let mut k = Kalkulator { stack: vec![] };
+    k.push(10.0);
+    k.push(4.0);
+    assert!(k.kira('-'));
+    assert!(!k.kira('+')); // satu nilai sahaja
+    assert_eq!(k.pop(), Some(6.0)); // dan nilai itu masih ada
+}
+```
+
+Nilai yang paling atas ialah operan **kanan**: `10 4 -` ialah `10 - 4`. Cara yang nampak lebih mudah, `let b = self.pop()?; let a = self.pop()?;`, menghilangkan `b` apabila `a` tiada. Di sini kedua-duanya dibaca dahulu (`f64` ialah `Copy`), dan hanya dibuang apabila hasilnya sudah ada.
+
+`4.0 / 0.0` tidak panic: untuk `f64`, hasilnya `inf`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use std::collections::HashMap;
+
+struct Cache {
+    isi: HashMap<String, Vec<u8>>,
+}
+
+impl Cache {
+    fn dapat(&self, kunci: &str) -> Option<&[u8]> {
+        self.isi.get(kunci).map(|data| data.as_slice())
+    }
+
+    fn simpan(&mut self, kunci: String, data: Vec<u8>) {
+        self.isi.insert(kunci, data);
+    }
+}
+
+fn main() {
+    let mut c = Cache { isi: HashMap::new() };
+    c.simpan(String::from("logo"), vec![1, 2, 3]);
+    assert_eq!(c.dapat("logo"), Some(&[1, 2, 3][..]));
+    assert_eq!(c.dapat("ikon"), None);
+}
+```
+
+`simpan` mesti **memiliki** kunci itu, kerana `HashMap` akan menyimpannya. `dapat` hanya membandingkan, jadi pinjaman sudah cukup. Dengan `kunci: &String`, setiap carian memaksa pemanggil membuat `String` baharu, walaupun mereka hanya ada `"logo"`.
+
+`HashMap::get` menerima `&str` kerana `String` melaksanakan `Borrow<str>`, yang menjanjikan hash dan perbandingan yang sama bagi kedua-dua bentuk.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+use std::collections::{HashMap, HashSet, VecDeque};
+
+type Graph = HashMap<String, Vec<String>>;
+
+/// Semua nod yang boleh dicapai dari `mula`, yang terdekat dahulu.
+fn bfs<'a>(graph: &'a Graph, mula: &str) -> Vec<&'a str> {
+    let Some((mula, _)) = graph.get_key_value(mula) else {
+        return Vec::new();
+    };
+    let mut dilihat = HashSet::from([mula.as_str()]);
+    let mut giliran = VecDeque::from([mula.as_str()]);
+    let mut turutan = Vec::new();
+    while let Some(nod) = giliran.pop_front() {
+        turutan.push(nod);
+        for jiran in graph.get(nod).into_iter().flatten() {
+            if dilihat.insert(jiran) {
+                giliran.push_back(jiran);
+            }
+        }
+    }
+    turutan
+}
+
+fn main() {
+    let laluan = [("A", vec!["B", "C"]), ("B", vec!["D"]), ("C", vec!["D"]), ("D", vec!["A"])];
+    let graph: Graph = laluan
+        .into_iter()
+        .map(|(nod, jiran)| (nod.to_string(), jiran.into_iter().map(String::from).collect()))
+        .collect();
+    assert_eq!(bfs(&graph, "A"), ["A", "B", "C", "D"]);
+    assert!(bfs(&graph, "Z").is_empty());
+}
+```
+
+- Tiada satu `String` pun disalin. Giliran, set, dan hasilnya semua memegang `&str` ke dalam `graph`, dan `'a` memberitahu compiler perkara itu: ubah `graph` semasa hasil masih digunakan, dan anda mendapat E0502.
+- `get_key_value` menukar `mula` milik pemanggil kepada kunci yang ada **di dalam** graph. Dengan itu hasilnya tidak bergantung pada hayat `mula`.
+- `insert` memulangkan `false` jika nod itu sudah dilihat. Tanpa `dilihat`, kitaran `D → A` tidak akan tamat. Mencari laluan, bukan sekadar nod: [Queue Operations](queue_operations.md#bab-5-bfs-laluan-paling-sedikit-langkah-).
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+struct Acara {
+    pendengar: Vec<Box<dyn Fn()>>,
+}
+
+impl Acara {
+    fn daftar(&mut self, f: impl Fn() + 'static) {
+        self.pendengar.push(Box::new(f));
+    }
+
+    fn cetus(&self) {
+        for f in &self.pendengar {
+            f();
+        }
+    }
+}
+
+fn main() {
+    let kiraan = Rc::new(Cell::new(0));
+    let mut acara = Acara { pendengar: vec![] };
+
+    let k = Rc::clone(&kiraan);
+    acara.daftar(move || k.set(k.get() + 1));
+    acara.daftar(|| println!("jualan baharu"));
+
+    acara.cetus();
+    acara.cetus();
+    assert_eq!(kiraan.get(), 2);
+}
+```
+
+- `Box<dyn Fn()>`: setiap closure mempunyai jenis dan saiz sendiri, jadi `Vec` hanya boleh memegangnya melalui pointer.
+- `move` diperlukan kerana `Acara` menyimpan closure itu lebih lama daripada baris yang menciptanya. `Box<dyn Fn()>` bermaksud `Box<dyn Fn() + 'static>`: closure yang meminjam pembolehubah tempatan ditolak.
+- `Fn` tidak boleh mengubah nilai yang ditangkapnya secara terus. Sebab itu kiraan memakai `Cell` ([Interior Mutability](interior_mutability.md)). Pilihan lain ialah `Vec<Box<dyn FnMut()>>` dengan `cetus(&mut self)`.
+
+</details>
 
 ---
 

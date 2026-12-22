@@ -1,7 +1,7 @@
 # 🧪 Unit Testing: Ujian yang Boleh Merah
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Modules & Struktur Projek](modules_project_structure.md), [Error Handling](error_handling.md)
 >
@@ -1417,6 +1417,134 @@ fn yang_lewat_diingatkan() {
 3. Dua peminjam lewat 9 hari. Siapa dahulu? Tulis keputusan itu dalam `///`, kemudian dalam ujian.
 4. Tulis `proptest` untuk `paling_lewat`: hasilnya tersusun, panjangnya `n` atau kurang, dan tiada peminjam yang tertinggal lebih lewat daripada yang dipilih.
 5. Tambah doc test untuk `denda` yang menunjukkan hari ke-3 dan hari ke-4.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Satu. Teks yang hanya mengandungi ruang melalui kedua-dua baris itu:
+
+```rust,ignore
+#[test]
+fn ruang_sahaja_dikira_kosong() {
+    assert_eq!(baca_hari("  "), Err(Ralat::Kosong));
+}
+```
+
+- Tanpa `.trim()`, `"  "` tidak kosong, jadi ia sampai ke `parse` dan menjadi `BukanNombor`. Merah.
+- Dengan `Kosong` ditukar kepada `BukanNombor`, varian yang dibandingkan berbeza. Merah.
+
+`baca_hari("")` hanya membunuh yang kedua, kerana teks kosong tidak memerlukan `trim`.
+
+Masih ada satu lubang kecil: tukar `.trim()` kepada `.trim_start()`, dan ujian ini kekal hijau. `assert_eq!(baca_hari(" 7 "), Ok(7));` menutupnya.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Satu yang kami temui: ganti `hari * 20` dengan `80`. Semua ujian kekal hijau, termasuk ujian dalam jawapan 1. Orang yang lewat 30 hari kini membayar 80 sen.
+
+Puncanya ialah penyelesaian makmal itu sendiri. Ia menguji kedua-dua belah sempadan, `denda(3)` dan `denda(4)`, tetapi membuang `denda(10)`. Satu titik berbayar tidak dapat membezakan formula daripada nilai tetap. Kembalikan titik kedua:
+
+```rust,ignore
+    assert_eq!(denda(10), 200); // jauh dari sempadan: formula, bukan nilai tetap
+```
+
+Dua lagi yang hidup:
+
+| Tukar | Kepada | Bunuh dengan |
+|---|---|---|
+| `map_err(\|_\| Ralat::BukanNombor)` | `map_err(\|_\| Ralat::Kosong)` | `assert_eq!(baca_hari("tiga"), Err(Ralat::BukanNombor));` |
+| `hari_lewat > 0` | `hari_lewat != 0` | tidak boleh dibunuh |
+
+Yang terakhir ialah *mutan setara*. `hari_lewat` ialah `u32`, jadi kedua-dua syarat itu sama untuk setiap nilai. Ia bukan lubang dalam ujian anda, dan anda boleh mengabaikannya.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Keputusan kami: ikut susunan asal senarai. Orang yang lebih awal dalam senarai tidak dianiaya oleh ejaan namanya, dan `sort_by_key` sudah melakukannya, kerana ia *stable*: item yang sama kuncinya tidak bertukar tempat.
+
+```rust,ignore
+/// `n` peminjam yang paling lewat, yang paling lama dahulu.
+/// Jika sama lewat, yang lebih awal dalam `senarai` didahulukan.
+```
+
+```rust,ignore
+#[test]
+fn sama_lewat_ikut_susunan_asal() {
+    let senarai = [peminjam("zaki", 9), peminjam("aina", 9), peminjam("mei", 9)];
+    assert_eq!(paling_lewat(&senarai, 2), [peminjam("zaki", 9), peminjam("aina", 9)]);
+}
+```
+
+Nama itu sengaja **tidak** mengikut abjad. Jika tidak, ujian ini juga lulus bagi kod yang menyusun mengikut nama.
+
+Kodnya tidak berubah, tetapi janji itu kini boleh pecah dengan jelas. Contohnya, `sort_by_key(|p| p.hari_lewat)` diikuti `susun.reverse()` memberi susunan hari yang betul, tetapi menterbalikkan orang yang sama lewat. Ujian ini menangkapnya.
+
+Had ujian ini: menukar `sort_by_key` kepada `sort_unstable_by_key` **tidak** menjadikannya merah. Bagi senarai pendek, kedua-duanya memberi hasil yang sama. Di komputer kami bezanya muncul pada 50 orang, tetapi belum pada 30. Untuk menangkapnya, uji senarai 100 orang dengan beberapa hari yang berulang.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`cargo add --dev proptest`, kemudian di dalam `mod tests`:
+
+```rust,ignore
+use proptest::prelude::*;
+
+proptest! {
+    #[test]
+    fn paling_lewat_sentiasa_betul(hari in prop::collection::vec(0u32..6, 0..12), n in 0usize..15) {
+        // nama unik, supaya setiap orang boleh dikenali
+        let senarai: Vec<_> = hari.iter().enumerate().map(|(i, &h)| peminjam(&format!("p{i}"), h)).collect();
+
+        let atas = paling_lewat(&senarai, n);
+
+        prop_assert!(atas.windows(2).all(|dua| dua[0].hari_lewat >= dua[1].hari_lewat));
+        prop_assert_eq!(atas.len(), n.min(senarai.len()));
+
+        let tertinggal: Vec<_> = senarai.iter().filter(|p| !atas.contains(p)).collect();
+        let paling_kurang = atas.last().map_or(u32::MAX, |p| p.hari_lewat);
+        prop_assert!(tertinggal.iter().all(|p| p.hari_lewat <= paling_kurang));
+        prop_assert_eq!(tertinggal.len() + atas.len(), senarai.len());
+    }
+}
+```
+
+Dua perkara lebih ketat daripada soalan:
+
+- **"`n` atau kurang" terlalu longgar.** Fungsi yang sentiasa memulangkan `vec![]` memenuhinya, dan memenuhi dua sifat yang lain juga. Panjang yang tepat ialah `n.min(senarai.len())`.
+- **Baris terakhir** memastikan setiap orang dikira sekali. Tanpanya, fungsi yang mengulang orang paling lewat `n` kali akan lulus.
+
+`0u32..6` sengaja sempit, supaya banyak orang mempunyai hari yang sama. Dengan julat `u32` penuh, kes seri hampir tidak pernah muncul.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+/// Sehingga 3 hari lewat: percuma. Lebih daripada itu: 20 sen bagi setiap hari lewat,
+/// termasuk tiga hari pertama.
+///
+/// ```
+/// use pulangan::denda;
+///
+/// assert_eq!(denda(3), 0);  // hari terakhir yang percuma
+/// assert_eq!(denda(4), 80); // 4 hari × 20 sen, bukan 1 hari
+/// ```
+pub fn denda(hari: u32) -> u32 {
+```
+
+```text
+   Doc-tests pulangan
+running 1 test
+test src\lib.rs - denda (line 33) ... ok
+```
+
+"Termasuk tiga hari pertama" mudah disalah baca. Nombor 80 menjelaskannya, dan `cargo test` memastikan ia kekal benar. Ingat bahawa `cargo test --all-targets` [melangkau doc test](#bahagian-8-doc-tests-).
+
+</details>
 
 ---
 

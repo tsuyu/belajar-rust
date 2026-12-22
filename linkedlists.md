@@ -1,7 +1,7 @@
 # 🔗 Linked List: Bina untuk Belajar, Jarang untuk Guna
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Vector](vector.md), [HashMap](hashmap.md)
 >
@@ -1070,6 +1070,243 @@ Untuk kerja sebenar, guna crate `lru`. Anda kini tahu apa yang dibuat di dalamny
 3. Idea yang sama mengesan bulatan (algoritma Floyd). Untuk `fn berpusing(selepas: &[Option<usize>], mula: usize) -> bool`, tulis tanpa `HashSet`. Bandingkan dengan cara dalam [HashSet](hashsets.md).
 4. Gabungkan dua `Senarai` yang sudah tersusun menjadi satu, dengan memindahkan nod. Tiada `Box::new`.
 5. Semak kurungan yang seimbang, `"{[()]}"`, dengan sebuah stack. Tulis dengan `Vec<char>`, bukan `Senarai`, dan perhatikan betapa pendeknya.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Dengan medan baru `kosong: Vec<usize>` dalam `Cache`:
+
+```rust,ignore
+    /// Buang satu kunci, dan pulangkan nilainya.
+    fn buang(&mut self, kunci: &str) -> Option<u32> {
+        let i = self.lokasi.remove(kunci)?;
+        self.tanggal(i);
+        self.kosong.push(i);
+        Some(self.nod[i].nilai)
+    }
+```
+
+Dalam `simpan`, sebelum `if self.nod.len() < self.had`:
+
+```rust,ignore
+        if let Some(i) = self.kosong.pop() {
+            self.nod[i].kunci = kunci.to_string();
+            self.nod[i].nilai = nilai;
+            self.lokasi.insert(kunci.to_string(), i);
+            self.letak_depan(i);
+            return None;
+        }
+```
+
+```rust,ignore
+    #[test]
+    fn slot_kosong_digunakan_dahulu() {
+        let mut c = penuh();
+        assert_eq!(c.buang("b"), Some(2)); // di tengah
+        assert_eq!(c.buang("b"), None);
+        assert_eq!((c.susunan(), c.terbalik()), (vec!["c", "a"], vec!["a", "c"]));
+        assert_eq!(c.simpan("d", 4), None); // ada ruang: tiada yang dibuang
+        assert_eq!(c.nod.len(), 3); // Vec tidak membesar
+        assert_eq!(c.simpan("e", 5), Some("a".to_string())); // penuh semula
+    }
+```
+
+"Penuh" kini bermaksud **tiada slot kosong dan** `nod.len()` sudah mencapai had. Susunan semakan itu sendiri yang menyatakannya. Tanpa blok baru, `nod.len()` kekal 3 selepas `buang`, dan `simpan("d", 4)` membuang `a` walaupun cache ada ruang.
+
+Jangan panggil `self.nod.remove(i)`. Ia menggerakkan semua nod selepasnya, dan setiap index dalam `sebelum`, `selepas` dan `lokasi` menjadi basi.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Dengan `Senarai` daripada [Bab 2](#bab-2-berjalan-):
+
+```rust
+# struct Nod {
+#     nilai: i32,
+#     seterusnya: Option<Box<Nod>>,
+# }
+#
+# #[derive(Default)]
+# struct Senarai {
+#     kepala: Option<Box<Nod>>,
+# }
+#
+# impl Senarai {
+#     fn tolak(&mut self, nilai: i32) {
+#         let lama = self.kepala.take();
+#         self.kepala = Some(Box::new(Nod { nilai, seterusnya: lama }));
+#     }
+# }
+#
+impl Senarai {
+    /// Nod tengah. Jika bilangannya genap, yang kedua daripada dua di tengah.
+    fn tengah(&self) -> Option<i32> {
+        let mut perlahan = self.kepala.as_deref();
+        let mut laju = self.kepala.as_deref();
+        while let Some(satu) = laju
+            && let Some(dua) = satu.seterusnya.as_deref()
+        {
+            laju = dua.seterusnya.as_deref();
+            perlahan = perlahan.and_then(|nod| nod.seterusnya.as_deref());
+        }
+        perlahan.map(|nod| nod.nilai)
+    }
+}
+
+fn main() {
+    for (bilangan, jangka) in [(0, None), (1, Some(1)), (2, Some(2)), (5, Some(3))] {
+        let mut s = Senarai::default();
+        for n in (1..=bilangan).rev() {
+            s.tolak(n); // 1, 2, 3 ... dari depan
+        }
+        assert_eq!(s.tengah(), jangka, "{bilangan} nod");
+    }
+}
+```
+
+Apabila `laju` sampai ke hujung, `perlahan` sudah berjalan separuh. Dua penunjuk boleh memegang senarai yang sama kerana kedua-duanya hanya **membaca**. Dengan `as_deref_mut()`, compiler menolaknya. Dalam `Vec`, semua ini ialah `v.get(v.len() / 2)`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+fn berpusing(selepas: &[Option<usize>], mula: usize) -> bool {
+    let (mut perlahan, mut laju) = (mula, mula);
+    while let Some(satu) = selepas[laju]
+        && let Some(dua) = selepas[satu]
+        && let Some(p) = selepas[perlahan]
+    {
+        laju = dua;
+        perlahan = p;
+        if laju == perlahan {
+            return true;
+        }
+    }
+    false // laju sampai ke hujung
+}
+
+fn main() {
+    let lurus = [Some(1), Some(2), None];
+    let ekor = [Some(1), Some(2), Some(3), Some(1)]; // 0 → 1 → 2 → 3 → 1 ...
+    assert!(!berpusing(&lurus, 0));
+    assert!(berpusing(&ekor, 0));
+    assert!(berpusing(&[Some(0)], 0)); // menunjuk kepada diri sendiri
+}
+```
+
+Di dalam bulatan, jarak antara `laju` dan `perlahan` berkurang satu pada setiap pusingan, jadi `laju` tidak boleh melompatinya. Bandingkan **selepas** bergerak: pada permulaan kedua-duanya memang di tempat yang sama.
+
+| | `HashSet` ([HashSet](hashsets.md#bab-4-sudah-pernah-nampak-)) | Floyd |
+|---|---|---|
+| ingatan | satu entri bagi setiap nod yang dilawati | dua nombor |
+| jawapan | ya atau tidak, **dan** di mana | ya atau tidak |
+
+Untuk pautan halaman atau kategori, `HashSet` lebih berguna, kerana seseorang perlu tahu di mana hendak membaikinya. Floyd berbaloi apabila rantai itu terlalu panjang untuk direkodkan.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+# struct Nod {
+#     nilai: i32,
+#     seterusnya: Option<Box<Nod>>,
+# }
+#
+# #[derive(Default)]
+# struct Senarai {
+#     kepala: Option<Box<Nod>>,
+# }
+#
+# impl Senarai {
+#     fn tolak(&mut self, nilai: i32) {
+#         let lama = self.kepala.take();
+#         self.kepala = Some(Box::new(Nod { nilai, seterusnya: lama }));
+#     }
+#
+#     fn semua(&self) -> Vec<i32> {
+#         let mut v = Vec::new();
+#         let mut kini = self.kepala.as_deref();
+#         while let Some(nod) = kini {
+#             v.push(nod.nilai);
+#             kini = nod.seterusnya.as_deref();
+#         }
+#         v
+#     }
+# }
+#
+fn gabung(mut x: Senarai, mut y: Senarai) -> Senarai {
+    let (mut a, mut b) = (x.kepala.take(), y.kepala.take());
+    let mut hasil = Senarai::default();
+    let mut hujung = &mut hasil.kepala; // pautan kosong di hujung `hasil`
+    while let (Some(p), Some(q)) = (&a, &b) {
+        let sumber = if p.nilai <= q.nilai { &mut a } else { &mut b };
+        if let Some(mut nod) = sumber.take() {
+            *sumber = nod.seterusnya.take();
+            hujung = &mut hujung.insert(nod).seterusnya;
+        }
+    }
+    *hujung = a.or(b); // baki satu senarai, disambung sekali gus
+    hasil
+}
+
+fn senarai(tersusun: &[i32]) -> Senarai {
+    let mut s = Senarai::default();
+    for n in tersusun.iter().rev() {
+        s.tolak(*n);
+    }
+    s
+}
+
+fn main() {
+    let s = gabung(senarai(&[1, 4, 4, 9]), senarai(&[2, 4]));
+    assert_eq!(s.semua(), [1, 2, 4, 4, 4, 9]);
+    assert_eq!(gabung(senarai(&[]), senarai(&[7])).semua(), [7]);
+    assert_eq!(gabung(senarai(&[]), senarai(&[])).semua(), []);
+}
+```
+
+`hujung` ialah cara ketiga dalam jadual [Bab 2](#bab-2-berjalan-): ia memegang **pautan**, bukan nod, jadi nod pertama tidak perlu kes khas. Setiap `take()` memindahkan pemilikan `Box`, dan nod itu kekal di alamat heap yang sama.
+
+`<=` dan bukan `<`: jika nilainya sama, nod daripada senarai pertama didahulukan, seperti `sort` yang stabil. `x.kepala.take()`, bukan `x.kepala`, supaya ia masih compile dengan `Drop` daripada [Bab 3](#bab-3-buang-dengan-gelung-).
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+fn seimbang(teks: &str) -> bool {
+    let mut stack: Vec<char> = Vec::new(); // penutup yang masih ditunggu
+    for c in teks.chars() {
+        match c {
+            '(' => stack.push(')'),
+            '[' => stack.push(']'),
+            '{' => stack.push('}'),
+            ')' | ']' | '}' if stack.pop() != Some(c) => return false,
+            _ => {}
+        }
+    }
+    stack.is_empty()
+}
+
+fn main() {
+    for baik in ["", "{[()]}", "f(a[0]) { }"] {
+        assert!(seimbang(baik), "{baik}");
+    }
+    for rosak in ["([)]", "(", ")", "(]"] {
+        assert!(!seimbang(rosak), "{rosak}");
+    }
+}
+```
+
+Simpan **penutup yang ditunggu**, bukan pembukanya. Penutup kemudian hanya perlu dibandingkan dengan yang di atas. Dua kes yang sering terlupa: `")"`, apabila `pop()` memberi `None`, dan `"("`, yang hanya ditangkap oleh `is_empty()` di hujung.
+
+`push`, `pop` dan `is_empty` sudah ada dalam `Vec`. Dengan `Senarai`, anda menulis ketiga-tiganya dahulu, dan setiap kurungan memerlukan satu peruntukan heap.
+
+</details>
 
 ---
 

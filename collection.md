@@ -1,7 +1,7 @@
 # 🧺 Collections: Pilih Bekas yang Betul
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Ownership](ownership.md), [Struct & Enum](struct_enum.md)
 >
@@ -976,6 +976,128 @@ nama: ["Beras", "Gula", "Sabun"]
 3. Tambah kategori: `BTreeMap<String, BTreeSet<u32>>`. Adakah anda benar-benar memerlukannya, atau cukup dengan menapis `produk` apabila diminta?
 4. Cari semua nama yang bermula dengan "Be" menggunakan `range`, bukan dengan menyemak semua nama. (Mulakan pada `String::from("Be")`, dan
    berhenti pada nama pertama yang tidak `starts_with("Be")`.)
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+    fn buang(&mut self, nama: &str) -> Result<(), String> {
+        let id = self.cari(nama)?;
+        if let Some(p) = self.produk.remove(&id) {
+            self.ikut_stok.remove(&(p.stok, id));
+        }
+        self.ikut_nama.remove(nama);
+        Ok(())
+    }
+```
+
+Dengan id 1, 2 dan 3, buang id 1. Kini `len() + 1` ialah 3, dan produk baru **menimpa** produk 3 yang masih dijual. Nama lama masih menunjuk ke id 3, jadi menjual Gula akan menolak stok Milo. Simpan nombor yang hanya naik, sebagai medan baru `id_terakhir: u32`, dan gunakannya dalam `tambah`:
+
+```rust,ignore
+        self.id_terakhir += 1;
+        let id = self.id_terakhir;
+```
+
+```rust,ignore
+    #[test]
+    fn id_tidak_digunakan_semula() {
+        let mut k = kedai(&[("Teh", 1), ("Kopi", 2), ("Gula", 3)]);
+        k.buang("Teh").unwrap();
+        assert_eq!(k.tambah("Milo", 100, 9), Ok(4));
+        assert_eq!(k.stok_rendah(99), [("Kopi", 2), ("Gula", 3), ("Milo", 9)]);
+        k.buang("Milo").unwrap();
+        assert_eq!(k.tambah("Susu", 100, 5), Ok(5)); // bukan 4
+    }
+```
+
+"Kunci terakhir tambah satu" juga nampak betul, tetapi Susu akan mendapat id 4. Resit lama yang menyebut produk 4 kini menunjuk ke barang yang lain. `AUTO_INCREMENT` dalam database ialah pembilang yang sama.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Dalam `mod tests`:
+
+```rust,ignore
+    /// Bina semula kedua-dua indeks daripada `produk`, dan bandingkan.
+    fn semak(k: &Kedai) {
+        let nama: BTreeMap<String, u32> = k.produk.iter().map(|(id, p)| (p.nama.clone(), *id)).collect();
+        let stok: BTreeSet<(u32, u32)> = k.produk.iter().map(|(id, p)| (p.stok, *id)).collect();
+        assert_eq!(k.ikut_nama, nama);
+        assert_eq!(k.ikut_stok, stok);
+        assert_eq!(nama.len(), k.produk.len(), "dua produk dengan nama yang sama");
+    }
+
+    #[test]
+    fn indeks_sentiasa_sepadan() {
+        let mut k = Kedai::default();
+        for (nama, stok) in [("Teh", 5), ("Kopi", 0), ("Teh", 9)] {
+            let _ = k.tambah(nama, 100, stok);
+            semak(&k);
+        }
+        for kuantiti in [2, 99, 3] {
+            let _ = k.jual("Teh", kuantiti);
+            semak(&k);
+        }
+        k.restok("Kopi", 4).unwrap();
+        semak(&k);
+    }
+```
+
+Operasi yang **ditolak** pun disemak, kerana ia tidak boleh meninggalkan separuh perubahan. Uji ujian itu juga: letak semula `tambah`, `jual` atau `restok` daripada kod permulaan ke dalam penyelesaian, satu demi satu. Setiap satu menggagalkannya.
+
+Baris `len` itu perlu. Dengan dua "Teh" dalam `produk`, peta yang dibina semula juga hanya menyimpan yang terakhir. Kedua-dua peta kelihatan sama, sedangkan satu produk sudah tidak boleh dicari.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tapis dahulu. Tambah `kategori: String` pada `Produk`, dan:
+
+```rust,ignore
+    fn dalam_kategori(&self, kategori: &str) -> Vec<&str> {
+        self.produk.values().filter(|p| p.kategori == kategori).map(|p| p.nama.as_str()).collect()
+    }
+```
+
+Untuk 10,000 produk dalam 20 kategori, ia mengambil 36 µs di komputer kami (release). Tiada pelanggan yang akan menyedarinya. Indeks pula mesti dikemas kini dalam `tambah`, `buang` dan apa-apa yang menukar kategori, dan satu tempat yang terlupa sudah cukup untuk memberi jawapan yang salah.
+
+Tambah indeks itu hanya jika anda **mengukur** masalahnya, contohnya beratus-ratus carian sesaat pada katalog yang besar. Ketika itu:
+
+- `ikut_kategori` ialah indeks ketiga, bukan kebenaran. `kategori` dalam `Produk` kekal.
+- Buang set yang menjadi kosong. Jika tidak, senarai kategori memaparkan kategori tanpa barang.
+- Tambah satu baris perbandingan pada `semak` dalam jawapan 2.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+    /// Semua nama yang bermula dengan `awalan`, mengikut abjad.
+    fn bermula_dengan(&self, awalan: &str) -> Vec<&str> {
+        self.ikut_nama
+            .range(awalan.to_string()..)
+            .map(|(nama, _)| nama.as_str())
+            .take_while(|nama| nama.starts_with(awalan))
+            .collect()
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn cari_ikut_awalan() {
+        let k = kedai(&[("Bihun", 1), ("Betik", 1), ("Bawang", 1), ("Beras", 1), ("beras", 1), ("Be", 1)]);
+        assert_eq!(k.bermula_dengan("Be"), ["Be", "Beras", "Betik"]);
+        assert_eq!(k.bermula_dengan("Z"), Vec::<&str>::new());
+    }
+```
+
+Dalam susunan abjad, semua nama dengan awalan yang sama duduk bersebelahan, dan awalan itu sendiri ialah yang paling awal. Jadi `range` terus ke situ, dan `take_while` berhenti pada nama pertama yang tidak sepadan. `filter` memberi hasil yang sama, tetapi ia berjalan sehingga hujung peta.
+
+`beras` tidak dijumpai: huruf besar dan kecil ialah kunci yang berbeza. Untuk carian pengguna, simpan nama dalam huruf kecil sebagai kunci indeks, dan nama asal dalam `Produk`.
+
+</details>
 
 ---
 

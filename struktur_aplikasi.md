@@ -1,7 +1,7 @@
 # 🏗️ Struktur Aplikasi: Satu Peraturan, Dua Pintu
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Modules & Struktur Projek](modules_project_structure.md), [Axum Guide](axum_guide.md)
 >
@@ -1235,6 +1235,272 @@ mod import {
 3. Gantikan `Vec` dengan SQLite. Fail mana yang berubah?
 4. Import kini menyimpan baris yang baik dan melangkau yang buruk. Tambah mod "semua atau tiada".
 5. Ambil satu projek PHP lama anda. Lukis pintunya. Berapa kali setiap peraturan ditulis?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```text
+bilik/
+├── Cargo.toml                default-run = "bilik"
+└── src/
+    ├── main.rs               bilik::run().await
+    ├── lib.rs                AppState, run()
+    ├── models.rs             Tempahan
+    ├── error.rs              Ralat dan Display-nya. Tiada axum
+    ├── storan.rs             Storan
+    ├── services/mod.rs       pub mod tempahan;
+    ├── services/tempahan.rs  mod perkhidmatan
+    ├── handlers/mod.rs       mod tempahan; impl IntoResponse, router
+    ├── handlers/tempahan.rs  satu handler
+    └── bin/import.rs         pintu kedua
+```
+
+Kebanyakannya salin dan tampal, dengan `pub` dan `use crate::…`. Dua fail memerlukan pemikiran:
+
+```rust,ignore
+// src/lib.rs
+pub mod error;
+mod handlers;
+pub mod models;
+pub mod services;
+mod storan; // tanpa pub
+
+pub use handlers::router;
+use std::sync::{Arc, Mutex};
+
+/// Pintu boleh memegangnya, tetapi tidak boleh melihat ke dalam.
+#[derive(Clone, Default)]
+pub struct AppState {
+    storan: Arc<Mutex<storan::Storan>>,
+}
+
+pub async fn run() -> std::io::Result<()> {
+    let pendengar = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+    axum::serve(pendengar, router(AppState::default())).await
+}
+```
+
+```rust,ignore
+// src/bin/import.rs
+use bilik::{AppState, models::Tempahan, services::tempahan};
+
+fn urai(baris: &str) -> Result<Tempahan, String> {
+    let medan: Vec<&str> = baris.split(',').collect();
+    let [bilik, mula, tamat] = medan[..] else {
+        return Err("perlu tiga medan".into());
+    };
+    let (Ok(mula), Ok(tamat)) = (mula.parse(), tamat.parse()) else {
+        return Err("jam bukan nombor".into());
+    };
+    Ok(Tempahan { bilik: bilik.into(), mula, tamat })
+}
+
+fn main() -> std::io::Result<()> {
+    let state = AppState::default();
+    for (i, baris) in std::io::stdin().lines().enumerate() {
+        let hasil = urai(&baris?).and_then(|t| tempahan::tempah(&state, t).map_err(|e| e.to_string()));
+        if let Err(e) = hasil {
+            eprintln!("baris {}: {e}", i + 1);
+        }
+    }
+    Ok(())
+}
+```
+
+`services::tempahan::tempah` kini menerima `&AppState`, dan mengunci `state.storan`. `mod storan;` sahaja tidak mencukupi. Jika medan itu `pub`, import masih boleh memanggil `state.storan.lock().unwrap().simpan(…)`, walaupun ia tidak boleh menyebut nama `Storan`. Dengan medan peribadi, kedua-dua jalan ditutup:
+
+```text
+error[E0603]: module `storan` is private
+error[E0616]: field `storan` of struct `AppState` is private
+```
+
+- Semakan makmal yang membaca `senarai` atau menetapkan `rosak` menjadi ujian **di dalam** crate, dalam `services/tempahan.rs` dan `handlers/mod.rs`. Selebihnya boleh duduk dalam `tests/`.
+- Import dan pelayan ialah dua **proses**. Setiap satu mempunyai `Vec` sendiri, jadi tempahan yang diimport hilang apabila import tamat. Jawapan 3 membetulkannya.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Keputusan kami: pemilik tempahan, atau pentadbir. Peraturan itu tinggal dalam `services`, kerana kedua-dua pintu melaluinya. Di atas jawapan 1:
+
+```rust,ignore
+// src/models.rs: siapa yang meminta. Diisi oleh pintu, tidak pernah oleh JSON
+#[derive(Clone, Debug)]
+pub struct Pelaku {
+    pub nama: String,
+    pub pentadbir: bool,
+}
+```
+
+Tambah `#[serde(skip)] pub oleh: String` pada `Tempahan`. `tempah` menerima `&Pelaku`, dan menulis `t.oleh = pelaku.nama.clone()` sendiri. Import menggunakan `Pelaku` bernama `import`. Tanpa `skip`, sesiapa boleh menempah atas nama orang lain dengan `{"oleh":"bos"}`.
+
+```rust,ignore
+// src/services/tempahan.rs
+pub fn batal(state: &AppState, pelaku: &Pelaku, bilik: &str, mula: u8) -> Result<(), Ralat> {
+    let mut storan = state.storan.lock().unwrap(); // semak dan buang di bawah satu kunci
+    let i = storan.senarai.iter().position(|t| t.bilik == bilik && t.mula == mula).ok_or(Ralat::TiadaTempahan)?;
+    if storan.senarai[i].oleh != pelaku.nama && !pelaku.pentadbir {
+        return Err(Ralat::TidakDibenarkan);
+    }
+    storan.senarai.remove(i);
+    Ok(())
+}
+```
+
+```rust,ignore
+// src/handlers/tempahan.rs, untuk .route("/tempahan/{bilik}/{mula}", delete(tempahan::batal))
+pub async fn batal(
+    State(s): State<AppState>,
+    Extension(pelaku): Extension<Pelaku>,
+    Path((bilik, mula)): Path<(String, u8)>,
+) -> Result<StatusCode, Ralat> {
+    services::tempahan::batal(&s, &pelaku, &bilik, mula)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+```
+
+Tambah `TiadaTempahan` dan `TidakDibenarkan` pada `Ralat`. Compiler kemudian membawa anda ke dua `match`: `Display`, dan status dalam `handlers/mod.rs` (404 dan 403). Handler `tempah` yang lama juga menerima `Extension<Pelaku>` sekarang.
+
+Pintu menjawab "siapa ini?", dan `services` menjawab "bolehkah dia?":
+
+- **HTTP:** `Pelaku` dimasukkan oleh middleware yang sudah mengesahkan [sesi](session_management.md), bukan daripada badan permintaan atau header biasa. Jika middleware itu terlupa dipasang, `Extension` memberi 500. Pintu itu gagal dalam keadaan tertutup.
+- **CLI:** `src/bin/batal.rs` membina `Pelaku { nama: "cli".into(), pentadbir: true }`. Sesiapa yang boleh menjalankannya di pelayan sudah boleh membuka pangkalan data. Ia hanya berguna selepas jawapan 3, apabila storan dikongsi antara proses.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Di atas jawapan 1, dengan `cargo add sqlx --features sqlite,runtime-tokio`:
+
+| Fail | Perubahan |
+|---|---|
+| `storan.rs` | ditulis semula: SQL |
+| `migrations/0001_tempahan.sql` | baharu |
+| `lib.rs`, `main.rs` | `AppState` memegang `SqlitePool`, tiada lagi `Default`; `run()` membukanya dan menjalankan migrasi, jadi jenis ralatnya berubah |
+| `error.rs` | `impl From<sqlx::Error> for Ralat` |
+| `services/tempahan.rs` | `async`, dan `lock()` menjadi transaksi. **Peraturan masa tidak berubah** |
+| `handlers/tempahan.rs` | satu `.await` |
+| `bin/import.rs` | `#[tokio::main]`, buka pangkalan data, dan `match` menggantikan `and_then` kerana closure biasa tidak boleh `.await` |
+| `models.rs`, `handlers/mod.rs` | tiada |
+
+```rust,ignore
+// src/storan.rs
+use crate::models::Tempahan;
+use sqlx::SqliteConnection;
+
+pub async fn bertindih(db: &mut SqliteConnection, t: &Tempahan) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM tempahan WHERE bilik = ? AND mula < ? AND ? < tamat)")
+        .bind(&t.bilik)
+        .bind(t.tamat)
+        .bind(t.mula)
+        .fetch_one(db)
+        .await
+}
+
+pub async fn simpan(db: &mut SqliteConnection, t: &Tempahan) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO tempahan (bilik, mula, tamat) VALUES (?, ?, ?)")
+        .bind(&t.bilik)
+        .bind(t.mula)
+        .bind(t.tamat)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+```
+
+Hujung `tempah`, selepas semakan masa:
+
+```rust,ignore
+    // Dahulu: storan.lock(). Kini kunci itu milik pangkalan data
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    if storan::bertindih(&mut tx, &t).await? {
+        return Err(Ralat::Bertindih); // drop menggulung balik
+    }
+    storan::simpan(&mut tx, &t).await?;
+    tx.commit().await?;
+    Ok(())
+```
+
+Harapan biasa ialah "hanya `storan` berubah". Itu benar bagi **SQL**, tetapi `async` merebak kepada setiap pemanggil, dan jaminan "tiada siapa mencelah" mesti dibina semula. `BEGIN IMMEDIATE` mengambil kunci penulis sebelum semakan. Kami menghantar lapan tempahan yang sama serentak, 50 kali: setiap kali, tepat satu berjaya.
+
+Kini import dan pelayan membuka fail yang sama, dan melihat tempahan yang sama.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+"Semua atau tiada" ialah peraturan, jadi ia tinggal dalam `services`. Di atas jawapan 1, asingkan bahagian yang memerlukan kunci yang **sudah** dipegang:
+
+```rust,ignore
+// src/services/tempahan.rs
+pub fn tempah(state: &AppState, t: Tempahan) -> Result<(), Ralat> {
+    satu(&mut state.storan.lock().unwrap(), t)
+}
+
+/// Semua disimpan, atau tiada langsung. `Err`: indeks dan sebab bagi setiap yang gagal.
+pub fn tempah_semua(state: &AppState, semua: Vec<Tempahan>) -> Result<(), Vec<(usize, Ralat)>> {
+    let mut storan = state.storan.lock().unwrap();
+    let asal = storan.senarai.len();
+    let hasil = semua.into_iter().map(|t| satu(&mut storan, t)).enumerate();
+    let gagal: Vec<_> = hasil.filter_map(|(i, r)| r.err().map(|e| (i, e))).collect();
+    if gagal.is_empty() {
+        return Ok(());
+    }
+    storan.senarai.truncate(asal); // buang apa yang sempat ditambah
+    Err(gagal)
+}
+
+fn satu(storan: &mut Storan, t: Tempahan) -> Result<(), Ralat> {
+    if t.mula < BUKA || t.tamat > TUTUP || t.mula >= t.tamat || t.tamat - t.mula > PALING_LAMA {
+        return Err(Ralat::MasaTidakSah);
+    }
+    if storan.senarai.iter().any(|x| x.bilik == t.bilik && x.mula < t.tamat && t.mula < x.tamat) {
+        return Err(Ralat::Bertindih);
+    }
+    storan.simpan(t).map_err(Ralat::Storan)
+}
+```
+
+- **Kunci dipegang sepanjang kerja.** Tanpa itu, orang lain boleh menempah di tengah-tengah, dan `truncate` memadam tempahan **mereka**.
+- **Jangan panggil `tempah` di dalam `tempah_semua`.** Ia mengunci `Mutex` yang sama sekali lagi, dan program tergantung atau panic.
+- Setiap baris disimpan dahulu, kemudian dibuang jika perlu. Dengan cara itu, dua baris yang bertindih **sesama sendiri** dalam fail turut ditemui, dan semua ralat dilaporkan sekali gus.
+
+Import membaca semua baris dahulu. Jika satu pun tidak boleh dibaca, ia melaporkannya dan berhenti sebelum memanggil `tempah_semua`. Pilih mod itu dengan satu bendera, seperti `--semua`. Selepas jawapan 3, `truncate` tidak diperlukan lagi: satu transaksi bagi semua baris, dan tiada `commit` jika ada yang gagal.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Mula daripada jadual, bukan daripada menu. Setiap fail yang **menulis** ke jadual itu ialah satu pintu, termasuk kerja cron dan skrip yang dijalankan dengan tangan:
+
+```bash
+grep -rlE '(INSERT INTO|UPDATE|DELETE FROM) staf' --include='*.php' .
+```
+
+Kemudian pilih satu peraturan, dan cari pintu yang tidak menyebutnya:
+
+```bash
+grep -rlE '(INSERT INTO|UPDATE|DELETE FROM) staf' --include='*.php' . | xargs grep -L '1700'
+```
+
+Kami mencubanya pada dua fail kecil yang meniru senario bab ini. Yang pertama memberi `simpan_staf.php` dan `cron_import.php`. Yang kedua memberi `cron_import.php` sahaja: pintu belakang itu. Lukis hasil anda sebagai jadual:
+
+| Peraturan | `simpan_staf.php` | `cron_import.php` |
+|---|---|---|
+| gaji minimum | baris 2 | **tiada** |
+
+Cara membaca jadual anda sendiri:
+
+- **Sel kosong** ialah pepijat yang mungkin sudah berlaku. Semak data dalam jadual itu, bukan kodnya sahaja.
+- **Dua sel dengan nilai berbeza**, seperti 1700 dan 1500, bermakna satu daripadanya sudah lapuk.
+- **Peraturan yang hanya ada dalam JavaScript** dikira sebagai tiada.
+
+`grep` hanya menemui apa yang anda terfikir untuk mencari. Peraturan yang ditulis sebagai `$gajiMin` atau disimpan dalam pangkalan data memerlukan pembacaan.
+
+Anda tidak perlu menunggu Rust. Satu fungsi PHP `daftar_staf()` yang dipanggil oleh kedua-dua fail sudah menutup pintu itu, dan ia kemudian menjadi `services::staf::daftar`.
+
+</details>
 
 ---
 

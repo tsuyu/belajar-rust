@@ -2174,6 +2174,279 @@ Cuba bina salah satu:
 4. **Async Job Queue** — mpsc channel, worker pool, priority queue dengan [BinaryHeap](binaryheap.md)
 5. **Health Checker** — check banyak URL serentak, laporan status, alerting
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Rangka: dua fail serentak, setiap keping dicuba semula, dan satu future lain mencetak kemajuan. "Pelayan" di sini palsu, jadi tiada rangkaian diperlukan.
+
+```rust
+use futures::stream::{self, StreamExt};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use tokio::time::{sleep, Duration};
+
+/// Pelayan palsu: 4 keping setiap fail. b.zip putus sekali, c.zip sentiasa gagal.
+async fn keping(fail: &str, k: u32, cubaan: u32) -> Result<(), String> {
+    sleep(Duration::from_millis(50)).await;
+    match fail {
+        "b.zip" if k == 2 && cubaan == 0 => Err("putus".into()),
+        "c.zip" => Err("404".into()),
+        _ => Ok(()),
+    }
+}
+
+async fn muat(fail: &str, siap: &AtomicU32) -> Result<(), String> {
+    for k in 0..4 {
+        let mut cubaan = 0;
+        while let Err(e) = keping(fail, k, cubaan).await {
+            cubaan += 1;
+            if cubaan == 3 {
+                return Err(e);
+            }
+            sleep(Duration::from_millis(100) * cubaan).await;
+        }
+        siap.fetch_add(1, Relaxed); // dikira selepas keping itu benar-benar siap
+    }
+    Ok(())
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let (fail, siap) = (["a.zip", "b.zip", "c.zip"], &AtomicU32::new(0));
+    let kerja = stream::iter(fail)
+        .map(|f| async move { (f, muat(f, siap).await) })
+        .buffer_unordered(2)
+        .collect::<Vec<_>>();
+    let bar = async {
+        loop {
+            sleep(Duration::from_millis(100)).await;
+            println!("{}/12 keping", siap.load(Relaxed));
+        }
+    };
+    let mut hasil = tokio::select! { h = kerja => h, _ = bar => unreachable!() };
+    hasil.sort();
+    assert_eq!(hasil, [("a.zip", Ok(())), ("b.zip", Ok(())), ("c.zip", Err("404".into()))]);
+}
+```
+
+**Seterusnya:** ganti `keping` dengan `bytes_stream()` daripada reqwest, tulis ke `nama.part`, dan tukar namanya hanya selepas semua siap. Jangan cuba semula 404.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Rangka: satu task bagi setiap klien, dan satu `broadcast` yang dikongsi.
+
+```rust
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast::{self, error::RecvError};
+
+async fn layan(mut strim: TcpStream, bilik: broadcast::Sender<String>) -> std::io::Result<()> {
+    let mut terima = bilik.subscribe(); // sebelum menyapa, supaya tiada mesej terlepas
+    let (baca, mut tulis) = strim.split();
+    let mut baris = BufReader::new(baca).lines();
+    tulis.write_all(b"selamat datang\n").await?;
+    loop {
+        tokio::select! {
+            b = baris.next_line() => match b? {
+                Some(teks) => { let _ = bilik.send(teks + "\n"); }
+                None => return Ok(()), // klien keluar
+            },
+            m = terima.recv() => match m {
+                Ok(teks) => tulis.write_all(teks.as_bytes()).await?,
+                Err(RecvError::Lagged(n)) => tulis.write_all(format!("({n} terlepas)\n").as_bytes()).await?,
+                Err(RecvError::Closed) => return Ok(()),
+            },
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let pendengar = TcpListener::bind("127.0.0.1:0").await?;
+    let alamat = pendengar.local_addr()?;
+    let (bilik, _) = broadcast::channel(64);
+    tokio::spawn(async move {
+        while let Ok((strim, _)) = pendengar.accept().await {
+            tokio::spawn(layan(strim, bilik.clone()));
+        }
+    });
+
+    let mut ali = BufReader::new(TcpStream::connect(alamat).await?).lines();
+    let mut mei = BufReader::new(TcpStream::connect(alamat).await?).lines();
+    for klien in [&mut ali, &mut mei] {
+        assert_eq!(klien.next_line().await?.as_deref(), Some("selamat datang"));
+    }
+    ali.get_mut().write_all(b"ali: salam\n").await?;
+    for klien in [&mut ali, &mut mei] {
+        assert_eq!(klien.next_line().await?.as_deref(), Some("ali: salam"));
+    }
+    Ok(())
+}
+```
+
+`next_line` boleh dibatalkan dengan selamat oleh `select!`: baris yang separuh tiba kekal dalam `baris`. `read_line` tidak menjamin itu.
+
+**Seterusnya:** nama panggilan, had panjang baris, dan had masa untuk `write_all`, supaya klien yang tidak membaca akhirnya diputuskan.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Rangka *token bucket*: `Semaphore` memegang token, dan satu task menambah satu token setiap selang.
+
+```rust
+use std::sync::Arc;
+use tokio::sync::Semaphore;
+use tokio::time::{interval, Duration, Instant};
+
+struct Pengehad(Arc<Semaphore>);
+
+impl Pengehad {
+    /// `sesaat` panggilan sesaat, dan boleh menyimpan sehingga `muatan` token.
+    fn baharu(sesaat: u32, muatan: usize) -> Self {
+        let token = Arc::new(Semaphore::new(muatan));
+        let t = Arc::downgrade(&token);
+        tokio::spawn(async move {
+            let mut jam = interval(Duration::from_secs(1) / sesaat);
+            jam.tick().await; // detik pertama serta-merta
+            loop {
+                jam.tick().await;
+                let Some(t) = t.upgrade() else { return }; // pengehad sudah dibuang
+                if t.available_permits() < muatan {
+                    t.add_permits(1);
+                }
+            }
+        });
+        Pengehad(token)
+    }
+
+    async fn tunggu(&self) {
+        self.0.acquire().await.unwrap().forget(); // token habis digunakan, bukan dipulangkan
+    }
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let (had, mula) = (Pengehad::baharu(10, 3), Instant::now());
+    let mut masa = Vec::new();
+    for _ in 0..6 {
+        had.tunggu().await;
+        masa.push(mula.elapsed().as_millis());
+    }
+    assert_eq!(masa, [0, 0, 0, 100, 200, 300]); // 3 serentak, kemudian 10 sesaat
+}
+```
+
+`forget` ialah perbezaan utamanya. Tanpanya, permit dipulangkan sebaik sahaja `tunggu` tamat, dan tiada had langsung. `Semaphore` biasa mengehadkan berapa banyak **serentak**; ini mengehadkan berapa banyak **sesaat**. API sebenar selalunya memerlukan kedua-duanya.
+
+**Seterusnya:** satu baldi bagi setiap pengguna. Untuk production, lihat crate `governor`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Rangka: satu pengagih memiliki heap, dan memulakan kerja hanya apabila ada pekerja yang kosong.
+
+```rust
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::{sleep, Duration};
+
+type Kerja = (u8, &'static str); // (keutamaan, nama)
+
+/// Pulangkan nama kerja mengikut susunan ia dimulakan.
+async fn pengagih(mut rx: mpsc::Receiver<Kerja>, pekerja: usize) -> Vec<&'static str> {
+    let (mut heap, mut jalan, mut dimulakan) = (BinaryHeap::new(), JoinSet::new(), Vec::new());
+    let (mut nombor, mut buka) = (0u64, true);
+    loop {
+        tokio::select! {
+            biased; // terima yang sudah menunggu dahulu, baru memilih
+            k = rx.recv(), if buka && heap.len() < 100 => match k {
+                Some((utama, nama)) => {
+                    nombor += 1;
+                    heap.push((utama, Reverse(nombor), nama)); // seri: yang awal dahulu
+                }
+                None => buka = false,
+            },
+            _ = async {}, if jalan.len() < pekerja && !heap.is_empty() => {
+                let Some((_, _, nama)) = heap.pop() else { continue };
+                dimulakan.push(nama);
+                jalan.spawn(sleep(Duration::from_millis(50))); // kerja sebenar di sini
+            }
+            Some(_) = jalan.join_next() => {} // seorang pekerja kosong semula
+            else => return dimulakan, // tiada penghantar, tiada baris, tiada yang berjalan
+        }
+    }
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let (tx, rx) = mpsc::channel(16);
+    for k in [(1, "laporan"), (5, "kod OTP"), (1, "surat berita"), (5, "amaran")] {
+        tx.send(k).await.unwrap();
+    }
+    drop(tx);
+    assert_eq!(pengagih(rx, 1).await, ["kod OTP", "amaran", "laporan", "surat berita"]);
+}
+```
+
+Jika pekerja membaca `mpsc` secara terus, keutamaan hilang: channel sentiasa memberi yang paling awal masuk. Had `heap.len() < 100` mengekalkan tekanan balik. Tanpanya, heap membesar tanpa had walaupun channel itu ada had.
+
+**Seterusnya:** kerja sebagai enum atau `Box<dyn …>`, `Err(e)` daripada `join_next` untuk kerja yang panic, dan cubaan semula dengan keutamaan yang lebih rendah.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Rangka: semua servis disemak serentak dengan had masa, dan amaran hanya apabila status **berubah**.
+
+```rust
+use futures::future::join_all;
+use std::collections::HashMap;
+use tokio::time::{interval, sleep, timeout, Duration};
+
+/// Semakan palsu: "api" mati pada pusingan 2 dan 3; "lapuk" tidak pernah menjawab.
+async fn semak(nama: &str, pusingan: u32) -> bool {
+    sleep(Duration::from_secs(if nama == "lapuk" { 60 } else { 1 })).await;
+    !(nama == "api" && (2..=3).contains(&pusingan))
+}
+
+async fn pantau(servis: &[&'static str], pusingan: u32) -> Vec<String> {
+    let mut hidup_dahulu: HashMap<&str, bool> = HashMap::new();
+    let mut amaran = Vec::new();
+    let mut jam = interval(Duration::from_secs(30));
+    for p in 1..=pusingan {
+        jam.tick().await;
+        let semakan = servis.iter().map(|&nama| async move {
+            let hidup = timeout(Duration::from_secs(3), semak(nama, p)).await.unwrap_or(false);
+            (nama, hidup)
+        });
+        for (nama, hidup) in join_all(semakan).await {
+            if hidup_dahulu.insert(nama, hidup).unwrap_or(true) != hidup {
+                amaran.push(format!("{p}: {nama} {}", if hidup { "PULIH" } else { "MATI" }));
+            }
+        }
+    }
+    amaran
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let amaran = pantau(&["web", "api", "lapuk"], 5).await;
+    assert_eq!(amaran, ["1: lapuk MATI", "2: api MATI", "4: api PULIH"]);
+}
+```
+
+`lapuk` mati selama lima pusingan, tetapi hanya memberi satu amaran. Amaran yang berulang setiap 30 saat akan diabaikan orang. Had masa 3 saat mesti lebih pendek daripada selang 30 saat, supaya satu servis yang tergantung tidak melambatkan pusingan seterusnya.
+
+**Seterusnya:** ganti `semak` dengan satu `reqwest::Client` yang dikongsi dan `error_for_status()`, dan beri amaran hanya selepas dua kegagalan berturut-turut.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

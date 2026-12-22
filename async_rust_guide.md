@@ -1855,9 +1855,223 @@ async fn kutip(mut set: JoinSet<u32>) -> (Vec<u32>, u32) {
 
 1. Tukar `bayar` supaya task-nya didaftarkan dalam `TaskTracker`, dan tunggu tracker itu sebelum `main` tamat.
 2. Tambah had masa keseluruhan kepada `semua_harga`: pulangkan apa yang sempat siap dalam 100 ms, dan senarai `id` yang tidak sempat.
-3. Tulis `cuba_semula(n, || async { … })` yang menerima closure async, dengan jeda 100, 200, 400 ms. Uji dengan jam palsu. (Bandingkan dengan [Retry dengan Backoff](async.md#retry-dengan-backoff).)
+3. Tulis `cuba_semula(n, async || { … })` yang menerima closure async, dengan jeda 100, 200, 400 ms. Uji dengan jam palsu. (Bandingkan dengan [Retry dengan Backoff](async.md#retry-dengan-backoff).)
 4. Tambah `sleep` pada `block_on` dalam Bab 1: satu thread yang tidur dan memanggil waker. Kemudian, jalankan **dua** future serentak dengannya.
 5. Tukar `flavor` makmal ini kepada `multi_thread`. Apa kata pengkompil atau Tokio tentang `start_paused`? Kenapa?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`TaskTracker` memerlukan satu ciri crate itu: `tokio-util = { version = "0.7", features = ["rt"] }`. Kemudian `use tokio_util::task::TaskTracker;`:
+
+```rust,ignore
+async fn bayar(kerja: &TaskTracker, log: Log, n: u32, lambat: u64) {
+    let tugas = kerja.spawn(async move {
+        catat(&log, format!("debit {n}"));
+        sleep(ms(lambat)).await; // pangkalan data
+        catat(&log, format!("rekod {n}"));
+    });
+    tugas.await.expect("task bayaran panik");
+}
+```
+
+Dalam `main`, cipta `let kerja = TaskTracker::new();`, hantar `&kerja` kepada `bayar`, dan ganti `sleep(ms(1000)).await;` dengan:
+
+```rust,ignore
+    kerja.close(); // tiada bayaran baharu selepas ini
+    kerja.wait().await;
+```
+
+- `sleep(1000 ms)` ialah tekaan. `wait` tahu bila bayaran terakhir siap: di sini, 300 ms selepas ia bermula.
+- `wait` menunggu dua perkara: tracker itu **ditutup**, dan kosong. Terlupa `close()`, dan program menunggu selama-lamanya.
+- Tanpa menunggu, runtime membuang semua task apabila `main` tamat, dan bayaran 2 kehilangan rekodnya semula.
+
+Dalam pelayan sebenar, bungkus `wait` dengan `timeout`. Pangkalan data yang tergantung tidak patut menghalang program daripada ditutup.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+/// Harga yang sempat siap dalam `had`, dan id yang tidak sempat. Paling banyak 3 serentak.
+async fn semua_harga_dalam(id: Vec<u32>, had: Duration) -> (Vec<(u32, u32)>, Vec<u32>) {
+    let tamat = Instant::now() + had;
+    let mut hasil = vec![None; id.len()];
+    let kerja = stream::iter(id.iter().copied().enumerate());
+    let mut siap = kerja.map(|(k, i)| async move { (k, harga(i).await) }).buffer_unordered(3);
+
+    while let Ok(Some((k, sen))) = timeout_at(tamat, siap.next()).await {
+        hasil[k] = Some(sen);
+    }
+    let sempat = id.iter().zip(&hasil).filter_map(|(&i, h)| Some((i, (*h)?))).collect();
+    let tidak = id.iter().zip(&hasil).filter(|(_, h)| h.is_none()).map(|(&i, _)| i).collect();
+    (sempat, tidak)
+}
+```
+
+Tambah `timeout_at` pada `use tokio::time`. Untuk `id` 1 hingga 9 dan 100 ms, id 1 hingga 6 sempat, dan `[7, 8, 9]` tidak.
+
+- `timeout(had, semua_harga(id))` tidak memadai. Apabila masa tamat, future itu dibuang **bersama** harga yang sudah siap di dalamnya. Sebab itu `hasil` berada di luar.
+- `timeout_at`, bukan `timeout`: hadnya satu saat yang tetap. `timeout(had, …)` dalam gelung memberi setiap item 100 ms yang baharu.
+- `buffer_unordered`, bukan `buffered`: item yang siap di belakang item yang perlahan akan tersekat, dan dikira tidak sempat. Susunan dipulihkan melalui `k`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use tokio::time::{sleep, Duration, Instant};
+
+/// Cuba sehingga `n` kali. Jeda 100, 200, 400 … ms di antaranya.
+async fn cuba_semula<T, E>(n: u32, mut kerja: impl AsyncFnMut() -> Result<T, E>) -> Result<T, E> {
+    let mut jeda = Duration::from_millis(100);
+    for _ in 1..n {
+        if let Ok(v) = kerja().await {
+            return Ok(v);
+        }
+        sleep(jeda).await;
+        jeda *= 2;
+    }
+    kerja().await // yang terakhir: ralatnya dipulangkan, tanpa jeda lagi
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let (mut kali, mula) = (0, Instant::now());
+    let hasil = cuba_semula(4, async || {
+        kali += 1;
+        if kali < 4 { Err("sibuk") } else { Ok(kali) }
+    });
+    assert_eq!(hasil.await, Ok(4));
+    assert_eq!(mula.elapsed(), Duration::from_millis(100 + 200 + 400));
+
+    let (mut kali, mula) = (0, Instant::now());
+    let hasil: Result<(), _> = cuba_semula(3, async || {
+        kali += 1;
+        Err(kali)
+    }).await;
+    assert_eq!((hasil, mula.elapsed()), (Err(3), Duration::from_millis(300)));
+}
+```
+
+Versi dalam bab Async menulis `F: FnMut(u32) -> Fut`. Bentuk itu tidak membenarkan future meminjam daripada closure, jadi `kali += 1` di dalamnya ditolak. Dengan `AsyncFnMut` dan `async ||`, pinjaman itu dibenarkan.
+
+Fungsi ini mencuba semula **setiap** ralat. Dalam kod sebenar, berhenti segera bagi ralat yang tidak akan sembuh, seperti 404 atau kata laluan salah.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`Loceng` dan `block_on` daripada Bab 1 tidak berubah (tanpa `println!`):
+
+```rust
+# use std::future::Future;
+# use std::pin::{pin, Pin};
+# use std::sync::{Arc, Mutex};
+# use std::task::{Context, Poll, Wake, Waker};
+# use std::thread::{self, Thread};
+# use std::time::{Duration, Instant};
+# struct Loceng(Thread);
+# impl Wake for Loceng {
+#     fn wake(self: Arc<Self>) {
+#         self.0.unpark();
+#     }
+# }
+# fn block_on<F: Future>(f: F) -> F::Output {
+#     let mut f = pin!(f);
+#     let waker = Waker::from(Arc::new(Loceng(thread::current())));
+#     let mut cx = Context::from_waker(&waker);
+#     loop {
+#         match f.as_mut().poll(&mut cx) {
+#             Poll::Ready(v) => return v,
+#             Poll::Pending => thread::park(),
+#         }
+#     }
+# }
+struct Tidur {
+    tempoh: Duration,
+    kongsi: Option<Arc<Mutex<(bool, Waker)>>>, // (sudah siap?, siapa mesti dibangunkan)
+}
+
+fn tidur(ms: u64) -> Tidur {
+    Tidur { tempoh: Duration::from_millis(ms), kongsi: None }
+}
+
+impl Future for Tidur {
+    type Output = ();
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if let Some(kongsi) = &self.kongsi {
+            let mut k = kongsi.lock().unwrap();
+            k.1.clone_from(cx.waker()); // sentiasa waker yang terkini
+            return if k.0 { Poll::Ready(()) } else { Poll::Pending };
+        }
+        // poll pertama: mulakan satu thread
+        let kongsi = Arc::new(Mutex::new((false, cx.waker().clone())));
+        self.kongsi = Some(Arc::clone(&kongsi));
+        let tempoh = self.tempoh;
+        thread::spawn(move || {
+            thread::sleep(tempoh);
+            let mut k = kongsi.lock().unwrap();
+            k.0 = true;
+            k.1.wake_by_ref();
+        });
+        Poll::Pending
+    }
+}
+
+/// Siap apabila kedua-duanya siap. Setiap poll bertanya kepada kedua-duanya.
+async fn dua(a: impl Future<Output = ()>, b: impl Future<Output = ()>) {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let (mut a_siap, mut b_siap) = (false, false);
+    std::future::poll_fn(|cx| {
+        a_siap = a_siap || a.as_mut().poll(cx).is_ready(); // yang sudah siap tidak di-poll lagi
+        b_siap = b_siap || b.as_mut().poll(cx).is_ready();
+        if a_siap && b_siap { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await
+}
+
+fn main() {
+    let mula = Instant::now();
+    block_on(dua(tidur(300), tidur(300)));
+    assert!(mula.elapsed() >= Duration::from_millis(300));
+    assert!(mula.elapsed() < Duration::from_millis(600)); // serentak, bukan 300 + 300
+}
+```
+
+`siap` dan waker berada di bawah **satu** kunci. Jika berasingan, thread itu boleh menandakan siap dan membunyikan waker lama tepat sebelum yang baharu disimpan, dan tiada siapa membangunkan executor.
+
+`dua` ialah `join!` versi kecil. Satu thread bagi setiap `sleep` terlalu mahal untuk kerja sebenar: Tokio menyimpan semua masa tidur dalam satu jam, dan hanya bangun untuk yang terawal.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Ia tidak compile:
+
+```text
+error: The `start_paused` option requires the `current_thread` runtime flavor. Use `#[tokio::main(flavor = "current_thread")]`
+```
+
+Jika anda membina runtime sendiri dengan `Builder::new_multi_thread()…start_paused(true)`, ia compile, dan panic semasa runtime dibina:
+
+```text
+`time::pause()` requires the `current_thread` Tokio runtime. This is the default Runtime used by `#[tokio::test].
+```
+
+Jam palsu melompat ke masa tidur yang seterusnya apabila **tiada kerja lagi** yang boleh dibuat. Dengan satu thread, soalan itu mudah dijawab. Dengan beberapa thread, satu thread mungkin sedang mengira sementara yang lain menganggur, jadi "tiada kerja" tidak lagi jelas, dan lompatan itu boleh melangkau masa yang masih digunakan.
+
+Buang `start_paused`, dan ia berjalan dengan masa sebenar. Di komputer kami, penyelesaian yang sama kini mendapat 4/6:
+
+```text
+[ ] denyut: 10 mesej, 5 denyut
+[ ] kumpulan: [[1, 2, 3], [4], [5, 6], [7], [8]]
+```
+
+Tiada bug baharu. Angka yang dijangka itu mengandaikan jam yang tepat, dan `sleep` sebenar sentiasa lewat sedikit. Hasil anda mungkin berbeza setiap kali. Sebab itu ujian masa menggunakan satu thread dan jam palsu, dan ujian untuk mencari race menggunakan `multi_thread` tanpa jam palsu.
+
+</details>
 
 ---
 

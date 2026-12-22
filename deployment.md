@@ -1,7 +1,7 @@
 # 🚀 Deployment, CI/CD & Troubleshooting Production
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Configuration Management](config_management.md), [Axum Guide](axum_guide.md), [Async/Await Asas](async.md)
 >
@@ -1025,6 +1025,151 @@ dengan sengaja, guna `drop(x)`.
 3. **Readiness sebenar.** Gantikan `AtomicBool` dengan `sqlx::query("SELECT 1")` ke pool DB,
    dengan timeout 2 saat.
 4. **Pipeline.** Tambah `ci.yml` (Bab 5) pada projek makmal dan pastikan ia lulus di GitHub.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Salin `isyarat_henti` daripada [Bab 2](#graceful-shutdown), dan ganti `tracing::info!` dengan `println!` kerana makmal ini tiada `tracing`. Panjangkan `/lambat` kepada 10 saat: 300 ms terlalu singkat untuk menekan Ctrl+C. Kemudian `main` menjadi pelayan biasa:
+
+```rust,ignore
+#[tokio::main]
+async fn main() {
+    let state = AppState { db_ok: Arc::new(AtomicBool::new(true)) };
+    let listener = TcpListener::bind("127.0.0.1:3000").await.unwrap();
+    println!("http://127.0.0.1:3000 (Ctrl+C untuk berhenti)");
+    axum::serve(listener, app(state)).with_graceful_shutdown(isyarat_henti()).await.unwrap();
+    println!("pelayan berhenti");
+}
+```
+
+Mulakan `curl http://127.0.0.1:3000/lambat` dalam terminal kedua, dan tekan Ctrl+C dalam terminal pertama. Semasa ia menunggu, cuba `curl http://127.0.0.1:3000/sihat` dalam terminal ketiga:
+
+```text
+terminal 1: isyarat henti diterima; menyelesaikan permintaan yang sedang berjalan
+terminal 3: curl: (7) Failed to connect to 127.0.0.1 …
+terminal 2: laporan siap
+terminal 1: pelayan berhenti
+```
+
+Sambungan baharu ditolak serta-merta. Permintaan lama tetap dijawab.
+
+Tekan Ctrl+C **dua kali** semasa menunggu, dan hasilnya bergantung pada sistem. Kami mencuba kedua-duanya:
+
+- **Windows:** proses mati serta-merta, dan `curl` mendapat `Connection was reset`.
+- **Linux:** tiada apa-apa berlaku. Tokio mengambil alih isyarat itu selama-lamanya, jadi permintaan yang tersangkut boleh menahan pelayan tanpa had, sehingga pengurus servis membunuhnya.
+
+Kedua-duanya bukan cara berhenti yang baik. Itulah sebab cabaran 2.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Di atas jawapan 1:
+
+```rust,ignore
+    let (henti_tx, henti_rx) = oneshot::channel::<()>();
+    let pelayan = tokio::spawn(
+        axum::serve(listener, app(state))
+            .with_graceful_shutdown(async move {
+                isyarat_henti().await;
+                henti_tx.send(()).ok();
+            })
+            .into_future(),
+    );
+
+    henti_rx.await.ok(); // tiada had di sini: pelayan boleh hidup berbulan-bulan
+    match tokio::time::timeout(Duration::from_secs(10), pelayan).await {
+        Ok(hasil) => {
+            hasil.unwrap().unwrap();
+            println!("semua permintaan selesai");
+        }
+        Err(_) => println!("10 saat tamat: permintaan yang tinggal diputuskan"),
+    }
+```
+
+**Jam mesti bermula pada isyarat, bukan pada permulaan.** Dalam makmal, `pelayan.await` berada selepas `henti_tx.send`, jadi `timeout` di situ sahaja sudah betul. Dalam pelayan sebenar, `timeout(10 s, pelayan)` tanpa `henti_rx` mematikan pelayan yang sihat sepuluh saat selepas ia bermula.
+
+`timeout` tidak membunuh task itu. Ia hanya berhenti menunggu. Permintaan yang tinggal diputuskan kerana `main` tamat dan Tokio menutup runtime. Kerja dalam `spawn_blocking` ialah pengecualian: runtime menunggunya. Jika anda menggunakannya, akhiri cabang `Err` dengan `std::process::exit(1)`.
+
+Pilih had yang lebih **pendek** daripada had pengurus servis (`TimeoutStopSec`, `--stopTimeout`). Lalai Servy ialah 5 saat, jadi 10 saat memerlukan `--stopTimeout` yang lebih panjang. Jika tidak, proses dibunuh dahulu, dan baris log itu tidak pernah ditulis.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+`cargo add sqlx --features mysql,runtime-tokio`. `AppState` kini `pool: MySqlPool`, dan:
+
+```rust,ignore
+async fn sedia(State(state): State<AppState>) -> (StatusCode, &'static str) {
+    let semak = sqlx::query("SELECT 1").execute(&state.pool);
+    let sebab = match tokio::time::timeout(Duration::from_secs(2), semak).await {
+        Ok(Ok(_)) => return (StatusCode::OK, "sedia"),
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => "tiada jawapan dalam 2 saat".to_string(),
+    };
+    eprintln!("/sedia: {sebab}"); // butiran ke log, bukan kepada pemanggil
+    (StatusCode::SERVICE_UNAVAILABLE, "DB tidak dapat dihubungi")
+}
+```
+
+Buat pool dengan `connect_lazy`, supaya aplikasi boleh bermula walaupun DB belum hidup. `/sihat` memberi 200, `/sedia` memberi 503, dan ia pulih sendiri apabila DB kembali.
+
+```rust,ignore
+let pool = sqlx::mysql::MySqlPoolOptions::new().connect_lazy(&database_url).expect("URL DB");
+```
+
+`timeout` membungkus **kedua-dua** langkah: mengambil sambungan daripada pool, dan menjalankan query. Kami mengukur tiga keadaan:
+
+| Keadaan | Tanpa `timeout` | Dengan `timeout` |
+|---|---|---|
+| pelayan DB tiada (sambungan ditolak) | 503 selepas 30 s | 503 selepas 2 s |
+| semua sambungan sedang digunakan | 503 selepas 30 s | 503 selepas 2 s |
+| pool sudah ditutup | 503 serta-merta | 503 serta-merta |
+
+30 saat itu ialah `acquire_timeout` lalai sqlx. Load balancer biasanya berputus asa jauh lebih awal, dan permintaan semakan mula bertimbun.
+
+Keadaan kedua mungkin mengejutkan: DB sihat, tetapi `/sedia` memberi 503. Itu jawapan yang betul. Instans yang tiada sambungan lagi tidak sepatutnya menerima lebih banyak trafik.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`ci.yml` itu ditulis untuk projek bernama `portal` yang mempunyai folder `static/`. Jalankan langkah yang sama di komputer anda dahulu:
+
+```bash
+cargo fmt --all            # tanpa --check: betulkan dahulu
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo build --release --locked
+```
+
+Pada kod makmal, kami menemui empat perkara:
+
+| Semak | Kenapa |
+|---|---|
+| `cargo fmt --all --check` **gagal** | baris panjang dalam makmal tidak mengikut rustfmt. `cargo fmt` sekali, kemudian commit |
+| `cargo test` lulus dengan `running 0 tests` | hijau, tetapi tidak menguji apa-apa. Tambah ujian di bawah |
+| `name = "portal"` dalam `Cargo.toml`, dan `static/` dengan sekurang-kurangnya satu fail | job `bina` menyalin `target/release/portal` dan `static`. Git tidak menyimpan folder kosong |
+| `Cargo.lock` di-commit | `--locked` gagal tanpanya |
+
+```rust,ignore
+#[tokio::test]
+async fn tidak_sedia_tanpa_db() {
+    let state = AppState { db_ok: Arc::new(AtomicBool::new(false)) };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let alamat = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, app(state)).into_future());
+    assert!(get_status(alamat, "/sedia").await.contains("503"));
+    assert!(get_status(alamat, "/sihat").await.contains("200")); // proses masih hidup
+}
+```
+
+Kemudian push ke branch baharu, buka pull request, dan lihat tab **Actions**. Bahagian ini hanya boleh dilihat di GitHub, dan kami tidak menjalankannya di sini. Semak bahawa `semak` hijau, kedua-dua job `bina` hijau, dan setiap satu mempunyai artifact.
+
+Akhir sekali, **rosakkan** sesuatu: tukar 503 kepada 200 dalam `sedia`, dan push. Pipeline yang tidak pernah anda lihat merah belum terbukti menjaga apa-apa.
+
+</details>
 
 ---
 

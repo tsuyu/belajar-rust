@@ -1,7 +1,7 @@
 # ⚡ Actix Web: Satu Program, Banyak App
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Async/Await Asas](async.md), [Serde (JSON/TOML)](serde.md)
 >
@@ -1040,6 +1040,212 @@ fn laluan(cfg: &mut ServiceConfig, kaunter: Data<Kaunter>) {
 3. Tambah middleware yang mencatat kaedah, laluan, status dan tempoh.
 4. Simpan tiket dalam SQLite dengan `sqlx`. Di mana kolam itu patut dibuat?
 5. Pindahkan makmal ini ke Axum. Tugasan mana yang hilang dengan sendirinya?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Pindahkan pemeriksa ke dalam `#[actix_web::test] async fn semak()`, bersama `use actix_web::test`. Kemudian tulis `main` yang baharu:
+
+```rust,ignore
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    let kaunter = Data::new(Kaunter::default()); // sekali, di luar kilang
+    actix_web::HttpServer::new(move || App::new().configure(|c| laluan(c, kaunter.clone())))
+        .bind("127.0.0.1:8080")?
+        .run()
+        .await
+}
+```
+
+Dalam terminal lain, ambil 50 tiket dengan 10 `curl` serentak, dan cetak hanya nombor yang **berulang**:
+
+```bash
+seq 50 | xargs -P 10 -I% curl -s -w '\n' -H 'content-type: application/json' \
+  -d '{"nama":"%"}' http://127.0.0.1:8080/giliran | grep -o '"no":[0-9]*' | sort | uniq -d
+```
+
+Tiada output bermaksud tiada nombor berulang. Sekarang pindahkan `Data::new` ke dalam closure, dan ulang. Di komputer kami, `"no":1` dan `"no":2` keluar: setiap pekerja mengira sendiri.
+
+Setiap `curl` membuka sambungan baharu, dan itu penting. Satu sambungan kekal pada satu pekerja, jadi 50 permintaan melalui satu sambungan tidak akan mendedahkan pepijat itu.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+const SAIZ: usize = 20;
+
+#[derive(Deserialize)]
+struct Halaman {
+    halaman: Option<usize>,
+}
+
+async fn senarai(kaunter: Data<Kaunter>, q: web::Query<Halaman>) -> Json<Vec<Tiket>> {
+    let langkau = (q.halaman.unwrap_or(1).max(1) - 1).saturating_mul(SAIZ);
+    let tiket = kaunter.tiket.lock().unwrap();
+    let halaman = tiket.iter().enumerate().skip(langkau).take(SAIZ);
+    Json(halaman.map(|(i, nama)| Tiket { no: i + 1, nama: nama.clone() }).collect())
+}
+```
+
+Dalam `laluan`, tambah satu laluan dan satu tetapan:
+
+```rust,ignore
+        .app_data(web::QueryConfig::default().error_handler(|e, _| Ralat::Query(e.to_string()).into()))
+        .route("/giliran", web::get().to(senarai))
+```
+
+`Ralat::Query(String)` ialah varian baharu dengan status 400. Tanpa `QueryConfig`, `?halaman=abc` memberi teks biasa, dan klien anda menerima dua bentuk ralat.
+
+- `max(1)` menjadikan halaman 0 halaman pertama. `saturating_mul` menghalang nombor yang sangat besar daripada melimpah.
+- Halaman selepas yang terakhir memberi `[]`, bukan 404. Senarai kosong ialah jawapan yang sah.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+use actix_web::body::MessageBody;
+use actix_web::dev::{ServiceRequest, ServiceResponse};
+use actix_web::middleware::{Next, from_fn};
+
+async fn catat(
+    req: ServiceRequest,
+    next: Next<impl MessageBody>,
+) -> Result<ServiceResponse<impl MessageBody>, actix_web::Error> {
+    let mula = std::time::Instant::now();
+    let (kaedah, laluan) = (req.method().clone(), req.path().to_string());
+    let hasil = next.call(req).await;
+    let status = match &hasil {
+        Ok(r) => r.status(),
+        Err(e) => e.as_response_error().status_code(),
+    };
+    println!("{kaedah} {laluan} {} {:?}", status.as_u16(), mula.elapsed());
+    hasil
+}
+```
+
+Pasang ia **terakhir**, supaya ia menjadi lapisan paling luar: `App::new().configure(…).wrap(from_fn(catat))`.
+
+- Kaedah dan laluan disalin **sebelum** `next.call(req)`, kerana `req` dipindahkan ke dalam.
+- `next.call(req).await?` akan melangkau catatan apabila middleware di dalam memulangkan `Err`. Permintaan yang gagal ialah yang paling anda mahu lihat. Ralat daripada handler dan extractor sudah menjadi respons biasa, jadi ia tiba sebagai `Ok`.
+- `req.path()` tidak mengandungi `?…`. Itu disengajakan: query selalunya membawa nama, carian atau token.
+
+Untuk projek sebenar, `middleware::Logger` yang tersedia sudah mencukupi. Middleware lain dan susunannya: [BAB 6](#bab-6-middleware-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Dalam `main`, **sebelum** `HttpServer::new`. Closure itu berjalan sekali bagi setiap pekerja, jadi kolam yang dibuat di dalamnya menjadi satu kolam bagi setiap pekerja.
+
+`cargo add sqlx --features sqlite,runtime-tokio`, kemudian `SqlitePool` menggantikan `Kaunter`:
+
+```rust,ignore
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
+
+async fn buka(fail: &str) -> Result<SqlitePool, sqlx::Error> {
+    let pilihan = SqliteConnectOptions::new().filename(fail).create_if_missing(true);
+    let kolam = SqlitePool::connect_with(pilihan).await?;
+    sqlx::query("CREATE TABLE IF NOT EXISTS tiket (no INTEGER PRIMARY KEY, nama TEXT NOT NULL)")
+        .execute(&kolam)
+        .await?;
+    Ok(kolam)
+}
+
+async fn ambil(kolam: Data<SqlitePool>, baharu: Json<Baharu>) -> Result<HttpResponse, Ralat> {
+    let nama = baharu.nama.trim().to_string();
+    if nama.is_empty() {
+        return Err(Ralat::NamaKosong);
+    }
+    let no: i64 = sqlx::query_scalar("INSERT INTO tiket (nama) VALUES (?) RETURNING no")
+        .bind(&nama)
+        .fetch_one(kolam.get_ref())
+        .await?;
+    Ok(HttpResponse::Created().json(Tiket { no, nama }))
+}
+
+#[actix_web::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let kolam = Data::new(buka("giliran.db").await?);
+    actix_web::HttpServer::new(move || App::new().configure(|c| laluan(c, kolam.clone())))
+        .bind("127.0.0.1:8080")?
+        .run()
+        .await?;
+    Ok(())
+}
+```
+
+`?` itu memerlukan varian baharu. Butirannya pergi ke log, bukan kepada klien:
+
+```rust,ignore
+impl From<sqlx::Error> for Ralat {
+    fn from(e: sqlx::Error) -> Self {
+        eprintln!("pangkalan data: {e}");
+        Ralat::Dalaman // 500, "ralat dalaman"
+    }
+}
+```
+
+Handler yang lain menjadi satu query setiap satu, dan `no` menjadi `i64`:
+
+| Handler | SQL |
+|---|---|
+| `terkini` | `SELECT COALESCE(MAX(no), 0) FROM tiket` |
+| `cari` | `SELECT nama FROM tiket WHERE no = ?`, dengan `fetch_optional` |
+| `kosongkan` | `DELETE FROM tiket` |
+
+Nombor itu datang daripada SQLite melalui `RETURNING`. `SELECT MAX(no) + 1` diikuti `INSERT` ialah dua langkah, dan dua pekerja boleh mendapat nombor yang sama di antaranya. Tanpa `AUTOINCREMENT`, nombor bermula semula dari 1 selepas `kosongkan`, seperti `Vec` dalam makmal.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Dua tugasan hilang:
+
+- **Tugasan 1.** Tiada kilang. Satu `Router` dikongsi oleh semua thread, jadi hanya ada satu kaunter. Terlupa `.with_state` tidak compile.
+- **Tugasan 2.** `/giliran/terkini` menang ke atas `/giliran/{no}`, walau apa pun susunannya.
+
+```rust,ignore
+fn laluan(kaunter: Arc<Kaunter>) -> Router {
+    Router::new()
+        .route("/giliran", post(ambil))
+        .route("/giliran/{no}", get(cari))
+        .route("/giliran/terkini", get(terkini)) // selepas {no}, dan tetap dijumpai
+        .route("/admin/giliran", delete(kosongkan))
+        .with_state(kaunter)
+}
+
+async fn cari(State(k): State<Arc<Kaunter>>, Path(no): Path<usize>) -> Result<Json<Tiket>, Ralat> {
+    let tiket = k.tiket.lock().unwrap();
+    let nama = no.checked_sub(1).and_then(|i| tiket.get(i)).ok_or(Ralat::TiadaTiket(no))?;
+    Ok(Json(Tiket { no, nama: nama.clone() }))
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Admin {
+    type Rejection = Ralat;
+
+    async fn from_request_parts(bahagian: &mut Parts, _: &S) -> Result<Self, Ralat> {
+        let betul = bahagian.headers.get("x-kunci").is_some_and(|k| k == "kunci-makmal");
+        if betul { Ok(Admin) } else { Err(Ralat::PerluKunci) }
+    }
+}
+```
+
+Yang lain kekal, dengan nama baharu:
+
+| Actix | Axum |
+|---|---|
+| `Data<Kaunter>` | `State<Arc<Kaunter>>` |
+| `HttpResponse::Created().json(x)` | `(StatusCode::CREATED, Json(x))` |
+| `impl ResponseError` | `impl IntoResponse` |
+| `FromRequest` dengan `Ready<…>` | `FromRequestParts` dengan `async fn` |
+| `JsonConfig::error_handler` | extractor sendiri: [Axum, Cabaran 1](axum_guide.md#-cabaran) |
+
+Tugasan 3, 5 dan 6 ialah peraturan perniagaan. Tiada framework yang menulisnya untuk anda. Tugasan 4 juga kekal: Axum pun menolak JSON yang rosak dengan teks biasa.
+
+</details>
 
 ---
 

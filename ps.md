@@ -1,7 +1,7 @@
 # 🔏 Prepared Statement: Selamat, dan Masih Salah (MySQLi → SQLx)
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Async/Await Asas](async.md), [Error Handling](error_handling.md)
 >
@@ -1014,6 +1014,164 @@ async fn tambah(db: &mut MySqlConnection, baharu: &[(&str, i64)]) -> Hasil<()> {
 3. Tulis `tambah` untuk 100,000 baris, dalam satu transaksi, dengan `chunks`.
 4. Tambah `jumlah_semua` yang memulangkan `Vec<(Option<String>, i64)>` bagi setiap jabatan.
 5. Cari satu fail PHP lama anda. Senaraikan setiap `NOW()`, `||` dan `affected_rows` di dalamnya.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Enam: tiga lajur (termasuk `id`) darab dua arah.
+
+```rust,ignore
+async fn susun(db: &mut MySqlConnection, lajur: &str, arah: &str) -> Hasil<Vec<String>> {
+    let sql = match (lajur, arah) {
+        ("nama", "turun") => "SELECT nama FROM staf ORDER BY nama DESC, id",
+        ("nama", _) => "SELECT nama FROM staf ORDER BY nama, id",
+        ("gred", "turun") => "SELECT nama FROM staf ORDER BY gred DESC, id",
+        ("gred", _) => "SELECT nama FROM staf ORDER BY gred, id",
+        (_, "turun") => "SELECT nama FROM staf ORDER BY id DESC",
+        _ => "SELECT nama FROM staf ORDER BY id",
+    };
+    sqlx::query_scalar(sql).fetch_all(db).await
+}
+```
+
+Enam masih boleh dibaca. Lajur keempat menjadikannya lapan, dan SQL yang panjang disalin lapan kali. Itulah masanya untuk `enum`, di mana setiap **bahagian** ditulis sekali:
+
+```rust,ignore
+#[derive(Clone, Copy)]
+enum Lajur { Nama, Gred, Id }
+
+#[derive(Clone, Copy)]
+enum Arah { Naik, Turun }
+
+async fn susun_enum(db: &mut MySqlConnection, lajur: Lajur, arah: Arah) -> Hasil<Vec<String>> {
+    let lajur = match lajur {
+        Lajur::Nama => "nama",
+        Lajur::Gred => "gred",
+        Lajur::Id => "id",
+    };
+    let arah = match arah {
+        Arah::Naik => "ASC",
+        Arah::Turun => "DESC",
+    };
+    // Kedua-duanya teks tetap dari `match` di atas. Tiada input pengguna
+    let sql = format!("SELECT nama FROM staf ORDER BY {lajur} {arah}, id");
+    sqlx::query_scalar(AssertSqlSafe(sql)).fetch_all(db).await
+}
+```
+
+Teks daripada URL ditukar kepada `Lajur` di pintu masuk. `, id` di hujung kekal dalam kedua-dua versi: tanpanya, staf dengan gred yang sama boleh bertukar tempat antara dua permintaan. Setiap panggilan `susun` dalam pemeriksa memerlukan `"naik"` sebagai argumen baharu.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah `MySql` dan `QueryBuilder` pada `use sqlx::{…}`:
+
+```rust,ignore
+async fn tambah(db: &mut MySqlConnection, baharu: &[(&str, i64)]) -> Hasil<()> {
+    if baharu.is_empty() {
+        return Ok(()); // tiada kerja, dan itu bukan kegagalan
+    }
+    let mut q = QueryBuilder::<MySql>::new("INSERT INTO staf (nama, gred, gaji_sen) ");
+    q.push_values(baharu, |mut baris, (nama, gaji)| {
+        baris.push_bind(*nama).push("'N19'").push_bind(*gaji);
+    });
+    q.build().execute(db).await?;
+    Ok(())
+}
+```
+
+Senarai kosong mesti menjadi `Ok`, seperti gelung asal yang tidak berpusing langsung. Tanpa semakan itu, `push_values` [panic dalam build debug](#1000-baris-tiga-cara), dan build release mendapat ralat 1064 daripada MySQL.
+
+Transaksi tidak lagi diperlukan. Satu `INSERT` ialah satu statement: jika "Siti" berulang, tiada satu baris pun masuk. Pemeriksa kekal 6/6.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Namakan semula fungsi jawapan 2 kepada `sisip`, dan panggil ia bagi setiap kumpulan:
+
+```rust,ignore
+async fn tambah(db: &mut MySqlConnection, baharu: &[(&str, i64)]) -> Hasil<()> {
+    let mut tx = db.begin().await?;
+    for kumpulan in baharu.chunks(1_000) {
+        sisip(&mut tx, kumpulan).await?;
+    }
+    tx.commit().await
+}
+```
+
+Transaksi itu wajib semula: kini ada seratus statement. Kami meletakkan satu nama berulang dalam kumpulan **terakhir**. Dengan `tx`, tiada baris tertinggal. Tanpanya, 99,000 baris sudah masuk.
+
+100,000 baris di komputer kami, build release, MySQL pada mesin yang sama, beberapa larian:
+
+| Baris setiap kumpulan | Masa |
+|---|---|
+| 1 | 15 hingga 23 s |
+| 100 | 1.4 hingga 1.5 s |
+| 1,000 | 1.2 hingga 1.5 s |
+| 10,000 | 1.2 hingga 1.3 s |
+| 32,767 (had bagi dua `?`) | 1.3 hingga 1.4 s |
+
+Hampir semua penjimatan datang daripada seratus baris yang pertama. Selepas itu, masa dihabiskan untuk memasukkan baris, bukan untuk perjalanan. Pilih nombor yang jauh daripada had 65,535 `?`: lajur ketiga yang ditambah tahun depan tidak patut memecahkannya.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+/// Jumlah gaji setiap jabatan, dalam sen. `None`: yang belum ditempatkan.
+async fn jumlah_semua(db: &mut MySqlConnection) -> Hasil<Vec<(Option<String>, i64)>> {
+    sqlx::query_as(
+        "SELECT jabatan, CAST(SUM(gaji_sen) AS SIGNED) FROM staf GROUP BY jabatan ORDER BY jabatan",
+    )
+    .fetch_all(db)
+    .await
+}
+```
+
+```text
+[(None, 190000), (Some("ICT"), 760050), (Some("Kewangan"), 280100)]
+```
+
+- `CAST` masih perlu: `SUM` ialah `DECIMAL`. `COALESCE` tidak. Setiap kumpulan ada sekurang-kurangnya satu baris, dan `gaji_sen` ialah `NOT NULL`.
+- `GROUP BY` mengumpulkan semua `NULL` dalam **satu** kumpulan, walaupun `NULL = NULL` tidak benar dalam `WHERE`.
+- Dengan `Vec<(String, i64)>`, query ini gagal sebaik sahaja seorang staf belum ditempatkan. `COALESCE(jabatan, 'Tiada')` mengelakkannya, tetapi "Tiada" kemudian tidak dapat dibezakan daripada jabatan yang benar-benar bernama begitu. Tukar `None` kepada teks semasa memaparkan.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Cari semuanya sekali gus. `CURDATE` dan `CURRENT_TIMESTAMP` mempunyai masalah zon yang sama seperti `NOW()`:
+
+```bash
+grep -rnE 'NOW\(|CURDATE\(|CURRENT_TIMESTAMP|\|\||affected_rows' --include='*.php' .
+```
+
+Contoh kecil:
+
+```php
+<?php
+$stmt = $db->prepare("UPDATE users SET name = ?, dikemas = NOW() WHERE id = ? || email = ?");
+$stmt->execute([$nama, $id, $emel]);
+if (!$nama || $stmt->affected_rows === 0) {
+    echo "Tiada perubahan";
+}
+```
+
+`grep` memberi baris 2 dan 4. Nilai setiap jumpaan, bukan setiap baris:
+
+| Jumpaan | Soalan | Dalam Rust |
+|---|---|---|
+| `NOW()`, baris 2 | lajur `dikemas` itu `TIMESTAMP` atau `DATETIME`? | `TIMESTAMP`: kekal. `DATETIME`: [bind waktu Malaysia](#now-lapan-jam) |
+| dua palang, baris 2 | di dalam SQL? Ya | tulis `OR`. Jika tidak, ia [menyambung teks](#-atau-atau-sambung) |
+| dua palang, baris 4 | di dalam SQL? Tidak, ini PHP | tiada kaitan |
+| `affected_rows === 0`, baris 4 | bermaksud "tiada baris" atau "tidak berubah"? | `rows_affected()` hanya menjawab yang pertama |
+
+Senarai anda lengkap apabila setiap jumpaan mempunyai satu keputusan, termasuk "tiada kaitan". SQL yang disambung daripada beberapa pemboleh ubah mudah terlepas daripada `grep`, jadi cari juga `query(` dan `prepare(`, dan baca SQL-nya dengan mata.
+
+</details>
 
 ---
 

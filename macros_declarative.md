@@ -1324,6 +1324,144 @@ macro_rules! enum_teks {
 4. Pindahkan ketiga-tiga macro ke crate library sendiri, dan gunakannya dari crate lain. Adakah mana-mana daripadanya memerlukan `$crate`? Bagaimana pula selepas Cabaran 3, jika `sekurang!` memanggil dirinya?
 5. Tulis semula `sekurang!` sebagai fungsi generik. Mana yang lebih baik, dan kenapa?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Beri `Dihantar` dan `Dibatal` teks `"dihantar"`. Ia tetap compile, dengan amaran:
+
+```text
+warning: unreachable pattern
+   |
+   |         Dihantar = "dihantar",
+   |                    ---------- matches all the relevant values
+   |         Dibatal = "dihantar",
+   |                   ^^^^^^^^^^ no value can reach this
+   |
+   = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+```
+
+Amaran itu benar: `Dibatal` disimpan sebagai `"dihantar"`, dan dibaca semula sebagai `Some(Dihantar)`.
+
+Compiler tidak tahu apa-apa tentang `enum_teks!`. Ia hanya melihat hasilnya: satu `match` biasa dengan dua cabang yang sama. Itulah kelebihan menghasilkan `match` dan bukan, contohnya, `HashMap`: semakan compiler datang percuma. Untuk menjadikannya ralat, letakkan `#[deny(unreachable_patterns)]` di atas `$vis fn dari_teks` dalam macro.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah selepas `impl $nama { … }`, dalam hasil macro yang sama:
+
+```rust,ignore
+        impl ::std::fmt::Display for $nama {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.pad(match self {
+                    $($nama::$varian => $teks,)+
+                })
+            }
+        }
+```
+
+```rust,ignore
+    println!("[{:<10}] {}", Status::Baharu, Status::Dibatal); // [baharu    ] dibatal
+```
+
+- `f.pad` menghormati lebar seperti `{:<10}`. `write!(f, "{}", …)` mengabaikannya, dan jadual anda tidak lagi sejajar.
+- `match self` di sini tidak memanggil `self.teks()`, kerana `teks` mengambil `self`. Ia hanya berfungsi jika enum itu `Copy`, dan `derive` ditulis oleh pengguna macro, bukan oleh macro.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+macro_rules! sekurang {
+    ($nilai:expr $(,)?) => { $nilai };
+    ($nilai:expr, $($baki:expr),+ $(,)?) => {
+        match ($nilai, sekurang!($($baki),+)) {
+            (a, b) => if a > b { a } else { b }
+        }
+    };
+}
+
+fn main() {
+    let mut dinilai = Vec::new();
+    let mut n = |x: i32| {
+        dinilai.push(x);
+        x
+    };
+    assert_eq!(sekurang!(n(3), n(9), n(5), n(1)), 9);
+    assert_eq!(dinilai, [3, 9, 5, 1]); // setiap satu sekali, dari kiri ke kanan
+
+    assert_eq!(sekurang!(2, 7), 7); // dua nilai masih berfungsi
+}
+```
+
+Setiap hujah muncul **sekali** dalam hasilnya: sama ada sebagai `$nilai`, atau dihantar kepada panggilan seterusnya. `a` dan `b` pada setiap lapisan ialah pemboleh ubah berbeza, berkat [hygiene](#bab-5-hygiene-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Tambah `#[macro_export]` di atas setiap macro dalam `alat/src/lib.rs`. Kemudian, dari crate lain:
+
+```rust,ignore
+alat::enum_teks! {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub enum Status { Baharu = "baharu", Dibatal = "dibatal" }
+}
+
+fn semak(kuantiti: u32, stok: u32) -> Result<(), String> {
+    alat::pastikan!(kuantiti <= stok, "stok tinggal {stok}");
+    Ok(())
+}
+
+fn main() {
+    println!("{:?} {:?}", semak(8, 5), Status::dari_teks("dibatal"));
+    println!("{}", alat::sekurang!(3, 9, 5));
+}
+```
+
+```text
+Err("stok tinggal 5") Some(Dibatal)
+9
+```
+
+**Tiada satu pun versi makmal memerlukan `$crate`.** Kod yang dihasilkannya hanya menyebut nama pengguna sendiri dan nama prelude (`Err`, `Some`, `format!`), yang wujud di setiap crate.
+
+Selepas Cabaran 3, `sekurang!` perlu. Dengan `sekurang!(…)` di dalamnya, baris terakhir tadi memberi ``cannot find macro `sekurang` in this scope``. Yang mengelirukan: pengguna yang menulis `use alat::sekurang;` tidak mendapat ralat itu. Betulkan di dalam macro:
+
+```rust,ignore
+        match ($nilai, $crate::sekurang!($($baki),+)) {
+```
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+fn sekurang<T: PartialOrd>(nilai: T, min: T) -> T {
+    if nilai > min { nilai } else { min }
+}
+
+fn main() {
+    let mut akhir = 1000;
+    let mut ambil = || {
+        akhir += 1;
+        akhir
+    };
+    assert_eq!(sekurang(ambil(), 1), 1001);
+    assert_eq!(sekurang(ambil(), 1), 1002); // tidak melangkau
+    assert_eq!([3, 9, 5].into_iter().fold(0, sekurang), 9); // fungsi ialah nilai
+}
+```
+
+Fungsi lebih baik. Bug dalam Langkah 1 **tidak boleh ditulis** di sini, kerana hujah fungsi sentiasa dinilai sekali. Jenisnya tertulis pada tandatangan, ralatnya menunjuk ke tempat panggilan, dan ia boleh dihantar kepada `fold`.
+
+Malah fungsi itu pun jarang perlu: `kaunter.ambil().max(1)` sudah ada dalam `std`, dan `[a, b, c].into_iter().max()` untuk senarai.
+
+Macro menang dalam dua keadaan sahaja: bilangan hujah yang berubah-ubah, dan `const X: u32 = sekurang!(3, 9);`, kerana fungsi generic dengan `PartialOrd` tidak boleh dipanggil dalam `const` pada Rust stable. `pastikan!` dan `enum_teks!` pula memang mesti menjadi macro: satu memanggil `return` bagi pihak pemanggil, dan satu lagi mencipta jenis.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -1500,6 +1500,170 @@ impl fmt::Display for Tenaga {
 4. Tambah lima lint `cast_*` ke dalam satu projek Rust anda. Bagi setiap amaran, tulis satu daripada tiga: "sentiasa muat, dan ini buktinya", "patut `try_from`", atau "memang mahu bit bawah".
 5. Tulis `SaizFail` dengan `FromStr` (`"10MB"`, `"512KB"`) dan `Display`. Adakah 1 MB 1000 atau 1024 KB? Di mana anda menulis keputusan itu?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+`From` menjadi `TryFrom`, kerana penukaran itu kini boleh gagal. Buang `impl From<[u8; 2]> for Suhu` dahulu: kedua-duanya tidak boleh wujud bersama (E0119).
+
+```rust,ignore
+impl TryFrom<[u8; 2]> for Suhu {
+    type Error = Ralat;
+    fn try_from(bait: [u8; 2]) -> Result<Self, Ralat> {
+        let n = i32::from(i16::from_be_bytes(bait));
+        if (-400..=850).contains(&n) { Ok(Suhu(n)) } else { Err(Ralat::Suhu(n)) }
+    }
+}
+```
+
+Had itu dalam **persepuluh** darjah: −40 °C ialah −400. Tambah juga `Suhu(i32)` pada `Ralat`, dan mesejnya dalam `Display`:
+
+```rust,ignore
+            Ralat::Suhu(n) => write!(f, "suhu {} di luar julat", Suhu(*n)),
+```
+
+Dalam `Bacaan::try_from`, compiler menolak `b.suhu.into()`:
+
+```text
+error[E0277]: the trait bound `Suhu: From<[u8; 2]>` is not satisfied
+```
+
+Tukar kepada `b.suhu.try_into()?`. Ujian `suhu_bawah_sifar` juga: `Suhu::try_from([255, 251]).unwrap()`. Jenis itu memaksa setiap pemanggil mengaku bahawa suhu boleh ditolak.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+/// Bingkai binari: meter (8), status (1), suhu (2), tenaga dalam Wj (4). Big-endian.
+const PANJANG: usize = 15;
+
+impl TryFrom<&[u8]> for Bacaan {
+    type Error = Ralat;
+    fn try_from(b: &[u8]) -> Result<Self, Ralat> {
+        let b: [u8; PANJANG] = b.try_into().map_err(|_| Ralat::Panjang(b.len()))?;
+        let [meter @ .., status, s0, s1, w0, w1, w2, w3] = b;
+        Ok(Bacaan {
+            meter: u64::from_be_bytes(meter).try_into()?,
+            status: status.try_into()?,
+            suhu: [s0, s1].into(),
+            tenaga: Tenaga(u32::from_be_bytes([w0, w1, w2, w3]).into()),
+        })
+    }
+}
+```
+
+Bingkai yang terlalu pendek menjadi `Ralat::Panjang(n)`, varian baru yang membawa panjang sebenar. Mesejnya: `"bingkai {n} bait, sepatutnya 15"`. Yang terlalu **panjang** turut ditolak: ia bermaksud pengirim menggunakan format lain, dan semua medan mungkin sudah tersasar.
+
+Panjang disemak sekali sahaja. Selepas itu `b` ialah array, dan compiler sendiri yang mengira bahawa `meter` ialah `[u8; 8]`. Jika jumlahnya tidak kena, kod itu tidak compile. (Jika anda sudah membuat jawapan 1, tulis `[s0, s1].try_into()?`.)
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Semak dalam `Bacaan::try_from`, bukan dalam `Tenaga::from_str`. `Tenaga` juga menyimpan **jumlah** bil, yang boleh jauh lebih besar daripada satu bacaan, dan ujian `tulis_kemudian_baca_semula` menggunakan `u64::MAX`. Had itu milik "satu bacaan", bukan milik "tenaga".
+
+```rust,ignore
+/// Satu bacaan melebihi 10,000 kWj hampir pasti meter yang rosak.
+const HAD_BACAAN: Tenaga = Tenaga(10_000_000);
+
+impl Tenaga {
+    fn munasabah(self) -> Result<Self, Ralat> {
+        if self.0 <= HAD_BACAAN.0 { Ok(self) } else { Err(Ralat::Tenaga(self.to_string())) }
+    }
+}
+```
+
+Dalam `Bacaan::try_from`: `tenaga: b.tenaga.parse::<Tenaga>()?.munasabah()?`. Jika anda sudah membuat jawapan 2, panggil `.munasabah()?` di situ juga. Nombor 10,000 itu contoh; tanya orang yang memasang meter itu. Kemudian dalam `main`:
+
+```rust,ignore
+                let bil = jumlah.entry(b.meter).or_default();
+                let Some(baru) = bil.checked_add(b.tenaga.0) else {
+                    eprintln!("bil meter {} melimpah pada bingkai {}", b.meter.0, i + 1);
+                    std::process::exit(1);
+                };
+                *bil = baru;
+```
+
+Dengan had itu, `None` memerlukan lebih daripada satu trilion bacaan, jadi ia bermaksud ada bug. Sebab itu program berhenti: bil yang kurang satu bacaan lebih buruk daripada tiada bil. `+=` dalam release akan berpusing, dan mencetak bil yang salah tanpa sebarang ralat.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Senarai lintnya ada dalam [Bab 2](#suruh-clippy-mencari). Tiga contoh, satu bagi setiap jawapan:
+
+| Kod | Lint | Jawapan |
+|---|---|---|
+| `n.clamp(0, 255) as u8` (`n: i32`) | `cast_sign_loss` | sentiasa muat: `clamp` di baris yang sama |
+| `rekod.len() as u32` | `cast_possible_truncation` | patut `u32::try_from(rekod.len())?` |
+| `cincang as u32` (`cincang: u64`) | `cast_possible_truncation` | memang mahu bit bawah |
+
+Untuk yang pertama dan ketiga, tulis jawapan itu di tempatnya:
+
+```rust,ignore
+#[expect(clippy::cast_possible_truncation, reason = "hash: bit bawah sahaja")]
+fn baldi(cincang: u64) -> u32 {
+    cincang as u32
+}
+```
+
+`expect` lebih baik daripada `allow`: jika kod itu berubah dan amarannya hilang, clippy memberitahu bahawa pengecualian itu tidak diperlukan lagi.
+
+Cara menilai bukti anda: ia mesti menunjuk kepada **kod**, seperti `clamp`, `%` atau semakan di atasnya. "Data kita tidak pernah sebesar itu" bukan bukti. Andaian itulah yang menghasilkan bil RM912 dalam Senario.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+1 MB ialah 1000 KB. Itulah maksud awalan SI, dan 1024 ada namanya sendiri: `KiB` dan `MiB`. Tetapi Windows memaparkan 1024 bait sebagai "1 KB", jadi pembaca kod anda boleh meneka yang lain. Tulis keputusan itu dalam doc comment jenis itu, sekali dalam pemalar, dan kunci ia dengan ujian.
+
+```rust
+use std::{fmt, str::FromStr};
+
+/// Saiz fail dalam bait. Awalan SI: 1 KB = 1000 bait, 1 MB = 1000 KB. Bukan 1024.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SaizFail(u64);
+
+/// "B" mesti terakhir: "KB" dan "MB" juga berakhir dengan B.
+const UNIT: [(&str, u64); 4] = [("GB", 1_000_000_000), ("MB", 1_000_000), ("KB", 1_000), ("B", 1)];
+
+impl FromStr for SaizFail {
+    type Err = String;
+    fn from_str(teks: &str) -> Result<Self, String> {
+        UNIT.iter()
+            .find_map(|&(unit, bait)| Some((teks.strip_suffix(unit)?, bait)))
+            .and_then(|(n, bait)| n.parse::<u64>().ok()?.checked_mul(bait))
+            .map(SaizFail)
+            .ok_or_else(|| format!("saiz {teks:?} tidak sah"))
+    }
+}
+
+/// Unit terbesar yang tepat, supaya hasilnya boleh dibaca semula tanpa kehilangan satu bait pun.
+impl fmt::Display for SaizFail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tepat = |&&(_, bait): &&(&str, u64)| self.0 >= bait && self.0 % bait == 0;
+        let (unit, bait) = UNIT.iter().find(tepat).unwrap_or(&("B", 1));
+        write!(f, "{}{unit}", self.0 / bait)
+    }
+}
+
+fn main() {
+    assert_eq!("10MB".parse(), Ok(SaizFail(10_000_000)));
+    assert_eq!("512KB".parse(), Ok(SaizFail(512_000))); // bukan 524,288
+    for teks in ["", "MB", "10", "10 MB", "1.5MB", "10mb", "99999999999GB"] {
+        assert!(teks.parse::<SaizFail>().is_err(), "{teks}");
+    }
+    for n in [0, 1, 1000, 1024, 1_500_000, 2_000_000_000, u64::MAX] {
+        assert_eq!(SaizFail(n).to_string().parse(), Ok(SaizFail(n)));
+    }
+}
+```
+
+`SaizFail(1_500_000)` ditulis `1500KB`, bukan `1.5MB`. Untuk skrin yang hanya dibaca manusia, tulis fungsi lain yang membundarkan. `Display` di sini berjanji boleh dibaca semula.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

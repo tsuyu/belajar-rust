@@ -1,7 +1,7 @@
 # 🕗 DateTime & Timezone: Hari Ini, di Mana?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Serde (JSON/TOML)](serde.md)
 >
@@ -957,6 +957,217 @@ fn siri(mula: NaiveDateTime, zon: Tz, kali: u32) -> Vec<DateTime<Utc>> {
 3. Cari pertindihan antara mesyuarat. Dua julat `[a, b)` dan `[c, d)` bertindih jika `a < d && c < b`.
 4. Baca cuti umum daripada CSV: `tarikh,negeri,nama`. Guna dalam `siap`.
 5. Pejabat di Kuala Lumpur, London dan New York mahu bermesyuarat antara 8 pagi dan 8 malam waktu masing-masing. Wujudkah masa itu pada Januari? Pada Julai?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust
+use chrono::{DateTime, TimeDelta, Utc};
+
+fn tempoh_relatif(masa: DateTime<Utc>, sekarang: DateTime<Utc>) -> String {
+    let beza = masa - sekarang;
+    let arah = if beza < TimeDelta::zero() { "lepas" } else { "lagi" };
+    let (n, unit) = match beza.abs().num_minutes() {
+        0 => return "baru sahaja".into(),
+        m @ 1..60 => (m, "minit"),
+        m @ 60..1440 => (m / 60, "jam"),
+        m => (m / 1440, "hari"),
+    };
+    format!("{n} {unit} {arah}")
+}
+
+fn main() {
+    let sekarang: DateTime<Utc> = "2026-01-15T12:00:00Z".parse().unwrap();
+    let kes = [
+        (-59, "baru sahaja"),
+        (-60, "1 minit lepas"),
+        (-59 * 60 - 59, "59 minit lepas"),
+        (-3600, "1 jam lepas"),
+        (2 * 3600, "2 jam lagi"),
+        (-86_400, "1 hari lepas"),
+    ];
+    for (saat, jangkaan) in kes {
+        assert_eq!(tempoh_relatif(sekarang + TimeDelta::seconds(saat), sekarang), jangkaan);
+    }
+}
+```
+
+`sekarang` ialah parameter, jadi sempadan 59 dan 60 saat boleh diuji dengan tepat. Tanda diambil sebelum `abs()`, kerana selepas itu ia hilang.
+
+"Semalam" tidak boleh ditambah di sini. Jam 11 malam ialah semalam apabila sekarang jam 1 pagi, walaupun bezanya dua jam sahaja. Itu soalan kalendar, dan ia memerlukan zon.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Tambah `NaiveTime` pada `use chrono::{…}`, dan `use std::cmp::Ordering;`:
+
+```rust,ignore
+/// Tempoh satu syif. `tarikh` ialah hari pekerja itu MASUK.
+fn tempoh_kerja(tarikh: NaiveDate, masuk: NaiveTime, keluar: NaiveTime, zon: Tz) -> Option<TimeDelta> {
+    let tarikh_keluar = match keluar.cmp(&masuk) {
+        Ordering::Greater => tarikh,
+        Ordering::Less => tarikh + Days::new(1), // melepasi tengah malam
+        Ordering::Equal => return None,          // 0 jam, atau 24? Jangan teka
+    };
+    Some(saat(tarikh_keluar.and_time(keluar), zon) - saat(tarikh.and_time(masuk), zon))
+}
+```
+
+```rust,ignore
+    #[test]
+    fn syif_malam() {
+        let jam = |j| NaiveTime::from_hms_opt(j, 0, 0).unwrap();
+        let kira = |tarikh, zon| tempoh_kerja(tarikh, jam(22), jam(6), zon).unwrap().num_hours();
+        assert_eq!(kira(t(2026, 1, 15), Asia::Kuala_Lumpur), 8);
+        assert_eq!(kira(t(2026, 3, 7), America::New_York), 7); // jam melompat ke hadapan
+        assert_eq!(kira(t(2026, 10, 31), America::New_York), 9); // jam berundur
+    }
+```
+
+`keluar - masuk` terus daripada `NaiveTime` memberi **tolak** 16 jam bagi syif malam. Dengan `saat`, dua malam yang jamnya dilaraskan juga betul, dan gaji dibayar untuk jam yang sebenarnya dilalui.
+
+Jumlahkan `TimeDelta` dahulu, kemudian tukar kepada jam sekali di hujung. `num_hours()` memotong: sepuluh syif 7 jam 50 minit menjadi 70 jam, bukan 78.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use chrono::{DateTime, Utc};
+
+struct Mesyuarat {
+    nama: &'static str,
+    mula: DateTime<Utc>,
+    tamat: DateTime<Utc>, // tidak termasuk. Mesti selepas `mula`
+}
+
+fn pertindihan(semua: &[Mesyuarat]) -> Vec<(&str, &str)> {
+    let mut ikut_mula: Vec<_> = semua.iter().collect();
+    ikut_mula.sort_by_key(|m| m.mula);
+    let mut hasil = vec![];
+    for (i, a) in ikut_mula.iter().enumerate() {
+        // Tersusun: sebaik sahaja satu bermula selepas `a` tamat, semua yang berikutnya juga
+        for b in ikut_mula[i + 1..].iter().take_while(|b| b.mula < a.tamat) {
+            hasil.push((a.nama, b.nama));
+        }
+    }
+    hasil
+}
+
+fn main() {
+    let pada = |jam: u32| format!("2026-01-15T{jam:02}:00:00Z").parse().unwrap();
+    let m = |nama, mula, tamat| Mesyuarat { nama, mula: pada(mula), tamat: pada(tamat) };
+    let semua = [m("bajet", 14, 15), m("bengkel", 9, 17), m("ringkas", 10, 11), m("susulan", 11, 12)];
+    assert_eq!(pertindihan(&semua), [("bengkel", "ringkas"), ("bengkel", "susulan"), ("bengkel", "bajet")]);
+}
+```
+
+"ringkas" tamat jam 11 dan "susulan" bermula jam 11. Ia tidak bertindih, kerana `tamat` tidak termasuk.
+
+- Membandingkan setiap mesyuarat dengan **jirannya** sahaja selepas disusun tidak cukup. "bengkel" dan "bajet" bukan jiran, tetapi bertindih.
+- Hanya separuh daripada `a < d && c < b` ditulis. Susunan sudah menjamin separuh lagi.
+- Simpan dalam UTC. Dua mesyuarat dari dua zon kemudian boleh dibandingkan terus.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`cargo add csv`, `cargo add serde --features derive`, kemudian:
+
+```rust,ignore
+#[derive(serde::Deserialize)]
+struct BarisCuti {
+    tarikh: String,
+    negeri: String, // "SEMUA" bagi cuti kebangsaan
+    nama: String,
+}
+
+fn baca_cuti(sumber: impl std::io::Read, negeri: &str) -> Result<Vec<NaiveDate>, String> {
+    let mut cuti = vec![];
+    for baris in csv::Reader::from_reader(sumber).deserialize() {
+        let b: BarisCuti = baris.map_err(|e| e.to_string())?;
+        let tarikh = baca_tarikh(&b.tarikh).ok_or_else(|| format!("{}: tarikh tidak sah: {:?}", b.nama, b.tarikh))?;
+        if b.negeri == "SEMUA" || b.negeri == negeri {
+            cuti.push(tarikh);
+        }
+    }
+    Ok(cuti)
+}
+
+fn hujung_minggu(negeri: &str) -> [Weekday; 2] {
+    match negeri {
+        "Kelantan" | "Terengganu" | "Kedah" => [Weekday::Fri, Weekday::Sat],
+        _ => [Weekday::Sat, Weekday::Sun],
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn siap_ikut_negeri() {
+        let fail = "tarikh,negeri,nama\n31/08/2026,SEMUA,Hari Kebangsaan\n2026-09-01,Kelantan,Cuti contoh\n";
+        let kira = |negeri| siap(t(2026, 8, 27), 2, hujung_minggu(negeri), &baca_cuti(fail.as_bytes(), negeri).unwrap());
+        assert_eq!(kira("Selangor"), t(2026, 9, 1)); // Jumaat, kemudian Selasa
+        assert_eq!(kira("Kelantan"), t(2026, 9, 2)); // Ahad, kemudian Rabu
+    }
+```
+
+`siap` tidak berubah sedikit pun: ia sudah menerima cuti sebagai data. `baca_tarikh` digunakan semula, jadi `31/08/26` ditolak.
+
+Fungsi ini berhenti pada baris rosak yang pertama. Cuti yang hilang senyap-senyap memberi tarikh siap yang salah, dan tiada siapa akan menyemaknya. Negeri yang salah eja masih terlepas. Jadikan `negeri` sebuah `enum` dengan `Deserialize` jika fail itu ditaip oleh manusia.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+**Tidak pada Januari. Pada Julai pun tidak**, kecuali satu saat.
+
+```rust
+use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::{America::New_York, Asia::Kuala_Lumpur, Europe::London, Tz};
+
+/// 8 pagi hingga 8 malam di satu pejabat, dalam UTC.
+fn waktu_kerja(tarikh: NaiveDate, zon: Tz) -> (DateTime<Utc>, DateTime<Utc>) {
+    let pukul = |jam| tarikh.and_hms_opt(jam, 0, 0).unwrap().and_local_timezone(zon).unwrap().to_utc();
+    (pukul(8), pukul(20))
+}
+
+/// Minit yang dikongsi oleh ketiga-tiga pejabat. Negatif: jurang di antaranya.
+fn dikongsi(tarikh: NaiveDate) -> i64 {
+    let kl = waktu_kerja(tarikh, Kuala_Lumpur);
+    // Semalam dan esok juga: petang di New York mungkin pagi di Kuala Lumpur
+    let sekitar = |zon| [tarikh.pred_opt().unwrap(), tarikh, tarikh.succ_opt().unwrap()].map(|t| waktu_kerja(t, zon));
+    let mut terbaik = i64::MIN;
+    for london in sekitar(London) {
+        for ny in sekitar(New_York) {
+            let mula = kl.0.max(london.0).max(ny.0);
+            let tamat = kl.1.min(london.1).min(ny.1);
+            terbaik = terbaik.max((tamat - mula).num_minutes());
+        }
+    }
+    terbaik
+}
+
+fn main() {
+    assert_eq!(dikongsi(NaiveDate::from_ymd_opt(2026, 1, 14).unwrap()), -60);
+    assert_eq!(dikongsi(NaiveDate::from_ymd_opt(2026, 7, 15).unwrap()), 0);
+}
+```
+
+| UTC | Kuala Lumpur | London | New York |
+|---|---|---|---|
+| Januari | 00:00–12:00 | 08:00–20:00 | 13:00–01:00 |
+| Julai | 00:00–12:00 | 07:00–19:00 | 12:00–00:00 |
+
+Pada Januari, New York dibuka sejam **selepas** Kuala Lumpur tutup. Pada Julai, jam New York di hadapan sejam, dan kedua-duanya bertemu tepat pada 12:00 UTC: jam 8 malam, 1 tengah hari dan 8 pagi. Julatnya `[mula, tamat)`, jadi `mula == tamat` bermaksud sifar minit. Mesyuarat memerlukan panjang.
+
+Semakan `mula <= tamat` akan menjawab "ya" bagi Julai. Itulah bug sempadan yang patut dicari di sini.
+
+Seseorang mesti berganjak. Jika Kuala Lumpur sanggup sehingga 10 malam, ada satu jam pada Januari (9 hingga 10 malam) dan dua jam pada Julai.
+
+</details>
 
 ---
 

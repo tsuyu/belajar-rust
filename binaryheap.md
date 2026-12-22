@@ -1,7 +1,7 @@
 # 🏔️ BinaryHeap: Siapa Seterusnya?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [HashMap](hashmap.md), [Derive](derive_guide.md)
 >
@@ -973,6 +973,208 @@ enum Tahap {
 2. Tiket `Rendah` mungkin tidak pernah dipanggil jika tiket baru sentiasa datang (*starvation*). Naikkan tahapnya selepas 10 tiket lain dipanggil. Uji.
 3. Gabungkan beberapa senarai yang sudah tersusun menjadi satu, dengan heap yang hanya menyimpan satu item daripada setiap senarai: `Reverse((nilai, senarai, kedudukan))`.
 4. Median yang bergerak: dua heap, separuh yang kecil dan separuh yang besar (`Reverse`), dengan beza saiz tidak lebih daripada satu. Bandingkan dengan `sort` untuk 300 senarai rawak.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+    /// Bina semula giliran apabila lebih separuh entrinya sudah basi.
+    fn kemas(&mut self) {
+        if self.giliran.len() > 2 * self.tiket.len() {
+            self.giliran =
+                self.tiket.iter().map(|(nombor, t)| Entri { tahap: t.tahap, nombor: *nombor }).collect();
+        }
+    }
+
+    /// Pelanggan membatalkan tiketnya. false: tiada tiket itu.
+    fn tutup(&mut self, nombor: u32) -> bool {
+        let ada = self.tiket.remove(&nombor).is_some();
+        self.kemas();
+        ada
+    }
+
+    /// Ubah tahap tiket yang masih terbuka. false: tiada tiket itu.
+    fn tukar(&mut self, nombor: u32, tahap: Tahap) -> bool {
+        let Some(t) = self.tiket.get_mut(&nombor) else { return false };
+        t.tahap = tahap;
+        self.giliran.push(Entri { tahap, nombor }); // entri lama kini basi
+        self.kemas();
+        true
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn heap_tidak_membesar_tanpa_had() {
+        let mut m = meja(&[Biasa, Rendah, Biasa]);
+        for _ in 0..1000 {
+            m.tukar(2, Kritikal);
+            m.tukar(2, Rendah);
+            assert!(m.giliran.len() <= 6);
+        }
+        assert_eq!(semua(&mut m), [1, 3, 2]);
+        for _ in 0..1000 {
+            let n = m.buka("x", Biasa);
+            m.tutup(n);
+        }
+        assert!(m.giliran.is_empty());
+    }
+```
+
+`tutup` juga memerlukannya. Tiket yang dibuka kemudian dibatalkan meninggalkan satu entri setiap kali, walaupun tiada siapa memanggil `tukar`. `ambil` boleh melepasi had dua kali ganda itu untuk seketika, kerana bilangan tiket turut berkurang. Tetapi ia tidak pernah **membesarkan** heap, dan `tukar` atau `tutup` yang seterusnya akan mengemasnya.
+
+Membina semula itu O(n), tetapi ia tidak berlaku setiap kali. Heap dengan `n` tiket mesti mengumpul lebih `n` entri tambahan dahulu, jadi kosnya bagi setiap `tukar` kekal kecil. Dengan had tetap seperti "lebih 100 entri", meja yang ada 200 tiket akan membina semula pada setiap `tukar`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Kira berapa tiket sudah dipanggil, dan simpan kiraan itu dalam setiap tiket. Tambah `dipanggil: u32` pada `Meja`, dan `sejak: u32` pada `Tiket`. `buka` dan `tukar` menetapkan `sejak` kepada `self.dipanggil`.
+
+```rust,ignore
+    /// Tiket `Rendah` yang sudah menunggu 10 panggilan menjadi `Biasa`.
+    fn naikkan_yang_lama(&mut self) {
+        let mut lama = Vec::new();
+        for (nombor, t) in &self.tiket {
+            if t.tahap == Tahap::Rendah && self.dipanggil - t.sejak >= 10 {
+                lama.push(*nombor);
+            }
+        }
+        for nombor in lama {
+            self.tukar(nombor, Tahap::Biasa);
+        }
+    }
+```
+
+Dalam `ambil`, baris `return` menjadi:
+
+```rust,ignore
+                let tajuk = self.tiket.remove(&e.nombor)?.tajuk;
+                self.dipanggil += 1;
+                self.naikkan_yang_lama();
+                return Some((e.nombor, tajuk));
+```
+
+```rust,ignore
+    #[test]
+    fn rendah_akhirnya_dipanggil() {
+        let mut m = meja(&[Rendah]);
+        let mut dipanggil = Vec::new();
+        for _ in 0..12 {
+            m.buka("x", Biasa); // tiket baru sentiasa datang
+            dipanggil.push(m.ambil().unwrap().0);
+        }
+        assert_eq!(dipanggil, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 12]);
+    }
+```
+
+Tanpa `naikkan_yang_lama`, tiket 1 tidak pernah muncul. Selepas dinaikkan, ia terus ke depan semua tiket `Biasa`, kerana nombornya paling kecil.
+
+- Naikkan pada **hujung** `ambil`, bukan pada permulaannya. Dengan itu, item pertama `seterusnya` sentiasa sama dengan panggilan berikutnya. Item kedua dan seterusnya hanya ramalan.
+- Ia berhenti pada `Biasa`. Jika tiket `Kritikal` datang tanpa henti, `Rendah` masih menunggu, dan itu memang disengajakan: pencetak bising tidak patut mendahului server yang mati.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+fn gabung(senarai: &[Vec<i32>]) -> Vec<i32> {
+    let mut heap = BinaryHeap::new();
+    for (s, v) in senarai.iter().enumerate() {
+        if let Some(x) = v.first() {
+            heap.push(Reverse((*x, s, 0)));
+        }
+    }
+    let mut hasil = Vec::new();
+    while let Some(Reverse((nilai, s, i))) = heap.pop() {
+        hasil.push(nilai);
+        if let Some(x) = senarai[s].get(i + 1) {
+            heap.push(Reverse((*x, s, i + 1))); // pengganti, daripada senarai yang sama
+        }
+    }
+    hasil
+}
+
+fn main() {
+    assert_eq!(gabung(&[vec![1, 4, 9], vec![], vec![2, 4], vec![3]]), [1, 2, 3, 4, 4, 9]);
+    assert_eq!(gabung(&[]), []);
+}
+```
+
+Item terkecil yang belum diambil mesti berada di **depan** salah satu senarai, jadi heap hanya perlu melihat bahagian depan. Untuk `n` item dalam `k` senarai, kosnya O(n log k), dan heap tidak pernah melebihi `k` item. Sebab itu cara ini sesuai untuk menggabungkan fail log yang tidak muat dalam ingatan.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+#[derive(Default)]
+struct Median {
+    kecil: BinaryHeap<i32>,          // separuh yang kecil; yang terbesar di atas
+    besar: BinaryHeap<Reverse<i32>>, // separuh yang besar; yang terkecil di atas
+}
+
+impl Median {
+    fn tambah(&mut self, x: i32) {
+        self.kecil.push(x);
+        if let Some(x) = self.kecil.pop() {
+            self.besar.push(Reverse(x)); // yang terbesar daripada `kecil` berpindah
+        }
+        if self.besar.len() > self.kecil.len()
+            && let Some(Reverse(x)) = self.besar.pop()
+        {
+            self.kecil.push(x);
+        }
+    }
+
+    fn median(&self) -> Option<f64> {
+        let a = f64::from(*self.kecil.peek()?);
+        match self.besar.peek() {
+            Some(Reverse(b)) if self.besar.len() == self.kecil.len() => Some((a + f64::from(*b)) / 2.0),
+            _ => Some(a), // bilangan ganjil: yang di tengah ada dalam `kecil`
+        }
+    }
+}
+
+/// Cara yang lambat tetapi jelas betul.
+fn dengan_sort(v: &[i32]) -> f64 {
+    let mut v = v.to_vec();
+    v.sort();
+    (f64::from(v[(v.len() - 1) / 2]) + f64::from(v[v.len() / 2])) / 2.0
+}
+
+fn main() {
+    let mut benih: u32 = 1;
+    let mut rawak = |had: u32| {
+        benih = benih.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (benih >> 16) % had
+    };
+    for _ in 0..300 {
+        let (mut m, mut semua) = (Median::default(), Vec::new());
+        assert_eq!(m.median(), None);
+        for _ in 0..rawak(40) {
+            let x = rawak(50) as i32 - 25; // julat kecil, supaya ada nilai yang sama
+            m.tambah(x);
+            semua.push(x);
+            assert_eq!(m.median(), Some(dengan_sort(&semua)), "{semua:?}");
+            assert!(m.kecil.len() - m.besar.len() <= 1);
+        }
+    }
+}
+```
+
+Setiap nombor baru melalui `kecil` dahulu, dan yang terbesar di situ berpindah ke `besar`. Langkah itu menjamin tiada nombor dalam `kecil` yang lebih besar daripada nombor dalam `besar`, tanpa membandingkan `x` dengan median semasa.
+
+Bandingkan selepas **setiap** `tambah`, bukan di hujung sahaja. Kesilapan mengimbangkan saiz sering muncul pada panjang ganjil dan hilang pada panjang genap. Setiap `tambah` ialah O(log n), sedangkan `sort` menyusun semuanya semula setiap kali.
+
+</details>
 
 ---
 

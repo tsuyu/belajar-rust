@@ -1,7 +1,7 @@
 # 🚫 Null vs Rust: Tiada, tetapi Tiada Apa?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Struct & Enum](struct_enum.md)
 >
@@ -1336,6 +1336,176 @@ fn penaja<'a>(semua: &'a [Ahli], ahli: &Ahli) -> Result<Option<&'a Ahli>, u32> {
 3. `rantaian(semua, ahli) -> Vec<&str>`: penaja, penaja kepada penaja, dan seterusnya. Apa berlaku jika dua ahli menaja satu sama lain?
 4. Ambil satu jadual MySQL anda. Untuk setiap lajur yang membenarkan `NULL`, tulis satu ayat: "NULL bermaksud ___". Lajur mana yang memerlukan dua ayat?
 5. Cari `?:` dan `empty(` dalam projek PHP anda. Untuk setiap satu: apa berlaku apabila nilainya 0?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+**Dua** tempat: `sudah_tamat` (E0599, `is_some_and` tidak wujud pada `Tamat`) dan `baca` (E0308).
+
+```rust,ignore
+#[derive(Debug)]
+enum Tamat {
+    SeumurHidup,
+    Pada(Tarikh),
+}
+```
+
+```rust,ignore
+        // dalam baca
+        tamat: nombor(tamat)?.map_or(Tamat::SeumurHidup, Tamat::Pada),
+```
+
+```rust,ignore
+fn sudah_tamat(ahli: &Ahli, hari_ini: Tarikh) -> bool {
+    match ahli.tamat {
+        Tamat::SeumurHidup => false,
+        Tamat::Pada(t) => t < hari_ini,
+    }
+}
+```
+
+`sudah_tamat` mudah diingat. Yang mudah dilupakan ialah `baca`. Di situlah lajur kosong menjadi "seumur hidup", dan dengan `Option` keputusan itu tidak pernah ditulis dalam kod. Sekarang ia kelihatan, dan boleh dipersoalkan: kosong itu benar-benar seumur hidup, atau kerani terlupa mengisinya?
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+`dihantar` ialah fungsi dari [Bab 7](#json-tiada-atau-null).
+
+```rust
+# use serde::{Deserialize, Deserializer};
+# fn dihantar<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+#     T::deserialize(d).map(Some)
+# }
+enum Ubah<T> {
+    Kekal,
+    Buang,
+    Tetapkan(T),
+}
+
+impl<T> From<Option<Option<T>>> for Ubah<T> {
+    fn from(medan: Option<Option<T>>) -> Self {
+        match medan {
+            None => Ubah::Kekal,
+            Some(None) => Ubah::Buang,
+            Some(Some(x)) => Ubah::Tetapkan(x),
+        }
+    }
+}
+
+fn guna<T>(lama: Option<T>, ubah: Ubah<T>) -> Option<T> {
+    match ubah {
+        Ubah::Kekal => lama,
+        Ubah::Buang => None,
+        Ubah::Tetapkan(baru) => Some(baru),
+    }
+}
+
+#[derive(Deserialize)]
+struct Borang {
+    #[serde(default, deserialize_with = "dihantar")]
+    telefon: Option<Option<String>>,
+}
+
+fn main() -> Result<(), serde_json::Error> {
+    for (json, jangka) in [
+        (r#"{}"#, Some("012")),
+        (r#"{"telefon":null}"#, None),
+        (r#"{"telefon":"019"}"#, Some("019")),
+    ] {
+        let borang: Borang = serde_json::from_str(json)?;
+        let baru = guna(Some("012".to_string()), borang.telefon.into());
+        assert_eq!(baru.as_deref(), jangka, "{json}");
+    }
+    Ok(())
+}
+```
+
+`Option<Option<T>>` tinggal di sempadan sahaja. Selepas `.into()`, tiada siapa perlu mengingat `None` yang mana bermaksud apa.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+use std::collections::HashSet;
+
+/// Berhenti pada ahli yang mendaftar sendiri, rekod yang hilang, atau ahli yang sudah dilawati.
+fn rantaian<'a>(semua: &'a [Ahli], ahli: &Ahli) -> Vec<&'a str> {
+    let mut dilawati = HashSet::from([ahli.id]);
+    let mut nama = Vec::new();
+    let mut semasa = penaja(semua, ahli);
+    while let Ok(Some(p)) = semasa {
+        if !dilawati.insert(p.id) {
+            break; // pusingan
+        }
+        nama.push(p.nama.as_str());
+        semasa = penaja(semua, p);
+    }
+    nama
+}
+```
+
+```rust,ignore
+    #[test]
+    fn rantaian_berhenti() {
+        let v = semua(&["1;Aina;;;;;2", "2;Badrul;;;;;1", "3;Mei;;;;;1", "4;Raj;;;;;9"]);
+        assert_eq!(rantaian(&v, &v[0]), ["Badrul"]); // Aina dan Badrul menaja satu sama lain
+        assert_eq!(rantaian(&v, &v[2]), ["Aina", "Badrul"]); // masuk ke dalam pusingan orang lain
+        assert!(rantaian(&v, &v[3]).is_empty()); // penaja 9 tiada
+    }
+```
+
+Tanpa `dilawati`, dua ahli yang menaja satu sama lain membuat gelung itu berjalan sehingga memori habis. Membandingkan dengan ahli **pertama** sahaja tidak cukup: rantaian Mei tidak pernah kembali kepada Mei. Simpan `id`, bukan nama, kerana dua orang boleh mempunyai nama yang sama.
+
+`Vec` itu tidak memberitahu **kenapa** ia berhenti. Jika "rekod hilang" penting kepada pemanggil, pulangkan `Result<Vec<&str>, u32>`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Jawapannya bergantung pada jadual anda. Mulakan dengan senarai lajurnya:
+
+```sql
+SELECT column_name, column_type
+FROM information_schema.columns
+WHERE table_schema = DATABASE() AND table_name = 'ahli' AND is_nullable = 'YES';
+```
+
+Tulis ayat itu daripada kod yang **membaca** lajur itu, bukan daripada namanya. Contoh:
+
+| Lajur | NULL bermaksud | Tindakan |
+|---|---|---|
+| `dibatalkan_pada` | belum dibatalkan | biarkan; satu maksud |
+| `telefon` | tidak diberi | biarkan; `Option<String>` |
+| `gred` | belum dinilai, **atau** tidak layak dinilai | dua ayat: lajur `status`, dan enum dalam Rust |
+| `nama` | (tiada ayat) | `NOT NULL` |
+
+Petanda dua ayat: ada kod yang menyemak lajur **lain** untuk memahami `NULL` ini, atau dua orang dalam pasukan memberi jawapan yang berlainan. Petanda `NOT NULL`: anda tidak dapat menulis ayatnya, dan `SELECT COUNT(*) - COUNT(nama) FROM ahli` memberi 0.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```bash
+grep -rnE '[^(]\?:|\bempty\(' --include='*.php' src/
+```
+
+`[^(]` mengelakkan `(?:` dalam regex. Kemudian tanya: bolehkah nilai ini 0, dan adakah 0 jawapan yang sah?
+
+| Kod | Apabila 0 | Keputusan |
+|---|---|---|
+| `$diskaun ?: 10` | 0 menjadi 10 | bug: guna `??` |
+| `empty($kuantiti)` → "wajib diisi" | 0 dianggap kosong | bug, jika 0 sah: `$kuantiti === null \|\| $kuantiti === ''` |
+| `$halaman ?: 1` | 0 menjadi 1 | memang dikehendaki: tiada halaman 0 |
+| `empty($senarai)` | tidak berlaku; ia array | selamat |
+
+Ingat juga bahawa data borang ialah teks. `"0"` dianggap palsu, sama seperti 0, tetapi `"0.0"` dianggap benar. Jadi `"0.0" ?: 10` kekal `"0.0"`, sedangkan `"0" ?: 10` menjadi 10.
+
+Tukar kepada `??` hanya jika nilainya benar-benar `null` apabila tiada. Medan borang yang dibiarkan kosong ialah `""`, dan `??` akan menerimanya.
+
+</details>
 
 ---
 

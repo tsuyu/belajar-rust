@@ -629,7 +629,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::fs;
 
-/// `true` jika kita yang memadamnya.
+/// `true` jika fail itu ada.
 fn padam_jika_ada(laluan: &Path) -> io::Result<bool> {
     match fs::remove_file(laluan) {
         Ok(()) => Ok(true),
@@ -1305,6 +1305,158 @@ impl Peti {
 3. `cargo add tempfile`, dan tukar `simpan` kepada `persist_noclobber`. Pemeriksa mesti masih memberi 6/6.
 4. Cari dokumen **pendua**. Saiz yang sama bukan bukti: bandingkan saiz dahulu, kemudian kandungannya.
 5. Pusingan log: apabila `app.log` melebihi 1 MB, namakan semula kepada `app.1.log`, dan simpan tiga yang terbaharu.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+    /// `true` jika dokumen itu ada.
+    fn padam(&self, nama: &str) -> io::Result<bool> {
+        let laluan = self.laluan(nama)?;
+        match fs::remove_file(&laluan) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                // NotFound juga bermaksud FOLDER itu hilang
+                fs::metadata(&self.folder).map_err(|e| dengan_nama(e, &self.folder))?;
+                Ok(false)
+            }
+            Err(e) => Err(dengan_nama(e, &laluan)),
+        }
+    }
+```
+
+Bentuknya sama dengan [`padam_jika_ada`](#bab-6-semak-kemudian-guna-): padam dahulu, kemudian baca ralatnya. Semakan folder itu mengikut tugasan 6. Tanpanya, peti yang hilang menjawab "tiada dokumen begitu" bagi setiap nama.
+
+`true` bermaksud dokumen itu **ada**, bukan "hanya saya yang memadamnya". Kami memadam satu fail dengan lapan thread serentak, 500 kali:
+
+| | Berapa thread mendapat `Ok` |
+|---|---|
+| Ubuntu (WSL) | tepat satu, setiap kali |
+| Windows | satu hingga **lapan**; ada juga yang mendapat ralat selain `NotFound` |
+
+Jika tepat seorang mesti menang, contohnya untuk menebus baucar, jangan bergantung pada `remove_file`. Gunakan `create_new`, `Mutex` atau pangkalan data.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+const HAD: u64 = 1024 * 1024;
+
+fn terlalu_besar() -> io::Error {
+    io::Error::new(ErrorKind::FileTooLarge, format!("dokumen melebihi {HAD} bait"))
+}
+```
+
+Dalam `ganti`, ubah dua baris pertama `hasil` (dan `mut sumber` menjadi `sumber`):
+
+```rust,ignore
+        let hasil = io::copy(&mut sumber.take(HAD + 1), &mut fail)
+            .and_then(|n| if n > HAD { Err(terlalu_besar()) } else { fail.sync_all() })
+            .and_then(|()| fs::rename(&sementara, &sasaran));
+```
+
+Dalam `simpan`, sebelum `create_new`:
+
+```rust,ignore
+        if isi.len() as u64 > HAD {
+            return Err(terlalu_besar());
+        }
+```
+
+`+ 1` itu yang membezakannya. `take(HAD)` tidak memberi ralat apabila had dicapai: ia berpura-pura fail sudah tamat. Dokumen 5 MB akan disimpan sebagai 1 MB pertama, dan `ganti` memulangkan `Ok`. Dengan satu bait lebih, "tepat 1 MB" dan "lebih daripada 1 MB" boleh dibezakan. Fail sementara dipadam oleh kod yang sedia ada.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+    fn simpan(&self, nama: &str, isi: &str) -> io::Result<()> {
+        let laluan = self.laluan(nama)?;
+        let mut fail = tempfile::NamedTempFile::new_in(&self.folder)?;
+        fail.write_all(isi.as_bytes())?;
+        fail.as_file().sync_all()?;
+        fail.persist_noclobber(&laluan).map_err(|e| dengan_nama(e.error, &laluan))?;
+        Ok(())
+    }
+```
+
+6/6, dalam semua 20 larian kami. `persist_noclobber` menamakan semula fail itu **hanya jika** nama itu belum dipakai, jadi pemenang masih seorang. Kini nama itu muncul bersama kandungan yang lengkap.
+
+Tiada kod pembersihan diperlukan: setiap `?` men-drop `NamedTempFile`, dan drop memadamnya. Nama sementaranya bermula dengan `.tmp`, jadi `nama_sah` sudah menyembunyikannya daripada `senarai`. Jika **program** dimatikan di tengah jalan, drop tidak berjalan, dan satu `.tmp` tertinggal.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Dengan `use std::collections::BTreeMap;`:
+
+```rust,ignore
+    /// Kumpulan dokumen yang kandungannya sama, bait demi bait.
+    fn pendua(&self) -> io::Result<Vec<Vec<String>>> {
+        let mut ikut_saiz: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+        for nama in self.senarai()? {
+            let saiz = fs::metadata(self.laluan(&nama)?)?.len();
+            ikut_saiz.entry(saiz).or_default().push(nama);
+        }
+        let mut semua = vec![];
+        for calon in ikut_saiz.into_values().filter(|c| c.len() > 1) {
+            let mut ikut_isi: BTreeMap<Vec<u8>, Vec<String>> = BTreeMap::new();
+            for nama in calon {
+                ikut_isi.entry(fs::read(self.laluan(&nama)?)?).or_default().push(nama);
+            }
+            semua.extend(ikut_isi.into_values().filter(|k| k.len() > 1));
+        }
+        Ok(semua)
+    }
+```
+
+Saiz datang daripada metadata, tanpa membaca kandungan. Fail yang saiznya unik tidak pernah dibuka, dan itu biasanya kebanyakan fail.
+
+Kandungan menjadi kunci map, jadi tiga fail yang sama terkumpul sekali, bukan tiga pasangan. Ia juga bermakna semua fail yang sama saiz berada dalam memori serentak. Dengan had 1 MB daripada jawapan 2, itu munasabah. Bagi fail besar, gunakan hash kriptografi seperti SHA-256 sebagai kunci, dibaca sekeping demi sekeping.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::path::Path;
+
+const HAD: u64 = 1024 * 1024;
+const SIMPAN: u32 = 3;
+
+fn pusing(folder: &Path) -> io::Result<()> {
+    let nama = |n: u32| folder.join(if n == 0 { "app.log".into() } else { format!("app.{n}.log") });
+    match fs::metadata(nama(0)) {
+        Ok(m) if m.len() > HAD => {}
+        Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+        _ => return Ok(()), // kecil, atau belum wujud
+    }
+    for n in (0..SIMPAN).rev() {
+        // 2 → 3, 1 → 2, app.log → 1. Yang ke-3 lama ditimpa
+        match fs::rename(nama(n), nama(n + 1)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn catat(folder: &Path, mesej: &str) -> io::Result<()> {
+    pusing(folder)?;
+    let mut fail = OpenOptions::new().append(true).create(true).open(folder.join("app.log"))?;
+    fail.write_all(format!("{mesej}\n").as_bytes())
+}
+```
+
+- **Mula dari nombor terbesar.** Jika `app.log` → `app.1.log` dahulu, `app.1.log` yang lama hilang.
+- **Buka semula fail selepas pusingan.** Pemegang yang masih terbuka mengikut **fail**, bukan nama. Dalam ujian kami, ia terus menulis ke `app.1.log`. Sebab itu `catat` membuka fail setiap kali.
+- Dua thread boleh memusing serentak, dan satu log hilang. Letakkan `catat` di belakang satu `Mutex`. Bagi beberapa **proses**, serahkan kerja ini kepada `logrotate` atau journald: [Audit Trail & Logging](audit_trail_logging.md#bab-4-ke-mana-log-pergi-).
+
+</details>
 
 ---
 

@@ -1216,6 +1216,206 @@ fn jumlah_sen(borang: &HashMap<&str, &str>) -> Result<i64, String> {
 4. Laporkan **semua** medan yang salah sekali gus, bukan yang pertama sahaja. Apa yang perlu berubah dalam jenis pulangan?
 5. Ambil satu fungsi PHP anda sendiri. Tanpa menterjemahnya, senaraikan setiap baris yang boleh memulangkan `null`, `false` atau membuang exception. Itulah tandatangan Rust-nya.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+RM5.00. Pengguna yang membiarkan ruang itu kosong tidak memberi apa-apa, dan peraturan kedai menyebut "tidak diberi". Ia juga mengekalkan kelakuan PHP yang lama.
+
+```rust,ignore
+    let hantar = match borang.get("hantar_sen").map(|teks| teks.trim()) {
+        None | Some("") => 500,
+        Some(teks) => nombor("hantar_sen", teks)?,
+    };
+```
+
+```rust,ignore
+    #[test]
+    fn hantar_kosong_sama_seperti_tiada() {
+        for teks in ["", "  "] {
+            let b = HashMap::from([("harga_sen", "250"), ("kuantiti", "4"), ("hantar_sen", teks)]);
+            assert_eq!(jumlah_sen(&b), Ok(1500), "{teks:?}");
+        }
+    }
+```
+
+`"  "` diuji sekali kerana PHP lama tersilap di situ: `empty("  ")` ialah `false`, dan `(int) "  "` ialah 0, jadi satu ruang memberi penghantaran percuma.
+
+Hanya `hantar_sen` mendapat layanan ini. `harga_sen` yang kosong tetap ditolak, kerana ia wajib. Ujian `hantar_percuma` mesti kekal hijau: `"0"` ialah jawapan, bukan ruang kosong.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+`"-2"` ialah nombor bulat yang sah, jadi ia diterima: 250 × -2 + 500 = 0. Pesanan itu lulus dengan `RM0.00`. `"-3"` lebih teruk: `RM-2.-50`.
+
+```rust,ignore
+fn nombor(medan: &str, teks: &str) -> Result<i64, String> {
+    match teks.trim().parse::<i64>() {
+        Ok(n) if n < 0 => Err(format!("{medan}: {n} kurang daripada sifar")),
+        Ok(n) => Ok(n),
+        Err(_) => Err(format!("{medan}: {teks:?} bukan nombor bulat")),
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn kuantiti_negatif_ditolak() {
+        let b = HashMap::from([("harga_sen", "250"), ("kuantiti", "-2")]);
+        assert_eq!(jumlah_sen(&b), Err("kuantiti: -2 kurang daripada sifar".to_string()));
+    }
+```
+
+Peraturan itu berada dalam `nombor`, bukan dalam `jumlah_sen`, kerana `harga_sen` dan `hantar_sen` yang negatif sama salahnya.
+
+`parse::<u32>()` nampak lebih pendek, dan ia juga menolak `-2`. Tetapi mesejnya menjadi `"-2" bukan nombor bulat`, dan itu tidak benar.
+
+`"0"` masih diterima: tiada barang, tetapi RM5.00 untuk penghantaran. Jika kedai tidak mahu begitu, itu satu lagi semakan, dan satu lagi ujian.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```php
+<?php
+function nombor(string $medan, string $teks): int
+{
+    $n = filter_var($teks, FILTER_VALIDATE_INT);
+    if ($n === false) {
+        throw new InvalidArgumentException("$medan: \"$teks\" bukan nombor bulat");
+    }
+    return $n;
+}
+
+function wajib(array $borang, string $medan): int
+{
+    if (!array_key_exists($medan, $borang)) {
+        throw new InvalidArgumentException("$medan: tiada");
+    }
+    return nombor($medan, $borang[$medan]);
+}
+
+function jumlahSen(array $borang): int
+{
+    $harga = wajib($borang, 'harga_sen');
+    $kuantiti = wajib($borang, 'kuantiti');
+    $hantar = array_key_exists('hantar_sen', $borang)
+        ? nombor('hantar_sen', $borang['hantar_sen'])
+        : 500;
+    return $harga * $kuantiti + $hantar;
+}
+```
+
+`$semua` kekal. Gelungnya:
+
+```php
+foreach ($semua as $nama => $borang) {
+    try {
+        printf("%s: RM%.2f\n", $nama, jumlahSen($borang) / 100);
+    } catch (InvalidArgumentException $e) {
+        printf("%s: DITOLAK, %s\n", $nama, $e->getMessage());
+    }
+}
+```
+
+Outputnya sama dengan versi Rust, baris demi baris. Kemudian kami membuang setiap pembetulan, satu demi satu:
+
+| Buang | Kesan |
+|---|---|
+| semakan `=== false` | **senyap**: `ada ruang: RM5.00`. PHP menukar `false` kepada `0` untuk jenis pulangan `int` |
+| `array_key_exists` bagi `hantar_sen` (kembali kepada `empty`) | **senyap**: `hantar percuma: RM15.00` |
+| `wajib` bagi `kuantiti` (kembali kepada `?? 0`) | **senyap**: `tiada kuantiti: RM5.00` |
+| `array_key_exists` di dalam `wajib` | lantang: amaran, kemudian `TypeError`, kerana `nombor` meminta `string` dan mendapat `null` |
+| `try`/`catch` | lantang: *Fatal error* pada borang ketiga |
+
+Tiga daripada lima, tanpa satu amaran pun. `declare(strict_types=1);` menjadikan yang pertama lantang (`TypeError`), tetapi bukan dua yang lain. Tulis juga `=== false`, bukan `!$n`: `"0"` memberi `0`, dan `!0` ialah `true`.
+
+Dalam Rust anda tidak boleh **terlupa** kes itu: `parse` memberi `Result` dan `get` memberi `Option`, dan nombornya tidak boleh digunakan sebelum dibuka. Anda masih boleh membuangnya dengan sengaja. `unwrap_or(0)` dalam kod permulaan ialah buktinya.
+
+Contoh perbezaan yang masih tinggal: `filter_var("007", FILTER_VALIDATE_INT)` ialah `false`, tetapi `"007".parse::<i64>()` ialah `Ok(7)`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`Result<i64, String>` hanya ada tempat untuk satu sebab. Ia menjadi `Result<i64, Vec<String>>`. `?` juga mesti pergi, kerana ia berhenti pada ralat pertama. Di atas jawapan 1 dan 2:
+
+```rust,ignore
+/// Jumlah dalam sen, atau setiap sebab borang itu ditolak.
+fn jumlah_sen(borang: &HashMap<&str, &str>) -> Result<i64, Vec<String>> {
+    let harga = wajib(borang, "harga_sen");
+    let kuantiti = wajib(borang, "kuantiti");
+    let hantar = match borang.get("hantar_sen").map(|teks| teks.trim()) {
+        None | Some("") => Ok(500),
+        Some(teks) => nombor("hantar_sen", teks),
+    };
+    match (harga, kuantiti, hantar) {
+        (Ok(harga), Ok(kuantiti), Ok(hantar)) => Ok(harga * kuantiti + hantar),
+        (harga, kuantiti, hantar) => {
+            Err([harga.err(), kuantiti.err(), hantar.err()].into_iter().flatten().collect())
+        }
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn semua_medan_yang_salah_dilaporkan() {
+        let b = HashMap::from([("harga_sen", "2 500"), ("hantar_sen", "-1")]);
+        let sebab = ["harga_sen: \"2 500\" bukan nombor bulat", "kuantiti: tiada", "hantar_sen: -1 kurang daripada sifar"];
+        assert_eq!(jumlah_sen(&b), Err(sebab.map(String::from).to_vec()));
+    }
+```
+
+`nombor` dan `wajib` tidak berubah: setiap satu masih bercakap tentang satu medan. Yang berubah ialah pemanggil. `main` mencetak `sebab.join("; ")`, dan ujian lama yang menjangka `Err("…".to_string())` kini menjangka `Err(vec!["…".to_string()])`. Compiler menyenaraikan setiap tempat itu.
+
+Guna `?` apabila langkah kedua memerlukan hasil langkah pertama. Kumpulkan apabila semakannya bebas, seperti medan borang.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Baca fungsi itu baris demi baris, dan cari pesalah biasa ini:
+
+| Memberi `false` | Memberi `null` | Membuang exception |
+|---|---|---|
+| `file_get_contents`, `strpos`, `strtotime`, `PDOStatement::fetch` | `json_decode`, `$a['k']` yang tiada, `?->`, `array_shift([])` | `new DateTime($teks)`, PDO, `intdiv(1, 0)`, fungsi anda sendiri |
+
+Contoh kecil:
+
+```php
+<?php
+function hargaSen(string $fail): int
+{
+    $teks = file_get_contents($fail);     // false: fail tiada
+    $data = json_decode($teks, true);     // null: bukan JSON
+    return (int) $data['harga_sen'];      // null: kunci tiada
+}
+```
+
+Tiga baris, tiga kegagalan. PHP memulangkan `0` bagi ketiga-tiganya, dengan amaran sahaja, dan tandatangannya hanya menyebut `int`. Dalam Rust:
+
+```rust,ignore
+enum RalatHarga {
+    TidakBolehBaca(std::io::Error),
+    BukanJson(serde_json::Error),
+    TiadaHarga,
+}
+
+fn harga_sen(fail: &Path) -> Result<i64, RalatHarga>
+```
+
+Pilih jenisnya dengan satu soalan bagi setiap baris: **adakah ini keadaan biasa, atau kegagalan?**
+
+- Biasa, contohnya "pengguna tiada nama tengah": `Option<T>`.
+- Kegagalan yang pemanggil perlu tahu sebabnya: `Result<T, E>`.
+- Kedua-duanya mungkin, contohnya mencari satu baris dalam pangkalan data: `Result<Option<T>, E>`.
+
+Jika senarai anda kosong, semak sekali lagi setiap `[...]`, `(int)` dan `??`. Di situlah kegagalan paling kerap disembunyikan.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

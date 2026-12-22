@@ -1870,8 +1870,237 @@ mod tests {
    `JsonRejection` kepada `AppError::InputTidakSah`, supaya langkah 6 memulangkan JSON yang seragam.
 2. **`PUT /pekerja/{id}`.** Kemas kini separa dengan struct yang semua medannya `Option`.
 3. **Halaman.** `GET /pekerja?halaman=2&saiz=10`, dengan had maksimum `saiz`.
-4. **Pangkalan data.** Gantikan `Stor` dengan pool SQLx ([CRUD](crud.md)) tanpa mengubah tandatangan handler.
+4. **Pangkalan data.** Gantikan `Stor` dengan pool SQLx ([CRUD](crud.md)) tanpa mengubah tandatangan handler,
+   kecuali `senarai`, yang kini boleh gagal.
 5. **Middleware.** Tambah layer yang mengira permintaan dan memulangkan nilainya pada `GET /metrik`.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+use axum::extract::{FromRequest, rejection::JsonRejection};
+
+struct JsonApi<T>(T);
+
+impl<S, T> FromRequest<S> for JsonApi<T>
+where
+    S: Send + Sync,
+    Json<T>: FromRequest<S, Rejection = JsonRejection>,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, AppError> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(nilai)) => Ok(JsonApi(nilai)),
+            Err(r) => Err(AppError::InputTidakSah(r.body_text())),
+        }
+    }
+}
+```
+
+Dalam `buat`, tukar satu baris: `JsonApi(b): JsonApi<BuatPekerja>`. Langkah 6 kini memberi:
+
+```text
+ 6. POST   /pekerja               → 422 Unprocessable Entity
+    {"berjaya":false,"ralat":"Failed to deserialize the JSON body into the target type: missing field `bahagian` at line 1 column 35"}
+```
+
+Kerja sebenar masih dibuat oleh `Json<T>`. `JsonApi` hanya menukar bentuk penolakannya.
+
+Harganya: JSON yang terpotong (asalnya 400) dan `Content-Type` yang salah (asalnya 415) turut menjadi 422. Jika klien anda membezakan ketiga-tiganya, tambah varian `AppError::Permintaan(StatusCode, String)`, dan isi dengan `r.status()` dan `r.body_text()`.
+
+Langkah 8 masih teks biasa. `Path` dan `Query` mempunyai penolakan sendiri (`PathRejection`, `QueryRejection`), dan memerlukan pembalut yang sama.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KemasPekerja {
+    no_pekerja: Option<String>,
+    nama: Option<String>,
+    bahagian: Option<String>,
+    gaji_sen: Option<u64>,
+}
+
+async fn kemas(
+    State(state): State<AppState>,
+    Path(id): Path<u32>,
+    Json(b): Json<KemasPekerja>,
+) -> Result<Json<Pekerja>, AppError> {
+    if b.nama.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err(AppError::InputTidakSah("Nama tidak boleh kosong".into()));
+    }
+    let mut stor = state.stor.write().unwrap();
+    let lama = stor.pekerja.get(&id).cloned().ok_or(AppError::TidakDijumpai(id))?;
+    let p = Pekerja {
+        id,
+        no_pekerja: b.no_pekerja.unwrap_or(lama.no_pekerja),
+        nama: b.nama.unwrap_or(lama.nama),
+        bahagian: b.bahagian.unwrap_or(lama.bahagian),
+        gaji_sen: b.gaji_sen.unwrap_or(lama.gaji_sen),
+    };
+    if stor.pekerja.values().any(|x| x.id != id && x.no_pekerja == p.no_pekerja) {
+        return Err(AppError::Konflik(p.no_pekerja));
+    }
+    stor.pekerja.insert(id, p.clone());
+    Ok(Json(p))
+}
+```
+
+Laluannya: `.route("/pekerja/{id}", get(dapatkan).put(kemas).delete(padam))`.
+
+- Rekod baharu dibina sepenuhnya, disemak, kemudian disimpan. Permintaan yang ditolak tidak meninggalkan rekod separuh berubah.
+- `x.id != id` penting. Tanpanya, menghantar semula `no_pekerja` sendiri memberi 409.
+- `deny_unknown_fields` menolak `{"gaji": 500000}`. Tanpanya, medan yang salah eja diabaikan, dan klien menerima 200 walaupun tiada apa-apa berubah.
+- Mengikut HTTP, `PUT` menggantikan **seluruh** rekod, dan kemas kini separa ialah `PATCH`. Handler yang sama boleh didaftarkan dengan `.patch(kemas)`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tambah `halaman: Option<usize>` dan `saiz: Option<usize>` pada `Tapisan`, kemudian:
+
+```rust,ignore
+const SAIZ_MAKS: usize = 100;
+
+async fn senarai(State(state): State<AppState>, Query(t): Query<Tapisan>) -> Json<Vec<Pekerja>> {
+    let saiz = t.saiz.unwrap_or(20).clamp(1, SAIZ_MAKS);
+    let langkau = (t.halaman.unwrap_or(1).max(1) - 1).saturating_mul(saiz);
+    let stor = state.stor.read().unwrap();
+    let hasil = stor
+        .pekerja
+        .values()
+        .filter(|p| t.bahagian.as_deref().is_none_or(|b| p.bahagian == b))
+        .skip(langkau)
+        .take(saiz)
+        .cloned()
+        .collect();
+    Json(hasil)
+}
+```
+
+- `filter` sebelum `skip`. Jika terbalik, halaman 1 bagi `?bahagian=HR` boleh kosong walaupun ada pekerja HR.
+- Tanpa had maksimum, `?saiz=100000000` membuat satu permintaan menyalin seluruh jadual. `clamp` lebih mesra daripada 422 di sini: klien tetap menerima data, hanya kurang daripada yang diminta.
+- `BTreeMap` memberi susunan yang tetap. Dengan `HashMap`, pekerja yang sama boleh muncul pada dua halaman. Dalam SQL, `ORDER BY` memainkan peranan itu.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+`dapatkan`, `buat` dan `padam` sudah memulangkan `Result<_, AppError>`, jadi tandatangannya kekal. `senarai` tidak: ia tiada tempat untuk melaporkan pangkalan data yang gagal, jadi pulangannya menjadi `Result<Json<Vec<Pekerja>>, AppError>`.
+
+`cargo add sqlx --features sqlite,runtime-tokio`. State, model dan ralat:
+
+```rust,ignore
+#[derive(Clone)]
+struct AppState {
+    pool: SqlitePool, // sudah Arc di dalam
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+struct Pekerja {
+    id: u32,
+    no_pekerja: String,
+    nama: String,
+    bahagian: String,
+    gaji_sen: u64,
+}
+```
+
+```rust,ignore
+    #[error("Ralat dalaman")] // butiran SQL tidak sampai kepada klien
+    Db(#[from] sqlx::Error),
+```
+
+```rust,ignore
+            AppError::Db(e) => {
+                eprintln!("pangkalan data: {e}");
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+```
+
+Handler yang paling banyak berubah ialah `buat`:
+
+```rust,ignore
+async fn buat(
+    State(state): State<AppState>,
+    Json(b): Json<BuatPekerja>,
+) -> Result<(StatusCode, Json<Pekerja>), AppError> {
+    if b.nama.trim().is_empty() {
+        return Err(AppError::InputTidakSah("Nama tidak boleh kosong".into()));
+    }
+    let gaji = i64::try_from(b.gaji_sen).map_err(|_| AppError::InputTidakSah("Gaji terlalu besar".into()))?;
+    let hasil = sqlx::query_as(
+        "INSERT INTO pekerja (no_pekerja, nama, bahagian, gaji_sen) VALUES (?, ?, ?, ?) RETURNING *",
+    )
+    .bind(&b.no_pekerja)
+    .bind(&b.nama)
+    .bind(&b.bahagian)
+    .bind(gaji)
+    .fetch_one(&state.pool)
+    .await;
+    match hasil {
+        Ok(p) => Ok((StatusCode::CREATED, Json(p))),
+        Err(e) if e.as_database_error().is_some_and(|d| d.is_unique_violation()) => {
+            Err(AppError::Konflik(b.no_pekerja))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+```
+
+| Bahagian | SQL |
+|---|---|
+| jadual | `CREATE TABLE pekerja (id INTEGER PRIMARY KEY AUTOINCREMENT, no_pekerja TEXT NOT NULL UNIQUE, nama TEXT NOT NULL, bahagian TEXT NOT NULL, gaji_sen INTEGER NOT NULL)` |
+| `senarai` | `SELECT * FROM pekerja WHERE ?1 IS NULL OR bahagian = ?1 ORDER BY id` |
+| `dapatkan` | `SELECT * FROM pekerja WHERE id = ?`, dengan `fetch_optional` |
+| `padam` | `DELETE FROM pekerja WHERE id = ?`; `rows_affected() == 0` bermaksud 404 |
+
+`INTEGER` dalam SQLite ialah `i64`. sqlx boleh **membaca** `u64` daripadanya, tetapi `.bind(b.gaji_sen)` tidak compile. Sebab itu ada `i64::try_from`.
+
+`UNIQUE` menggantikan `RwLock` sebagai penjaga `no_pekerja`. Ia masih menjaga apabila anda menjalankan dua proses, sedangkan `RwLock` tidak. Bagi ujian, `sqlite::memory:` dengan `max_connections(1)`: setiap sambungan baharu ke `:memory:` mendapat pangkalan data kosongnya sendiri.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Tambah `permintaan: Arc<AtomicU64>` pada `AppState`, kemudian:
+
+```rust,ignore
+use axum::middleware::{Next, from_fn_with_state};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+async fn kira(State(state): State<AppState>, req: axum::extract::Request, next: Next) -> Response {
+    state.permintaan.fetch_add(1, Relaxed);
+    next.run(req).await
+}
+
+async fn metrik(State(state): State<AppState>) -> String {
+    format!("permintaan {}\n", state.permintaan.load(Relaxed))
+}
+
+fn app(state: AppState) -> Router {
+    Router::new()
+        .route("/pekerja", get(senarai).post(buat))
+        .route("/pekerja/{id}", get(dapatkan).delete(padam))
+        .fallback(tiada_laluan)
+        .layer(from_fn_with_state(state.clone(), kira))
+        .route("/metrik", get(metrik)) // selepas .layer: tidak dikira
+        .with_state(state)
+}
+```
+
+Selepas sepuluh langkah makmal, `GET /metrik` memberi `permintaan 10`. Permintaan yang ditolak dengan 404, 409 dan 422 turut dikira, kerana layer berjalan sebelum laluan dan extractor.
+
+`.layer` hanya membungkus apa yang sudah didaftarkan **di atasnya**. Kami meletakkan `/metrik` di bawah, kerana sistem pemantauan memanggilnya setiap beberapa saat, dan panggilan itu bukan trafik pengguna.
+
+`Relaxed` mencukupi: tiada data lain bergantung pada nombor ini. Kaunter ini milik satu proses, dan kembali ke 0 selepas mula semula.
+
+</details>
 
 ---
 

@@ -1,7 +1,7 @@
 # 🚶 Queue: Giliran yang Tahu Berkata Tidak
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Vector](vector.md)
 >
@@ -999,6 +999,229 @@ Fungsi lain dan `main` tidak berubah.
 2. **Satu pekerja sahaja yang mati.** `pulih` mengambil semuanya, termasuk milik pekerja yang masih hidup. Simpan bila setiap kerja diambil, dan tulis `pulih_yang_lama(sekarang, tempoh)`.
 3. **Adil.** Seorang pelanggan memasukkan 1,000 kerja, dan orang lain menunggu di belakangnya. Simpan satu `VecDeque` bagi setiap pelanggan, dan layan bergilir-gilir.
 4. **Token bucket.** 5 sesaat, baldi 10. `benarkan(sekarang_ms: u64)`. Uji begini: setiap 390 ms, panggil `benarkan` sehingga ia menolak. Selepas baldi awal habis, kadarnya mesti kira-kira 5 sesaat. Hati-hati dengan baki pecahan apabila anda membundarkan ke bawah.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Heap itu menyimpan `(masa, id)` sahaja, jadi `Kerja` dan kiraan `cuba` memerlukan tempat sendiri. Dua medan baru, `tangguh: BinaryHeap<Reverse<(u64, u32)>>` dan `rehat: HashMap<u32, Kerja>`, dengan `BinaryHeap`, `HashMap` dan `std::cmp::Reverse` dalam `use`. Masa dikira dalam saat:
+
+```rust,ignore
+    /// Pekerja mengambil kerja seterusnya. None: tiada yang boleh dibuat SEKARANG.
+    fn ambil(&mut self, sekarang: u64) -> Option<u32> {
+        while let Some(&Reverse((masa, id))) = self.tangguh.peek()
+            && masa <= sekarang
+        {
+            self.tangguh.pop();
+            self.menunggu.extend(self.rehat.remove(&id));
+        }
+        let mut kerja = self.menunggu.pop_front()?;
+        kerja.cuba += 1;
+        let id = kerja.id;
+        self.sedang.push(kerja);
+        Some(id)
+    }
+
+    /// Pekerja melapor: gagal. Cuba lagi selepas 1, 2, 4 ... minit, atau hantar ke `mati`.
+    fn gagal(&mut self, id: u32, sekarang: u64) -> bool {
+        let Some(kerja) = self.keluarkan(id) else {
+            return false;
+        };
+        if kerja.cuba >= self.maks {
+            self.mati.push(kerja);
+        } else {
+            let minit = 2u64.pow((kerja.cuba - 1).min(10)); // had: kira-kira 17 jam
+            self.tangguh.push(Reverse((sekarang + 60 * minit, id)));
+            self.rehat.insert(id, kerja);
+        }
+        true
+    }
+```
+
+Kerja yang berehat masih **belum selesai**, jadi `masuk` mesti mengiranya dalam kedua-dua semakan:
+
+```rust,ignore
+        if self.menunggu.iter().chain(&self.sedang).any(|k| k.id == id) || self.rehat.contains_key(&id) {
+            return Err(Tolak::SudahAda);
+        }
+        if self.menunggu.len() + self.sedang.len() + self.rehat.len() >= self.had {
+            return Err(Tolak::Penuh);
+        }
+```
+
+```rust,ignore
+    #[test]
+    fn menunggu_1_2_4_minit() {
+        let mut g = dengan(1, 4, &[1]);
+        let mut diambil = Vec::new();
+        for saat in 0..1000 {
+            if let Some(id) = g.ambil(saat) {
+                diambil.push(saat);
+                g.gagal(id, saat);
+            } else if g.mati.is_empty() {
+                assert_eq!(g.masuk(1), Err(Tolak::SudahAda));
+                assert_eq!(g.masuk(2), Err(Tolak::Penuh));
+            }
+        }
+        assert_eq!(diambil, [0, 60, 180, 420]);
+        assert_eq!(g.mati[0].cuba, 4);
+    }
+```
+
+- Dua ujian makmal berubah maksudnya. Dalam `yang_gagal_tidak_menahan_orang_lain`, `senarai()` kini `[2]`, kerana kerja 1 sedang berehat. `berhenti_selepas_cubaan_maksimum` mesti memajukan masa sebelum setiap `ambil`.
+- Penantian 4 minit memerlukan `maks` sekurang-kurangnya 4. Dengan `maks` 3, cubaan ketiga ialah yang terakhir.
+- `None` tidak lagi bermaksud semuanya selesai. `while let` dalam `main` akan berhenti sementara resit 18 masih berehat. Pekerja sebenar tidur sehingga masa di atas `tangguh`, kemudian mencuba lagi.
+- `sekarang` ialah parameter, jadi ujian ini tidak menunggu 7 minit.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Simpan masa di sebelah kerja: `sedang: Vec<(u64, Kerja)>`. `ambil(sekarang: u64)` menolak `(sekarang, kerja)` ke dalamnya, dan `masuk` serta `keluarkan` membaca bahagian kedua pasangan itu.
+
+```rust,ignore
+    /// Selamatkan kerja yang diambil `tempoh` saat yang lalu atau lebih lama.
+    fn pulih_yang_lama(&mut self, sekarang: u64, tempoh: u64) {
+        let lama: Vec<(u64, Kerja)> =
+            self.sedang.extract_if(.., |(bila, _)| sekarang.saturating_sub(*bila) >= tempoh).collect();
+        for (_, kerja) in lama.into_iter().rev() {
+            if kerja.cuba >= self.maks {
+                self.mati.push(kerja);
+            } else {
+                self.menunggu.push_front(kerja);
+            }
+        }
+    }
+
+    /// Semua pekerja terputus tanpa melapor. Selamatkan kerja yang mereka pegang.
+    fn pulih(&mut self) {
+        self.pulih_yang_lama(0, 0);
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn hanya_yang_lama_dipulihkan() {
+        let mut g = dengan(5, 2, &[1, 2, 3, 4]);
+        g.ambil(0);
+        g.ambil(10);
+        g.ambil(95);
+        g.pulih_yang_lama(100, 60);
+        assert_eq!(g.senarai(), [1, 2, 4]); // susunan asal
+        assert!(g.siap(3)); // pekerja yang masih hidup tidak diganggu
+        assert!(!g.siap(1)); // laporan yang lewat
+    }
+```
+
+Giliran tidak tahu sama ada pekerja itu mati atau hanya lambat. Ia hanya tahu masa. Jadi `tempoh` mesti **lebih panjang** daripada kerja yang paling lama. Jika kerja biasa mengambil 50 saat dan `tempoh` ialah 60, satu hari yang sibuk sudah cukup untuk menghantar resit dua kali. `retry_after` dalam Laravel mempunyai syarat yang sama.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use std::collections::{HashMap, VecDeque};
+
+#[derive(Default)]
+struct Adil {
+    kerja: HashMap<String, VecDeque<u32>>, // pelanggan → kerjanya; tiada yang kosong
+    pusingan: VecDeque<String>,            // pelanggan yang ada kerja, setiap satu sekali
+}
+
+impl Adil {
+    fn masuk(&mut self, pelanggan: &str, id: u32) {
+        let q = self.kerja.entry(pelanggan.to_string()).or_default();
+        if q.is_empty() {
+            self.pusingan.push_back(pelanggan.to_string());
+        }
+        q.push_back(id);
+    }
+
+    fn ambil(&mut self) -> Option<(String, u32)> {
+        let nama = self.pusingan.pop_front()?;
+        let q = self.kerja.get_mut(&nama)?;
+        let id = q.pop_front()?;
+        if q.is_empty() {
+            self.kerja.remove(&nama);
+        } else {
+            self.pusingan.push_back(nama.clone()); // ke belakang, tunggu giliran lagi
+        }
+        Some((nama, id))
+    }
+}
+
+fn main() {
+    let mut g = Adil::default();
+    for id in 1..=1000 {
+        g.masuk("Ali", id);
+    }
+    g.masuk("Siti", 2001);
+    g.masuk("Mei", 3001);
+
+    let mut dapat = Vec::new();
+    while let Some((_, id)) = g.ambil() {
+        dapat.push(id);
+    }
+    assert_eq!(dapat[..5], [1, 2001, 3001, 2, 3]); // Siti menunggu satu kerja, bukan 1,000
+    assert_eq!(dapat.len(), 1002);
+    assert!(g.kerja.is_empty());
+}
+```
+
+Pelanggan masuk ke `pusingan` hanya apabila gilirannya **kosong** sebelum itu. Jika ia ditambah pada setiap `masuk`, Ali ada 1,000 tempat dalam pusingan, dan kita kembali kepada masalah asal. Giliran yang habis dibuang daripada peta, supaya peta tidak menyimpan setiap pelanggan yang pernah datang.
+
+Had juga patut dikira bagi setiap pelanggan. Dengan satu `had` untuk semua, 1,000 kerja Ali memenuhkannya, dan Siti ditolak di pintu sebelum pusingan sempat membantunya.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+/// 5 token sesaat, paling banyak 10. Dikira dalam SEPERSERIBU token.
+struct Baldi {
+    baki: u64,
+    terakhir: u64,
+}
+
+impl Baldi {
+    fn penuh(sekarang_ms: u64) -> Baldi {
+        Baldi { baki: 10_000, terakhir: sekarang_ms }
+    }
+
+    fn benarkan(&mut self, sekarang_ms: u64) -> bool {
+        let berlalu = sekarang_ms.saturating_sub(self.terakhir);
+        self.terakhir += berlalu;
+        // 5 token sesaat = 5 perseribu token setiap ms, tanpa bahagi
+        self.baki = self.baki.saturating_add(berlalu.saturating_mul(5)).min(10_000);
+        if self.baki < 1_000 {
+            return false;
+        }
+        self.baki -= 1_000;
+        true
+    }
+}
+
+fn main() {
+    let mut b = Baldi::penuh(0);
+    let mut kira = |masa: u64| {
+        let mut n = 0;
+        while b.benarkan(masa) {
+            n += 1;
+        }
+        n
+    };
+    assert_eq!(kira(0), 10); // baldi awal
+    let jumlah: u32 = (1..=100).map(|i| kira(i * 390)).sum();
+    assert_eq!(jumlah, 195); // 39 saat × 5
+    assert_eq!(kira(1_000_000), 10); // lama tidak digunakan: tidak melebihi baldi
+}
+```
+
+Dalam 390 ms, 1.95 token masuk. Kod yang mengira token penuh, `berlalu * 5 / 1000`, mendapat 1, kemudian menetapkan `terakhir = sekarang` dan membuang 0.95 itu setiap kali. Dalam ujian yang sama ia membenarkan **100**, bukan 195: hampir separuh kadarnya hilang, tanpa ralat.
+
+Unit yang lebih kecil menyelesaikannya kerana tiada pembahagian langsung. `f64` juga hampir betul di sini, tetapi integer memberi jawapan yang tepat dan mudah diuji.
+
+</details>
 
 ---
 

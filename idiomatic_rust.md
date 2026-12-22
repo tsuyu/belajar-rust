@@ -1404,11 +1404,169 @@ Structs:
 
 Cuba refactor projek anda sendiri menggunakan checklist ini:
 
-1. **Audit unwrap()** — ganti semua dengan proper error handling
+1. **Audit unwrap()** — ganti dengan proper error handling, kecuali yang anda boleh justifikasikan
 2. **Audit clone()** — ganti dengan &T atau &[T] bila boleh
-3. **Audit loops** — convert ke iterator chains
+3. **Audit loops** — convert ke iterator chains bila hasilnya lebih jelas
 4. **Audit function signatures** — &String → &str, &Vec → &[T]
 5. **Audit state representation** — guna enum bukan bool flags
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+**Cari.** `unwrap_used` tidak aktif secara lalai:
+
+```bash
+cargo clippy -- -W clippy::unwrap_used -W clippy::expect_used
+```
+
+Dengan `--all-targets`, ujian turut dilaporkan. Letakkan `allow-unwrap-in-tests = true` dan `allow-expect-in-tests = true` dalam `clippy.toml` untuk mendiamkannya. Lint ini tidak melihat `v[0]` (lint lain: `indexing_slicing`) atau `unwrap_or(0)` yang menyembunyikan data rosak. Cara penuh: [unwrap vs ?](unwrap_vs_question_mark.md#bab-8-audit-kod-lama-).
+
+**Nilai setiap satu** dengan satu soalan: *bolehkah input luar membuatnya gagal?*
+
+| Jawapan | Tindakan |
+|---|---|
+| Ya: fail, rangkaian, borang, pangkalan data | mesti diganti dengan `?` |
+| Hanya semasa program bermula | `expect("… mesti ditetapkan")` |
+| Tidak mungkin, dan anda boleh menulis sebabnya | `expect("sebab itu")` |
+| Kod ujian | biarkan |
+
+```rust,ignore
+// Sebelum
+fn port(teks: &str) -> u16 {
+    teks.parse().unwrap()
+}
+
+// Selepas
+fn port(teks: &str) -> Result<u16, String> {
+    teks.parse().map_err(|e| format!("port tidak sah `{teks}`: {e}"))
+}
+```
+
+Anda selesai apabila setiap amaran `expect_used` yang tinggal mempunyai mesej yang menerangkan **kenapa** ia tidak akan gagal. Sasarannya bukan sifar.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+**Cari.** Clippy biasa hanya nampak sebahagian kecil, jadi tambah dua lint dan satu `grep`:
+
+```bash
+cargo clippy -- -W clippy::redundant_clone -W clippy::needless_pass_by_value
+grep -rnE "\.(clone|to_vec|to_string|to_owned)\(\)" src/
+```
+
+`needless_pass_by_value` menunjuk kepada **puncanya**: fungsi yang mengambil `Vec<T>` atau `String` hanya untuk membacanya. Pemanggilnya terpaksa menulis `f(v.clone())`, dan clippy senyap di situ. Apa lagi yang terlepas: [Clone Bottleneck](clone_bottleneck_refactor.md#clippy-apa-yang-dilihat-apa-yang-terlepas).
+
+**Boleh diterima:** `Arc::clone` dan `Rc::clone`; nilai yang memang memerlukan pemilik kedua (thread lain, cache, struct yang hidup lebih lama); dan clone kecil di laluan yang jarang dijalankan, jika membuangnya memerlukan lifetime di merata tempat.
+
+```rust,ignore
+// Sebelum: setiap pembaca membayar satu alokasi
+fn nama(&self) -> String {
+    self.nama.clone()
+}
+
+// Selepas: hanya yang mahu menyimpannya menulis .to_string()
+fn nama(&self) -> &str {
+    &self.nama
+}
+```
+
+Ujian bagi setiap `clone`: buang ia dan compile. Jika lulus, ia tidak perlu. Jika gagal, baca ralatnya: "value used here after move" biasanya bermaksud **fungsi yang dipanggil** patut meminjam.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+**Cari.** Tiga lint ini aktif secara lalai, jadi `cargo clippy` sudah cukup:
+
+| Lint | Bentuk |
+|---|---|
+| `needless_range_loop` | `for i in 0..v.len()` dengan `v[i]` |
+| `explicit_counter_loop` | `i += 1` di hujung setiap pusingan |
+| `manual_flatten` | `for x in v { if let Some(x) = x { … } }` |
+
+Clippy senyap tentang gelung `while i < v.len()`, `jumlah += n`, dan `push` dalam `for`. Cari sendiri:
+
+```bash
+grep -rnE "while .*\.len\(\)" src/
+grep -rn -A5 "= Vec::new()" src/ | grep "\.push("
+```
+
+```rust,ignore
+// Sebelum
+let mut hasil = Vec::new();
+for n in v {
+    if *n > 0 {
+        hasil.push(n * 2);
+    }
+}
+
+// Selepas
+let hasil: Vec<i32> = v.iter().filter(|n| **n > 0).map(|n| n * 2).collect();
+```
+
+**Biarkan sebagai `for`** jika badannya mencetak atau menulis (kesan sampingan), menggunakan `.await`, mengisi dua koleksi serentak, atau keluar awal dengan beberapa syarat. Gelung indeks patut ditukar kerana indeksnya boleh salah. Gelung `for x in v` yang jelas tidak semestinya menjadi lebih baik sebagai rantaian. Lihat [Chaining](chaining_idiomatic.md#bab-5-bila-perlu-break-chain-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+**Cari.** `ptr_arg` aktif secara lalai. Ia menangkap `&String`, `&Vec<T>` dan `&PathBuf`:
+
+```text
+warning: writing `&String` instead of `&str` involves a new object where a slice will do
+```
+
+Dua bentuk yang tidak ditangkapnya: `Option<&String>` (jadikan `Option<&str>`; pemanggil menulis `.as_deref()`), dan `String` yang diambil hanya untuk dibaca (`needless_pass_by_value`, seperti jawapan 2).
+
+**Boleh diterima:** `&mut Vec<T>` jika fungsi itu memanggil `push` atau `remove`, kerana slice tidak boleh membesar. `String` mengikut nilai juga betul jika fungsi itu **menyimpannya**.
+
+```rust,ignore
+fn panjang(s: &String) -> usize { s.len() } // sebelum
+fn panjang(s: &str) -> usize { s.len() }    // selepas
+```
+
+Audit ini yang paling selamat: `panjang(&nama)` terus compile, kerana `&String` menjadi `&str` secara automatik. Satu pengecualian ialah fungsi yang dihantar **sebagai nama**. `v.iter().map(panjang)` pada `Vec<String>` kini memberi E0631. Tulis `.map(|s| panjang(s))`.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+**Cari.** Lint `struct_excessive_bools` tidak aktif secara lalai, dan hanya bersuara pada **empat** `bool` atau lebih. Struct `Pengguna` dengan tiga `bool` dalam [Bahagian 2](#enum-untuk-state-yang-jelas) pun terlepas. Turunkan hadnya:
+
+```toml
+# clippy.toml
+max-struct-bools = 1
+```
+
+```bash
+cargo clippy -- -W clippy::struct_excessive_bools
+```
+
+**Nilai** setiap struct yang dilaporkan dengan jadual semua kombinasi. Dua `bool` ialah empat baris:
+
+| `dihantar` | `dibatal` | Maksud |
+|---|---|---|
+| tidak | tidak | baharu |
+| ya | tidak | dihantar |
+| tidak | ya | dibatal |
+| ya | ya | **?** |
+
+Ada baris tanpa maksud: tukar kepada enum. Semua baris sah: biarkan. `mod_gelap` dan `terima_emel`, contohnya, memang dua pilihan yang bebas.
+
+```rust,ignore
+// Sebelum
+struct Pesanan { dihantar: bool, dibatal: bool, sebab_batal: Option<String> }
+
+// Selepas
+enum Status { Baharu, Dihantar, Dibatal { sebab: String } }
+struct Pesanan { status: Status }
+```
+
+`sebab` kini hanya wujud apabila pesanan dibatalkan. Selepas menukarnya, setiap `if p.dihantar` gagal compile, dan itulah senarai kerja anda. Guna `match` tanpa `_`, supaya varian yang ditambah kemudian juga ditunjukkan oleh compiler.
+
+</details>
 
 ---
 

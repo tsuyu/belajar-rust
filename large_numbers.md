@@ -858,6 +858,176 @@ fn trafik(dahulu: u32, kini: u32) -> u32 {
 4. Kira 2¹⁰⁰⁰ dengan `BigUint`, dan jumlahkan digitnya. Jawapannya 1366.
 5. Tulis `digit(teks: &str) -> Result<BigUint, _>` yang menolak lebih daripada 1,000 aksara **sebelum** `parse`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Pecahan ialah digit, dan setiap digit bernilai sepersepuluh daripada digit sebelumnya. 1.5 TB ialah 1 × 1,000,000,000 KB, tambah 5 × 100,000,000 KB. Semuanya integer.
+
+```rust,ignore
+fn baca(teks: &str) -> Result<u32, RalatSaiz> {
+    let (nombor, unit) = teks.split_once(' ').ok_or(RalatSaiz::Format)?;
+    let kb: u32 = match unit {
+        "KB" => 1,
+        "MB" => 1_000,
+        "GB" => 1_000_000,
+        "TB" => 1_000_000_000,
+        _ => return Err(RalatSaiz::Format),
+    };
+    let (bulat, pecahan) = nombor.split_once('.').unwrap_or((nombor, "0"));
+    let digit = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digit(bulat) || !digit(pecahan) {
+        return Err(RalatSaiz::Format);
+    }
+
+    let (mut nilai, mut kecil) = (kb, 0);
+    for d in pecahan.trim_end_matches('0').bytes() {
+        if nilai == 1 {
+            return Err(RalatSaiz::Format); // lebih halus daripada 1 KB
+        }
+        nilai /= 10;
+        kecil += u32::from(d - b'0') * nilai;
+    }
+    // Hanya digit yang tinggal, jadi satu-satunya ralat parse ialah nombor yang terlalu besar
+    let bulat: u32 = bulat.parse().map_err(|_| RalatSaiz::TerlaluBesar)?;
+    bulat.checked_mul(kb).and_then(|n| n.checked_add(kecil)).ok_or(RalatSaiz::TerlaluBesar)
+}
+```
+
+`"0.0000001 KB"` memberi `Err(Format)`. `Ok(0)` pun boleh dipertahankan, tetapi ia menukar "ada sedikit" kepada "tiada", senyap. Peraturan yang sama menolak `"0.5 KB"` dan `"1.0005 MB"`. Jika anda mahu membundarkannya, tulis peraturan itu dalam komen fungsi.
+
+- `kecil` tidak boleh melimpah: pecahan sentiasa kurang daripada satu unit, dan unit terbesar muat dalam `u32`.
+- `checked_add` diperlukan: `"4.294967295 TB"` muat, `"4.294967296 TB"` tidak.
+- `ParseIntError` dan `IntErrorKind` tidak lagi digunakan. Buang `use` itu.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Di atas jawapan 1, kerana `baca` yang asal menolak `"1.5 TB"`:
+
+```rust,ignore
+/// Satu tempat perpuluhan, dipotong ke bawah.
+fn papar(kb: u32) -> String {
+    let (satu, unit) = match kb {
+        1_000_000_000.. => (1_000_000_000, "TB"),
+        1_000_000.. => (1_000_000, "GB"),
+        1_000.. => (1_000, "MB"),
+        _ => return format!("{kb} KB"),
+    };
+    match kb % satu / (satu / 10) {
+        0 => format!("{} {unit}", kb / satu),
+        persepuluh => format!("{}.{persepuluh} {unit}", kb / satu),
+    }
+}
+```
+
+```rust,ignore
+    #[test]
+    fn papar_kemudian_baca() {
+        assert_eq!(papar(1_500_000_000), "1.5 TB");
+        assert_eq!(papar(250_000_000), "250 GB");
+        for x in (0..=u32::MAX).step_by(9973).chain([999, 1000, 999_999, u32::MAX]) {
+            let y = baca(&papar(x)).unwrap();
+            assert!(y <= x && x - y <= x / 10, "{x} → {y}");
+        }
+    }
+```
+
+"Hampir sama" perlu had yang boleh diuji. Kerana dipotong, `y` tidak pernah melebihi `x`, dan bezanya kurang daripada sepersepuluh unit, iaitu paling banyak 10% daripada `x`.
+
+Memotong juga menyelamatkan hujungnya. `u32::MAX` ialah 4.29 TB. Dibundarkan, ia menjadi `"4.3 TB"`, dan `baca` menolaknya sebagai `TerlaluBesar`.
+
+`kb % satu * 10 / satu` nampak lebih biasa, tetapi `* 10` itu boleh melimpah untuk TB: [Bab 3](#bab-3-perangkap-di-tengah-pengiraan-).
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+/// Dibundarkan ke bawah. None jika kosong.
+fn purata(v: &[u64]) -> Option<u64> {
+    let jumlah: u128 = v.iter().map(|&n| u128::from(n)).sum();
+    let purata = jumlah.checked_div(v.len() as u128)?; // None jika panjangnya 0
+    Some(purata as u64) // purata tidak pernah melebihi nilai yang terbesar
+}
+
+fn main() {
+    assert_eq!(purata(&[u64::MAX, u64::MAX]), Some(u64::MAX));
+    assert_eq!(purata(&[1, 2]), Some(1));
+    assert_eq!(purata(&[]), None);
+}
+```
+
+`u128` sendiri tidak akan melimpah di sini: anda memerlukan lebih daripada 2⁶⁴ item, dan tiada komputer dapat menyimpannya. `checked_add` pada `u64` bukan jawapan. Ia memberi `None` untuk `[u64::MAX, u64::MAX]`, walaupun puratanya wujud dan muat.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+use num_bigint::BigUint;
+
+fn main() {
+    let n = BigUint::from(2_u32).pow(1000);
+    let teks = n.to_string();
+    let jumlah: u32 = teks.bytes().map(|b| u32::from(b - b'0')).sum();
+    assert_eq!((teks.len(), jumlah), (302, 1366));
+}
+```
+
+Jumlahnya kecil (302 digit × 9 = 2718 paling banyak), jadi `u32` memadai. Hanya nombor asalnya yang memerlukan `BigUint`.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust
+use num_bigint::BigUint;
+
+#[derive(Debug, PartialEq)]
+enum RalatDigit {
+    TerlaluPanjang(usize),
+    BukanDigit,
+}
+
+fn digit(teks: &str) -> Result<BigUint, RalatDigit> {
+    if teks.len() > 1000 {
+        return Err(RalatDigit::TerlaluPanjang(teks.len()));
+    }
+    if !teks.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(RalatDigit::BukanDigit);
+    }
+    teks.parse().map_err(|_| RalatDigit::BukanDigit) // teks kosong
+}
+
+fn main() {
+    assert_eq!(digit("42"), Ok(BigUint::from(42_u32)));
+    assert!(digit(&"9".repeat(1000)).is_ok());
+    assert_eq!(digit(&"9".repeat(1001)), Err(RalatDigit::TerlaluPanjang(1001)));
+    for teks in ["", "+5", "1_000", "-5", "12a"] {
+        assert_eq!(digit(teks), Err(RalatDigit::BukanDigit), "{teks}");
+    }
+}
+```
+
+`len()` mengira bait, bukan aksara. Untuk digit kedua-duanya sama, dan `len()` tidak perlu membaca teks itu.
+
+Kenapa sebelum? Masa `parse` tumbuh lebih laju daripada panjangnya. Di komputer kami, dalam release:
+
+| Digit | Masa |
+|---|---|
+| 1,000 | 0.005 ms |
+| 10,000 | 0.2 ms |
+| 100,000 | 15 ms |
+| 1,000,000 | kira-kira 2 s |
+
+Bagi teks yang panjang, sepuluh kali lebih panjang bermaksud kira-kira seratus kali lebih lama. Satu permintaan sebesar 1 MB menyibukkan satu teras selama kira-kira dua saat, dan penyerang boleh menghantar banyak.
+
+Semakan digit itu ada sebab lain: `parse` milik `BigUint` menerima `"+5"` dan `"1_000"`.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

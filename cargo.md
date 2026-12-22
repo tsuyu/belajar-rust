@@ -1511,6 +1511,147 @@ Satu unit test, dua doc test, sifar amaran.
 4. Tambah profile `pelayan` (Bahagian 6) dan bandingkan saiz program dalam `target/release/` dan `target/pelayan/`.
 5. Rosakkan satu doc test. Sahkan `cargo test --all-targets` masih hijau, dan `cargo test` merah.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Tukar setiap `u16` kepada `u32`: empat dalam `teras/src/lib.rs`, satu dalam `kaunter/src/main.rs`.
+
+```rust,ignore
+pub fn jumlah(harga_sen: u32, kuantiti: u32) -> u32 {
+```
+
+```rust,ignore
+    let kuantiti: u32 = match std::env::args().nth(1) {
+```
+
+```text
+$ cargo run --release -- 60
+60 nasi lemak: RM750.00
+```
+
+Tukar `teras` dahulu, dan compiler menunjukkan baris yang tinggal dalam `kaunter`: ``expected `u32`, found `u16` ``. Ia mencadangkan `kuantiti.into()`. Itu compile, tetapi kuantiti masih terhad kepada 65 535 kerana `kuantiti` sendiri kekal `u16`.
+
+Kekalkan `overflow-checks = true`. `u32` juga ada had: 3 435 973 bungkus masih betul, dan 3 435 974 panic. Tanpa tetapan itu, ia kembali mencetak harga yang salah.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Dalam `kaunter/Cargo.toml`:
+
+```toml
+[features]
+default = ["resit"]
+resit = []
+```
+
+```text
+$ cargo run -- 2
+2 nasi lemak: RM25.00
+Terima kasih. Sila datang lagi!
+
+$ cargo run --no-default-features -- 2
+2 nasi lemak: RM25.00
+```
+
+`default` ialah nama khas: Cargo menghidupkannya melainkan anda melarangnya. Bendera Cargo mesti ditulis **sebelum** `--`. Selepas `--`, ia menjadi hujah kepada program anda.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Bentuknya sama seperti [Bahagian 7](#workspace-cargotoml--lengkap). Root:
+
+```toml
+[workspace]
+resolver = "3"
+members = ["kaunter", "teras"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+kedai-teras = { path = "teras" }
+
+[profile.release]
+overflow-checks = true
+```
+
+`kaunter/Cargo.toml` (di atas jawapan 2):
+
+```toml
+[package]
+name = "kedai-kaunter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kedai-teras.workspace = true
+
+[features]
+default = ["resit"]
+resit = []
+```
+
+`teras/Cargo.toml` mendapat dua baris `.workspace = true` yang sama di bawah `[package]`.
+
+Perhatikan `path`: dahulu `"../teras"`, kini `"teras"`, kerana ia dikira dari root. Feature kekal dalam `kaunter`, kerana ia milik crate itu sahaja.
+
+Untuk menyemaknya, tukar `version` di root kepada `0.2.0` dan jalankan `cargo tree`. Kedua-dua crate mesti menunjukkan `v0.2.0`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Dalam `Cargo.toml` **root**, bukan dalam `kaunter/`:
+
+```toml
+[profile.pelayan]
+inherits = "release"
+lto = true
+codegen-units = 1
+strip = true
+```
+
+```bash
+cargo build --release
+cargo build --profile pelayan
+```
+
+Di komputer kami (Windows, `resit` hidup dalam kedua-duanya):
+
+| Fail | Saiz |
+|---|---|
+| `target/release/kedai-kaunter.exe` | 140 288 bait |
+| `target/pelayan/kedai-kaunter.exe` | 124 416 bait |
+
+Program ini hampir tiada kod sendiri. Sebahagian besar saiznya ialah standard library, jadi bezanya kecil. Bandingkan semula pada projek yang mempunyai banyak dependency sebelum memutuskan sama ada masa binaan tambahan itu berbaloi.
+
+`inherits = "release"` turut membawa `overflow-checks = true` dari Langkah 5, jadi binaan `pelayan` juga berhenti pada harga yang melimpah. Anda tidak perlu menulisnya semula.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Dalam `teras/src/lib.rs`, tukar jangkaan dalam doc test `ringgit`:
+
+```rust,ignore
+/// assert_eq!(kedai_teras::ringgit(1005), "RM10.5");
+```
+
+| Perintah | Hasil | Kod keluar |
+|---|---|---|
+| `cargo test --all-targets` | hijau; doc test tidak disebut langsung | 0 |
+| `cargo test` | `ringgit (line 12) ... FAILED` | 101 |
+
+`--all-targets` bermaksud library, binary, `tests/`, `examples/` dan `benches/`. Doc test bukan salah satu daripadanya: `rustdoc` yang membinanya, bukan `rustc --test`. Jika CI anda menggunakan `--all-targets`, tambah satu baris `cargo test --doc --workspace`.
+
+Cara mengesannya tanpa merosakkan apa-apa: cari baris `Doc-tests kedai_teras` dalam output. Jika tiada, ia tidak dijalankan.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

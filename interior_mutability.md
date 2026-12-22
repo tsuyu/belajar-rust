@@ -1,7 +1,7 @@
 # 🔄 Interior Mutability: Peraturan Sama, Masa Lain
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Smart Pointers](smart_pointers.md)
 >
@@ -1411,6 +1411,228 @@ fn pindah(dari: &Rak, ke: &Rak, kod: &str, n: u32) -> Result<(), String> {
 3. Pembekal kini memanggil `kaunter.harga("KOPI")` untuk mengira harga set. Apa yang berlaku jika set itu merujuk dirinya sendiri?
 4. Jadikan `Kaunter` boleh dikongsi antara thread. Jenis mana yang bertukar, dan apa pula yang compiler minta daripada `Pembekal` dan `Pendengar`?
 5. Selepas cabaran 4, dua thread meminta harga KOPI serentak. Berapa kali pembekal ditanya? Bagaimana menjadikannya sekali, tanpa memegang kunci semasa menunggu pembekal?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Dalam `harga`, ganti baris `insert` dengan `self.simpan(kod, sen);`, kemudian:
+
+```rust,ignore
+const HAD: usize = 100;
+```
+
+```rust,ignore
+    fn simpan(&self, kod: &str, sen: u32) {
+        let mut harga = self.harga.borrow_mut();
+        if harga.len() >= HAD && !harga.contains_key(kod) {
+            let mangsa = harga.keys().next().cloned(); // sesiapa sahaja
+            if let Some(mangsa) = mangsa {
+                harga.remove(&mangsa);
+            }
+        }
+        harga.insert(kod.to_string(), sen);
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn cache_ada_had() {
+        let k = Kaunter::baharu(|_| Some(1));
+        for i in 0..HAD {
+            k.harga(&format!("P{i}"));
+        }
+        k.simpan("P0", 2); // kemas kini: tiada yang dibuang
+        assert_eq!((k.harga.borrow().len(), k.harga("P0")), (HAD, Some(2)));
+        k.harga("BAHARU");
+        assert_eq!(k.harga.borrow().len(), HAD);
+        assert!(k.harga.borrow().contains_key("BAHARU"));
+    }
+```
+
+- Tanpa `contains_key`, mengemas kini satu harga dalam cache yang penuh membuang harga lain, dan cache mengecil tanpa sebab.
+- `.cloned()` perlu: `mangsa` tidak boleh meminjam daripada peta yang akan diubah.
+- `HashMap` tiada susunan, jadi yang dibuang ialah **mana-mana** satu. Itu cukup untuk menghadkan memori. Untuk membuang yang paling lama tidak digunakan, anda perlu merekodkan setiap bacaan juga.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Setiap pendengar mendapat nombor, dan `langgan` memulangkannya. Dalam `Kaunter`, `pendengar` menjadi `RefCell<Vec<(u32, Pendengar)>>`, dan tambah `id_akhir: Cell<u32>`:
+
+```rust,ignore
+    fn langgan(&self, pendengar: Pendengar) -> u32 {
+        let id = self.id_akhir.get() + 1;
+        self.id_akhir.set(id);
+        self.pendengar.borrow_mut().push((id, pendengar));
+        id
+    }
+
+    fn berhenti(&self, id: u32) {
+        self.pendengar.borrow_mut().retain(|(i, _)| *i != id);
+    }
+
+    /// Beritahu semua pendengar. Yang melanggan semasa acara mula menerima daripada acara
+    /// seterusnya. Yang dibuang semasa acara berhenti SERTA-MERTA, termasuk acara ini.
+    fn terbit(&self, acara: &str) {
+        let senarai = self.pendengar.borrow().clone();
+        for (id, pendengar) in &senarai {
+            let masih = self.pendengar.borrow().iter().any(|(i, _)| i == id);
+            if masih {
+                pendengar(self, acara);
+            }
+        }
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn berhenti_semasa_acara() {
+        let k = Kaunter::baharu(|_| None);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let id_skrin = Rc::new(Cell::new(0));
+
+        let (l, id) = (Rc::clone(&log), Rc::clone(&id_skrin));
+        k.langgan(Rc::new(move |k, _| {
+            l.borrow_mut().push("log");
+            k.berhenti(id.get());
+        }));
+        let l = Rc::clone(&log);
+        id_skrin.set(k.langgan(Rc::new(move |_, _| l.borrow_mut().push("skrin"))));
+
+        k.terbit("tutup");
+        assert_eq!(*log.borrow(), ["log"]);
+    }
+```
+
+Keputusan kami: tidak, ia tidak lagi menerima. Orang yang memanggil `berhenti` biasanya sedang menutup sesuatu, dan panggilan selepas itu akan menyentuh benda yang sudah ditutup. Salinan `senarai` tidak tahu siapa yang sudah dibuang, jadi `terbit` bertanya semula sebelum setiap panggilan. Tanpa semakan `masih`, ujian ini mendapat `["log", "skrin"]`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Pembekal perlu menerima kaunter itu, sama seperti pendengar:
+
+```rust,ignore
+type Pembekal = Box<dyn Fn(&Kaunter, &str) -> Option<u32>>;
+```
+
+Tukar tanda tangan `baharu` juga, dan panggil `(self.pembekal)(self, kod)` dalam `tanya`. Setiap closure pembekal dalam `main` dan ujian kini menerima dua parameter, contohnya `|_, kod|`. Set biasa terus berfungsi, kerana `harga` tidak memegang apa-apa pinjaman semasa memanggil pembekal:
+
+```rust,ignore
+    let kaunter = Kaunter::baharu(|kaunter, kod| match kod {
+        "KOPI" => Some(1250),
+        "SET" => Some(kaunter.harga("KOPI")? + 300),
+        "GELUNG" => kaunter.harga("GELUNG"),
+        _ => None,
+    });
+```
+
+`harga("GELUNG")` memanggil pembekal, yang memanggil `harga("GELUNG")`, dan seterusnya sehingga stack habis:
+
+```text
+thread 'main' (…) has overflowed its stack
+```
+
+Ini bukan panic. Proses dimatikan terus: tiada `Drop`, dan `catch_unwind` tidak menangkapnya. `RefCell` juga tidak membantu, kerana setiap pinjaman sudah tamat. Catat apa yang sedang ditanya, dalam medan baharu `sedang: RefCell<HashSet<String>>`:
+
+```rust,ignore
+    fn harga(&self, kod: &str) -> Option<u32> {
+        let ada = self.harga.borrow().get(kod).copied();
+        if ada.is_some() {
+            return ada;
+        }
+        if !self.sedang.borrow_mut().insert(kod.to_string()) {
+            return None; // kod ini sedang ditanya: bulatan
+        }
+        let sen = self.tanya(kod); // belum `?`: `sedang` mesti dikemas dahulu
+        self.sedang.borrow_mut().remove(kod);
+        let sen = sen?;
+        self.harga.borrow_mut().insert(kod.to_string(), sen);
+        Some(sen)
+    }
+```
+
+Bulatan yang panjang (A → B → A) turut ditangkap. `None` di sini bermaksud "tiada harga" dan juga "data anda berbulat". Dalam program sebenar, pulangkan `Result` supaya kedua-duanya boleh dibezakan.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+| Dahulu | Sekarang |
+|---|---|
+| `panggilan: Cell<u32>` | `AtomicU32`, dan `fetch_add(1, Relaxed)` dalam `tanya` |
+| `harga`, `pendengar`: `RefCell<…>` | `Mutex<…>`, dan `.lock().unwrap()` |
+| `cukai: OnceCell<u32>` | `OnceLock<u32>` |
+| `Rc<dyn Fn(…)>` | `Arc<dyn Fn(…) + Send + Sync>` |
+| `Box<dyn Fn(…)>` | `Box<dyn Fn(…) + Send + Sync>` |
+
+```rust,ignore
+type Pembekal = Box<dyn Fn(&str) -> Option<u32> + Send + Sync>;
+type Pendengar = Arc<dyn Fn(&Kaunter, &str) + Send + Sync>;
+```
+
+`dyn Fn` menyembunyikan apa yang ditangkap oleh closure, jadi compiler menganggapnya tidak selamat sehingga anda menulis sebaliknya. `Sync` kerana beberapa thread memanggil closure yang sama melalui `&self`. `Send` kerana thread terakhir yang memegang kaunter itu akan membuangnya.
+
+Syarat itu kini jatuh kepada **pemanggil**. `baharu` menerima `impl Fn(&str) -> Option<u32> + Send + Sync + 'static`, dan `cubaan` dalam `main` ditolak:
+
+```text
+error[E0277]: `Cell<i32>` cannot be shared between threads safely
+…
+    = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` or `std::sync::atomic::AtomicI32` instead
+```
+
+Tukar ia kepada `AtomicU32`, begitu juga `Rc` dan `Cell` dalam ujian. `Rak` boleh kekal `Rc`: ia bukan sebahagian daripada `Kaunter`.
+
+Bentuk kod tidak berubah, dan itu bukan kebetulan. `harga` versi permulaan, dengan pinjaman dalam kepala `match`, akan [tergantung](#bug-yang-sama-tanpa-panic) selepas `RefCell` menjadi `Mutex`.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Boleh jadi **dua** kali. Kedua-dua thread melihat cache kosong sebelum mana-mana satu sempat mengisinya. Dengan pembekal yang mengambil 50 ms, kami mendapat 2 setiap kali. Jawapannya masih betul, cuma pembekal bekerja dua kali.
+
+Beri setiap kod kuncinya sendiri:
+
+```rust,ignore
+    harga: Mutex<HashMap<String, Arc<Mutex<Option<u32>>>>>,
+```
+
+```rust,ignore
+    fn harga(&self, kod: &str) -> Option<u32> {
+        let slot = Arc::clone(self.harga.lock().unwrap().entry(kod.to_string()).or_default());
+        // kunci peta sudah dilepaskan: kod lain tidak perlu menunggu
+        let mut sen = slot.lock().unwrap();
+        if sen.is_none() {
+            *sen = self.tanya(kod); // gagal: kekal None, dan yang seterusnya mencuba lagi
+        }
+        *sen
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn dua_thread_satu_panggilan() {
+        let k = Kaunter::baharu(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            Some(1250)
+        });
+        std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| assert_eq!(k.harga("KOPI"), Some(1250)));
+            }
+        });
+        assert_eq!(k.panggilan.load(Relaxed), 1);
+    }
+```
+
+Dalam ujian `harga_dalam_cache`, nilai yang dimasukkan terus ke dalam cache menjadi `Arc::new(Mutex::new(Some(1250)))`.
+
+Kunci **peta** tidak dipegang semasa menunggu. Kunci **KOPI** masih dipegang, dan memang itu tujuannya: thread kedua mesti menunggu sesuatu. Yang meminta TEH tidak terjejas.
+
+Harganya: gabungkan ini dengan cabaran 3, dan set yang merujuk dirinya akan mengunci slotnya dua kali dan tergantung, bukannya memulangkan `None`. Setiap kod yang tidak dikenali juga meninggalkan satu slot kosong, jadi had dalam cabaran 1 menjadi lebih penting.
+
+</details>
 
 ---
 

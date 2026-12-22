@@ -1,7 +1,7 @@
 # 🍪 Session Management — Login Kekal dengan `tower-sessions`
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Axum Guide](axum_guide.md), [Web Security](web_security.md)
 >
@@ -954,8 +954,167 @@ Ganti tiga handler dalam kod permulaan dengan versi ini; bahagian lain tidak ber
 2. **Keep-alive.** Tulis middleware yang menulis cap masa `dilihat` ke sesi paling kerap
    sekali setiap 5 minit, dan langkau laluan `/api/notifikasi`.
 3. **Redis.** Ganti `MemoryStore` dengan `RedisStore` (Bab 6), log masuk, kemudian lihat kunci
-   dengan `redis-cli --scan` dan `TTL <id>`. Mulakan semula aplikasi dan sahkan anda masih log masuk.
+   dengan `redis-cli -n 3 --scan` dan `redis-cli -n 3 TTL <id>` (DB 3, seperti URL dalam Bab 6). Mulakan
+   semula aplikasi dan sahkan anda masih log masuk.
 4. **Log keluar semua peranti.** Laksana nombor versi sesi seperti dalam Bab 4.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+use axum::extract::State;
+use std::{collections::HashMap, sync::{Arc, RwLock}};
+
+type Aktif = Arc<RwLock<HashMap<u32, bool>>>;
+
+async fn profil(State(aktif): State<Aktif>, session: Session) -> Result<String, StatusCode> {
+    let pengguna: PenggunaSesi = session
+        .get(KUNCI_PENGGUNA)
+        .await
+        .map_err(ralat_dalaman)?
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    // Tiada rekod = tidak dibenarkan
+    if !aktif.read().unwrap().get(&pengguna.id).copied().unwrap_or(false) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(format!("Hai, {} (id {})", pengguna.nama, pengguna.id))
+}
+```
+
+`app` kini menerima `aktif: Aktif`, dan memanggil `.with_state(aktif)` di hujung.
+
+```rust,ignore
+#[tokio::test]
+async fn akaun_disekat_selepas_login() {
+    let aktif = Aktif::default();
+    aktif.write().unwrap().insert(7, true);
+    let app = app(aktif.clone());
+    let (_, sc, _) = hantar(&app, "POST", "/login", None, "nama=aminah&kata_laluan=betul").await;
+    let (kuki, _) = pecah(&sc.unwrap());
+    assert_eq!(hantar(&app, "GET", "/profil", Some(&kuki), "").await.0, StatusCode::OK);
+    aktif.write().unwrap().insert(7, false); // pentadbir menyekat
+    assert_eq!(hantar(&app, "GET", "/profil", Some(&kuki), "").await.0, StatusCode::FORBIDDEN);
+}
+```
+
+Sesi menyatakan **siapa**. Jadual menyatakan **sama ada** dia masih dibenarkan. Jika `aktif` disalin ke dalam sesi semasa login, ujian kedua itu memberi 200 sehingga sesi tamat.
+
+401 bermaksud "log masuk dahulu". 403 bermaksud "kami tahu siapa anda, dan jawapannya tidak". Semak juga `aktif` dalam `login`. Apabila lebih daripada satu handler memerlukannya, pindahkan semakan ini ke dalam extractor supaya tiada handler yang terlupa.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+use axum::{middleware::{Next, from_fn}, response::Response};
+use tower_sessions::cookie::time::OffsetDateTime;
+
+const SELANG_SAAT: i64 = 5 * 60;
+
+async fn kekalkan(session: Session, req: Request<Body>, next: Next) -> Response {
+    if req.uri().path() != "/api/notifikasi" {
+        let log_masuk = matches!(session.get_value(KUNCI_PENGGUNA).await, Ok(Some(_)));
+        let dilihat: i64 = session.get("dilihat").await.ok().flatten().unwrap_or(0);
+        let kini = OffsetDateTime::now_utc().unix_timestamp();
+        if log_masuk && kini - dilihat >= SELANG_SAAT {
+            let _ = session.insert("dilihat", kini).await;
+        }
+    }
+    next.run(req).await
+}
+```
+
+```rust,ignore
+        .layer(from_fn(kekalkan)) // di dalam
+        .layer(lapisan_sesi)      // di luar: sesi mesti wujud dahulu
+```
+
+- Tulisan itu mengubah sesi, jadi ia disimpan, dan `OnInactivity` bermula semula. Permintaan lain dalam lima minit itu hanya membaca.
+- Hanya sesi yang sudah log masuk ditulis. Jika tidak, setiap bot yang melawat mendapat satu rekod dalam store.
+- Ia berjalan **sebelum** `next.run`. Kami mencuba yang sebaliknya, tanpa semakan log masuk: selepas `/logout` mengosongkan sesi dengan `flush()`, middleware menulis `dilihat` semula ke dalamnya, dan pengguna menerima cookie sesi baharu.
+- Selang mesti jauh lebih pendek daripada tempoh sesi. Dengan selang 5 minit dan tempoh 30 minit, pengguna yang terakhir membuka halaman pada minit ke-4 dikeluarkan pada minit ke-30, bukan ke-34. Perbezaan sekecil itu boleh diterima.
+
+Cara mengujinya: respons yang menyimpan sesi membawa `Set-Cookie`. Permintaan pertama selepas login mesti membawanya, permintaan kedua dan `/api/notifikasi` tidak.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Tukar `app()` kepada `app(pool: Pool)`, dan `MemoryStore::default()` kepada `RedisStore::new(pool)`. Kemudian `main` yang sebenar, seperti dalam [BAB 6](#bab-6-store-production--redis-):
+
+```rust,ignore
+use tower_sessions_redis_store::{RedisStore, fred::prelude::{ClientLike, Config, Pool}};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = Pool::new(Config::from_url("redis://127.0.0.1:6379/3")?, None, None, None, 4)?;
+    pool.connect();
+    pool.wait_for_connect().await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+    axum::serve(listener, app(pool)).await?;
+    Ok(())
+}
+```
+
+```bash
+curl -c kuki.txt -d 'nama=aminah&kata_laluan=betul' http://127.0.0.1:3000/login
+redis-cli -n 3 --scan          # satu baris: ID sesi
+redis-cli -n 3 TTL <id>        # 1800, kemudian menurun
+# Ctrl+C, kemudian cargo run semula
+curl -b kuki.txt http://127.0.0.1:3000/profil
+```
+
+```text
+Hai, aminah (id 7)
+```
+
+`-n 3` diperlukan, kerana URL itu memilih DB 3. Tanpanya, `redis-cli` melihat DB 0 dan tidak menunjukkan apa-apa.
+
+Dengan `MemoryStore`, permintaan terakhir itu memberi 401: cookie masih ada, tetapi rekodnya mati bersama proses. Perhatikan juga bahawa kunci dalam Redis **ialah** nilai cookie. Sesiapa yang boleh membaca Redis itu boleh menjadi mana-mana pengguna, jadi jangan dedahkannya kepada rangkaian.
+
+`with_secure(false)` hanya untuk ujian HTTP ini. Dalam production, `true`.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+type Versi = Arc<RwLock<HashMap<u32, u32>>>; // sebenar: lajur `versi_sesi` dalam jadual pengguna
+
+#[derive(Serialize, Deserialize)]
+struct PenggunaSesi {
+    id: u32,
+    nama: String,
+    #[serde(default)] // sesi lama tiada medan ini: menjadi 0
+    versi: u32,
+}
+
+async fn pengguna_semasa(session: &Session, versi: &Versi) -> Result<PenggunaSesi, StatusCode> {
+    let p: Option<PenggunaSesi> = session.get(KUNCI_PENGGUNA).await.map_err(ralat_dalaman)?;
+    let p = p.ok_or(StatusCode::UNAUTHORIZED)?;
+    if versi.read().unwrap().get(&p.id) != Some(&p.versi) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(p)
+}
+
+async fn logout_semua(State(versi): State<Versi>, session: Session) -> Result<Redirect, StatusCode> {
+    let p = pengguna_semasa(&session, &versi).await?;
+    *versi.write().unwrap().entry(p.id).or_insert(1) += 1;
+    session.flush().await.map_err(ralat_dalaman)?;
+    Ok(Redirect::to("/"))
+}
+```
+
+`profil` memanggil `pengguna_semasa`. `login` menyalin versi semasa ke dalam sesi: `let v = *versi.write().unwrap().entry(7).or_insert(1);`. Dalam SQL, kenaikan itu ialah `UPDATE pengguna SET versi_sesi = versi_sesi + 1 WHERE id = ?`.
+
+- Versi bermula daripada 1. Dengan `#[serde(default)]`, sesi yang dibuat sebelum ciri ini mempunyai versi 0, jadi pemiliknya diminta log masuk semula. Tanpa atribut itu, `get` gagal dan mereka menerima 500 sehingga cookie mereka tamat.
+- Naikkan versi juga apabila kata laluan ditukar, dan apabila pentadbir menyekat akaun.
+- Sesi peranti lain masih wujud dalam store sehingga tamat, tetapi tidak lagi membuka apa-apa.
+- Untuk "keluar dari peranti **lain** sahaja", jangan `flush`: tulis semula `PenggunaSesi` dengan versi baharu ke dalam sesi ini.
+
+</details>
 
 ---
 

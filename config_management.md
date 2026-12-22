@@ -1,7 +1,7 @@
 # ⚙️ Configuration Management — Env, `.env`, Rahsia & Lapisan Config
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 4 · Production** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 4 · Production** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Serde (JSON/TOML)](serde.md), [Error Handling](error_handling.md)
 >
@@ -1021,6 +1021,195 @@ jadi boleh berjalan serentak tanpa saling mengganggu.
    `trace`). Simpan sebagai `enum`, bukan `String`.
 4. **figment.** Tulis semula `muat` dengan `figment` (lalai → `app.toml` → `APP_`), kemudian
    bandingkan mesej ralatnya dengan versi tulisan sendiri.
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Buang `impl fmt::Debug for Config` dan `use std::fmt`, kemudian:
+
+```rust,ignore
+use secrecy::{ExposeSecret, SecretString};
+
+#[derive(Debug)]
+struct Config {
+    persekitaran: Persekitaran,
+    port: u16,
+    database_url: SecretString,
+    pool_saiz: u32,
+}
+```
+
+| Tempat | Perubahan |
+|---|---|
+| hujung `muat` | `Ok(Config { persekitaran, port, database_url: SecretString::from(database_url), pool_saiz })` |
+| `main` | `config.database_url.expose_secret().len()` |
+| ujian | tiada |
+
+Output `{:?}` kini `database_url: SecretBox<str>([REDACTED])`. Compiler juga mula menegur bahawa tiga medan lain tidak pernah dibaca: ia mengabaikan `Debug` yang di-derive. Amaran itu hilang apabila aplikasi sebenar menggunakannya.
+
+Semakan dalam `muat` masih menggunakan `String` biasa. Nilai itu dibungkus di baris terakhir, selepas semua semakan selesai.
+
+Ujian ketiga patut dikekalkan walaupun ia nampak berlebihan. Ia menguji **janji** ("rahsia tidak keluar melalui `{:?}`"), bukan cara janji itu ditepati. Jika seseorang menukar medan itu kembali kepada `String`, ujian itu gagal.
+
+Kelebihan sebenar muncul apabila medan ditambah. Dengan `Debug` manual, medan rahsia baharu selamat hanya jika anda ingat menyoroknya. Dengan `SecretString`, jenisnya yang mengingat.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Salin `muat_dotenv` daripada [Bab 3](#tiga-tingkah-laku-yang-perlu-anda-tahu), dan baca env sebenar:
+
+```rust,ignore
+fn main() {
+    if let Err(e) = muat_dotenv() {
+        eprintln!("Ralat .env: {e}");
+        std::process::exit(1);
+    }
+    match muat(|k| std::env::var(k).ok()) {
+        Ok(config) => println!("OK: {config:?}"),
+        Err(senarai) => {
+            for r in senarai {
+                eprintln!("✗ {r}");
+            }
+            std::process::exit(1);
+        }
+    }
+}
+```
+
+Fail `.env` yang rosak pada baris kedua:
+
+```text
+DATABASE_URL=mysql://app:rahsia123@localhost/app
+RALAT BARIS
+POOL_SAIZ=50
+```
+
+```text
+Ralat .env: Error parsing line: 'RALAT BARIS', error at line index: 6
+```
+
+Kod keluarnya 1. Sekarang tukar `muat_dotenv()` kepada `dotenvy::dotenv().ok();` dan jalankan semula:
+
+```text
+OK: Config { persekitaran: Development, port: 8080, database_url: "[DISOROK]", pool_saiz: 10 }
+```
+
+Aplikasi bermula dengan 10 sambungan, bukan 50, dan tiada sesiapa diberitahu. Semakan dalam `muat` tidak boleh menangkapnya: baginya, `POOL_SAIZ` memang tiada, dan lalai ialah jawapan yang betul.
+
+Satu perkara lagi: mesej dotenvy memaparkan **isi** baris yang rosak. Jika baris itu ialah `DATABASE_URL mysql://app:rahsia123@…` tanpa `=`, kata laluan masuk ke log. Untuk mengelakkannya, cetak mesej sendiri bagi varian `dotenvy::Error::LineParse(..)`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TahapLog {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl std::str::FromStr for TahapLog {
+    type Err = ();
+
+    fn from_str(teks: &str) -> Result<Self, ()> {
+        Ok(match teks.trim().to_ascii_lowercase().as_str() {
+            "error" => TahapLog::Error,
+            "warn" => TahapLog::Warn,
+            "info" => TahapLog::Info,
+            "debug" => TahapLog::Debug,
+            "trace" => TahapLog::Trace,
+            _ => return Err(()),
+        })
+    }
+}
+```
+
+Dalam `muat`, sebelum `if ralat.is_empty()`:
+
+```rust,ignore
+    let tahap_log = match cari("LOG_LEVEL") {
+        None => TahapLog::Info,
+        Some(teks) => teks.parse().unwrap_or_else(|()| {
+            ralat.push(format!("LOG_LEVEL: '{teks}' tidak dikenali (error, warn, info, debug atau trace)"));
+            TahapLog::Info
+        }),
+    };
+```
+
+Tambah `tahap_log: TahapLog` pada `Config`, dan satu `.field("tahap_log", &self.tahap_log)` dalam `Debug`.
+
+`nombor` boleh menghurai apa-apa jenis dengan `FromStr`, jadi `nombor(&cari, "LOG_LEVEL", TahapLog::Info, &mut ralat)` compile. Tetapi mesejnya ialah `'bising' bukan nombor yang sah`, dan itu mengelirukan pentadbir.
+
+Dengan `String`, `LOG_LEVEL=wrn` diterima semasa startup, dan masalahnya hanya muncul di tempat ia digunakan. Dengan `enum`, nilai yang salah tidak boleh wujud selepas `muat`, dan setiap `match` pada tahap itu mesti lengkap.
+
+Had cara ini: `tracing-subscriber` menerima penapis seperti `info,sqlx=warn`, dan `enum` ini tidak. Jika anda memerlukannya, simpan `EnvFilter` yang sudah dihurai. Prinsipnya sama: hurai semasa startup.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Hanya `APP_ENV` dan `APP_PORT` bermula dengan `APP_`. Dua yang lain perlu disebut namanya:
+
+```rust,ignore
+use figment::{Figment, providers::{Env, Format, Serialized, Toml}};
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Persekitaran {
+    Development,
+    Production,
+}
+
+#[derive(Deserialize)]
+struct Config {
+    #[serde(rename = "env")] // APP_ENV tanpa awalan
+    persekitaran: Persekitaran,
+    port: u16,
+    database_url: String,
+    pool_saiz: u32,
+}
+
+fn muat(fail: &str) -> Result<Config, figment::Error> {
+    Figment::new()
+        .merge(Serialized::default("env", "development"))
+        .merge(Serialized::default("port", 8080))
+        .merge(Serialized::default("pool_saiz", 10))
+        .merge(Toml::file(fail))
+        .merge(Env::prefixed("APP_"))
+        .merge(Env::raw().only(&["POOL_SAIZ", "DATABASE_URL"]))
+        .extract()
+}
+```
+
+Config bersepah yang sama (`APP_ENV=staging`, `APP_PORT=lapan`, `POOL_SAIZ=0`, tiada `DATABASE_URL`):
+
+```text
+unknown variant: found `staging`, expected ``development` or `production`` for key "ENV" in `APP_` environment variable(s)
+```
+
+| | Tulisan sendiri | figment |
+|---|---|---|
+| Ralat yang dilaporkan | keempat-empatnya | **satu**. Betulkan, jalankan semula, jumpa yang berikutnya |
+| Dari mana nilai itu datang | tidak disebut | disebut: env atau nama fail |
+| `POOL_SAIZ=0` | ditolak | **diterima**: 0 ialah `u32` yang sah |
+| production dengan `localhost` | ditolak | diterima |
+| `APP_ENV=PRODUCTION` | diterima | ditolak: hanya huruf kecil |
+| Fail TOML dan medan bersarang | anda tulis | percuma |
+
+figment menyemak **jenis**, bukan peraturan anda. Selepas `extract()`, anda masih memerlukan fungsi `sahkan(&Config) -> Vec<String>` bagi julat dan `localhost`, dan fungsi itu boleh mengumpul semua ralatnya.
+
+Satu perangkap: figment meneka jenis nilai env. `DATABASE_URL=123456` ditolak dengan `found unsigned int`, kerana ia dibaca sebagai nombor. Kata laluan yang semuanya digit akan terkena perkara yang sama, dan mesej ralat itu memaparkan nilainya. Dalam env, tulis `"123456"` bersama petikannya.
+
+Pilih figment apabila config mempunyai beberapa sumber atau medan bersarang. Untuk empat pembolehubah env, versi tulisan sendiri memberi mesej yang lebih baik tanpa crate tambahan.
+
+</details>
 
 ---
 

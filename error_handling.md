@@ -2299,6 +2299,242 @@ mod tests {
 6. **`anyhow` dalam `main`.** Gantikan `match` dalam `main` dengan `?` dan tambah
    `.context(...)` pada setiap panggilan; cetak rantaian dengan `{:#}` dan `{:?}`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+// Display
+ConfigError::IoError(_) => write!(f, "gagal membaca fail config"),
+
+// source
+ConfigError::IoError(e) => Some(e),
+```
+
+```rust,ignore
+fn cetak_rantaian(e: &dyn std::error::Error) {
+    println!("{e}");
+    let mut semasa = e;
+    while let Some(punca) = semasa.source() {
+        println!("  disebabkan: {punca}");
+        semasa = punca;
+    }
+}
+```
+
+Untuk mencubanya, anda memerlukan ralat yang **bukan** `NotFound`. Tulis `fs::write("rosak.conf", b"\xff\xfe").unwrap()`, kemudian `dari_fail("rosak.conf")`: fail itu ada, tetapi bukan UTF-8.
+
+```text
+Asal:  Ralat I/O: stream did not contain valid UTF-8
+
+Baru:  gagal membaca fail config
+         disebabkan: stream did not contain valid UTF-8
+```
+
+Maklumatnya sama, tetapi setiap lapisan kini satu baris. Jika anda mengubah `source()` sahaja dan membiarkan `{e}` dalam `Display`, punca itu dicetak dua kali.
+
+Harganya: `println!("{e}")` sahaja kini kehilangan punca. Setiap tempat yang mencetak ralat ini, termasuk `main` dalam makmal, mesti mencetak rantaiannya. Pilih konvensyen ini jika anda menggunakan `anyhow` atau pencetak seperti di atas.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+`cargo add thiserror`, kemudian ganti enum dan ketiga-tiga `impl` itu. Ini menggunakan konvensyen jawapan 1:
+
+```rust,ignore
+#[derive(Debug, thiserror::Error)]
+enum ConfigError {
+    #[error("Fail config '{path}' tidak wujud")]
+    FailTidakWujud { path: String },
+    #[error("Format tidak sah pada baris {baris}: '{kandungan}'")]
+    FormatTidakSah { baris: usize, kandungan: String },
+    #[error("Nilai tidak sah untuk '{kunci}': '{nilai}' (jangka: {jangka})")]
+    NilaiTidakSah { kunci: String, nilai: String, jangka: String },
+    #[error("Kunci '{0}' tidak ditemui dalam config")]
+    KunciTidakWujud(String),
+    #[error("gagal membaca fail config")]
+    IoError(#[from] io::Error),
+}
+```
+
+49 baris menjadi 13, dan ketujuh-tujuh ujian lulus tanpa perubahan. `use std::fmt` boleh dibuang.
+
+`#[from]` menghasilkan `From` **dan** `source()` yang memulangkan `Some(e)`. Jadi jangan tulis `"Ralat I/O: {0}"` di sini: punca akan dicetak dua kali oleh pencetak rantaian. Versi manual boleh memulangkan `e.source()`; `#[from]` tidak.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Pulangkan ralat. Dengan "yang terakhir menang", seseorang boleh membetulkan `db_host` di baris 5, sedangkan baris 80 yang digunakan. Tiada mesej, dan tetapan itu "tidak berkesan". TOML juga menolak kunci berulang.
+
+```rust,ignore
+    KunciBerulang { kunci: String, baris: usize },
+```
+
+```rust,ignore
+// Display
+ConfigError::KunciBerulang { kunci, baris } => {
+    write!(f, "Kunci '{kunci}' berulang pada baris {baris}")
+}
+```
+
+Dalam `dari_teks`, ganti `data.insert(kunci, nilai);`:
+
+```rust,ignore
+            if data.insert(kunci.clone(), nilai).is_some() {
+                return Err(ConfigError::KunciBerulang { kunci, baris: no_baris + 1 });
+            }
+```
+
+```rust,ignore
+    #[test]
+    fn kunci_berulang_ditolak() {
+        let e = ConfigReader::dari_teks("a = 1\nb = 2\na = 3").unwrap_err();
+        assert!(matches!(e, ConfigError::KunciBerulang { kunci, baris: 3 } if kunci == "a"));
+    }
+```
+
+`HashMap::insert` memulangkan nilai lama, jadi satu panggilan sudah menyemak dan menyimpan. "Yang terakhir menang" sesuai apabila tetapan datang daripada **lapisan** yang berlainan, seperti fail kemudian environment. Dalam satu fail, ia hampir selalu satu kesilapan.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+/// Nilai selepas `=`: `"…"` atau teks biasa, dengan komen `#` di hujung (jika ada).
+/// None: petikan tidak ditutup, atau ada teks lain selepas petikan.
+fn bersih(mentah: &str) -> Option<&str> {
+    let mentah = mentah.trim();
+    let Some(isi) = mentah.strip_prefix('"') else {
+        return Some(mentah.split_once('#').map_or(mentah, |(nilai, _)| nilai.trim_end()));
+    };
+    let (nilai, baki) = isi.split_once('"')?;
+    let baki = baki.trim_start();
+    (baki.is_empty() || baki.starts_with('#')).then_some(nilai)
+}
+```
+
+Dalam `dari_teks`, ganti `let nilai = match …;`:
+
+```rust,ignore
+            let Some(nilai) = bahagian.next().and_then(bersih) else {
+                return Err(ConfigError::FormatTidakSah {
+                    baris: no_baris + 1,
+                    kandungan: baris.to_string(),
+                });
+            };
+
+            data.insert(kunci, nilai.to_string());
+```
+
+```rust,ignore
+    #[test]
+    fn petikan_dan_komen_hujung() {
+        for (teks, jangka) in [
+            ("a = \"Portal API\" # nama", "Portal API"),
+            ("a = \"x # y\"", "x # y"),
+            ("a = \"  ruang  \"", "  ruang  "),
+            ("a = \"k=v\"", "k=v"),
+            ("a = \"\"", ""),
+            ("a = 8080 # port", "8080"),
+            ("a = # kosong", ""),
+        ] {
+            assert_eq!(ConfigReader::dari_teks(teks).unwrap().dapatkan("a").unwrap(), jangka);
+        }
+        for rosak in ["a = \"tidak tutup", "a = \"x\" y"] {
+            assert!(ConfigReader::dari_teks(rosak).is_err(), "{rosak}");
+        }
+    }
+```
+
+Peraturan baru ini mengubah makna fail lama. `kata_laluan = abc#123` kini menjadi `abc`, tanpa ralat. Nilai yang mengandungi `#` mesti berpetikan, jadi semak fail sedia ada sebelum menggunakannya. `\"` di dalam petikan belum disokong.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+    fn dapatkan_jenis<T: FromStr>(&self, kunci: &str) -> Result<T, ConfigError> {
+        let nilai = self.dapatkan(kunci)?;
+        nilai.parse().map_err(|_| ConfigError::NilaiTidakSah {
+            kunci: kunci.to_string(),
+            nilai: nilai.to_string(),
+            jangka: std::any::type_name::<T>().to_string(),
+        })
+    }
+
+    fn dapatkan_u16(&self, kunci: &str) -> Result<u16, ConfigError> {
+        self.dapatkan_jenis(kunci)
+    }
+
+    fn dapatkan_bool(&self, kunci: &str) -> Result<bool, ConfigError> {
+        self.dapatkan_jenis::<YaTidak>(kunci).map(|b| b.0)
+    }
+```
+
+`dapatkan_jenis::<bool>` compile, tetapi `bool::from_str` hanya menerima `true` dan `false`. Ujian `bool_kes_insensitif` akan gagal pada `YES`. Peraturan kita bukan peraturan `std`, jadi ia memerlukan jenis sendiri:
+
+```rust,ignore
+use std::str::FromStr;
+
+struct YaTidak(bool);
+
+impl FromStr for YaTidak {
+    type Err = ();
+    fn from_str(teks: &str) -> Result<Self, ()> {
+        match teks.to_lowercase().as_str() {
+            "true" | "yes" | "1" => Ok(YaTidak(true)),
+            "false" | "no" | "0" => Ok(YaTidak(false)),
+            _ => Err(()),
+        }
+    }
+}
+```
+
+`u32` kini percuma: `config.dapatkan_jenis::<u32>("cache_ttl")`.
+
+Harganya ialah mesej. `(jangka: nombor 0-65535)` menjadi `(jangka: u16)`, dan untuk bool ia memaparkan nama jenis dalaman anda. Jika mesej itu dibaca oleh pengguna, tambah parameter `jangka: &str`, dan biar setiap `dapatkan_*` membekalkannya.
+
+</details>
+
+<details><summary>Jawapan 6</summary>
+
+`main` dalam makmal sengaja meminta `kunci_tiada`, jadi `?` di situ akan menghentikan demo itu. Tulis `main` yang baru (`cargo add anyhow`):
+
+```rust,ignore
+use anyhow::Context;
+
+fn jalankan(teks: &str) -> anyhow::Result<()> {
+    let config = ConfigReader::dari_teks(teks).context("memuatkan tetapan")?;
+    let nama = config.dapatkan("app_nama").context("membaca nama aplikasi")?;
+    let port = config.dapatkan_u16("app_port").context("membaca port pelayan")?;
+    println!("{nama} pada port {port}");
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = jalankan("app_nama = Portal\napp_port = abc") {
+        println!("{e:#}\n---\n{e:?}");
+    }
+}
+```
+
+```text
+membaca port pelayan: Nilai tidak sah untuk 'app_port': 'abc' (jangka: nombor 0-65535)
+---
+membaca port pelayan
+
+Caused by:
+    Nilai tidak sah untuk 'app_port': 'abc' (jangka: nombor 0-65535)
+```
+
+- `{:#}` satu baris, sesuai untuk log. `{:?}` berbilang baris, sesuai untuk manusia di terminal.
+- `fn main() -> anyhow::Result<()>` mencetak bentuk `{:?}` itu sendiri ke stderr, dan keluar dengan kod 1.
+- Tulis context sebagai **apa yang sedang dibuat**, bukan "gagal …" pada setiap lapisan. Puncanya sudah menyatakan kegagalan itu.
+- Versi asal makmal dan jawapan 1 kedua-duanya selamat dengan `{:#}`. Yang berulang ialah campurannya: punca dalam `Display` **dan** dalam `source()`.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

@@ -2294,8 +2294,7 @@ Panggil `hantar` sebelum `terima`, dan compiler menolaknya:
 ```text
 error[E0599]: no method named `hantar` found for struct `Tcp<Listening>` in the current scope
   …
-  = note: the method was found for
-          - `Tcp<Connected>`
+  = note: the method was found for `Tcp<Connected>`
 ```
 
 Setiap peralihan mengambil `self`, bukan `&self`. Selepas `tutup`, sambungan lama sudah berpindah dan tidak boleh digunakan lagi (E0382). `ke` membuang salinan struct yang berulang dalam [contoh Kunci](#phantomdata--ghost-type-parameters), dan kekal private kerana ia boleh melompat ke mana-mana keadaan.

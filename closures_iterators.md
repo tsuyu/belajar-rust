@@ -1219,6 +1219,115 @@ mod tests {
 4. **Penapis dari konfigurasi.** Bina `Vec<Box<dyn Fn(&Jualan) -> bool>>` daripada senarai teks
    seperti `["cawangan=KB", "min=5000"]`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust
+fn main() {
+    let teks = vec!["3", "x", "10", "7"];
+    let nombor: Vec<i32> = teks.iter().filter_map(|s| s.parse().ok()).collect();
+    assert_eq!(nombor, [3, 10, 7]);
+}
+```
+
+`parse` memberi `Result`, `.ok()` menukarnya kepada `Option`, dan `filter_map` membuang `None`. Jenis `i32` datang daripada anotasi `Vec<i32>`.
+
+`"x"` hilang tanpa jejak. Jika nilai yang rosak mesti menghentikan kerja itu, guna `map` dan kumpul ke `Result`: `teks.iter().map(|s| s.parse()).collect::<Result<Vec<i32>, _>>()`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+fn purata_lulus(markah: &[u32]) -> Option<f64> {
+    let (jumlah, bilangan) = markah
+        .iter()
+        .filter(|&&m| m >= 50)
+        .fold((0, 0), |(jumlah, bilangan), &m| (jumlah + m, bilangan + 1));
+    (bilangan > 0).then(|| f64::from(jumlah) / f64::from(bilangan))
+}
+
+fn main() {
+    assert_eq!(purata_lulus(&[78, 92, 45, 88, 61, 30]), Some(79.75));
+    assert_eq!(purata_lulus(&[10, 20]), None); // tiada yang lulus
+}
+```
+
+Purata memerlukan dua nombor, tetapi iterator hanya boleh dilalui sekali. `fold` dengan pasangan mengumpul kedua-duanya dalam satu laluan. Tanpa semakan `bilangan > 0`, kelas yang semuanya gagal mendapat purata `NaN` (0.0 / 0.0).
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+fn proses(jualan: &[Jualan], mut catat: impl FnMut(String)) {
+    for j in jualan.iter().filter(|j| j.jumlah_sen() > 10_000) {
+        catat(format!("{} {} {}", j.cawangan, j.produk, rm(j.jumlah_sen())));
+    }
+}
+```
+
+Dalam `main`:
+
+```rust,ignore
+    let mut log: Vec<String> = Vec::new();
+    proses(&jualan, |baris| log.push(baris));
+    println!("Transaksi > RM100.00: {}", log.len()); // 3
+```
+
+Closure itu mengubah `log`, jadi ia `FnMut`. Tukar `FnMut` kepada `Fn`, dan `log.push` ditolak:
+
+```text
+error[E0596]: cannot borrow `log` as mutable, as it is a captured variable in a `Fn` closure
+```
+
+`proses` meminta `FnMut` kerana itu yang paling longgar baginya: closure `Fn` seperti `|b| println!("{b}")` pun diterima. `FnOnce` tidak sesuai kerana `catat` dipanggil berkali-kali. `log` boleh dibaca semula selepas `proses` pulang, kerana closure yang meminjamnya sudah tamat. Lihat [Bab 8](#bab-8-closure-sebagai-parameter-dan-nilai-pulangan-).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust,ignore
+type Penapis = Box<dyn Fn(&Jualan) -> bool>;
+
+fn penapis(aturan: &str) -> Result<Penapis, String> {
+    match aturan.split_once('=') {
+        Some(("cawangan", nama)) => {
+            let nama = nama.to_string();
+            Ok(Box::new(move |j| j.cawangan == nama))
+        }
+        Some(("min", teks)) => {
+            let min = teks.parse().map_err(|_| format!("min bukan nombor: {teks}"))?;
+            Ok(Box::new(sekurang_kurangnya(min)))
+        }
+        _ => Err(format!("penapis tidak dikenali: {aturan}")),
+    }
+}
+
+fn dari_tetapan(aturan: &[&str]) -> Result<Vec<Penapis>, String> {
+    aturan.iter().map(|a| penapis(a)).collect()
+}
+```
+
+```rust,ignore
+    #[test]
+    fn penapis_dari_tetapan() {
+        let (jualan, _) = parse(DATA);
+        let p = dari_tetapan(&["cawangan=KB", "min=5000"]).unwrap();
+        let hasil = tapis_semua(&jualan, &p);
+        assert_eq!(hasil.iter().map(|j| j.produk).collect::<Vec<_>>(), ["beras"]);
+        assert_eq!(dari_tetapan(&["min=banyak"]).err().unwrap(), "min bukan nombor: banyak");
+        assert_eq!(dari_tetapan(&["cawngan=KB"]).err().unwrap(), "penapis tidak dikenali: cawngan=KB");
+    }
+```
+
+- **`nama.to_string()`**: `Box<dyn Fn…>` bermaksud `'static` secara lalai, jadi closure itu mesti memiliki datanya. Teks tetapan mungkin sudah hilang apabila penapis digunakan.
+- **`parse` berada di luar closure.** Nombor yang salah ditemui sekali, semasa tetapan dibaca, bukan pada setiap jualan.
+- **`Result`, bukan `filter_map`.** Penapis yang salah eja dan diabaikan bermaksud laporan yang lebih besar daripada yang diminta, tanpa sesiapa menyedarinya.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

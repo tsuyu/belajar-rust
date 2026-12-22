@@ -865,6 +865,113 @@ Mesin generasi 3, 2 minuman
 3. Tetapkan `"rust-analyzer.check.command": "clippy"`, tampal kod senario, simpan, dan lihat garis merahnya.
 4. Jalankan `cargo clippy` pada projek lama anda. Pilih satu lint, baca pautannya, dan terangkan sebabnya dengan ayat anda sendiri.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+    // Tukar syif
+    (pagi, petang) = (petang, pagi);
+```
+
+Ya. `cargo clippy -- -D warnings` lulus, dan outputnya sama: `Pagi: Badrul, petang: Aina`. Bahagian kanan dibaca **habis** dahulu, kemudian barulah kedua-dua pemboleh ubah diisi. Tiada nilai yang hilang di tengah jalan.
+
+Bagi dua teks seperti ini, tuple lebih mudah dibaca: ia tidak memerlukan `&mut`, dan mata nampak terus apa yang bertukar. Guna `std::mem::swap` apabila anda hanya memegang `&mut` kepada nilai itu. Nilai yang bukan `Copy`, seperti `String`, tidak boleh dipindahkan keluar melalui `&mut`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+type Nama = &'static str; // teks yang ditulis terus dalam kod
+
+fn tukar_syif(pagi: Nama, petang: Nama) -> (Nama, Nama) {
+    (petang, pagi)
+}
+
+fn main() {
+    let (pagi, petang) = tukar_syif("Aina", "Badrul");
+    println!("Pagi: {pagi}, petang: {petang}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kedua_dua_nama_bertukar() {
+        assert_eq!(tukar_syif("Aina", "Badrul"), ("Badrul", "Aina"));
+    }
+}
+```
+
+Sekarang letakkan semula bug asal di dalam fungsi itu (`mut pagi`, `mut petang`, kemudian `pagi = petang; petang = pagi; (pagi, petang)`). `cargo test`:
+
+```text
+assertion `left == right` failed
+  left: ("Badrul", "Badrul")
+ right: ("Badrul", "Aina")
+```
+
+Dua nama yang **berbeza** dan pemeriksaan pada **kedua-dua** hasil ialah kuncinya. Ujian yang hanya memeriksa `pagi` akan lulus: `pagi` memang betul walaupun ada bug.
+
+Jika anda menukar `Nama` kepada `String`, compiler menangkap bug itu tanpa ujian: `use of moved value` (E0382). `&str` ialah `Copy`, jadi menggunakannya dua kali memang sah.
+
+Dalam `main`, kiraan dan `println!` bercampur, jadi ujian tiada apa-apa untuk dibandingkan. Itulah sebab langkah pertama ialah fungsi yang **memulangkan** nilai.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Letakkan tetapan itu dalam `.vscode/settings.json`, seperti dalam [Bab 2](#bab-2-editor--vs-code--rust-analyzer-), kemudian **simpan** fail `.rs` itu. Garis merah muncul di bawah `3..0`:
+
+```text
+this range is empty so it will yield no values
+```
+
+Mesej itu datang daripada Clippy. (Kami mengesahkannya dengan `cargo clippy` dalam terminal, bukan dalam editor.) `cargo check` pada kod yang sama tidak berkata apa-apa, jadi tanpa tetapan ini editor anda akan senyap.
+
+Jika tiada apa-apa muncul:
+
+- Fail itu belum disimpan. Clippy berjalan semasa menyimpan, bukan semasa menaip.
+- Folder yang dibuka bukan folder yang mengandungi `Cargo.toml`.
+- Jalankan `cargo clippy` dalam terminal. Jika ralat itu ada di situ tetapi tiada dalam editor, masalahnya ialah tetapan editor, bukan kod.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Jawapannya bergantung pada projek anda. Mulakan dengan lint yang paling kerap (Git Bash, Linux atau macOS):
+
+```bash
+cargo clippy 2>&1 | grep -o 'index.html#[a-z_]*' | sort | uniq -c | sort -rn
+```
+
+Penerangan anda cukup baik jika ia menjawab tiga soalan **tanpa** menyalin teks Clippy:
+
+1. Apa yang boleh **rosak**, atau apa yang sukar dibaca, jika kod itu dibiarkan?
+2. Kenapa cadangan itu mengelakkannya?
+3. Bilakah kod asal sebenarnya betul?
+
+Contohnya, untuk gelung ini:
+
+```rust,ignore
+    for i in 0..harga.len() {
+        println!("{}", harga[i]);
+    }
+```
+
+```text
+warning: the loop variable `i` is only used to index `harga`
+help: consider using an iterator
+```
+
+"`i` tidak bermakna apa-apa di sini; saya cuma mahu setiap harga. Dengan nombor, saya boleh tersilap julat (`1..`, `..=`) dan program panic. `for h in &harga` tidak boleh tersilap julat. Nombor itu wajar jika saya juga memerlukan kedudukannya, dan untuk itu ada `.iter().enumerate()`."
+
+Jika anda tidak dapat menjawab soalan 1, jangan ubah kod itu lagi. Baca contoh dalam pautan lint itu dahulu.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

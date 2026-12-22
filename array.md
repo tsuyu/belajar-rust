@@ -1,7 +1,7 @@
 # 📐 Array: Nilai dengan Panjang Tetap
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Vector](vector.md)
 >
@@ -999,6 +999,171 @@ Senario. Selepas anda meminjam, `kosong(&baris)` boleh menjadi `kosong(baris)`.
 2. Tukar `bool` kepada `enum Kerusi { Kosong, Ditempah, Rosak }`. Berapa tempat yang compiler tunjukkan?
 3. Tulis `cari_bersebelahan(&self, n: usize) -> Option<(usize, usize)>`: kerusi pertama daripada `n` yang kosong sebelah-menyebelah. (`windows` membantu. Bagaimana dengan `n = 0`?)
 4. Simpan pelan sebelum setiap tempahan, dan tulis `undur`. Kenapa ia lebih mudah dengan array berbanding `Vec<Vec<bool>>`?
+
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+```rust,ignore
+    /// Kosongkan satu kerusi, dan pulangkan baki kerusi kosong dalam baris itu.
+    fn batal(&mut self, label: &str) -> Result<usize, String> {
+        let (b, l) = self.cari(label)?;
+        let baris = &mut self.kerusi[b];
+        if !baris[l] {
+            return Err(format!("{label} memang kosong"));
+        }
+        baris[l] = false;
+        Ok(kosong(baris))
+    }
+```
+
+Pulangkan `Err`. Membatalkan kerusi kosong hampir selalu bermaksud pengguna tersalah taip label, dan tempahannya yang sebenar masih ada. `Ok` menyembunyikan kesilapan itu. Uji dengan membatalkan kerusi yang sama dua kali:
+
+```rust,ignore
+    #[test]
+    fn batal_dua_kali() {
+        let mut d: Dewan<4, 6> = Dewan::baru();
+        d.tempah("B3").unwrap();
+        assert_eq!(d.batal("B3"), Ok(6));
+        assert_eq!(d.batal("B3"), Err("B3 memang kosong".to_string()));
+        assert_eq!(d.tempah("B3"), Ok(5)); // boleh ditempah semula
+    }
+```
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kerusi {
+    Kosong,
+    Ditempah,
+    Rosak,
+}
+```
+
+Tukar jenis medan `kerusi` sahaja, dan compiler menunjukkan **8** tempat dengan `cargo build`, dan 5 lagi dalam ujian dengan `cargo test`. Tempat kesembilan muncul hanya selepas parameter `kosong` bertukar kepada `&[Kerusi]`.
+
+| Tempat | Menjadi |
+|---|---|
+| `baru` | `[[Kerusi::Kosong; L]; B]` (sebab itu `Copy` diperlukan) |
+| `kosong` | `**k == Kerusi::Kosong` |
+| `lajur_kosong` | `if baris[l] == Kerusi::Kosong` |
+| `jiran_kosong`, dua kali | `baris[l - 1] == Kerusi::Ditempah` |
+
+Selebihnya menggunakan `match`. Dalam `tempah`, ia menggantikan `if` dan `baris[l] = true;`:
+
+```rust,ignore
+        match baris[l] {
+            Kerusi::Kosong => baris[l] = Kerusi::Ditempah,
+            Kerusi::Ditempah => return Err(format!("{label} sudah ditempah")),
+            Kerusi::Rosak => return Err(format!("{label} rosak")),
+        }
+```
+
+Dalam `pelan`:
+
+```rust,ignore
+                teks.push(match berisi {
+                    Kerusi::Kosong => '.',
+                    Kerusi::Ditempah => 'X',
+                    Kerusi::Rosak => 'R',
+                });
+```
+
+Compiler menunjukkan tempatnya, tetapi anda yang menentukan maksudnya. Kerusi rosak **tidak** dikira dalam baki kosong, kerana ia tidak boleh dijual. Tetapi tiada orang duduk di situ, jadi `jiran_kosong` menganggapnya kosong. Dengan `match`, keadaan keempat nanti ditunjukkan oleh compiler juga. Dengan `==`, tidak.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+    /// (baris, lajur) kerusi pertama daripada `n` kerusi kosong yang bersebelahan.
+    fn cari_bersebelahan(&self, n: usize) -> Option<(usize, usize)> {
+        if n == 0 {
+            return None;
+        }
+        for (b, baris) in self.kerusi.iter().enumerate() {
+            if let Some(l) = baris.windows(n).position(|w| !w.contains(&true)) {
+                return Some((b, l));
+            }
+        }
+        None
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn tiga_bersebelahan() {
+        let mut d: Dewan<2, 6> = Dewan::baru();
+        d.kerusi[0] = [false, false, true, false, false, true];
+        d.kerusi[1][0] = true;
+        assert_eq!(d.cari_bersebelahan(2), Some((0, 0)));
+        assert_eq!(d.cari_bersebelahan(3), Some((1, 1)));
+        assert_eq!(d.cari_bersebelahan(6), None);
+        assert_eq!(d.cari_bersebelahan(7), None); // lebih panjang daripada baris
+        assert_eq!(d.cari_bersebelahan(0), None);
+    }
+```
+
+`windows(0)` panic: `window size must be non-zero`. Jadi `n = 0` mesti dijawab sebelum itu, dan "tiada kerusi untuk sifar orang" ialah jawapan yang jujur. `n` yang terlalu besar tidak perlu kes khas: `windows` tidak memberi apa-apa. Tetingkap itu juga tidak pernah merentas dua baris, kerana setiap baris ialah array sendiri.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Tambah satu medan, dan `sejarah: Vec::new()` dalam `baru`:
+
+```rust,ignore
+#[derive(Debug)]
+struct Dewan<const B: usize, const L: usize> {
+    kerusi: [[bool; L]; B], // true = sudah ditempah
+    sejarah: Vec<[[bool; L]; B]>,
+}
+```
+
+```rust,ignore
+    /// Tempah satu kerusi, dan pulangkan baki kerusi kosong dalam baris itu.
+    fn tempah(&mut self, label: &str) -> Result<usize, String> {
+        let (b, l) = self.cari(label)?;
+        if self.kerusi[b][l] {
+            return Err(format!("{label} sudah ditempah"));
+        }
+        self.sejarah.push(self.kerusi); // salinan penuh
+        self.kerusi[b][l] = true;
+        Ok(kosong(&self.kerusi[b]))
+    }
+
+    /// Batalkan tempahan terakhir. `false` jika tiada lagi.
+    fn undur(&mut self) -> bool {
+        match self.sejarah.pop() {
+            Some(lama) => {
+                self.kerusi = lama;
+                true
+            }
+            None => false,
+        }
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn undur_satu_demi_satu() {
+        let mut d: Dewan<4, 6> = Dewan::baru();
+        d.tempah("A1").unwrap();
+        d.tempah("B3").unwrap();
+        assert!(d.tempah("B3").is_err()); // yang ditolak tidak disimpan
+        assert!(d.undur());
+        assert_eq!(d.pelan()[..2], ["A X.....", "B ......"]);
+        assert!(d.undur());
+        assert!(!d.undur());
+    }
+```
+
+Array `bool` ialah `Copy`, jadi `push(self.kerusi)` menyalin seluruh pelan: 24 bait untuk 4×6. Dengan `Vec<Vec<bool>>`, baris yang sama memberi `E0507` (`cannot move out of self.kerusi`). Anda perlu `clone()`, yang membuat satu peruntukan heap bagi setiap baris. Bug dalam Tugasan 1 datang daripada sifat yang sama: salinan yang senyap berguna di sini kerana itulah yang anda mahu.
+
+</details>
 
 ---
 
