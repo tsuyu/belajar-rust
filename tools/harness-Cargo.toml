@@ -78,3 +78,5 @@ figment = { version = "0.10", features = ["toml", "env"] }
 secrecy = "0.10"
 tower-sessions = "0.15"
 tower-sessions-redis-store = "0.17"
+mockall = "0.13"
+proptest = "1"
