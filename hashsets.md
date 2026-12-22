@@ -1,1219 +1,996 @@
-# 🔵 HashSet dalam Rust — Beginner to Advanced
+# 🔵 HashSet: Siapa, Bukan Berapa
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [HashMap](hashmap.md)
 >
 > 🎯 **Anda akan boleh:**
-> - guna `HashSet` untuk keunikan dan carian pantas
-> - guna operasi set (union, intersection, difference)
+> - kira orang, bukan imbasan: guna `HashSet` apabila soalannya "siapa"
+> - jawab "apa yang kurang?" dengan operasi set, pada arah yang betul
+> - bezakan "mana-mana" daripada "semua", dan elak set kosong yang meluluskan segalanya
+> - kesan pendua dan bulatan dengan `bool` daripada `insert`
+> - cari yang sepunya antara banyak set
+> - baca dan betulkan 5 ralat `HashSet` yang biasa
 >
-> ➡️ **Seterusnya:** [BinaryHeap](binaryheap.md) · 🔗 **Berkaitan:** [HashMap](hashmap.md), [Collections: Peta Besar](collection.md)
+> ➡️ **Seterusnya:** [BinaryHeap](binaryheap.md) · 🔗 **Berkaitan:** [HashMap](hashmap.md), [Collections: Peta Besar](collection.md), [Web Security](web_security.md)
 <!-- meta:end -->
 
-> Panduan lengkap HashSet<T>: dari konsep asas hingga set operations lanjutan.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi `HashSet<T>`: keunikan, operasi set, dan soalan "mana-mana atau semua?".
+> Apa yang menjadikan dua item "sama", dan hasher → [HashMap](hashmap.md). `BTreeSet`, dan memilih collection → [Collections](collection.md). Buang pendua daripada `Vec` tanpa mengubah
+> susunan → [Teknik Array PHP → Rust](array_techniques.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows. Laluan fail dalam mesej ralat dibuang, dan beberapa mesej hanya menunjukkan baris yang penting.
 
 ---
 
-## Apa Itu HashSet?
+## 🎬 Senario: Bas yang Bertolak Awal
 
+Rombongan sekolah. Tiga murid didaftarkan, dan setiap seorang mengimbas kad semasa naik bas:
+
+```rust
+fn main() {
+    let daftar = ["Ali", "Siti", "Mei"];
+    let imbasan = ["Ali", "Siti", "Ali"];
+
+    if imbasan.len() == daftar.len() {
+        println!("{}/{} sudah naik. Bas boleh bertolak!", imbasan.len(), daftar.len());
+    }
+}
 ```
-┌─────────────────────────────────────────────────────┐
-│                    HashSet                          │
-│                                                     │
-│   { "Ali", "Siti", "Amin", "Zara" }                │
-│                                                     │
-│   ✔ Setiap nilai UNIK — tiada duplikat              │
-│   ✔ Tiada index — bukan ordered                     │
-│   ✔ Carian O(1) — sangat laju                       │
-│   ✔ Sokong operasi set: union, intersection, dll.   │
-└─────────────────────────────────────────────────────┘
+
+```text
+3/3 sudah naik. Bas boleh bertolak!
 ```
 
-HashSet adalah koleksi nilai **unik** — macam HashMap tapi **tanpa value**, key sahaja. Setiap elemen dijamin wujud sekali sahaja.
+Mei masih di tandas. Ali mengimbas dua kali.
 
-| Bahasa | Equivalent |
-|--------|-----------|
-| PHP | `array_unique($arr)` / SplFixedArray |
-| Python | `set({1, 2, 3})` |
-| JavaScript | `new Set([1, 2, 3])` |
-| Java | `HashSet<String>` |
-| **Rust** | `HashSet<String>` |
+Kod itu mengira **imbasan**, sedangkan soalannya tentang **orang**. Dan walaupun jawapannya "belum", ia tidak boleh memberitahu anda siapa yang perlu dicari. Dengan set:
 
----
+```rust
+use std::collections::HashSet;
 
-## Vec vs HashSet — Bila Guna Yang Mana?
+fn main() {
+    let daftar = HashSet::from(["Ali", "Siti", "Mei"]);
+    let naik = HashSet::from(["Ali", "Siti", "Ali"]); // Ali disimpan sekali sahaja
 
+    println!("{} orang naik", naik.len());
+    for nama in daftar.difference(&naik) {
+        println!("belum naik: {nama}");
+    }
+}
 ```
-┌─────────────────┬──────────────────────────────────┐
-│   Guna Vec      │   Guna HashSet                   │
-├─────────────────┼──────────────────────────────────┤
-│ Urutan penting  │ Urutan tidak penting              │
-│ Boleh duplikat  │ Mahu nilai unik sahaja            │
-│ Akses by index  │ Cek kewujudan dengan cepat        │
-│ Stack/Queue     │ Set operations (union, intersect) │
-│ [1, 1, 2, 3]   │ {1, 2, 3}                         │
-└─────────────────┴──────────────────────────────────┘
+
+```text
+2 orang naik
+belum naik: Mei
 ```
+
+`HashSet` ialah `HashMap` yang menyimpan kunci sahaja. Ia menjawab **siapa**, bukan **berapa kali**.
+
+## 🤔 Fikir Dulu
+
+1. Halaman memerlukan izin `Tulis` dan `Lulus`. Ali ada `Tulis`. "Ada izin yang sepadan?" Ya. Patutkah dia masuk?
+2. Adakah set kosong sebahagian daripada `{Baca, Tulis}`?
+3. Set sudah ada pekerja `id` 1 bernama "Ali". Anda `insert` pekerja `id` 1 bernama "Ali Ahmad". Nama mana yang tinggal?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Tidak. [Bab 3](#bab-3-mana-mana-atau-semua-).
+2. Ya, dan itu boleh membuka pintu yang salah. [Bab 3](#set-kosong-lulus-setiap-ujian-semua).
+3. "Ali". [Bab 1](#insert-mengekalkan-yang-lama).
+</details>
+
+## 🗺️ Visual: Dua Bulatan
+
+```text
+        daftar                naik
+     ┌───────────────┬─────────────┬───────────────┐
+     │               │             │               │
+     │     Mei       │  Ali  Siti  │     Zul       │
+     │               │             │               │
+     └───────────────┴─────────────┴───────────────┘
+      daftar − naik    daftar ∩ naik   naik − daftar
+      belum naik       naik            tidak didaftarkan!
+
+      daftar ∪ naik         = semua petak
+      daftar △ naik         = petak kiri dan kanan
+```
+
+Setiap soalan tentang dua senarai ialah soalan tentang **petak mana**. Dan `daftar − naik` bukan `naik − daftar`.
+
+## 🧾 Analogi: Cop di Tangan
+
+Di pintu konsert, petugas mengecop tangan anda. Keluar dan masuk sepuluh kali, copnya tetap satu. Petugas tidak perlu tahu berapa kali anda masuk, hanya sama ada cop itu ada.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Buat & Isi HashSet
-Bab 2  → Semak & Cari
-Bab 3  → Buang Elemen
-Bab 4  → Iterate
-Bab 5  → Set Operations — Union, Intersection, Difference
-Bab 6  → HashSet dengan Struct
-Bab 7  → HashSet vs BTreeSet
-Bab 8  → Pattern Lanjutan
-Bab 9  → Performance & Custom Hash
-Bab 10 → Mini Project: Sistem Kehadiran
+```text
+Bab 1  → Masuk, keluar, dan bool yang selalu diabaikan
+Bab 2  → Operasi set: gabung, sepunya, beza
+Bab 3  → Mana-mana, atau semua?
+Bab 4  → "Sudah pernah nampak?"
+Bab 5  → Lebih daripada dua set
+Bab 6  → Bila set berbaloi
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Izin Pengguna
 ```
 
 ---
 
-# BAB 1: Buat & Isi HashSet 🏗️
-
-## Import Dulu
-
-```rust
-use std::collections::HashSet;  // wajib import
-```
-
----
-
-## Cara-Cara Buat HashSet
+# BAB 1: Masuk dan Keluar 🚪
 
 ```rust
 use std::collections::HashSet;
 
 fn main() {
-    // Cara 1: kosong, nyatakan type
-    let mut s: HashSet<i32> = HashSet::new();
+    let mut tag: HashSet<String> = HashSet::new();
 
-    // Cara 2: dari array guna into_iter + collect
-    let s: HashSet<i32> = [1, 2, 3, 4, 5].into_iter().collect();
-    println!("{:?}", s);
+    println!("{}", tag.insert("rust".to_string())); // baru
+    println!("{}", tag.insert("web".to_string()));
+    println!("{}", tag.insert("rust".to_string())); // sudah ada
 
-    // Cara 3: dari Vec guna collect
-    let v = vec!["Ali", "Siti", "Amin", "Ali"]; // ada duplikat!
-    let s: HashSet<&str> = v.into_iter().collect();
-    println!("{:?}", s); // {"Ali", "Siti", "Amin"} — duplikat hilang!
+    println!("{} {}", tag.len(), tag.contains("web")); // dicari dengan &str
+    println!("{} {}", tag.remove("web"), tag.remove("web"));
 
-    // Cara 4: dengan kapasiti awal
-    let mut s: HashSet<String> = HashSet::with_capacity(10);
-
-    // Cara 5: guna macro (tiada built-in, tapi boleh simulate)
-    let s: HashSet<i32> = vec![1, 2, 3, 4, 5].into_iter().collect();
+    // Set tiada susunan. Untuk mencetak: keluarkan, dan susun.
+    tag.extend(["api".to_string(), "sql".to_string()]);
+    let mut senarai: Vec<&String> = tag.iter().collect();
+    senarai.sort();
+    println!("{senarai:?}");
 }
 ```
 
----
-
-## Insert & Keunikan
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let mut tag: HashSet<&str> = HashSet::new();
-
-    // insert() return bool — true kalau berjaya, false kalau dah ada
-    println!("{}", tag.insert("rust"));    // true  — baru
-    println!("{}", tag.insert("coding"));  // true  — baru
-    println!("{}", tag.insert("rust"));    // false — dah ada!
-    println!("{}", tag.insert("web"));     // true  — baru
-
-    println!("Tags: {:?}", tag);
-    println!("Bilangan: {}", tag.len()); // 3, bukan 4!
-
-    // Insert banyak sekaligus
-    let tambahan = ["linux", "coding", "open-source"]; // "coding" dah ada
-    for t in &tambahan {
-        let baru = tag.insert(t);
-        if baru {
-            println!("Ditambah: {}", t);
-        } else {
-            println!("Dah ada: {}", t);
-        }
-    }
-}
+```text
+true
+true
+false
+2 true
+true false
+["api", "rust", "sql"]
 ```
 
----
+`insert` dan `remove` memulangkan `bool`: **adakah sesuatu berubah?** Jika pendua ialah kesilapan, itulah tempat untuk menangkapnya.
 
-## 🧠 Brain Teaser #1
+Daripada data yang sudah ada: `let s: HashSet<_> = senarai.into_iter().collect();`.
 
-Berapa elemen dalam HashSet ni?
+## insert Mengekalkan yang Lama
 
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let data = vec![1, 2, 2, 3, 3, 3, 4, 4, 4, 4];
-    let s: HashSet<i32> = data.into_iter().collect();
-    println!("{}", s.len());
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-Output: `4`
-
-HashSet hanya simpan nilai **unik**: {1, 2, 3, 4}. Walaupun 4 muncul 4 kali dalam Vec, ia hanya disimpan sekali dalam HashSet.
-</details>
-
----
-
-# BAB 2: Semak & Cari 🔍
-
-## contains — Cara Paling Penting!
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let akses: HashSet<&str> = ["admin", "editor", "viewer"].into_iter().collect();
-
-    // contains() — O(1), sangat laju!
-    if akses.contains("admin") {
-        println!("Akses admin dibenarkan ✔");
-    }
-
-    if !akses.contains("superuser") {
-        println!("Akses superuser ditolak ✘");
-    }
-
-    // Berbeza dengan Vec.contains() yang O(n)!
-    let v = vec!["admin", "editor", "viewer"];
-    // v.contains(&"admin") — kena scan satu-satu, O(n)
-    // s.contains("admin")  — terus jumpa, O(1)
-
-    println!("\nSemak beberapa peranan:");
-    for peranan in &["admin", "viewer", "root", "editor"] {
-        let ada = if akses.contains(peranan) { "✔" } else { "✘" };
-        println!("  {} {}", ada, peranan);
-    }
-}
-```
-
----
-
-## get — Dapat Reference Kepada Elemen
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let nama: HashSet<String> = vec![
-        "Ali".to_string(),
-        "Siti".to_string(),
-        "Amin".to_string(),
-    ].into_iter().collect();
-
-    // get() — return Option<&T> (reference kepada elemen dalam set)
-    // Berguna bila nak dapat owned reference, bukan sekadar semak kewujudan
-    match nama.get("Ali") {
-        Some(n) => println!("Jumpa: {}", n),
-        None    => println!("Tiada"),
-    }
-
-    println!("{:?}", nama.get("Zara")); // None
-}
-```
-
----
-
-## Saiz & Kosong
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let mut s: HashSet<i32> = HashSet::new();
-
-    println!("Kosong? {}", s.is_empty()); // true
-    println!("Saiz:   {}", s.len());      // 0
-
-    s.insert(1);
-    s.insert(2);
-    s.insert(3);
-
-    println!("Kosong? {}", s.is_empty()); // false
-    println!("Saiz:   {}", s.len());      // 3
-    println!("Kapasiti: {}", s.capacity()); // ≥ 3
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Kenapa HashSet lebih sesuai dari Vec untuk semak akses pengguna?
-
-```rust
-// Sistem dengan 1,000,000 pengguna aktif
-let aktif_vec: Vec<u64>     = /* ... 1 juta ID ... */;
-let aktif_set: HashSet<u64> = /* ... 1 juta ID ... */;
-
-// Bila pengguna login, semak sama ada ID mereka aktif
-let id_pengguna = 123456_u64;
-aktif_vec.contains(&id_pengguna); // ???
-aktif_set.contains(&id_pengguna); // ???
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-- `Vec.contains()` — **O(n)**: kena scan satu-satu hingga jumpa atau habis. Dengan 1 juta elemen, boleh scan sehingga 1 juta kali!
-- `HashSet.contains()` — **O(1)**: terus hash ID dan pergi ke lokasi memori yang betul. Dengan 1 juta elemen pun, masa hampir sama!
-
-Untuk lookup yang kerap, HashSet jauh lebih laju.
-</details>
-
----
-
-# BAB 3: Buang Elemen 🗑️
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let mut s: HashSet<i32> = [1, 2, 3, 4, 5].into_iter().collect();
-
-    // remove() — buang elemen, return bool
-    let berjaya = s.remove(&3);
-    println!("Remove 3: {}", berjaya); // true
-    println!("Remove 9: {}", s.remove(&9)); // false — tiada 9
-
-    println!("{:?}", s); // {1, 2, 4, 5}
-
-    // take() — buang DAN return nilai (ambil ownership)
-    let diambil = s.take(&4);
-    println!("Take 4: {:?}", diambil); // Some(4)
-    println!("Take 9: {:?}", s.take(&9)); // None
-
-    println!("{:?}", s); // {1, 2, 5}
-
-    // retain() — kekalkan hanya yang memenuhi syarat
-    let mut nombor: HashSet<i32> = (1..=10).collect();
-    nombor.retain(|&x| x % 3 == 0); // kekalkan gandaan 3 sahaja
-    println!("Gandaan 3: {:?}", nombor); // {3, 6, 9}
-
-    // clear() — kosongkan semua
-    nombor.clear();
-    println!("Selepas clear: {:?}", nombor); // {}
-    println!("Len: {}", nombor.len()); // 0
-}
-```
-
----
-
-# BAB 4: Iterate 🔄
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let buah: HashSet<&str> = ["epal", "mangga", "pisang", "durian"]
-        .into_iter()
-        .collect();
-
-    // Cara 1: borrow — paling biasa
-    println!("--- Iterate biasa ---");
-    for b in &buah {
-        print!("{} ", b);
-    }
-    println!();
-
-    // Cara 2: into_iter — consume HashSet
-    let nombor: HashSet<i32> = [10, 20, 30].into_iter().collect();
-    for n in nombor {  // nombor moved
-        print!("{} ", n);
-    }
-    println!();
-
-    // Cara 3: sorted (HashSet tiada order — sort dulu untuk output konsisten)
-    let mut sorted: Vec<&&str> = buah.iter().collect();
-    sorted.sort();
-    println!("Sorted: {:?}", sorted);
-
-    // Cara 4: dengan filter
-    let angka: HashSet<i32> = (1..=20).collect();
-    let genap_besar: Vec<i32> = angka.iter()
-        .filter(|&&x| x % 2 == 0 && x > 10)
-        .copied()
-        .collect();
-    let mut gb = genap_besar;
-    gb.sort();
-    println!("Genap > 10: {:?}", gb); // [12, 14, 16, 18, 20]
-
-    // Cara 5: transform dan collect ke HashSet baru
-    let huruf_besar: HashSet<String> = buah.iter()
-        .map(|s| s.to_uppercase())
-        .collect();
-    println!("Huruf besar: {:?}", huruf_besar);
-}
-```
-
-> ⚠️ **Ingat:** HashSet **tidak ada order** — iterate tidak dijamin sama setiap kali. Sort dulu kalau nak output yang konsisten!
-
----
-
-# BAB 5: Set Operations — Union, Intersection, Difference ⊕
-
-> Ini kelebihan **utama** HashSet berbanding Vec — operasi set matematik!
-
-```
-Set A: { 1, 2, 3, 4, 5 }
-Set B: { 3, 4, 5, 6, 7 }
-
-Union (A ∪ B):        { 1, 2, 3, 4, 5, 6, 7 }  — semua
-Intersection (A ∩ B): { 3, 4, 5 }               — yang ada dalam KEDUA-DUA
-Difference (A - B):   { 1, 2 }                  — ada dalam A, TIADA dalam B
-Sym. Diff (A △ B):    { 1, 2, 6, 7 }            — ada dalam satu tapi bukan kedua-dua
-```
-
-## Semua Set Operations
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let a: HashSet<i32> = [1, 2, 3, 4, 5].into_iter().collect();
-    let b: HashSet<i32> = [3, 4, 5, 6, 7].into_iter().collect();
-
-    // UNION (A ∪ B) — semua elemen dari kedua-dua set
-    let union: HashSet<i32> = a.union(&b).copied().collect();
-    let mut u: Vec<i32> = union.into_iter().collect(); u.sort();
-    println!("Union:        {:?}", u); // [1, 2, 3, 4, 5, 6, 7]
-
-    // INTERSECTION (A ∩ B) — elemen yang ada dalam KEDUA-DUA set
-    let inter: HashSet<i32> = a.intersection(&b).copied().collect();
-    let mut i: Vec<i32> = inter.into_iter().collect(); i.sort();
-    println!("Intersection: {:?}", i); // [3, 4, 5]
-
-    // DIFFERENCE (A - B) — ada dalam A tapi TIADA dalam B
-    let diff: HashSet<i32> = a.difference(&b).copied().collect();
-    let mut d: Vec<i32> = diff.into_iter().collect(); d.sort();
-    println!("A - B:        {:?}", d); // [1, 2]
-
-    // DIFFERENCE (B - A) — ada dalam B tapi TIADA dalam A
-    let diff2: HashSet<i32> = b.difference(&a).copied().collect();
-    let mut d2: Vec<i32> = diff2.into_iter().collect(); d2.sort();
-    println!("B - A:        {:?}", d2); // [6, 7]
-
-    // SYMMETRIC DIFFERENCE (A △ B) — ada dalam satu SAHAJA, bukan kedua-dua
-    let sym: HashSet<i32> = a.symmetric_difference(&b).copied().collect();
-    let mut s: Vec<i32> = sym.into_iter().collect(); s.sort();
-    println!("Sym. Diff:    {:?}", s); // [1, 2, 6, 7]
-}
-```
-
----
-
-## Semak Hubungan Antara Set
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let semua:    HashSet<i32> = (1..=10).collect();
-    let genap:    HashSet<i32> = [2, 4, 6, 8, 10].into_iter().collect();
-    let kecil:    HashSet<i32> = [1, 2, 3].into_iter().collect();
-    let besar:    HashSet<i32> = [100, 200].into_iter().collect();
-
-    // is_subset — adakah semua elemen A ada dalam B?
-    println!("genap ⊆ semua?  {}", genap.is_subset(&semua));   // true
-    println!("kecil ⊆ genap?  {}", kecil.is_subset(&genap));   // false
-
-    // is_superset — adakah semua elemen B ada dalam A?
-    println!("semua ⊇ genap?  {}", semua.is_superset(&genap)); // true
-
-    // is_disjoint — tiada elemen yang sama langsung?
-    println!("genap ∩ besar = ∅? {}", genap.is_disjoint(&besar)); // true
-    println!("genap ∩ kecil = ∅? {}", genap.is_disjoint(&kecil)); // false (ada 2)
-
-    // Contoh praktikal: semak permission
-    let required: HashSet<&str> = ["read", "write"].into_iter().collect();
-    let user_perm: HashSet<&str> = ["read", "write", "admin"].into_iter().collect();
-    let guest_perm: HashSet<&str> = ["read"].into_iter().collect();
-
-    println!("\nUser boleh akses?  {}", required.is_subset(&user_perm));  // true
-    println!("Guest boleh akses? {}", required.is_subset(&guest_perm)); // false
-}
-```
-
----
-
-## Contoh Dunia Sebenar: Analisis Kursus Pelajar
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    let ali_kursus:  HashSet<&str> = ["Math", "Physics", "CS", "English"].into_iter().collect();
-    let siti_kursus: HashSet<&str> = ["CS", "English", "Biology", "Chemistry"].into_iter().collect();
-
-    // Kursus yang diambil KEDUA-DUA
-    let sama: Vec<&&str> = {
-        let mut v: Vec<_> = ali_kursus.intersection(&siti_kursus).collect();
-        v.sort();
-        v
-    };
-    println!("Kursus sama:         {:?}", sama);
-
-    // Kursus yang Ali ada tapi Siti tiada
-    let ali_sahaja: Vec<&&str> = {
-        let mut v: Vec<_> = ali_kursus.difference(&siti_kursus).collect();
-        v.sort();
-        v
-    };
-    println!("Ali sahaja:          {:?}", ali_sahaja);
-
-    // Gabungan semua kursus
-    let semua: Vec<&&str> = {
-        let mut v: Vec<_> = ali_kursus.union(&siti_kursus).collect();
-        v.sort();
-        v
-    };
-    println!("Semua kursus:        {:?}", semua);
-
-    // Kursus yang hanya diambil SATU orang
-    let unik: Vec<&&str> = {
-        let mut v: Vec<_> = ali_kursus.symmetric_difference(&siti_kursus).collect();
-        v.sort();
-        v
-    };
-    println!("Unik (satu org saja):{:?}", unik);
-}
-```
-
----
-
-## 🧠 Brain Teaser #3
-
-Ada 3 set ini:
-
-```rust
-let a: HashSet<i32> = [1, 2, 3, 4].into_iter().collect();
-let b: HashSet<i32> = [3, 4, 5, 6].into_iter().collect();
-let c: HashSet<i32> = [5, 6, 7, 8].into_iter().collect();
-```
-
-Tanpa run kod, apakah hasil `a ∩ b`, `b ∩ c`, dan `a ∩ c`?
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```
-a ∩ b = {3, 4}   — ada dalam kedua-dua a dan b
-b ∩ c = {5, 6}   — ada dalam kedua-dua b dan c
-a ∩ c = {}       — tiada yang sama! a dan c disjoint
-```
-
-Kod:
-```rust
-let ab: HashSet<_> = a.intersection(&b).collect(); // {3,4}
-let bc: HashSet<_> = b.intersection(&c).collect(); // {5,6}
-let ac: HashSet<_> = a.intersection(&c).collect(); // {}
-println!("a ∩ c disjoint: {}", a.is_disjoint(&c)); // true
-```
-</details>
-
----
-
-# BAB 6: HashSet dengan Struct 🏗️
-
-## Struct Dalam HashSet — Mesti Implement Hash + Eq
-
-```rust
-use std::collections::HashSet;
-
-// Wajib: Hash, PartialEq, Eq
-// Optional tapi useful: Debug, Clone
-#[derive(Debug, Hash, PartialEq, Eq, Clone)]
-struct PelajarID {
-    matrik: String,
-    tahun:  u32,
-}
-
-impl PelajarID {
-    fn baru(matrik: &str, tahun: u32) -> Self {
-        PelajarID { matrik: matrik.into(), tahun }
-    }
-}
-
-fn main() {
-    let mut hadir: HashSet<PelajarID> = HashSet::new();
-
-    hadir.insert(PelajarID::baru("A001", 2024));
-    hadir.insert(PelajarID::baru("A002", 2024));
-    hadir.insert(PelajarID::baru("A001", 2024)); // duplikat — diabaikan!
-    hadir.insert(PelajarID::baru("A003", 2023));
-
-    println!("Jumlah hadir unik: {}", hadir.len()); // 3
-
-    let semak = PelajarID::baru("A002", 2024);
-    println!("A002 hadir? {}", hadir.contains(&semak)); // true
-}
-```
-
----
-
-## Bila Struct Lebih Kompleks — Implement Manual
+Jika "sama" bermaksud `id` yang sama, dua item yang sama boleh berbeza isinya:
 
 ```rust
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Pekerja {
-    id:       u32,
-    nama:     String,
-    bahagian: String,  // kita TIDAK nak hash field ini
+    id: u32,
+    nama: &'static str,
 }
 
-// Hash hanya berdasarkan `id` — dua Pekerja dengan id sama = sama
-impl Hash for Pekerja {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
-}
-
-// Eq juga hanya berdasarkan `id`
+// Dua pekerja sama jika id mereka sama. Nama tidak dikira.
 impl PartialEq for Pekerja {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+    fn eq(&self, lain: &Self) -> bool {
+        self.id == lain.id
     }
 }
-
 impl Eq for Pekerja {}
-
-fn main() {
-    let mut set: HashSet<Pekerja> = HashSet::new();
-
-    set.insert(Pekerja { id: 1, nama: "Ali".into(),   bahagian: "ICT".into() });
-    set.insert(Pekerja { id: 2, nama: "Siti".into(),  bahagian: "HR".into() });
-    // ID sama = dianggap sama, walaupun nama berbeza!
-    set.insert(Pekerja { id: 1, nama: "Ali Ahmad".into(), bahagian: "ICT".into() });
-
-    println!("Jumlah unik: {}", set.len()); // 2, bukan 3!
-
-    for p in &set {
-        println!("  ID {}: {}", p.id, p.nama);
+impl Hash for Pekerja {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.id.hash(h);
     }
 }
-```
-
-> ⚠️ **Peraturan Penting:** Kalau `a == b`, maka `hash(a) == hash(b)` mesti benar. Kalau implement `Hash` dan `Eq` secara manual, pastikan konsisten!
-
----
-
-# BAB 7: HashSet vs BTreeSet ⚖️
-
-```
-HashSet                     BTreeSet
-─────────────────────       ─────────────────────
-O(1) lookup                 O(log n) lookup
-Tiada order                 SORTED selalu
-Guna hashing                Guna B-tree
-Lebih laju                  Lebih perlahan
-Tiada range queries         Boleh range queries!
-```
-
-```rust
-use std::collections::{HashSet, BTreeSet};
 
 fn main() {
-    let data = vec![5, 3, 8, 1, 9, 2, 7, 4, 6];
+    let mut staf = HashSet::from([Pekerja { id: 1, nama: "Ali" }]);
 
-    // HashSet — tiada order
-    let h: HashSet<i32> = data.iter().copied().collect();
-    println!("HashSet: {:?}", h); // rawak: {5, 3, 8, 1, ...}
+    let baru = staf.insert(Pekerja { id: 1, nama: "Ali Ahmad" });
+    println!("{baru} {:?}", staf.iter().map(|p| p.nama).collect::<Vec<_>>());
 
-    // BTreeSet — sentiasa sorted!
-    let b: BTreeSet<i32> = data.iter().copied().collect();
-    println!("BTreeSet: {:?}", b); // [1, 2, 3, 4, 5, 6, 7, 8, 9]
-
-    // BTreeSet boleh range queries
-    let lima_ke_lapan: Vec<&i32> = b.range(5..=8).collect();
-    println!("Range 5..=8: {:?}", lima_ke_lapan); // [5, 6, 7, 8]
-
-    // BTreeSet boleh first() dan last()
-    println!("Min: {:?}", b.first()); // Some(1)
-    println!("Max: {:?}", b.last());  // Some(9)
-
-    // Semua set operations sama untuk kedua-dua!
-    let b2: BTreeSet<i32> = [3, 4, 5, 6, 7].into_iter().collect();
-    let inter: BTreeSet<_> = b.intersection(&b2).copied().collect();
-    println!("Intersection: {:?}", inter); // {3, 4, 5, 6, 7}
+    let lama = staf.replace(Pekerja { id: 1, nama: "Ali Ahmad" });
+    println!("{lama:?} {:?}", staf.iter().map(|p| p.nama).collect::<Vec<_>>());
 }
 ```
 
-## Panduan Pilih
+```text
+false ["Ali"]
+Some(Pekerja { id: 1, nama: "Ali" }) ["Ali Ahmad"]
+```
 
-```
-Perlu lookup laju sahaja?          → HashSet
-Perlu sorted output?               → BTreeSet
-Perlu range query (5..10)?         → BTreeSet
-Perlu min/max dengan cepat?        → BTreeSet
-Data besar, lookup kritikal?       → HashSet
-```
+`insert` membuang item yang **baru**. `replace` menggantikan yang lama. (`HashMap::insert` pula menggantikan nilainya.) Jika anda mendapati diri anda menulis `Hash` sendiri supaya boleh mencari ikut `id`, `HashMap<u32, Pekerja>` hampir selalu lebih
+mudah. Peraturan menulis `Hash` sendiri: [Derive](derive_guide.md#custom-hash--bila-nak-hash-sebahagian-field).
 
 ---
 
-# BAB 8: Pattern Lanjutan 🎯
-
-## Buang Duplikat Dari Vec (Kekal Order)
+# BAB 2: Operasi Set 🔵
 
 ```rust
 use std::collections::HashSet;
 
-fn buang_duplikat<T: Eq + std::hash::Hash + Clone>(v: Vec<T>) -> Vec<T> {
-    let mut seen = HashSet::new();
-    v.into_iter()
-        .filter(|x| seen.insert(x.clone()))
-        .collect()
+fn tersusun(set: &HashSet<&str>) -> Vec<String> {
+    let mut v: Vec<String> = set.iter().map(|s| s.to_string()).collect();
+    v.sort();
+    v
 }
 
 fn main() {
-    let v = vec![3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5];
-    println!("Asal:  {:?}", v);
-    println!("Unik:  {:?}", buang_duplikat(v));
-    // Unik: [3, 1, 4, 5, 9, 2, 6]  — order dikekal!
+    let ali = HashSet::from(["Sejarah", "Fizik", "Seni"]);
+    let siti = HashSet::from(["Fizik", "Seni", "Biologi"]);
 
-    let kata = vec!["ali", "siti", "ali", "amin", "siti"];
-    println!("Unik kata: {:?}", buang_duplikat(kata));
-    // ["ali", "siti", "amin"]
+    println!("salah seorang  {:?}", tersusun(&(&ali | &siti))); // union
+    println!("kedua-duanya   {:?}", tersusun(&(&ali & &siti))); // intersection
+    println!("Ali sahaja     {:?}", tersusun(&(&ali - &siti))); // difference
+    println!("Siti sahaja    {:?}", tersusun(&(&siti - &ali)));
+    println!("seorang sahaja {:?}", tersusun(&(&ali ^ &siti))); // symmetric_difference
 }
 ```
 
+```text
+salah seorang  ["Biologi", "Fizik", "Sejarah", "Seni"]
+kedua-duanya   ["Fizik", "Seni"]
+Ali sahaja     ["Sejarah"]
+Siti sahaja    ["Biologi"]
+seorang sahaja ["Biologi", "Sejarah"]
+```
+
+Setiap operasi ada dua bentuk:
+
+| Bentuk | Memberi | Bila |
+|---|---|---|
+| `&a - &b` | `HashSet` **baru**, isinya di-`clone` | anda mahu menyimpan hasilnya |
+| `a.difference(&b)` | iterator **rujukan**, tiada salinan | anda hanya mahu melaluinya, mengira, atau menyusun |
+
+Kedua-dua bentuk tidak mengubah `a`. Untuk mengubah `a` sendiri: `a.extend(b)` menambah, `a.retain(|x| b.contains(x))` mengekalkan yang sepunya.
+
+⚠️ `extend` **menambah**; ia tidak pernah membuang. "Kemas kini peranan pengguna kepada senarai ini" dengan `extend` bermaksud peranan lama kekal selama-lamanya. Untuk menggantikan, tetapkan set yang baru.
+
 ---
 
-## Cari Duplikat Dalam Vec
+# BAB 3: Mana-mana, atau Semua? 🚦
+
+Halaman itu memerlukan `tulis` **dan** `lulus`. Dua ujian yang nampak serupa:
 
 ```rust
 use std::collections::HashSet;
 
-fn cari_duplikat<T: Eq + std::hash::Hash + Clone>(v: &[T]) -> Vec<T> {
-    let mut seen    = HashSet::new();
-    let mut duplikat = HashSet::new();
-
-    for item in v {
-        if !seen.insert(item) {
-            duplikat.insert(item.clone());
-        }
-    }
-
-    duplikat.into_iter().collect()
-}
-
 fn main() {
-    let v = vec![1, 2, 3, 2, 4, 3, 5, 1];
-    let mut dup = cari_duplikat(&v);
-    dup.sort();
-    println!("Duplikat: {:?}", dup); // [1, 2, 3]
+    let perlu = HashSet::from(["tulis", "lulus"]);
+    let ali = HashSet::from(["baca", "tulis"]);
 
-    let nama = vec!["Ali", "Siti", "Ali", "Amin", "Siti"];
-    let mut dup_nama = cari_duplikat(&nama);
-    dup_nama.sort();
-    println!("Nama duplikat: {:?}", dup_nama); // ["Ali", "Siti"]
+    println!("ada mana-mana? {}", !perlu.is_disjoint(&ali));
+    println!("ada semua?     {}", perlu.is_subset(&ali));
+    println!("terbalik:      {}", ali.is_subset(&perlu));
+    println!("yang kurang:   {:?}", perlu.difference(&ali).collect::<Vec<_>>());
 }
 ```
 
----
-
-## Two-Sum Problem — HashSet Trick Klasik
-
-```rust
-use std::collections::HashSet;
-
-// Cari sama ada ada dua nombor dalam Vec yang jumlahnya = sasaran
-fn ada_dua_sum(nombor: &[i32], sasaran: i32) -> Option<(i32, i32)> {
-    let mut seen: HashSet<i32> = HashSet::new();
-
-    for &n in nombor {
-        let pasangan = sasaran - n;
-        if seen.contains(&pasangan) {
-            return Some((pasangan, n));
-        }
-        seen.insert(n);
-    }
-    None
-}
-
-fn main() {
-    let v = vec![2, 7, 11, 15, 3, 6];
-
-    match ada_dua_sum(&v, 9) {
-        Some((a, b)) => println!("{} + {} = 9 ✔", a, b), // 2 + 7 = 9
-        None         => println!("Tiada pasangan"),
-    }
-
-    match ada_dua_sum(&v, 100) {
-        Some((a, b)) => println!("{} + {} = 100", a, b),
-        None         => println!("Tiada pasangan untuk 100 ✔"),
-    }
-}
+```text
+ada mana-mana? true
+ada semua?     false
+terbalik:      false
+yang kurang:   ["lulus"]
 ```
 
----
+| Soalan | Kod |
+|---|---|
+| ada **mana-mana**? | `!perlu.is_disjoint(&ada)` |
+| ada **semua**? | `perlu.is_subset(&ada)` |
+| apa yang **kurang**? | `perlu.difference(&ada)` |
+| betul-betul **sama**? | `perlu == ada` (susunan tidak dikira) |
 
-## Anagram Checker
+Untuk izin, soalannya hampir selalu **semua**. "Mana-mana" membenarkan Ali menerbitkan berita dengan separuh kelayakan. Baca kuat-kuat: "yang **diperlukan** ialah *subset* daripada yang **ada**." Terbalikkan kepada `ada.is_subset(&perlu)`, dan dua perkara buruk berlaku: pengguna dengan izin
+**tambahan** ditolak, dan tetamu **tanpa apa-apa izin** dibenarkan masuk.
 
-```rust
-use std::collections::HashSet;
-
-fn adalah_anagram(a: &str, b: &str) -> bool {
-    // Dua string adalah anagram jika mengandungi huruf yang sama
-    if a.len() != b.len() { return false; }
-
-    // Cara 1: guna sort
-    let mut ca: Vec<char> = a.to_lowercase().chars().collect();
-    let mut cb: Vec<char> = b.to_lowercase().chars().collect();
-    ca.sort();
-    cb.sort();
-    ca == cb
-}
-
-fn huruf_sama(a: &str, b: &str) -> HashSet<char> {
-    // Huruf yang ada dalam KEDUA-DUA string
-    let set_a: HashSet<char> = a.to_lowercase().chars().collect();
-    let set_b: HashSet<char> = b.to_lowercase().chars().collect();
-    set_a.intersection(&set_b).copied().collect()
-}
-
-fn main() {
-    println!("listen / silent anagram? {}", adalah_anagram("listen", "silent")); // true
-    println!("hello  / world  anagram? {}", adalah_anagram("hello", "world"));   // false
-
-    let sama = huruf_sama("Rust", "Turn");
-    let mut v: Vec<char> = sama.into_iter().collect(); v.sort();
-    println!("Huruf sama 'Rust' & 'Turn': {:?}", v); // ['r', 't', 'u']
-}
-```
-
----
-
-## Graph — Jiran Menggunakan HashSet
+## Set Kosong Lulus Setiap Ujian "Semua"
 
 ```rust
 use std::collections::{HashMap, HashSet};
 
-struct Graf {
-    tepi: HashMap<&'static str, HashSet<&'static str>>,
-}
-
-impl Graf {
-    fn baru() -> Self {
-        Graf { tepi: HashMap::new() }
-    }
-
-    fn tambah_tepi(&mut self, dari: &'static str, ke: &'static str) {
-        self.tepi.entry(dari).or_insert_with(HashSet::new).insert(ke);
-        self.tepi.entry(ke).or_insert_with(HashSet::new).insert(dari);
-    }
-
-    fn jiran(&self, nod: &str) -> HashSet<&&str> {
-        self.tepi.get(nod)
-            .map(|s| s.iter().collect())
-            .unwrap_or_default()
-    }
-
-    fn jiran_bersama(&self, a: &str, b: &str) -> HashSet<&'static str> {
-        match (self.tepi.get(a), self.tepi.get(b)) {
-            (Some(ja), Some(jb)) => ja.intersection(jb).copied().collect(),
-            _ => HashSet::new(),
-        }
-    }
-}
-
 fn main() {
-    let mut g = Graf::baru();
-    g.tambah_tepi("Ali",   "Siti");
-    g.tambah_tepi("Ali",   "Amin");
-    g.tambah_tepi("Siti",  "Amin");
-    g.tambah_tepi("Siti",  "Zara");
-    g.tambah_tepi("Amin",  "Zara");
+    let halaman = HashMap::from([("terbit", HashSet::from(["tulis", "lulus"]))]);
+    let tetamu: HashSet<&str> = HashSet::new();
 
-    let jiran_ali = g.jiran("Ali");
-    let mut j: Vec<_> = jiran_ali.into_iter().collect(); j.sort();
-    println!("Jiran Ali:   {:?}", j);   // ["Amin", "Siti"]
-
-    let mut jb = g.jiran_bersama("Ali", "Zara").into_iter().collect::<Vec<_>>();
-    jb.sort();
-    println!("Jiran bersama Ali & Zara: {:?}", jb); // ["Amin", "Siti"]
+    // "terbti": tersalah eja, jadi tiada dalam peta
+    let perlu = halaman.get("terbti").cloned().unwrap_or_default();
+    println!("{} {}", perlu.len(), perlu.is_subset(&tetamu));
 }
 ```
 
+```text
+0 true
+```
+
+Adakah tetamu mempunyai **semua** daripada sifar izin? Ya. Matematiknya betul, dan pintunya terbuka. Bug itu bukan dalam `is_subset`, tetapi dalam `unwrap_or_default()`: ia menukar "halaman tidak dikenali" menjadi "halaman yang tidak memerlukan apa-apa".
+[Tiada bukan sifar](hashmap.md#bab-2-cari-), dan tiada juga bukan set kosong.
+
 ---
 
-## 🧠 Brain Teaser #4
+# BAB 4: "Sudah Pernah Nampak?" 👀
 
-Tulis fungsi yang terima dua `Vec<String>` dan return tiga benda:
-1. Elemen yang ada dalam **kedua-dua** Vec
-2. Elemen yang ada dalam **pertama sahaja**
-3. Elemen yang ada dalam **kedua sahaja**
-
-<details>
-<summary>👀 Jawapan</summary>
+`insert` menyemak dan merekod dalam satu langkah. Mencari pendua:
 
 ```rust
 use std::collections::HashSet;
 
-fn analisis_dua_senarai(
-    a: Vec<String>,
-    b: Vec<String>,
-) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let set_a: HashSet<String> = a.into_iter().collect();
-    let set_b: HashSet<String> = b.into_iter().collect();
+fn main() {
+    let resit = [1001, 1002, 1001, 1003, 1002, 1001];
 
-    let mut sama: Vec<String> = set_a.intersection(&set_b)
-        .cloned().collect();
-    let mut a_sahaja: Vec<String> = set_a.difference(&set_b)
-        .cloned().collect();
-    let mut b_sahaja: Vec<String> = set_b.difference(&set_a)
-        .cloned().collect();
+    let mut nampak = HashSet::new();
+    let mut berulang = HashSet::new();
+    for no in resit {
+        if !nampak.insert(no) {
+            berulang.insert(no); // set juga, jadi 1001 dilaporkan sekali
+        }
+    }
 
-    sama.sort(); a_sahaja.sort(); b_sahaja.sort();
-    (sama, a_sahaja, b_sahaja)
+    let mut berulang: Vec<_> = berulang.into_iter().collect();
+    berulang.sort();
+    println!("{berulang:?}");
+}
+```
+
+```text
+[1001, 1002]
+```
+
+Bentuk yang sama menghentikan gelung yang tiada penghujung. Halaman A menghala ke B, B ke C, dan seseorang menghalakan C ke A:
+
+```rust
+use std::collections::{HashMap, HashSet};
+
+fn ikut(hala: &HashMap<&str, &str>, mula: &str) -> Result<String, String> {
+    let mut nampak = HashSet::new();
+    let mut kini = mula;
+    while let Some(seterusnya) = hala.get(kini) {
+        if !nampak.insert(kini) {
+            return Err(format!("berpusing di {kini}"));
+        }
+        kini = seterusnya;
+    }
+    Ok(kini.to_string())
 }
 
 fn main() {
-    let a = vec!["Ali".into(), "Siti".into(), "Amin".into()];
-    let b = vec!["Siti".into(), "Amin".into(), "Zara".into()];
-
-    let (sama, a_sahaja, b_sahaja) = analisis_dua_senarai(a, b);
-    println!("Sama:    {:?}", sama);     // ["Amin", "Siti"]
-    println!("A sahaja:{:?}", a_sahaja); // ["Ali"]
-    println!("B sahaja:{:?}", b_sahaja); // ["Zara"]
+    let hala = HashMap::from([("/lama", "/baru"), ("/a", "/b"), ("/b", "/c"), ("/c", "/a")]);
+    println!("{:?}", ikut(&hala, "/lama"));
+    println!("{:?}", ikut(&hala, "/a"));
 }
 ```
+
+```text
+Ok("/baru")
+Err("berpusing di /a")
+```
+
+Di mana-mana sahaja data menunjuk kepada data lain (pautan, kategori induk, kebergantungan), seseorang akan membuat bulatan. Set ini ialah breknya.
+
+Membuang pendua daripada `Vec` tanpa mengubah susunannya ialah satu baris, dan juga bergantung pada `bool` ini: [Teknik Array](array_techniques.md).
+
+---
+
+# BAB 5: Lebih daripada Dua Set 🧮
+
+Subjek yang diambil oleh **semua** murid. Percubaan pertama yang biasa ialah mula dengan set kosong:
+
+```rust
+use std::collections::HashSet;
+
+fn main() {
+    let murid = [
+        HashSet::from(["Fizik", "Seni", "Sejarah"]),
+        HashSet::from(["Fizik", "Seni"]),
+        HashSet::from(["Biologi", "Fizik"]),
+    ];
+
+    // ❌ kosong ∩ apa-apa = kosong
+    let mut salah: HashSet<&str> = HashSet::new();
+    for m in &murid {
+        salah = &salah & m;
+    }
+    println!("{salah:?}");
+
+    // ✅ mula dengan yang pertama
+    let sepunya = murid.iter().cloned().reduce(|a, b| &a & &b);
+    println!("{sepunya:?}");
+
+    // Untuk union, mula dengan kosong memang betul
+    let semua: HashSet<&str> = murid.iter().flatten().copied().collect();
+    println!("{}", semua.len());
+}
+```
+
+```text
+{}
+Some({"Fizik"})
+4
+```
+
+`reduce` memberi `Option` kerana mungkin tiada murid langsung. "Subjek yang diambil oleh semua daripada sifar murid" tiada jawapan yang jelas, dan **anda** yang perlu memutuskannya.
+
+Satu perangkap lagi: set yang **tiada** tidak mengambil bahagian. Jika kehadiran disimpan sebagai `HashMap<Kelas, HashSet<Nama>>`, dan sebuah kelas hanya wujud selepas orang pertama hadir, kelas yang kosong tidak pernah dikira. "Hadir semua kelas" pun menjadi terlalu murah
+hati. Simpan senarai kelas secara berasingan.
+
+---
+
+# BAB 6: Bila Set Berbaloi ⚖️
+
+Dua senarai `n` nombor, separuhnya sama. Berapa yang ada dalam `a` tetapi tiada dalam `b`? Masa ini **termasuk membina set** daripada `b`, `--release`, satu PC, terbaik daripada tujuh:
+
+| `n` | `b.contains(x)` pada `Vec` | bina `HashSet`, kemudian cari |
+|---|---|---|
+| 10 | 0.03 µs | 0.39 µs |
+| 100 | 1.9 µs | 3.7 µs |
+| 1,000 | 180 µs | 33 µs |
+| 20,000 | 69 ms | 0.75 ms |
+
+Untuk 10 item, `Vec` menang. Untuk 20,000, set lebih kurang 90 kali lebih laju, dan jurangnya terus membesar. Tetapi kelajuan bukan sebab utama. Gunakan set apabila **soalannya** tentang keahlian: `perlu.is_subset(&ada)` menyatakan niat anda, walaupun untuk tiga item.
+
+Tukar kepada `BTreeSet` jika hasilnya perlu tersusun, atau anda mahu julat dan yang terkecil. Semua operasi set dalam Bab 2 dan 3 ada padanya juga: [Collections](collection.md#bab-5-set-ada-atau-tiada-).
+
+## Dari PHP
+
+PHP tiada jenis set. Array memainkan peranan itu, dan membandingkan dengan caranya sendiri:
+
+| PHP 8 | Rust | Beza |
+|---|---|---|
+| `in_array($x, $a)` | `set.contains(&x)` | `in_array("1e1", ["10"])` ialah `true`; Rust hanya menerima yang sama. (`in_array(…, true)` juga begitu.) |
+| `array_diff($a, $b)` | `a.difference(&b)` | PHP mengekalkan pendua dan kunci, dan membandingkan sebagai teks |
+| `array_intersect($a, $b)` | `a.intersection(&b)` | seperti `array_diff`: pendua dan kunci kekal, dibandingkan sebagai teks |
+| `array_unique($a)` | [`retain` + `insert`](array_techniques.md) | |
+| `$set[$x] = true; isset($set[$x])` | `insert`, `contains` | cara PHP yang paling hampir dengan set |
+
+---
+
+# 🔬 Di Bawah Tabir
+
+1. **`HashSet<T>` ialah `HashMap<T, ()>`.** `()` tidak mengambil ruang, jadi yang disimpan hanya kunci. Semua tentang hash, susunan rawak, `with_capacity` dan hasher dalam [HashMap](hashmap.md) terpakai di sini.
+2. **`a.union(&b)` belum mengira apa-apa.** Ia iterator, dan kerjanya berlaku semasa anda melaluinya.
+3. **`intersection` melalui set yang lebih kecil**, tidak kira yang mana anda tulis dahulu. `difference` tidak boleh: ia mesti melalui seluruh set di sebelah kiri.
+4. **Item tidak boleh diubah di dalam set**, sebab yang sama seperti kunci `HashMap`: tempatnya bergantung pada hash. `remove`, ubah, `insert`.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Jenis tanpa `Hash` atau `Eq` sudah ada dalam [Collections](collection.md#-dari-salah-ke-betul-5-ralat).
+
+## Ralat 1: mengumpul rujukan
+
+```rust,compile_fail,E0277
+use std::collections::HashSet;
+
+fn main() {
+    let a = HashSet::from([1, 2, 3]);
+    let b = HashSet::from([3, 4]);
+    let semua: HashSet<i32> = a.union(&b).collect();
+    println!("{}", semua.len());
+}
+```
+
+```text
+error[E0277]: a value of type `HashSet<i32>` cannot be built from an iterator over elements of type `&{integer}`
+   6 |     let semua: HashSet<i32> = a.union(&b).collect();
+     |                                           ^^^^^^^ value of type `HashSet<i32>` cannot be built from `std::iter::Iterator<Item=&{integer}>`
+```
+
+**Kenapa:** `union` meminjam item daripada `a` dan `b`. **Betulkan:** `a.union(&b).copied().collect()` (`cloned()` untuk `String`), atau `&a | &b`.
+
+## Ralat 2: `a & b` tanpa `&`
+
+```rust,compile_fail,E0369
+use std::collections::HashSet;
+
+fn main() {
+    let a = HashSet::from([1, 2, 3]);
+    let b = HashSet::from([3, 4]);
+    let sama = a & b;
+    println!("{}", sama.len());
+}
+```
+
+```text
+error[E0369]: no implementation for `HashSet<{integer}> & HashSet<{integer}>`
+  6 |     let sama = a & b;
+    |                - ^ - HashSet<{integer}>
+    |                |
+    |                HashSet<{integer}>
+```
+
+**Kenapa:** operator set hanya wujud untuk **rujukan**. **Betulkan:** `&a & &b`. Jarak itu penting: `&a && b` ialah "dan" logik, bukan persilangan.
+
+## Ralat 3: `String` lawan `&str`
+
+```rust,compile_fail,E0308
+use std::collections::HashSet;
+
+fn main() {
+    let daftar: HashSet<String> = HashSet::from(["Ali".to_string()]);
+    let hadir: HashSet<&str> = HashSet::from(["Ali"]);
+    println!("{}", daftar.difference(&hadir).count());
+}
+```
+
+```text
+error[E0308]: mismatched types
+  6 |     println!("{}", daftar.difference(&hadir).count());
+    |                           ---------- ^^^^^^ expected `&HashSet<String>`, found `&HashSet<&str>`
+```
+
+**Kenapa:** kedua-dua set mesti mengandungi jenis yang **sama**. **Betulkan:** jadikan `daftar` satu set pinjaman: `let daftar: HashSet<&str> = daftar.iter().map(String::as_str).collect();`.
+
+## Ralat 4: `contains(&String)` pada `HashSet<&str>`
+
+```rust,compile_fail,E0277
+use std::collections::HashSet;
+
+fn main() {
+    let tag = HashSet::from(["rust", "web"]);
+    let cari = String::from("rust");
+    println!("{}", tag.contains(&cari));
+}
+```
+
+```text
+error[E0277]: the trait bound `&str: Borrow<String>` is not satisfied
+  6 |     println!("{}", tag.contains(&cari));
+    |                        -------- ^^^^^ the trait `Borrow<String>` is not implemented for `&str`
+```
+
+**Kenapa:** `HashSet<String>` boleh dicari dengan `&str`, tetapi tidak sebaliknya. **Betulkan:** `tag.contains(cari.as_str())`.
+
+## Ralat 5: set di dalam set
+
+```rust,compile_fail,E0277
+use std::collections::HashSet;
+
+fn main() {
+    let mut pasukan = HashSet::new();
+    pasukan.insert(HashSet::from(["Ali", "Siti"]));
+    println!("{}", pasukan.len());
+}
+```
+
+```text
+error[E0277]: the trait bound `HashSet<&str>: Hash` is not satisfied
+   5 |     pasukan.insert(HashSet::from(["Ali", "Siti"]));
+     |             ^^^^^^ ------------------------------ `HashSet<&str>` doesn't satisfy the trait bound
+     |             |
+     |             the trait `Hash` is not implemented for `HashSet<&str>`
+```
+
+**Kenapa:** `HashSet` tidak melaksanakan `Hash`. **Betulkan:** `BTreeSet` di dalam: `pasukan.insert(BTreeSet::from(["Ali", "Siti"]))`. Isinya tersusun, jadi dua pasukan yang sama mendapat hash yang sama.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …`set[0]`? | `E0608`. Set tiada kedudukan. Mahu item pertama yang bermakna? `BTreeSet` dan `first()`. |
+| …`set.sort()`? | `E0599`. Keluarkan ke `Vec`, atau guna `BTreeSet`. |
+| …`set.iter_mut()`? | `E0599`. Item tidak boleh diubah di tempatnya. |
+| …saya perlu tahu **berapa kali**? | Itu `HashMap<T, u32>` dan [`entry`](hashmap.md#bab-5-entry-api--pattern-paling-power-). |
+| …`"Ali"` dan `"ali "`? | Dua orang. Bakukan sebelum memasukkan: [HashMap](hashmap.md#satu-pintu-untuk-kunci-teks). |
+| …saya mahu mengeluarkan sebahagian item dan menggunakannya? | `extract_if` (Rust 1.88+). `retain` hanya membuangnya. |
+
+---
+
+# 🏗️ Makmal: Izin Pengguna
+
+Sebuah laman berita. Pengguna mempunyai **peranan**, peranan memberi **izin**, dan halaman memerlukan izin. Kod ini compile tanpa amaran. Ali boleh menerbitkan berita tanpa kelulusan, dan Mei masih boleh memadam selepas jawatannya ditarik.
+
+## Kod Permulaan
+
+`cargo new izin`, kemudian ganti `src/main.rs`:
+
+```rust
+use std::collections::{HashMap, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Izin {
+    Baca,
+    Tulis,
+    Padam,
+    Lulus,
+}
+use Izin::*;
+
+type Perubahan = (Vec<&'static str>, Vec<&'static str>);
+
+struct Sistem {
+    peranan: HashMap<&'static str, HashSet<Izin>>, // peranan → izin yang diberinya
+    halaman: HashMap<&'static str, HashSet<Izin>>, // halaman → izin yang diperlukannya
+    pengguna: HashMap<String, HashSet<&'static str>>, // nama → peranan
+}
+
+/// Set tiada susunan. Untuk dicetak dan dibandingkan, susun dahulu.
+fn tersusun<T: Ord>(item: impl Iterator<Item = T>) -> Vec<T> {
+    let mut v: Vec<T> = item.collect();
+    v.sort();
+    v
+}
+
+impl Sistem {
+    fn contoh() -> Sistem {
+        Sistem {
+            peranan: HashMap::from([
+                ("penulis", HashSet::from([Baca, Tulis])),
+                ("penyemak", HashSet::from([Baca, Lulus])),
+                ("admin", HashSet::from([Baca, Tulis, Padam, Lulus])),
+            ]),
+            halaman: HashMap::from([
+                ("utama", HashSet::new()), // untuk semua orang
+                ("draf", HashSet::from([Baca, Tulis])),
+                ("terbit", HashSet::from([Tulis, Lulus])),
+                ("buang", HashSet::from([Padam])),
+            ]),
+            pengguna: HashMap::from([
+                ("Ali".to_string(), HashSet::from(["penulis"])),
+                ("Siti".to_string(), HashSet::from(["penulis", "penyemak"])),
+                ("Mei".to_string(), HashSet::from(["admin"])),
+            ]),
+        }
+    }
+
+    /// Semua izin pengguna, daripada semua peranannya.
+    fn izin(&self, nama: &str) -> HashSet<Izin> {
+        let mut hasil = HashSet::new();
+        if let Some(senarai) = self.pengguna.get(nama) {
+            for p in senarai {
+                if let Some(izin) = self.peranan.get(p) {
+                    hasil = &hasil ^ izin;
+                }
+            }
+        }
+        hasil
+    }
+
+    /// Bolehkah pengguna membuka halaman ini?
+    fn boleh(&self, nama: &str, halaman: &str) -> bool {
+        let perlu = self.halaman.get(halaman).cloned().unwrap_or_default();
+        !perlu.is_disjoint(&self.izin(nama))
+    }
+
+    /// Izin yang masih kurang, tersusun. None: halaman itu tidak wujud.
+    fn kurang(&self, nama: &str, halaman: &str) -> Option<Vec<Izin>> {
+        let perlu = self.halaman.get(halaman)?;
+        Some(tersusun(self.izin(nama).difference(perlu).copied()))
+    }
+
+    /// GANTIKAN peranan pengguna. Pulangkan (ditambah, ditarik), atau None: pengguna itu tidak wujud.
+    fn tukar(&mut self, nama: &str, baru: &[&'static str]) -> Option<Perubahan> {
+        let baru: HashSet<&'static str> = baru.iter().copied().collect();
+        let sekarang = self.pengguna.get_mut(nama)?;
+        let lama = sekarang.clone();
+        sekarang.extend(&baru);
+        Some((tersusun(baru.difference(&lama).copied()), tersusun(lama.difference(&baru).copied())))
+    }
+
+    /// Izin yang ada pada SETIAP peranan dalam senarai.
+    fn sepunya(&self, peranan: &[&str]) -> HashSet<Izin> {
+        let mut hasil = HashSet::new();
+        for p in peranan {
+            if let Some(izin) = self.peranan.get(p) {
+                hasil = &hasil & izin;
+            }
+        }
+        hasil
+    }
+}
+
+fn main() {
+    let mut s = Sistem::contoh();
+    println!("izin Siti: {:?}", tersusun(s.izin("Siti").into_iter()));
+    for (nama, halaman) in [("Ali", "draf"), ("Ali", "terbit"), ("Siti", "terbit"), ("Mei", "rahsia")] {
+        println!("{nama} → {halaman}: {}", s.boleh(nama, halaman));
+    }
+    println!("Ali kurang: {:?}", s.kurang("Ali", "terbit"));
+    println!("sepunya: {:?}", s.sepunya(&["penulis", "penyemak"]));
+    println!("tukar Mei: {:?}", s.tukar("Mei", &["penulis"]));
+    println!("Mei → buang: {}", s.boleh("Mei", "buang"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn satu_peranan() {
+        let s = Sistem::contoh();
+        assert_eq!(s.izin("Ali"), HashSet::from([Baca, Tulis]));
+        assert!(s.boleh("Ali", "draf"));
+    }
+
+    #[test]
+    fn halaman_tidak_dikenali_ditolak() {
+        assert!(!Sistem::contoh().boleh("Mei", "rahsia"));
+        assert_eq!(Sistem::contoh().kurang("Mei", "rahsia"), None);
+    }
+
+    #[test]
+    fn pengguna_tidak_dikenali_ditolak() {
+        let mut s = Sistem::contoh();
+        assert!(!s.boleh("Zara", "draf"));
+        assert_eq!(s.tukar("mei", &["penulis"]), None); // bukan "Mei"
+        assert_eq!(s.pengguna.len(), 3);
+    }
+
+    #[test]
+    fn peranan_bertindih_digabung() {
+        assert_eq!(Sistem::contoh().izin("Siti"), HashSet::from([Baca, Tulis, Lulus]));
+    }
+
+    #[test]
+    fn semua_izin_diperlukan() {
+        let s = Sistem::contoh();
+        assert!(!s.boleh("Ali", "terbit")); // ada Tulis, tiada Lulus
+        assert!(s.boleh("Siti", "terbit"));
+        assert!(s.boleh("Zara", "utama")); // tidak memerlukan apa-apa
+    }
+
+    #[test]
+    fn apa_yang_kurang() {
+        let s = Sistem::contoh();
+        assert_eq!(s.kurang("Ali", "terbit"), Some(vec![Lulus]));
+        assert_eq!(s.kurang("Mei", "terbit"), Some(vec![]));
+    }
+
+    #[test]
+    fn turun_pangkat() {
+        let mut s = Sistem::contoh();
+        assert_eq!(s.tukar("Mei", &["penulis"]), Some((vec!["penulis"], vec!["admin"])));
+        assert_eq!(s.pengguna["Mei"], HashSet::from(["penulis"]));
+    }
+
+    #[test]
+    fn izin_sepunya() {
+        let s = Sistem::contoh();
+        assert_eq!(s.sepunya(&["penulis", "penyemak"]), HashSet::from([Baca]));
+        assert_eq!(s.sepunya(&["penulis", "penyemak", "tiada"]), HashSet::new());
+        assert_eq!(s.sepunya(&[]), HashSet::new());
+    }
+}
+```
+
+`cargo test` sekarang: 3 lulus, 5 gagal.
+
+## Tugasan
+
+1. **`izin`**: Siti penulis dan penyemak. Kedua-duanya memberi `Baca`, tetapi Siti tidak boleh `Baca`. Kenapa?
+2. **`boleh`**: pengguna mesti ada **semua** izin yang diperlukan. `utama` tidak memerlukan apa-apa, jadi sesiapa boleh membukanya. Halaman yang **tidak dikenali** mesti ditolak.
+3. **`kurang`**: apa yang belum ada pada pengguna, bukan apa yang berlebihan.
+4. **`tukar`**: peranan lama mesti hilang. Laporannya sudah betul; yang disimpan tidak. Nama yang tidak dikenali mesti kekal `None`, dan tidak menambah pengguna baru.
+5. **`sepunya`**: izin yang ada pada setiap peranan. Peranan yang tidak dikenali tidak memberi apa-apa izin, jadi hasilnya kosong. Untuk senarai kosong, kita memilih: kosong.
+
+**Output yang dijangka:**
+
+```text
+izin Siti: [Baca, Tulis, Lulus]
+Ali → draf: true
+Ali → terbit: false
+Siti → terbit: true
+Mei → rahsia: false
+Ali kurang: Some([Lulus])
+sepunya: {Baca}
+tukar Mei: Some((["penulis"], ["admin"]))
+Mei → buang: false
+```
+
+<details>
+<summary>💡 Petunjuk 1 — izin</summary>
+
+`^` ialah "salah satu sahaja, bukan kedua-duanya". Anda mahu menambah.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — boleh</summary>
+
+`perlu.is_subset(…)`. Kemudian jalankan ujian sekali lagi: `halaman_tidak_dikenali_ditolak`, yang tadi lulus, mungkin kini gagal. Lihat apa yang `unwrap_or_default()` berikan.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — kurang</summary>
+
+`a.difference(&b)`: ada dalam `a`, tiada dalam `b`. Siapa `a`?
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — tukar</summary>
+
+`extend` tidak pernah membuang. `std::mem::replace(tempat, baru)` meletakkan yang baru dan memulangkan yang lama.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — sepunya</summary>
+
+Kosong ∩ apa-apa = kosong. Mula dengan `None`, dan jadikan set yang pertama sebagai permulaan.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+`contoh`, `tersusun` dan `main` tidak berubah.
+
+```rust,ignore
+// dalam impl Sistem:
+    /// Semua izin pengguna, daripada semua peranannya.
+    fn izin(&self, nama: &str) -> HashSet<Izin> {
+        let mut hasil = HashSet::new();
+        if let Some(senarai) = self.pengguna.get(nama) {
+            for p in senarai {
+                if let Some(izin) = self.peranan.get(p) {
+                    hasil.extend(izin);
+                }
+            }
+        }
+        hasil
+    }
+
+    /// Bolehkah pengguna membuka halaman ini?
+    fn boleh(&self, nama: &str, halaman: &str) -> bool {
+        match self.halaman.get(halaman) {
+            Some(perlu) => perlu.is_subset(&self.izin(nama)),
+            None => false, // tidak dikenali: tolak
+        }
+    }
+
+    /// Izin yang masih kurang, tersusun. None: halaman itu tidak wujud.
+    fn kurang(&self, nama: &str, halaman: &str) -> Option<Vec<Izin>> {
+        let perlu = self.halaman.get(halaman)?;
+        Some(tersusun(perlu.difference(&self.izin(nama)).copied()))
+    }
+
+    /// GANTIKAN peranan pengguna. Pulangkan (ditambah, ditarik), atau None: pengguna itu tidak wujud.
+    fn tukar(&mut self, nama: &str, baru: &[&'static str]) -> Option<Perubahan> {
+        let baru: HashSet<&'static str> = baru.iter().copied().collect();
+        let sekarang = self.pengguna.get_mut(nama)?;
+        let lama = std::mem::replace(sekarang, baru.clone());
+        Some((tersusun(baru.difference(&lama).copied()), tersusun(lama.difference(&baru).copied())))
+    }
+
+    /// Izin yang ada pada SETIAP peranan dalam senarai.
+    fn sepunya(&self, peranan: &[&str]) -> HashSet<Izin> {
+        let mut hasil: Option<HashSet<Izin>> = None;
+        for p in peranan {
+            let izin = self.peranan.get(p).cloned().unwrap_or_default();
+            hasil = Some(match hasil {
+                None => izin, // yang pertama: mula di sini, bukan dengan set kosong
+                Some(h) => &h & &izin,
+            });
+        }
+        hasil.unwrap_or_default()
+    }
+```
+
+`cargo test` → `8 passed`.
+
+**Kenapa begini:**
+
+- **Ujian yang lulus secara kebetulan.** Kod asal menolak halaman yang tidak dikenali, tetapi bukan kerana ia menyemaknya: "mana-mana daripada sifar" ialah `false`. Betulkan kepada "semua", dan "semua daripada sifar" ialah `true`. Pintu yang tertutup terbuka kepada
+  semua orang, dan hanya ujian itu yang memberitahu anda.
+- **`match` dengan `None => false`** menjadikan penolakan satu keputusan, bukan satu kebetulan. Untuk kawalan akses, yang tidak dikenali mesti ditolak.
+- **Laporan `tukar` berbohong.** Kod asal melaporkan `ditarik: ["admin"]` sedangkan Mei masih admin. `mem::replace` mengambil "yang lama" daripada perubahan itu sendiri, jadi laporan dan data tidak boleh berbeza.
+- **`tukar("mei", …)` memberi `None`.** Dengan `HashMap::insert`, ia akan mencipta pengguna baru bernama "mei" dan kelihatan berjaya, sementara Mei yang sebenar kekal admin.
+- **Di mana set kosong selamat?** `izin` dan `sepunya` memberi set kosong untuk nama atau peranan yang tidak dikenali, dan itu betul: "**ada** sifar izin" menutup pintu. Yang berbahaya ialah set kosong di sebelah **perlu**: "**memerlukan** sifar izin" membukanya.
+- `Izin` ialah `enum`, jadi izin tidak boleh tersalah eja. Peranan dan halaman masih teks: Cabaran 1.
+</details>
+
+## 🏆 Cabaran
+
+1. Jadikan peranan satu `enum Peranan`. Ujian mana yang tidak lagi boleh ditulis, dan kenapa itu berita baik?
+2. Tambah "larangan" bagi setiap pengguna: izin yang ditarik balik walaupun peranannya memberinya. Operasi set yang mana, dan pada langkah yang mana?
+3. Tulis `siapa_boleh(&self, halaman) -> Vec<String>`, tersusun. Apa jawapannya untuk halaman yang tidak dikenali?
+4. Cari peranan yang **berlebihan**: semua izinnya sudah diberi oleh satu peranan lain. Apa yang berlaku jika dua peranan memberi izin yang sama?
+
+Di laman web sebenar, semakan ini berada di server, pada setiap permintaan: [Web Security](web_security.md#role-based-access-control).
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Akaun perlu disahkan melalui e-mel **dan** telefon. `perlu` ialah set kedua-duanya, `selesai` ialah yang sudah dibuat. Bila akaun itu aktif?
+
+- A) `selesai.is_subset(&perlu)`  B) `!perlu.is_disjoint(&selesai)`  C) `perlu.is_subset(&selesai)`  D) `perlu.len() == selesai.len()`
+
+<details><summary>Jawapan</summary>
+
+**C.** A benar walaupun belum ada apa-apa yang dibuat, kerana set kosong ialah subset. B cukup dengan satu sahaja. D membandingkan bilangan, bukan isi.
+</details>
+
+**2. Ramal output.**
+
+```rust
+use std::collections::HashSet;
+
+fn main() {
+    let mut s = HashSet::from([1, 2, 3]);
+    let a = s.insert(3);
+    let b = s.remove(&9);
+    s.extend([3, 4]);
+    let kosong: HashSet<i32> = HashSet::new();
+    println!("{a} {b} {} {}", s.len(), kosong.is_subset(&s));
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`false false 4 true`. 3 sudah ada, 9 tiada, `extend` hanya menambah 4, dan set kosong ialah subset bagi setiap set.
+</details>
+
+**3. Cari bug.** `fn anagram(a, b)` membandingkan `HashSet<char>` bagi kedua-dua perkataan dengan `==`. Ia menganggap `"aab"` dan `"abb"` anagram.
+
+<details><summary>Jawapan</summary>
+
+Set membuang bilangan. Kedua-duanya menjadi `{a, b}`. Kira setiap huruf dengan `HashMap<char, u32>`, atau susun huruf kedua-duanya dan bandingkan.
+</details>
+
+**4. Betulkan.** Skrip penyelarasan memadam langganan pengguna yang tiada dalam fail import: `import.difference(&pangkalan)`. Ia tidak memadam sesiapa yang sepatutnya.
+
+<details><summary>Jawapan</summary>
+
+Terbalik. Yang ada dalam pangkalan data tetapi tiada dalam import ialah `pangkalan.difference(&import)`. Dan sebelum memadam, semak bahawa import itu tidak kosong: fail yang gagal dimuatkan akan memadam **semua orang**.
+</details>
+
+**5. Terangkan.** Kenapa `HashSet` memadai untuk "siapa yang hadir?" tetapi tidak untuk "siapa yang paling kerap hadir?"
+
+<details><summary>Jawapan</summary>
+
+Set hanya ingat ada atau tiada. Kali kedua Ali diimbas, `insert` memulangkan `false` dan tiada apa yang berubah. Untuk kekerapan, anda perlu menyimpan satu nombor bagi setiap orang: `HashMap<Nama, u32>`.
+</details>
+
+**6. Senario.** Anda menggabungkan dua senarai pelanggan dengan `&lama & &baru`, dan "sama" bermaksud `id` yang sama. Kadang-kadang hasilnya mengandungi alamat lama, kadang-kadang yang baru. Kenapa?
+
+<details><summary>Jawapan</summary>
+
+`intersection` melalui set yang lebih **kecil**, dan memulangkan item daripadanya. Yang mana satu bergantung pada saiz kedua-dua senarai hari itu. Jika item yang "sama" boleh berbeza isinya, pilih dengan jelas:
+`baru.iter().filter(|p| lama.contains(*p))`.
 </details>
 
 ---
 
-# BAB 9: Performance & Custom Hash ⚙️
+# 📌 Intipati
 
-## Default Hasher — SipHash
+- Set menjawab **siapa**, bukan **berapa kali**.
+- `insert` memulangkan `bool`. Itulah pengesan pendua anda, dan brek untuk gelung.
+- Semua: `perlu.is_subset(&ada)`. Mana-mana: `!is_disjoint`. Izin mahukan **semua**.
+- Set kosong ialah subset bagi segalanya. Jangan tukar **keperluan** yang tidak dikenali menjadi set kosong.
+- `a.difference(&b)` ada arah. Baca kuat-kuat sebelum memadam sesuatu.
+- `extend` menambah; ia tidak menggantikan.
 
-```rust
-use std::collections::HashSet;
+# 🔗 Sambung Pengetahuan
 
-fn main() {
-    // Default guna SipHash-1-3 — selamat dari HashDoS attack
-    // Sesuai untuk: web server, data dari user, production code
-
-    let s: HashSet<i32> = (0..1_000_000).collect();
-    println!("1 juta elemen, contains(500000): {}", s.contains(&500000)); // O(1)!
-}
-```
-
-## Custom Hasher Untuk Performance
-
-```toml
-# Cargo.toml
-[dependencies]
-ahash = "0.8"  # ~2x lebih laju dari SipHash untuk integer
-```
-
-```rust
-use ahash::AHashSet;
-
-fn main() {
-    // AHashSet — laju, sesuai untuk data dalaman (bukan dari user terus)
-    let mut s: AHashSet<i32> = AHashSet::new();
-    for i in 0..1000 {
-        s.insert(i);
-    }
-    println!("AHashSet size: {}", s.len());
-    println!("Contains 500: {}", s.contains(&500));
-}
-```
-
-## with_capacity — Elak Re-hash
-
-```rust
-use std::collections::HashSet;
-
-fn main() {
-    // ❌ Tanpa capacity — boleh re-hash beberapa kali
-    let mut s1: HashSet<i32> = HashSet::new();
-    for i in 0..10000 { s1.insert(i); }
-
-    // ✅ Dengan capacity — allocate sekali, lebih laju
-    let mut s2: HashSet<i32> = HashSet::with_capacity(10000);
-    for i in 0..10000 { s2.insert(i); }
-
-    println!("Kapasiti s2: {}", s2.capacity()); // ≥ 10000
-}
-```
+| Bab | Bila |
+|---|---|
+| [BinaryHeap](binaryheap.md) | **Seterusnya:** sentiasa ambil yang paling penting dahulu |
+| [HashMap](hashmap.md) | Kunci dengan nilai, `entry`, hasher |
+| [Collections](collection.md) | `BTreeSet`, dan memilih collection |
+| [Benchmarking](benchmarking.md) | Mengukur `Vec` lawan `HashSet` pada mesin anda |
+| [Web Security](web_security.md) | Peranan dan izin di laman sebenar |
 
 ---
 
-# BAB 10: Mini Project — Sistem Kehadiran 📋
+# 📋 Rujukan Pantas: HashSet
 
-```rust
-use std::collections::{HashMap, HashSet};
-
-struct SistemKehadiran {
-    // Nama kelas → set pelajar yang hadir
-    kehadiran: HashMap<String, HashSet<String>>,
-    // Semua pelajar berdaftar
-    pelajar_berdaftar: HashSet<String>,
-}
-
-impl SistemKehadiran {
-    fn baru() -> Self {
-        SistemKehadiran {
-            kehadiran: HashMap::new(),
-            pelajar_berdaftar: HashSet::new(),
-        }
-    }
-
-    fn daftar_pelajar(&mut self, nama: &str) {
-        let baru = self.pelajar_berdaftar.insert(nama.to_string());
-        if baru {
-            println!("✔ {} didaftarkan", nama);
-        } else {
-            println!("⚠ {} sudah berdaftar", nama);
-        }
-    }
-
-    fn rekod_hadir(&mut self, kelas: &str, nama: &str) {
-        if !self.pelajar_berdaftar.contains(nama) {
-            println!("✘ {} tidak berdaftar!", nama);
-            return;
-        }
-
-        let hadir = self.kehadiran
-            .entry(kelas.to_string())
-            .or_insert_with(HashSet::new)
-            .insert(nama.to_string());
-
-        if hadir {
-            println!("✔ {} hadir kelas {}", nama, kelas);
-        } else {
-            println!("⚠ {} dah rekod hadir kelas {} hari ini", nama, kelas);
-        }
-    }
-
-    fn laporan_kelas(&self, kelas: &str) {
-        println!("\n═══ Laporan Kelas: {} ═══", kelas);
-
-        let hadir = match self.kehadiran.get(kelas) {
-            Some(s) => s,
-            None => {
-                println!("  Tiada rekod untuk kelas ini.");
-                return;
-            }
-        };
-
-        // Pelajar yang hadir (sorted)
-        let mut hadir_sorted: Vec<&String> = hadir.iter().collect();
-        hadir_sorted.sort();
-        println!("Hadir ({}):", hadir_sorted.len());
-        for p in &hadir_sorted {
-            println!("  ✅ {}", p);
-        }
-
-        // Pelajar yang TIDAK hadir (difference)
-        let tidak_hadir: HashSet<&String> = self.pelajar_berdaftar
-            .iter()
-            .filter(|p| !hadir.contains(*p))
-            .collect();
-
-        let mut tidak_hadir_sorted: Vec<&&String> = tidak_hadir.iter().collect();
-        tidak_hadir_sorted.sort();
-        println!("Tidak hadir ({}):", tidak_hadir_sorted.len());
-        for p in &tidak_hadir_sorted {
-            println!("  ⬜ {}", p);
-        }
-
-        // Peratus kehadiran
-        let total    = self.pelajar_berdaftar.len();
-        let peratus  = hadir.len() as f64 / total as f64 * 100.0;
-        println!("Kehadiran: {:.1}% ({}/{})", peratus, hadir.len(), total);
-    }
-
-    fn pelajar_hadir_semua_kelas(&self) -> Vec<String> {
-        // Pelajar yang hadir SEMUA kelas yang ada
-        if self.kehadiran.is_empty() {
-            return vec![];
-        }
-
-        let mut iter = self.kehadiran.values();
-        let mut hadir_semua = iter.next().unwrap().clone();
-
-        for kelas_hadir in iter {
-            hadir_semua = hadir_semua
-                .intersection(kelas_hadir)
-                .cloned()
-                .collect();
-        }
-
-        let mut hasil: Vec<String> = hadir_semua.into_iter().collect();
-        hasil.sort();
-        hasil
-    }
-
-    fn laporan_keseluruhan(&self) {
-        println!("\n═══════════════════════════════════");
-        println!("       LAPORAN KESELURUHAN         ");
-        println!("═══════════════════════════════════");
-        println!("Pelajar berdaftar: {}", self.pelajar_berdaftar.len());
-        println!("Bilangan kelas:    {}", self.kehadiran.len());
-
-        let rajin = self.pelajar_hadir_semua_kelas();
-        println!("\nPelajar hadir SEMUA kelas:");
-        if rajin.is_empty() {
-            println!("  (tiada)");
-        } else {
-            for p in &rajin {
-                println!("  🏆 {}", p);
-            }
-        }
-    }
-}
-
-fn main() {
-    let mut sistem = SistemKehadiran::baru();
-
-    // Daftar pelajar
-    for nama in &["Ali", "Siti", "Amin", "Zara", "Razi"] {
-        sistem.daftar_pelajar(nama);
-    }
-    sistem.daftar_pelajar("Ali"); // cuba daftar semula
-
-    println!();
-
-    // Rekod kehadiran kelas Matematik
-    println!("--- Kelas Matematik ---");
-    sistem.rekod_hadir("Matematik", "Ali");
-    sistem.rekod_hadir("Matematik", "Siti");
-    sistem.rekod_hadir("Matematik", "Amin");
-    sistem.rekod_hadir("Matematik", "Ali");   // cuba rekod dua kali
-    sistem.rekod_hadir("Matematik", "Hanif"); // pelajar tidak berdaftar
-
-    // Rekod kehadiran kelas Sains
-    println!("\n--- Kelas Sains ---");
-    sistem.rekod_hadir("Sains", "Ali");
-    sistem.rekod_hadir("Sains", "Siti");
-    sistem.rekod_hadir("Sains", "Zara");
-    sistem.rekod_hadir("Sains", "Razi");
-
-    // Laporan
-    sistem.laporan_kelas("Matematik");
-    sistem.laporan_kelas("Sains");
-    sistem.laporan_keseluruhan();
-}
-```
-
-**Output contoh:**
-```
-═══ Laporan Kelas: Matematik ═══
-Hadir (3):
-  ✅ Ali
-  ✅ Amin
-  ✅ Siti
-Tidak hadir (2):
-  ⬜ Razi
-  ⬜ Zara
-Kehadiran: 60.0% (3/5)
-
-═══ Laporan Kelas: Sains ═══
-Hadir (4):
-  ✅ Ali
-  ✅ Razi
-  ✅ Siti
-  ✅ Zara
-Tidak hadir (1):
-  ⬜ Amin
-Kehadiran: 80.0% (4/5)
-
-═══════════════════════════════════
-       LAPORAN KESELURUHAN
-═══════════════════════════════════
-Pelajar berdaftar: 5
-Bilangan kelas:    2
-
-Pelajar hadir SEMUA kelas:
-  🏆 Ali
-  🏆 Siti
-```
+| Mahu | Tulis | Hasil |
+|---|---|---|
+| tambah | `s.insert(x)` | `true` jika baru |
+| ganti yang sama | `s.replace(x)` | `Option<T>`, yang lama |
+| ada? | `s.contains(&x)` | `bool` |
+| buang | `s.remove(&x)` | `true` jika tadinya ada |
+| buang dan ambil | `s.take(&x)` | `Option<T>` |
+| gabung | `&a \| &b`, `a.union(&b)` | set baru, atau iterator |
+| sepunya | `&a & &b`, `a.intersection(&b)` | |
+| dalam `a` sahaja | `&a - &b`, `a.difference(&b)` | |
+| dalam satu sahaja | `&a ^ &b`, `a.symmetric_difference(&b)` | |
+| semua ada? | `perlu.is_subset(&ada)` | `bool` |
+| mana-mana ada? | `!a.is_disjoint(&b)` | `bool` |
+| tambah banyak | `s.extend(lain)` | |
+| tapis | `s.retain(\|x\| …)` | |
+| tersusun | `let mut v: Vec<_> = s.iter().collect(); v.sort();` | |
 
 ---
 
-# 📋 Rujukan Pantas — HashSet Cheat Sheet
-
-## Methods Penting
-
-| Method | Kegunaan | Return |
-|--------|----------|--------|
-| `insert(v)` | Masukkan nilai | `bool` (true=baru) |
-| `contains(&v)` | Semak kewujudan | `bool` |
-| `remove(&v)` | Padam nilai | `bool` |
-| `take(&v)` | Padam & ambil nilai | `Option<T>` |
-| `get(&v)` | Dapat reference | `Option<&T>` |
-| `len()` | Bilangan elemen | `usize` |
-| `is_empty()` | Semak kosong | `bool` |
-| `clear()` | Kosongkan semua | `()` |
-| `retain(\|x\| ...)` | Padam ikut syarat | `()` |
-
-## Set Operations
-
-| Method | Operasi | Nota |
-|--------|---------|------|
-| `.union(&b)` | A ∪ B | Semua elemen |
-| `.intersection(&b)` | A ∩ B | Yang sama sahaja |
-| `.difference(&b)` | A − B | Dalam A, tiada dalam B |
-| `.symmetric_difference(&b)` | A △ B | Dalam satu sahaja |
-| `.is_subset(&b)` | A ⊆ B | Semua A ada dalam B |
-| `.is_superset(&b)` | A ⊇ B | Semua B ada dalam A |
-| `.is_disjoint(&b)` | A ∩ B = ∅ | Tiada yang sama |
-
-## Buat HashSet Dari Data
-
-```rust
-// Dari array
-let s: HashSet<i32> = [1, 2, 3].into_iter().collect();
-
-// Dari Vec (buang duplikat!)
-let s: HashSet<i32> = vec.into_iter().collect();
-
-// Kosong dengan kapasiti
-let s: HashSet<T> = HashSet::with_capacity(n);
-
-// Dari range
-let s: HashSet<i32> = (1..=10).collect();
-```
-
-## HashSet vs BTreeSet Ringkas
-
-```
-Perlu laju (O(1))?    → HashSet
-Perlu sorted?         → BTreeSet
-Perlu range query?    → BTreeSet
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu:
-
-1. **Spell Checker** — bina HashSet dari kamus, semak setiap perkataan dalam ayat
-2. **Friend Suggester** — guna set intersection untuk cadang "kawan punya kawan"
-3. **Tag Filter** — sistem artikel dengan tags, cari artikel yang ada tag tertentu
-4. **Unique Visitor Counter** — rekod IP unik yang melawat setiap halaman web
-
----
-
-*HashSet in Rust — dari `contains()` hingga set operations penuh. Selamat belajar!* 🦀
+*Bas itu penuh dengan imbasan Ali. Mei berjalan pulang.* 🦀

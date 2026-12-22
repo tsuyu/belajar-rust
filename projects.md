@@ -53,7 +53,7 @@ aplikasi web production:
 | Tempahan Dewan | [Array › Makmal: Tempahan Dewan](array.md#-makmal-tempahan-dewan) | grid `[[bool; L]; B]`, const generic, salinan lawan `&mut` |
 | Menu Laman (port daripada PHP) | [Teknik Array PHP → Rust › Makmal: Menu Laman](array_techniques.md#-makmal-menu-laman) | pendua, pemecah seri, gabung tetapan, pokok `id`/`induk` |
 | Kredit Kantin | [HashMap › Makmal: Kredit Kantin](hashmap.md#-makmal-kredit-kantin) | `HashMap`, Entry API, kunci yang dibakukan, semak sebelum ubah |
-| Sistem Kehadiran | [HashSet › BAB 10: Mini Project  Sistem Kehadiran](hashsets.md#bab-10-mini-project--sistem-kehadiran-) | `HashSet`, operasi set |
+| Izin Pengguna | [HashSet › Makmal: Izin Pengguna](hashsets.md#-makmal-izin-pengguna) | `HashSet`, operasi set, tolak yang tidak dikenali |
 | Task Scheduler | [BinaryHeap › BAB 10: Mini Project  Task Scheduler](binaryheap.md#bab-10-mini-project--task-scheduler-) | `BinaryHeap`, `Ord` |
 | Browser History | [Linked List › BAB 8: Mini Project  Browser History](linkedlists.md#bab-8-mini-project--browser-history-) | `VecDeque`/linked list |
 | Stok Kedai (satu kebenaran) | [Collections: Peta Besar › Makmal: Stok Kedai](collection.md#-makmal-stok-kedai) | `BTreeMap`, `BTreeSet` sebagai indeks, dua collection yang selaras |

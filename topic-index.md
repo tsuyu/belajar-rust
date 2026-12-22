@@ -59,8 +59,9 @@ menerangkan semula dari awal.
 | Reka kunci: teks, `enum`, struct, tuple | [HashMap › BAB 3: Kunci  Apa Maksud Sama](hashmap.md#bab-3-kunci--apa-maksud-sama-) | [Derive › Custom Hash  Bila Nak Hash Sebahagian Field](derive_guide.md#custom-hash--bila-nak-hash-sebahagian-field) |
 | Cache dalam ingatan | [HashMap › BAB 7: Cache](hashmap.md#bab-7-cache-) | [Redis Integration](redis_integration.md) |
 | Hasher & `with_capacity` | [HashMap › BAB 8: HashMap Performance](hashmap.md#bab-8-hashmap-performance-) | [Benchmarking & Profiling](benchmarking.md) |
-| `HashSet` & operasi set | [HashSet › BAB 5: Set Operations  Union, Intersection, Difference](hashsets.md#bab-5-set-operations--union-intersection-difference-) | — |
-| `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | [HashSet › BAB 7: HashSet vs BTreeSet](hashsets.md#bab-7-hashset-vs-btreeset-) |
+| `HashSet` & operasi set | [HashSet › BAB 2: Operasi Set](hashsets.md#bab-2-operasi-set-) | [Collections: Peta Besar › BAB 5: Set: Ada, atau Tiada?](collection.md#bab-5-set-ada-atau-tiada-) |
+| Semak izin: mana-mana atau semua | [HashSet › BAB 3: Mana-mana, atau Semua?](hashsets.md#bab-3-mana-mana-atau-semua-) | [Web Security › Role-Based Access Control](web_security.md#role-based-access-control) |
+| `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | — |
 | `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: Senarai: Vec dan VecDeque](collection.md#bab-2-senarai-vec-dan-vecdeque-) |
 | `BinaryHeap` & priority queue | [BinaryHeap](binaryheap.md) | — |
 | Linked list | [Linked List](linkedlists.md) | — |
