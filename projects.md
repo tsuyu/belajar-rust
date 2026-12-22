@@ -54,7 +54,7 @@ aplikasi web production:
 | Menu Laman (port daripada PHP) | [Teknik Array PHP → Rust › Makmal: Menu Laman](array_techniques.md#-makmal-menu-laman) | pendua, pemecah seri, gabung tetapan, pokok `id`/`induk` |
 | Kredit Kantin | [HashMap › Makmal: Kredit Kantin](hashmap.md#-makmal-kredit-kantin) | `HashMap`, Entry API, kunci yang dibakukan, semak sebelum ubah |
 | Izin Pengguna | [HashSet › Makmal: Izin Pengguna](hashsets.md#-makmal-izin-pengguna) | `HashSet`, operasi set, tolak yang tidak dikenali |
-| Task Scheduler | [BinaryHeap › BAB 10: Mini Project  Task Scheduler](binaryheap.md#bab-10-mini-project--task-scheduler-) | `BinaryHeap`, `Ord` |
+| Meja Bantuan | [BinaryHeap › Makmal: Meja Bantuan](binaryheap.md#-makmal-meja-bantuan) | `BinaryHeap`, `Ord`, entri basi dengan `HashMap` |
 | Browser History | [Linked List › BAB 8: Mini Project  Browser History](linkedlists.md#bab-8-mini-project--browser-history-) | `VecDeque`/linked list |
 | Stok Kedai (satu kebenaran) | [Collections: Peta Besar › Makmal: Stok Kedai](collection.md#-makmal-stok-kedai) | `BTreeMap`, `BTreeSet` sebagai indeks, dua collection yang selaras |
 | Job Queue | [Queue › BAHAGIAN 10: Mini Project  KADA Job Queue](queue_operations.md#bahagian-10-mini-project--kada-job-queue-) | `VecDeque`, channel, worker |

@@ -1,671 +1,458 @@
-# 🏔️ BinaryHeap dalam Rust — Beginner to Advanced
+# 🏔️ BinaryHeap: Siapa Seterusnya?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
-> 📋 **Prasyarat:** [Vector](vector.md), [Derive](derive_guide.md)
+> 📋 **Prasyarat:** [HashMap](hashmap.md), [Derive](derive_guide.md)
 >
 > 🎯 **Anda akan boleh:**
-> - guna `BinaryHeap` sebagai priority queue
-> - buat min-heap dan susunan custom dengan `Ord`
+> - guna `BinaryHeap` untuk soalan "siapa seterusnya?", dan `Reverse` untuk yang terkecil dahulu
+> - beri keutamaan sendiri dengan tuple, supaya yang seri ikut giliran
+> - tulis `Ord` dan `PartialOrd` yang sepakat, dan elak nasihat compiler yang membuat heap mengabaikan `Ord` anda
+> - tukar atau batalkan keutamaan dengan melangkau entri basi
+> - cari sepuluh teratas daripada sejuta, dan laluan terpendek
+> - baca dan betulkan 5 ralat `BinaryHeap` yang biasa
 >
 > ➡️ **Seterusnya:** [Linked List](linkedlists.md) · 🔗 **Berkaitan:** [Queue](queue_operations.md), [Collections: Peta Besar](collection.md)
 <!-- meta:end -->
 
-> Panduan lengkap BinaryHeap<T>: dari konsep asas hingga priority queue lanjutan.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi `BinaryHeap<T>`: giliran keutamaan, `Reverse`, Top-K, dan laluan terpendek (Dijkstra).
+> Memilih collection → [Collections](collection.md). Giliran biasa, siapa dahulu dia dapat → [Queue](queue_operations.md). `Ord` secara umum → [Derive](derive_guide.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows. Laluan fail dalam mesej ralat dibuang, dan beberapa mesej hanya menunjukkan baris yang penting.
 
 ---
 
-## Apa Itu BinaryHeap?
+## 🎬 Senario: Zara Memotong Barisan
 
-```
-BinaryHeap dalam Rust adalah MAX-HEAP:
-Elemen TERBESAR sentiasa berada di atas (root).
+Kaunter bantuan. Setiap orang mendapat tahap 1 hingga 5, dan 5 paling utama. Ali sampai dahulu, kemudian Mei, kemudian Zara:
 
-Visualisasi sebagai pokok:
-              100
-            /     \
-          85        90
-         /  \      /  \
-        70   80  60    75
-       / \
-      50  65
+```rust
+use std::collections::BinaryHeap;
 
-Simpan dalam Vec (level order):
-[100, 85, 90, 70, 80, 60, 75, 50, 65]
-  0    1   2   3   4   5   6   7   8
+fn main() {
+    let mut giliran = BinaryHeap::new();
+    giliran.push((5, "Ali"));
+    giliran.push((2, "Mei"));
+    giliran.push((5, "Zara"));
 
-Hubungan parent-child:
-  Parent(i) = (i-1) / 2
-  LeftChild(i)  = 2*i + 1
-  RightChild(i) = 2*i + 2
+    while let Some((tahap, nama)) = giliran.pop() {
+        println!("{tahap} {nama}");
+    }
+}
 ```
 
-BinaryHeap adalah struktur data yang sentiasa pastikan **elemen terbesar boleh diakses dalam O(1)**. Ia sebenarnya disimpan sebagai Vec di belakang tabir!
-
----
-
-## Bila Guna BinaryHeap?
-
+```text
+5 Zara
+5 Ali
+2 Mei
 ```
-✔ Priority Queue — proses tugas mengikut keutamaan
-✔ Scheduling — job dengan priority tertinggi diproses dulu
-✔ Dijkstra / A* — carian laluan terpendek
-✔ Top-K elements — cari K elemen terbesar dengan cepat
-✔ Heap Sort — sort dalam O(n log n)
-✔ Merge K sorted lists — gabung senarai dengan cekap
 
-✘ Jangan guna bila:
-  - Perlu akses by index
-  - Perlu iterate dalam order
-  - Perlu cari elemen tertentu O(1)
+Mei terakhir, betul. Tetapi Zara dipanggil sebelum Ali, dan ia akan berlaku **setiap kali**. Bukan kerana Zara sampai dahulu, tetapi kerana huruf Z lebih besar daripada A.
+
+`BinaryHeap` mengeluarkan yang **terbesar**. Apabila tahapnya sama, ia terus membandingkan bahagian tuple yang seterusnya: nama. Ia tidak tahu, dan tidak peduli, siapa yang sampai dahulu. Jika itu penting, **anda** mesti memberitahunya:
+
+```rust
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+fn main() {
+    let mut giliran = BinaryHeap::new();
+    for (nombor, (tahap, nama)) in [(5, "Ali"), (2, "Mei"), (5, "Zara")].into_iter().enumerate() {
+        giliran.push((tahap, Reverse(nombor), nama)); // tahap sama? nombor KECIL dahulu
+    }
+
+    while let Some((tahap, _, nama)) = giliran.pop() {
+        println!("{tahap} {nama}");
+    }
+}
 ```
+
+```text
+5 Ali
+5 Zara
+2 Mei
+```
+
+Heap hanya menjawab satu soalan: **siapa seterusnya?** Seluruh bab ini tentang memberi maksud yang betul kepada "seterusnya".
+
+## 🤔 Fikir Dulu
+
+1. Anda mencetak heap dengan `{:?}`. Adakah isinya tersusun?
+2. `enum Tahap { Kritikal, Biasa, Rendah }` dengan `derive(Ord)`. Yang mana paling besar?
+3. Tiket di tengah heap dibatalkan. Bagaimana anda membuangnya?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Tidak. [Bab 1](#bab-1-yang-di-atas-sahaja-).
+2. `Rendah`. [Bab 3](#enum-yang-terakhir-paling-besar).
+3. Anda tidak membuangnya. [Bab 4](#bab-4-apabila-keutamaan-berubah-).
+</details>
+
+## 🗺️ Visual: Pokok di Dalam Vec
+
+```text
+              9                 peraturannya hanya satu:
+            /   \               ibu ≥ anak
+           5     8
+          / \   /               5 dan 8? Tiada siapa menjanjikan apa-apa.
+         3   1 2
+
+Vec:  [ 9, 5, 8, 3, 1, 2 ]      anak kepada i:  2i + 1  dan  2i + 2
+```
+
+Yang terbesar mesti di atas. Selebihnya **separa** tersusun, dan itulah sebabnya ia murah: heap tidak membuat kerja yang anda tidak minta.
+
+## 🧾 Analogi: Bilik Kecemasan
+
+Jururawat tidak menyusun semua pesakit daripada yang paling teruk kepada yang paling ringan. Dia hanya perlu tahu siapa yang masuk **sekarang**. Apabila pesakit baru tiba, dia membandingkannya dengan beberapa orang sahaja.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bab 1  → Buat & Isi BinaryHeap
-Bab 2  → Peek, Pop & Push
-Bab 3  → Iterate & Convert
-Bab 4  → Min-Heap — Cara Buat
-Bab 5  → BinaryHeap dengan Struct
-Bab 6  → Custom Ordering dengan Ord
-Bab 7  → Priority Queue Aplikasi
-Bab 8  → Heap Sort
-Bab 9  → Pattern Lanjutan
-Bab 10 → Mini Project: Task Scheduler
+```text
+Bab 1  → Yang di atas sahaja
+Bab 2  → Yang terkecil dahulu: Reverse
+Bab 3  → Keutamaan anda sendiri
+Bab 4  → Apabila keutamaan berubah
+Bab 5  → Sepuluh terbaik daripada sejuta
+Bab 6  → Laluan terpendek (Dijkstra)
+Bab 7  → Bila heap berbaloi
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Meja Bantuan
 ```
 
 ---
 
-# BAB 1: Buat & Isi BinaryHeap 🏗️
-
-## Import & Asas
+# BAB 1: Yang di Atas Sahaja ⛰️
 
 ```rust
 use std::collections::BinaryHeap;
 
 fn main() {
-    // Cara 1: kosong
-    let mut heap: BinaryHeap<i32> = BinaryHeap::new();
+    let mut h = BinaryHeap::from([5, 1, 8, 3]);
+    h.push(9);
 
-    // Cara 2: dengan kapasiti
-    let mut heap: BinaryHeap<i32> = BinaryHeap::with_capacity(10);
+    println!("{:?} {}", h.peek(), h.len()); // lihat, tanpa mengambil
+    println!("{:?} {}", h.pop(), h.len()); // ambil
 
-    // Cara 3: dari Vec — O(n) lebih laju dari push satu-satu!
-    let heap: BinaryHeap<i32> = vec![3, 1, 4, 1, 5, 9, 2, 6].into_iter().collect();
-    println!("{:?}", heap); // pelbagai order tapi root = 9
-
-    // Cara 4: dari array
-    let heap: BinaryHeap<i32> = [10, 30, 20, 50, 40].into_iter().collect();
-    println!("Max: {:?}", heap.peek()); // Some(50)
-}
-```
-
----
-
-## Push & Sifting
-
-```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    let mut heap = BinaryHeap::new();
-
-    // push — O(log n), auto-sift untuk kekal heap property
-    heap.push(5);
-    println!("Push 5:  max={:?}", heap.peek()); // Some(5)
-
-    heap.push(10);
-    println!("Push 10: max={:?}", heap.peek()); // Some(10)
-
-    heap.push(3);
-    println!("Push 3:  max={:?}", heap.peek()); // Some(10)
-
-    heap.push(15);
-    println!("Push 15: max={:?}", heap.peek()); // Some(15)
-
-    heap.push(7);
-    println!("Push 7:  max={:?}", heap.peek()); // Some(15)
-
-    println!("\nSemua elemen (bukan sorted!): {:?}", heap);
-    // [15, 10, 3, 5, 7] atau susunan heap lain — bukan sorted!
-    println!("Len: {}", heap.len());
-    println!("Kapasiti: {}", heap.capacity());
-}
-```
-
-> ⚠️ **Penting:** BinaryHeap **bukan sorted list**! Hanya dijamin elemen **pertama (max)** sahaja.
-> Kalau nak semua dalam order, guna `pop()` berulang kali atau convert ke sorted Vec.
-
----
-
-## 🧠 Brain Teaser #1
-
-Selepas operasi ini, apakah nilai `heap.peek()`?
-
-```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    let mut heap = BinaryHeap::new();
-    heap.push(42);
-    heap.push(17);
-    heap.push(99);
-    heap.push(8);
-    heap.push(55);
-    heap.pop();
-    heap.push(100);
-    heap.pop();
-    println!("{:?}", heap.peek());
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-Output: `Some(55)`
-
-1. Push: `{42, 17, 99, 8, 55}` → max = 99
-2. `pop()` → buang 99 → `{55, 17, 42, 8}` → max = 55
-3. Push 100 → `{100, 17, 42, 8, 55}` → max = 100
-4. `pop()` → buang 100 → `{55, 17, 42, 8}` → max = **55**
-</details>
-
----
-
-# BAB 2: Peek, Pop & Saiz 👀
-
-## Semua Operations Asas
-
-```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    let mut heap: BinaryHeap<i32> = [30, 10, 50, 20, 40].into_iter().collect();
-
-    // peek — tengok max TANPA buang, O(1)
-    println!("Max (peek): {:?}", heap.peek()); // Some(50)
-    println!("Len selepas peek: {}", heap.len()); // 5 — tidak berubah!
-
-    // pop — ambil max DAN buangnya, O(log n)
-    println!("Pop: {:?}", heap.pop()); // Some(50)
-    println!("Pop: {:?}", heap.pop()); // Some(40)
-    println!("Pop: {:?}", heap.pop()); // Some(30)
-    println!("Len selepas 3x pop: {}", heap.len()); // 2
-
-    // pop hingga kosong
-    while let Some(val) = heap.pop() {
-        println!("  {}", val); // 20, 10 — dalam descending order!
+    if let Some(mut atas) = h.peek_mut() {
+        *atas = 2; // ubah yang teratas; ia turun ke tempatnya sendiri
     }
+    println!("{:?}", h.peek());
 
-    // pop dari heap kosong — tiada panic!
-    println!("Pop kosong: {:?}", heap.pop()); // None
-
-    // Saiz
-    println!("Kosong? {}", heap.is_empty()); // true
-
-    // push selepas kosong — OK
-    heap.push(99);
-    println!("Selepas push: {:?}", heap.peek()); // Some(99)
+    println!("{:?}", h.into_sorted_vec()); // menaik
 }
 ```
 
----
-
-## Pop Dalam Order = Heap Sort!
-
-```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    let data = vec![5, 3, 8, 1, 9, 2, 7, 4, 6];
-    let mut heap: BinaryHeap<i32> = data.into_iter().collect();
-
-    // Pop satu-satu → dapat descending order
-    print!("Descending: ");
-    while let Some(val) = heap.pop() {
-        print!("{} ", val);
-    }
-    println!(); // 9 8 7 6 5 4 3 2 1
-
-    // Nak ascending? Kumpul dulu, reverse
-    let data2 = vec![5, 3, 8, 1, 9, 2, 7, 4, 6];
-    let mut heap2: BinaryHeap<i32> = data2.into_iter().collect();
-    let mut sorted: Vec<i32> = Vec::new();
-    while let Some(val) = heap2.pop() {
-        sorted.push(val);
-    }
-    sorted.reverse();
-    println!("Ascending:  {:?}", sorted); // [1, 2, 3, 4, 5, 6, 7, 8, 9]
-}
+```text
+Some(9) 5
+Some(9) 4
+Some(5)
+[1, 2, 3, 5]
 ```
+
+| | Tersusun? |
+|---|---|
+| `pop()` berulang kali | ya, terbesar dahulu |
+| `into_sorted_vec()` | ya, **menaik**; memakan heap itu |
+| `for x in &h`, `{:?}`, `into_vec()` | **tidak** |
+
+⚠️ Baris terakhir ialah perangkapnya. Dengan data ujian yang kecil, `{:?}` sering **kelihatan** tersusun, dan yang pertama memang betul. Jangan percaya yang kedua dan seterusnya.
 
 ---
 
-## peek_mut — Ubah Max In-Place
+# BAB 2: Yang Terkecil Dahulu 🔽
+
+Tarikh akhir yang paling hampir, harga yang paling murah, jarak yang paling dekat: semuanya mahukan yang **terkecil**. `Reverse` membalikkan perbandingan:
 
 ```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    let mut heap = BinaryHeap::new();
-    heap.push(5);
-    heap.push(10);
-    heap.push(3);
-
-    println!("Sebelum: {:?}", heap.peek()); // Some(10)
-
-    // peek_mut — dapat mutable reference ke max
-    // Bila PeekMut di-drop, heap re-sift secara automatik
-    if let Some(mut top) = heap.peek_mut() {
-        *top = 1; // ubah max (10) kepada 1 — heap akan re-sift!
-    }
-
-    println!("Selepas ubah: {:?}", heap.peek()); // Some(5) — 5 jadi max baru!
-    println!("Heap: {:?}", heap);
-}
-```
-
----
-
-# BAB 3: Iterate & Convert 🔄
-
-## Iterate (Tanpa Order Dijamin)
-
-```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    let heap: BinaryHeap<i32> = [5, 3, 8, 1, 9, 2].into_iter().collect();
-
-    // Iterate — BUKAN dalam sorted order!
-    println!("Iterate (tidak sorted):");
-    for val in &heap {
-        print!("{} ", val); // 9 5 8 1 3 2 atau susunan heap lain
-    }
-    println!();
-
-    // Kalau nak sorted, convert ke sorted Vec
-    let mut sorted: Vec<i32> = heap.clone().into_sorted_vec();
-    println!("into_sorted_vec (ascending): {:?}", sorted); // [1, 2, 3, 5, 8, 9]
-
-    // into_vec — ambil underlying Vec (BUKAN sorted)
-    let vec_tidak_sorted: Vec<i32> = heap.into_vec();
-    println!("into_vec (tidak sorted): {:?}", vec_tidak_sorted);
-}
-```
-
----
-
-## Convert Pelbagai Arah
-
-```rust
-use std::collections::BinaryHeap;
-
-fn main() {
-    // Vec → BinaryHeap
-    let v = vec![3, 1, 4, 1, 5, 9, 2, 6];
-    let heap: BinaryHeap<i32> = v.into_iter().collect();
-    println!("Max: {:?}", heap.peek()); // Some(9)
-
-    // BinaryHeap → Vec (tidak sorted)
-    let v2: Vec<i32> = heap.into_vec();
-    println!("Vec: {:?}", v2);
-
-    // BinaryHeap → sorted Vec (ascending)
-    let heap2: BinaryHeap<i32> = [5, 2, 8, 1, 9].into_iter().collect();
-    let sorted = heap2.into_sorted_vec();
-    println!("Sorted: {:?}", sorted); // [1, 2, 5, 8, 9]
-
-    // Dari range
-    let heap3: BinaryHeap<i32> = (1..=10).collect();
-    println!("Max dari 1..=10: {:?}", heap3.peek()); // Some(10)
-
-    // drain — ambil semua sambil kosongkan heap
-    let mut heap4: BinaryHeap<i32> = [5, 3, 8].into_iter().collect();
-    let drained: Vec<i32> = heap4.drain().collect();
-    println!("Drained: {:?}", drained); // semua elemen, tidak sorted
-    println!("Kosong: {}", heap4.is_empty()); // true
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Apakah perbezaan antara `into_vec()` dan `into_sorted_vec()`?
-
-```rust
-let heap: BinaryHeap<i32> = [5, 3, 8, 1, 9].into_iter().collect();
-let a = heap.clone().into_vec();
-let b = heap.into_sorted_vec();
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-| | `into_vec()` | `into_sorted_vec()` |
-|--|--|--|
-| **Order** | Heap order (tidak sorted) | Ascending (sorted!) |
-| **Masa** | O(1) — ambil Vec terus | O(n log n) — pop semua |
-| **Guna** | Bila tidak perlu order | Bila nak sorted result |
-
-`into_vec()` hanya "mendedahkan" underlying Vec heap — ia dalam heap order, bukan sorted.
-`into_sorted_vec()` pop semua elemen (O(n log n)) dan return dalam ascending order.
-
-```rust
-// a mungkin: [9, 5, 8, 1, 3] — heap order
-// b pastikan: [1, 3, 5, 8, 9] — ascending
-```
-</details>
-
----
-
-# BAB 4: Min-Heap — Cara Buat ⬇️
-
-> Rust BinaryHeap adalah **MAX-heap** sahaja.
-> Untuk MIN-heap, ada beberapa teknik.
-
-## Teknik 1: Reverse (Std Library)
-
-```rust
-use std::collections::BinaryHeap;
 use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 fn main() {
-    let mut min_heap: BinaryHeap<Reverse<i32>> = BinaryHeap::new();
+    // (hari lagi, kerja)
+    let mut akhir = BinaryHeap::new();
+    akhir.push(Reverse((14, "Laporan tahunan")));
+    akhir.push(Reverse((2, "Bayar bil")));
+    akhir.push(Reverse((7, "Mesyuarat")));
 
-    // Wrap dengan Reverse<T> untuk invert ordering
-    min_heap.push(Reverse(5));
-    min_heap.push(Reverse(10));
-    min_heap.push(Reverse(3));
-    min_heap.push(Reverse(8));
-    min_heap.push(Reverse(1));
+    while let Some(Reverse((hari, kerja))) = akhir.pop() {
+        println!("{hari} hari lagi: {kerja}");
+    }
+}
+```
 
-    // peek → elemen TERKECIL di atas
-    println!("Min: {:?}", min_heap.peek()); // Some(Reverse(1))
+```text
+2 hari lagi: Bayar bil
+7 hari lagi: Mesyuarat
+14 hari lagi: Laporan tahunan
+```
 
-    // Unwrap nilai dari Reverse
-    while let Some(Reverse(val)) = min_heap.pop() {
-        print!("{} ", val); // 1 3 5 8 10 — ascending!
+`Reverse` ialah struct dengan satu medan. Buka dengan corak `Reverse(x)`, atau dengan `.0`.
+
+Anda mungkin jumpa helah lama: simpan `-x`. Ia hanya untuk nombor, `-i32::MIN` tidak muat dalam `i32`, dan orang yang membaca kod itu perlu ingat untuk membalikkannya semula. `Reverse` menyatakan niatnya.
+
+⚠️ `into_sorted_vec()` pada `Reverse` menaik mengikut `Reverse`, iaitu nombornya **menurun**.
+
+---
+
+# BAB 3: Keutamaan Anda Sendiri 🎚️
+
+**Mula dengan tuple.** Ia dibandingkan dari kiri ke kanan, dan `Reverse` boleh diletakkan pada mana-mana bahagian:
+
+```text
+(tahap, Reverse(nombor), nama)
+   │         │             └─ jarang sampai ke sini: nombor tidak pernah sama
+   │         └─ tahap sama: yang sampai dahulu
+   └─ yang tertinggi dahulu
+```
+
+Selagi tiada pemecah seri, heap **tidak** menjanjikan apa-apa tentang susunan item yang sama. Lima kerja dengan tahap yang sama, dimasukkan sebagai 1, 2, 3, 4, 5 dan dibandingkan mengikut tahap sahaja, keluar pada PC ini sebagai 1, 3, 5, 2, 4. Itu bukan "siapa dahulu dia dapat". Tambah nombor giliran.
+
+## Enum: Yang Terakhir Paling Besar
+
+```rust
+use std::collections::BinaryHeap;
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Tahap {
+    Rendah,
+    Biasa,
+    Kritikal, // paling bawah = paling besar
+}
+
+fn main() {
+    let mut h = BinaryHeap::from([Tahap::Biasa, Tahap::Kritikal, Tahap::Rendah]);
+    println!("{:?}", h.pop());
+}
+```
+
+```text
+Some(Kritikal)
+```
+
+Manusia biasanya menulis yang paling penting **dahulu**. Dengan `derive(Ord)`, itu menjadikannya yang paling **kecil**, dan server yang mati menunggu di belakang pencetak yang bising. Begitu juga dengan struct: medan dibandingkan mengikut susunan ia
+ditulis.
+
+## Menulis Ord Sendiri
+
+Apabila tuple sudah sukar dibaca, tulis `Ord`. Di sinilah compiler memberi nasihat yang berbahaya:
+
+```rust,compile_fail,E0277
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
+#[derive(PartialEq, Eq)]
+struct Tiket {
+    tahap: u8,
+    nombor: u32,
+}
+
+impl Ord for Tiket {
+    fn cmp(&self, lain: &Self) -> Ordering {
+        self.tahap.cmp(&lain.tahap).then(lain.nombor.cmp(&self.nombor))
+    }
+}
+
+fn main() {
+    let h = BinaryHeap::from([Tiket { tahap: 5, nombor: 1 }]);
+    println!("{}", h.len());
+}
+```
+
+```text
+error[E0277]: can't compare `Tiket` with `Tiket`
+  10 | impl Ord for Tiket {
+     |              ^^^^^ no implementation for `Tiket < Tiket` and `Tiket > Tiket`
+     = help: the trait `PartialOrd` is not implemented for `Tiket`
+help: consider annotating `Tiket` with `#[derive(PartialOrd)]`
+```
+
+Ikut nasihat itu. Ia compile tanpa amaran:
+
+```rust
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
+#[derive(PartialEq, Eq, PartialOrd)] // ❌ nasihat compiler
+struct Tiket {
+    tahap: u8,
+    nombor: u32,
+}
+
+impl Ord for Tiket {
+    fn cmp(&self, lain: &Self) -> Ordering {
+        self.tahap.cmp(&lain.tahap).then(lain.nombor.cmp(&self.nombor)) // nombor kecil dahulu
+    }
+}
+
+fn main() {
+    let mut h = BinaryHeap::from([1, 2, 3].map(|nombor| Tiket { tahap: 5, nombor }));
+    while let Some(t) = h.pop() {
+        print!("{} ", t.nombor);
     }
     println!();
 }
 ```
 
----
+```text
+3 2 1 
+```
 
-## Teknik 2: Negasi untuk Integer
+`cmp` anda berkata 1, 2, 3. Heap memberi 3, 2, 1. Ia membandingkan dengan `<=`, dan `<=` datang daripada **`PartialOrd`**, iaitu versi `derive` yang tidak tahu tentang `cmp` anda. `Ord` anda langsung tidak dibaca.
+
+Yang betul: `PartialOrd` sentiasa **memanggil** `cmp`.
 
 ```rust
+use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-fn main() {
-    let mut min_heap: BinaryHeap<i32> = BinaryHeap::new();
-    let data = [5, 10, 3, 8, 1, 7];
+#[derive(PartialEq, Eq)]
+struct Tiket {
+    tahap: u8,
+    nombor: u32,
+}
 
-    // Masukkan sebagai negatif
-    for &x in &data {
-        min_heap.push(-x);
+impl Ord for Tiket {
+    fn cmp(&self, lain: &Self) -> Ordering {
+        self.tahap.cmp(&lain.tahap).then(lain.nombor.cmp(&self.nombor))
     }
+}
 
-    // Pop → dapat negatif terbesar = nilai terkecil asal
-    while let Some(neg) = min_heap.pop() {
-        print!("{} ", -neg); // 1 3 5 7 8 10
+impl PartialOrd for Tiket {
+    fn partial_cmp(&self, lain: &Self) -> Option<Ordering> {
+        Some(self.cmp(lain)) // ✅ satu kebenaran
+    }
+}
+
+fn main() {
+    let mut h = BinaryHeap::from([1, 2, 3].map(|nombor| Tiket { tahap: 5, nombor }));
+    while let Some(t) = h.pop() {
+        print!("{} ", t.nombor);
     }
     println!();
 }
 ```
 
+```text
+1 2 3 
+```
+
+`cargo clippy` menolak versi yang salah (`derive_ord_xor_partial_ord`). `cargo build` tidak berkata apa-apa.
+
+**Dua peraturan lagi:**
+
+- `a.cmp(&b)` memberi `Equal` hanya jika `a == b`. Jika `cmp` anda mengabaikan `nama` tetapi `derive(PartialEq)` membandingkannya, kedua-duanya bercanggah. Tambah medan itu sebagai pemecah seri yang terakhir.
+- `self` di kiri: besar dahulu. `lain` di kiri: kecil dahulu. Komen "yang kecil dahulu" di sebelah `self.id.cmp(&lain.id)` tidak menjadikannya benar. Uji dengan dua item yang **seri**.
+
 ---
 
-## Teknik 3: Wrapper Struct
+# BAB 4: Apabila Keutamaan Berubah 🔁
+
+Heap tidak boleh mencari, dan tidak tahu apabila sesuatu di luar berubah. Dua perangkap:
+
+**Jangan simpan nilai yang bergerak.** `minit_menunggu: 30` betul semasa ia dimasukkan, dan basi seminit kemudian. Simpan **bila ia sampai**: masa ketibaan tidak pernah berubah, dan yang paling awal sentiasa yang paling lama menunggu.
+
+**Membatalkan item di tengah.** Jangan buang daripada heap. Rekodkan di tempat lain, dan **langkau** apabila ia sampai ke atas:
 
 ```rust
-use std::collections::BinaryHeap;
-use std::cmp::Ordering;
-
-#[derive(Debug, Eq, PartialEq)]
-struct MinItem<T: Ord>(T);
-
-impl<T: Ord> Ord for MinItem<T> {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other.0.cmp(&self.0) // terbalik!
-    }
-}
-
-impl<T: Ord> PartialOrd for MinItem<T> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-fn main() {
-    let mut min_heap: BinaryHeap<MinItem<i32>> = BinaryHeap::new();
-
-    for x in [5, 1, 8, 3, 9, 2] {
-        min_heap.push(MinItem(x));
-    }
-
-    println!("Min: {:?}", min_heap.peek()); // Some(MinItem(1))
-
-    while let Some(MinItem(val)) = min_heap.pop() {
-        print!("{} ", val); // 1 2 3 5 8 9
-    }
-    println!();
-}
-```
-
----
-
-## Perbandingan Teknik Min-Heap
-
-```
-Teknik          Kebaikan              Keburukan
-─────────────── ─────────────────── ──────────────────────
-Reverse<T>      Idiomatik, selamat   Perlu unwrap Reverse
-Negasi (-x)     Ringkas              Integer sahaja
-Wrapper Struct  Fleksibel, bersih    Lebih verbose
-```
-
-> 💡 **Pilihan terbaik:** Guna `Reverse<T>` — ia idiomatik Rust dan selamat untuk semua type.
-
----
-
-# BAB 5: BinaryHeap dengan Struct 🏗️
-
-## Struct Dalam Heap — Mesti Implement Ord
-
-```rust
-use std::collections::BinaryHeap;
-use std::cmp::Ordering;
-
-#[derive(Debug, Eq, PartialEq, Clone)]
-struct Tugasan {
-    keutamaan: u32,
-    nama:      String,
-    id:        u32,
-}
-
-impl Tugasan {
-    fn baru(id: u32, nama: &str, keutamaan: u32) -> Self {
-        Tugasan { id, nama: nama.into(), keutamaan }
-    }
-}
-
-// Impl Ord — sort by keutamaan (tinggi = diproses dulu)
-impl Ord for Tugasan {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.keutamaan.cmp(&other.keutamaan)
-            .then(self.id.cmp(&other.id)) // tie-break: id lebih kecil dulu
-    }
-}
-
-impl PartialOrd for Tugasan {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-fn main() {
-    let mut giliran: BinaryHeap<Tugasan> = BinaryHeap::new();
-
-    giliran.push(Tugasan::baru(3, "Hantar laporan", 2));
-    giliran.push(Tugasan::baru(1, "Server down!",   5)); // kritikal
-    giliran.push(Tugasan::baru(4, "Kemaskini docs", 1));
-    giliran.push(Tugasan::baru(2, "Review PR",      3));
-    giliran.push(Tugasan::baru(5, "Baiki bug login",5)); // sama keutamaan dgn #1
-
-    println!("=== Proses Tugasan (keutamaan tinggi dulu) ===");
-    while let Some(t) = giliran.pop() {
-        println!("  [P{}] {} (ID: {})", t.keutamaan, t.nama, t.id);
-    }
-}
-```
-
-**Output:**
-```
-=== Proses Tugasan (keutamaan tinggi dulu) ===
-  [P5] Server down! (ID: 1)
-  [P5] Baiki bug login (ID: 5)
-  [P3] Review PR (ID: 2)
-  [P2] Hantar laporan (ID: 3)
-  [P1] Kemaskini docs (ID: 4)
-```
-
----
-
-## 🧠 Brain Teaser #3
-
-Apakah urutan output jika kita tukar `Ord` implementation kepada ini?
-
-```rust
-impl Ord for Tugasan {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other.keutamaan.cmp(&self.keutamaan) // terbalik dari contoh atas
-    }
-}
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-Dengan `other.cmp(&self)` (terbalik), heap jadi **MIN-heap berdasarkan keutamaan** — keutamaan **RENDAH** diproses dulu!
-
-Output:
-```
-[P1] Kemaskini docs
-[P2] Hantar laporan
-[P3] Review PR
-[P5] Server down!    ← keutamaan tinggi diproses LAST!
-[P5] Baiki bug login
-```
-
-Ini berguna bila nombor rendah = keutamaan tinggi (contoh: Priority 1 = paling kritikal).
-</details>
-
----
-
-# BAB 6: Custom Ordering dengan Ord 🎛️
-
-## Struct Multi-Field Ordering
-
-```rust
-use std::collections::BinaryHeap;
-use std::cmp::Ordering;
-
-#[derive(Debug, Eq, PartialEq, Clone)]
-struct Pesakit {
-    nama:          String,
-    kecemasan:     u8,   // 1=biasa, 2=segera, 3=kritikal
-    masa_tunggu:   u32,  // minit menunggu
-}
-
-impl Ord for Pesakit {
-    fn cmp(&self, other: &Self) -> Ordering {
-        // Kecemasan tinggi dulu
-        // Kalau sama kecemasan, yang tunggu lama dulu
-        self.kecemasan.cmp(&other.kecemasan)
-            .then(self.masa_tunggu.cmp(&other.masa_tunggu))
-    }
-}
-
-impl PartialOrd for Pesakit {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-fn main() {
-    let mut wad: BinaryHeap<Pesakit> = BinaryHeap::new();
-
-    wad.push(Pesakit { nama: "Ali".into(),   kecemasan: 1, masa_tunggu: 30 });
-    wad.push(Pesakit { nama: "Siti".into(),  kecemasan: 3, masa_tunggu: 5  }); // kritikal
-    wad.push(Pesakit { nama: "Amin".into(),  kecemasan: 2, masa_tunggu: 15 });
-    wad.push(Pesakit { nama: "Zara".into(),  kecemasan: 3, masa_tunggu: 10 }); // kritikal
-    wad.push(Pesakit { nama: "Razi".into(),  kecemasan: 1, masa_tunggu: 45 });
-
-    println!("=== Giliran Rawatan ===");
-    while let Some(p) = wad.pop() {
-        let tahap = match p.kecemasan {
-            3 => "🔴 KRITIKAL",
-            2 => "🟡 SEGERA",
-            _ => "🟢 BIASA",
-        };
-        println!("  {} {} (tunggu {} min)", tahap, p.nama, p.masa_tunggu);
-    }
-}
-```
-
----
-
-# BAB 7: Priority Queue Aplikasi 🎯
-
-## Dijkstra's Shortest Path
-
-```rust
-use std::collections::{BinaryHeap, HashMap};
 use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
 
-// State untuk Dijkstra
-#[derive(Debug, Eq, PartialEq)]
-struct State {
-    kos:  u32,
-    nod:  usize,
-}
+fn main() {
+    let mut giliran = BinaryHeap::from([Reverse(101), Reverse(102), Reverse(103)]);
+    let batal = HashSet::from([101, 102]);
 
-impl Ord for State {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        other.kos.cmp(&self.kos) // min-heap by kos
+    while let Some(Reverse(nombor)) = giliran.pop() {
+        if batal.contains(&nombor) {
+            continue; // entri basi
+        }
+        println!("nombor {nombor}, sila ke kaunter");
     }
 }
+```
 
-impl PartialOrd for State {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
+```text
+nombor 103, sila ke kaunter
+```
+
+Ini dipanggil **pemadaman malas** (*lazy deletion*). Bahagian yang mudah terlupa ialah gelungnya: jika anda `pop` **sekali** dan entri itu basi, bukan bermakna giliran sudah habis. Anda akan membina versi penuhnya dalam makmal, termasuk menaikkan tahap.
+
+`retain` (membuang daripada seluruh heap) juga ada, tetapi ia melihat setiap item. Jika anda sering perlu membuang item tertentu, `BTreeSet<(tahap, Reverse(nombor))>` dengan `pop_last()` lebih sesuai: [Collections](collection.md).
+
+---
+
+# BAB 5: Sepuluh Terbaik daripada Sejuta 🏅
+
+Anda tidak perlu menyusun sejuta markah untuk mencari sepuluh. Simpan sepuluh sahaja. Soalan bagi setiap markah baru: adakah ia mengalahkan yang **terkecil** antara sepuluh itu? Jadi, yang terkecil mesti di atas, dan itu `Reverse`:
+
+```rust
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+fn teratas(data: &[u32], k: usize) -> Vec<u32> {
+    let mut simpan = BinaryHeap::with_capacity(k);
+    for &x in data {
+        if simpan.len() < k {
+            simpan.push(Reverse(x));
+        } else if let Some(mut terkecil) = simpan.peek_mut()
+            && x > terkecil.0
+        {
+            *terkecil = Reverse(x); // ganti yang paling lemah
+        }
     }
+    simpan.into_sorted_vec().into_iter().map(|r| r.0).collect()
 }
 
-fn dijkstra(graf: &Vec<Vec<(usize, u32)>>, mula: usize) -> Vec<u32> {
-    let n = graf.len();
-    let mut jarak = vec![u32::MAX; n];
-    jarak[mula] = 0;
+fn main() {
+    println!("{:?}", teratas(&[62, 88, 45, 97, 71, 88, 30], 3));
+    println!("{:?}", teratas(&[62], 3));
+}
+```
 
-    let mut heap = BinaryHeap::new();
-    heap.push(State { kos: 0, nod: mula });
+```text
+[97, 88, 88]
+[62]
+```
 
-    while let Some(State { kos, nod }) = heap.pop() {
-        if kos > jarak[nod] { continue; } // dah ada laluan lebih pendek
+Memori yang digunakan hanya untuk `k` item, jadi data itu boleh datang satu demi satu daripada fail yang tidak muat dalam ingatan.
 
-        for &(jiran, berat) in &graf[nod] {
-            let kos_baru = kos + berat;
-            if kos_baru < jarak[jiran] {
-                jarak[jiran] = kos_baru;
-                heap.push(State { kos: kos_baru, nod: jiran });
+Sepuluh terbesar daripada 1,000,000 `u64`, `--release`, satu PC, masa terbaik:
+
+| Cara | Data rawak | Data menaik |
+|---|---|---|
+| heap saiz 10 (cara di atas) | 0.8 ms | 12 ms |
+| `sort_unstable` semua | 31 ms | tidak diukur |
+| `select_nth_unstable_by`, kemudian susun 10 itu | 6 ms | tidak diukur |
+
+Dua baris terakhir termasuk menyalin `Vec` itu. Untuk data rawak, hampir setiap item gagal pada satu perbandingan. Untuk data menaik, **setiap** item menggantikan yang teratas. Bentuk data anda menentukan jawapannya.
+
+---
+
+# BAB 6: Laluan Terpendek 🗺️
+
+Algoritma Dijkstra ialah heap dengan satu idea: sentiasa teruskan daripada tempat yang **paling dekat** setakat ini.
+
+```rust
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// jalan[a] = senarai (b, minit). None: tidak boleh sampai.
+fn terpendek(jalan: &[Vec<(usize, u32)>], mula: usize) -> Vec<Option<u32>> {
+    let mut jarak = vec![None; jalan.len()];
+    let mut heap = BinaryHeap::from([Reverse((0, mula))]);
+
+    while let Some(Reverse((minit, di_sini))) = heap.pop() {
+        if jarak[di_sini].is_some() {
+            continue; // entri basi: sudah sampai melalui jalan yang lebih dekat
+        }
+        jarak[di_sini] = Some(minit);
+        for &(ke, tambah) in &jalan[di_sini] {
+            if jarak[ke].is_none() {
+                heap.push(Reverse((minit + tambah, ke)));
             }
         }
     }
@@ -673,641 +460,620 @@ fn dijkstra(graf: &Vec<Vec<(usize, u32)>>, mula: usize) -> Vec<u32> {
 }
 
 fn main() {
-    // Graf: (nod_tuju, berat)
-    // Nod: 0=A, 1=B, 2=C, 3=D, 4=E
-    let graf = vec![
-        vec![(1, 4), (2, 1)],         // A → B(4), A → C(1)
-        vec![(3, 1)],                  // B → D(1)
-        vec![(1, 2), (3, 5)],         // C → B(2), C → D(5)
-        vec![(4, 3)],                  // D → E(3)
-        vec![],                        // E (destinasi)
+    // 0 = Rumah, 1 = Pasar, 2 = Sekolah, 3 = Pejabat, 4 = Pulau
+    let jalan = vec![
+        vec![(1, 4), (2, 1)],
+        vec![(3, 1)],
+        vec![(1, 2), (3, 5)],
+        vec![],
+        vec![(0, 9)],
     ];
-
-    let jarak = dijkstra(&graf, 0); // dari nod 0 (A)
-    let nod = ["A", "B", "C", "D", "E"];
-
-    println!("Jarak terpendek dari A:");
-    for (i, &j) in jarak.iter().enumerate() {
-        if j == u32::MAX {
-            println!("  A → {}: Tidak boleh sampai", nod[i]);
-        } else {
-            println!("  A → {}: {}", nod[i], j);
-        }
-    }
-    // A → A: 0
-    // A → B: 3  (A→C→B = 1+2)
-    // A → C: 1
-    // A → D: 4  (A→C→B→D = 1+2+1)
-    // A → E: 7  (A→C→B→D→E = 1+2+1+3)
+    println!("{:?}", terpendek(&jalan, 0));
 }
 ```
 
+```text
+[Some(0), Some(3), Some(1), Some(4), None]
+```
+
+Rumah ke Pasar secara terus ialah 4 minit, tetapi melalui Sekolah hanya 1 + 2 = 3. Pasar masuk ke dalam heap **dua kali**. Yang lebih dekat keluar dahulu, dan yang satu lagi menjadi entri basi, dilangkau seperti dalam Bab 4.
+
+Ia hanya betul jika tiada jarak **negatif**, dan `u32` menjamin itu.
+
 ---
 
-## Top-K Elements
+# BAB 7: Bila Heap Berbaloi ⚖️
 
-```rust
+Giliran yang hidup: ambil yang terbesar, masukkan satu yang baru, 10,000 kali. `--release`, satu PC, masa terbaik:
+
+| Menunggu | `BinaryHeap` | `BTreeSet` | `Vec`, cari yang terbesar setiap kali |
+|---|---|---|---|
+| 100 | 0.27 ms | 0.5 ms | 1.4 ms |
+| 10,000 | 0.86 ms | 2.3 ms | 165 ms |
+
+Tetapi jika semua data sudah ada dan anda mahu **semuanya** tersusun, heap ialah pilihan yang salah. Untuk 1,000,000 `u64`: `sort_unstable` 31 ms; membina heap dan `pop` sehingga habis kira-kira 150 ms (kedua-duanya termasuk menyalin `Vec`).
+
+| Keadaan | Guna |
+|---|---|
+| item datang dan pergi, anda mahu yang teratas | `BinaryHeap` |
+| semua sudah ada, mahu semuanya tersusun | `sort` |
+| teratas **dan** terbawah, atau buang item tertentu | `BTreeSet` (item yang sama disimpan sekali sahaja) |
+| siapa dahulu dia dapat | `VecDeque`: [Queue](queue_operations.md) |
+
+---
+
+# 🔬 Di Bawah Tabir
+
+1. **Ia sebuah `Vec`.** 24 bait, dan kosong tidak meminta ingatan. Ibu dan anak dicari dengan kiraan index, tanpa penunjuk.
+2. **`push` meletakkan item di hujung dan menaikkannya** selagi ia lebih besar daripada ibunya. Purata O(1), paling teruk O(log n). **`pop`** mengambil yang teratas, memindahkan yang terakhir ke tempatnya, dan menurunkannya: O(log n).
+3. **`BinaryHeap::from(vec)` lebih murah daripada `push` satu demi satu:** 10 ms berbanding 24 ms untuk 1,000,000 `u64` rawak pada PC ini.
+4. **`peek_mut` menunggu.** Heap membetulkan dirinya apabila rujukan itu dilepaskan, dan hanya jika anda menulis kepadanya.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+`impl Ord` tanpa `PartialOrd` (E0277), dan pembetulan yang salah, ada dalam [Bab 3](#menulis-ord-sendiri).
+
+## Ralat 1: nombor perpuluhan
+
+```rust,compile_fail,E0277
 use std::collections::BinaryHeap;
+
+fn main() {
+    let mut suhu = BinaryHeap::new();
+    suhu.push(36.5);
+    println!("{}", suhu.len());
+}
+```
+
+```text
+error[E0277]: the trait bound `{float}: Ord` is not satisfied
+  5 |     suhu.push(36.5);
+    |          ^^^^ ---- `{float}` doesn't satisfy the trait bound
+    |          |
+    |          the trait `Ord` is not implemented for `{float}`
+```
+
+**Kenapa:** `NaN` tidak lebih besar, tidak lebih kecil dan tidak sama dengan apa-apa, jadi `f64` tiada susunan yang lengkap. **Betulkan:** simpan integer (365 persepuluh darjah, sen, milisaat). Jika mesti `f64`, bungkus dalam struct dan tulis
+`Ord` dengan `self.0.total_cmp(&lain.0)`. Tulis `PartialEq` sendiri juga, sebagai `self.cmp(lain) == Ordering::Equal`: `derive` akan bercanggah dengannya untuk `NaN` dan `-0.0`.
+
+## Ralat 2: jenis tanpa `Ord`
+
+```rust,compile_fail,E0277
+use std::collections::BinaryHeap;
+
+struct Tiket {
+    tahap: u8,
+}
+
+fn main() {
+    let mut h = BinaryHeap::new();
+    h.push(Tiket { tahap: 1 });
+    println!("{}", h.len());
+}
+```
+
+```text
+error[E0277]: the trait bound `Tiket: Ord` is not satisfied
+  9 |     h.push(Tiket { tahap: 1 });
+    |       ^^^^ ------------------ `Tiket` doesn't satisfy the trait bound
+```
+
+**Kenapa:** heap perlu tahu yang mana lebih besar. **Betulkan:** `#[derive(PartialEq, Eq, PartialOrd, Ord)]`, keempat-empatnya, jika susunan medan ialah susunan yang anda mahu. Jika tidak, simpan tuple, atau tulis sendiri.
+
+## Ralat 3: membuka `Reverse` tanpa membuka `Option`
+
+```rust,compile_fail,E0308
 use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
-// Cari K elemen TERKECIL — guna max-heap saiz K
-fn top_k_terkecil(data: &[i32], k: usize) -> Vec<i32> {
-    let mut heap: BinaryHeap<i32> = BinaryHeap::new(); // max-heap
-
-    for &x in data {
-        heap.push(x);
-        if heap.len() > k {
-            heap.pop(); // buang yang terbesar — kekal K terkecil
-        }
-    }
-
-    let mut hasil: Vec<i32> = heap.into_iter().collect();
-    hasil.sort();
-    hasil
+fn main() {
+    let mut h = BinaryHeap::from([Reverse(5), Reverse(2)]);
+    let Reverse(x) = h.pop();
+    println!("{x}");
 }
+```
 
-// Cari K elemen TERBESAR — guna min-heap saiz K
-fn top_k_terbesar(data: &[i32], k: usize) -> Vec<i32> {
-    let mut heap: BinaryHeap<Reverse<i32>> = BinaryHeap::new(); // min-heap
+```text
+error[E0308]: mismatched types
+6 |     let Reverse(x) = h.pop();
+  |         ^^^^^^^^^^   ------- this expression has type `Option<Reverse<{integer}>>`
+  |         |
+  |         expected `Option<Reverse<{integer}>>`, found `Reverse<_>`
+```
 
-    for &x in data {
-        heap.push(Reverse(x));
-        if heap.len() > k {
-            heap.pop(); // buang yang terkecil — kekal K terbesar
-        }
+**Kenapa:** heap mungkin kosong. **Betulkan:** `if let Some(Reverse(x)) = h.pop()`, atau `while let` untuk menghabiskannya.
+
+## Ralat 4: `peek`, kemudian `pop`, kemudian guna
+
+```rust,compile_fail,E0502
+use std::collections::BinaryHeap;
+
+fn main() {
+    let mut h = BinaryHeap::from([3, 9, 4]);
+    if let Some(teratas) = h.peek() {
+        h.pop();
+        println!("selesai: {teratas}");
     }
+}
+```
 
-    let mut hasil: Vec<i32> = heap.into_iter().map(|Reverse(x)| x).collect();
-    hasil.sort_by(|a, b| b.cmp(a)); // descending
-    hasil
+```text
+error[E0502]: cannot borrow `h` as mutable because it is also borrowed as immutable
+5 |     if let Some(teratas) = h.peek() {
+  |                            - immutable borrow occurs here
+6 |         h.pop();
+  |         ^^^^^^^ mutable borrow occurs here
+7 |         println!("selesai: {teratas}");
+  |                             ------- immutable borrow later used here
+```
+
+**Kenapa:** `teratas` menunjuk ke dalam heap, dan `pop` membuang item itu. **Betulkan:** `pop` sudah memberi anda item itu: `if let Some(teratas) = h.pop()`.
+
+## Ralat 5: `into_sorted_vec` pada pinjaman
+
+```rust,compile_fail,E0507
+use std::collections::BinaryHeap;
+
+fn cetak(h: &BinaryHeap<u32>) {
+    println!("{:?}", h.into_sorted_vec());
 }
 
 fn main() {
-    let data = vec![3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5];
-    println!("Data: {:?}", data);
-
-    println!("Top 3 terkecil: {:?}", top_k_terkecil(&data, 3)); // [1, 1, 2]
-    println!("Top 3 terbesar: {:?}", top_k_terbesar(&data, 3)); // [9, 6, 5]
+    cetak(&BinaryHeap::from([3, 9, 4]));
 }
 ```
 
+```text
+error[E0507]: cannot move out of `*h` which is behind a shared reference
+  4 |     println!("{:?}", h.into_sorted_vec());
+    |                      ^ ----------------- `*h` moved due to this method call
+```
+
+**Kenapa:** `into_…` memakan heap itu, dan anda hanya meminjamnya. **Betulkan:** untuk sekadar melihat, `h.clone().into_sorted_vec()`.
+
 ---
 
-## Merge K Sorted Lists
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …`h[0]`? | `E0608`. Guna `peek()`. |
+| …`h.contains(&x)`? | `E0599`. Ia tiada. `h.iter().any(…)` melihat setiap item; jika kerap, simpan `HashSet` di sebelahnya. |
+| …`h.iter_mut()`? | `E0599`. Mengubah item di tengah akan merosakkan susunan. |
+| …saya ubah item melalui `peek()`? | `E0594`. Guna `peek_mut()`, untuk yang teratas sahaja. |
+| …saya mahu tahu berapa yang benar-benar menunggu? | Jika anda melangkau entri basi, `h.len()` mengira yang basi juga. |
+| …beberapa thread mengambil kerja daripadanya? | `Mutex<BinaryHeap<…>>`: [Multithreading](multithreading.md). |
+
+---
+
+# 🏗️ Makmal: Meja Bantuan
+
+Meja bantuan IT. Tiket dibuka, dibatalkan, dan dinaikkan tahapnya. Kod ini compile tanpa amaran, dan `cargo clippy` pun senyap. Tetapi server sudah mati, dan tiada siapa dipanggil untuk membaikinya.
+
+## Kod Permulaan
+
+`cargo new meja`, kemudian ganti `src/main.rs`:
 
 ```rust
-use std::collections::BinaryHeap;
-use std::cmp::Reverse;
-
-fn merge_k_sorted(lists: Vec<Vec<i32>>) -> Vec<i32> {
-    // (nilai, index_list, index_elemen)
-    let mut heap: BinaryHeap<Reverse<(i32, usize, usize)>> = BinaryHeap::new();
-
-    // Masukkan elemen pertama setiap list
-    for (i, list) in lists.iter().enumerate() {
-        if !list.is_empty() {
-            heap.push(Reverse((list[0], i, 0)));
-        }
-    }
-
-    let mut hasil = Vec::new();
-
-    while let Some(Reverse((val, list_idx, elem_idx))) = heap.pop() {
-        hasil.push(val);
-        let next_idx = elem_idx + 1;
-        if next_idx < lists[list_idx].len() {
-            heap.push(Reverse((lists[list_idx][next_idx], list_idx, next_idx)));
-        }
-    }
-    hasil
-}
-
-fn main() {
-    let lists = vec![
-        vec![1, 4, 7],
-        vec![2, 5, 8],
-        vec![3, 6, 9],
-    ];
-
-    let merged = merge_k_sorted(lists);
-    println!("Merged: {:?}", merged); // [1, 2, 3, 4, 5, 6, 7, 8, 9]
-
-    // Cuba dengan saiz berbeza
-    let lists2 = vec![
-        vec![1, 10, 100],
-        vec![5, 50],
-        vec![2, 20, 200, 2000],
-    ];
-    let merged2 = merge_k_sorted(lists2);
-    println!("Merged2: {:?}", merged2);
-    // [1, 2, 5, 10, 20, 50, 100, 200, 2000]
-}
-```
-
----
-
-## 🧠 Brain Teaser #4
-
-Kenapa kita guna **max-heap saiz K** untuk cari K elemen terkecil (bukan min-heap)?
-
-```rust
-// Mencari 3 terkecil dari stream data
-let data = [5, 3, 8, 1, 9, 2, 7];
-// Jawapan yang dijangka: [1, 2, 3]
-```
-
-<details>
-<summary>👀 Jawapan</summary>
-
-Strategi: Kekalkan max-heap dengan **saiz K** sahaja.
-
-- Bila elemen baru **lebih kecil** dari max dalam heap → pop max, push elemen baru
-- Ini kekal K elemen terkecil dalam heap
-- Root (max) sentiasa = **K-th smallest** element
-
-Kalau guna min-heap → perlu simpan SEMUA elemen, baru pop K kali → O(n log n) space
-Guna max-heap saiz K → hanya O(K) space, sesuai untuk data stream!
-
-```
-data = [5, 3, 8, 1, 9, 2, 7], k = 3
-
-Push 5 → heap=[5]
-Push 3 → heap=[5,3]
-Push 8 → heap=[8,5,3]     (saiz=3, penuh)
-Push 1 → 1<8, pop 8, push 1 → heap=[5,3,1]
-Push 9 → 9>5(max), skip   → heap=[5,3,1]
-Push 2 → 2<5, pop 5, push 2 → heap=[3,2,1]
-Push 7 → 7>3(max), skip   → heap=[3,2,1]
-
-Hasil: [1, 2, 3] ✔
-```
-</details>
-
----
-
-# BAB 8: Heap Sort 🔢
-
-```rust
-use std::collections::BinaryHeap;
-
-fn heap_sort_ascending(data: Vec<i32>) -> Vec<i32> {
-    let mut heap: BinaryHeap<i32> = data.into_iter().collect();
-    let mut hasil = Vec::with_capacity(heap.len());
-    while let Some(val) = heap.pop() {
-        hasil.push(val);
-    }
-    hasil.reverse(); // pop bagi descending, reverse untuk ascending
-    hasil
-}
-
-fn heap_sort_descending(data: Vec<i32>) -> Vec<i32> {
-    let mut heap: BinaryHeap<i32> = data.into_iter().collect();
-    let mut hasil = Vec::with_capacity(heap.len());
-    while let Some(val) = heap.pop() {
-        hasil.push(val); // pop terus bagi descending
-    }
-    hasil
-}
-
-// Guna into_sorted_vec — lebih ringkas!
-fn heap_sort_v2(data: Vec<i32>) -> Vec<i32> {
-    let heap: BinaryHeap<i32> = data.into_iter().collect();
-    heap.into_sorted_vec() // ascending terus!
-}
-
-fn main() {
-    let data = vec![64, 34, 25, 12, 22, 11, 90];
-    println!("Asal:       {:?}", data);
-    println!("Ascending:  {:?}", heap_sort_ascending(data.clone()));
-    println!("Descending: {:?}", heap_sort_descending(data.clone()));
-    println!("v2 (asc):   {:?}", heap_sort_v2(data));
-}
-```
-
-### Kompleksiti Heap Sort
-
-```
-┌─────────────────┬─────────────┐
-│  Kes            │  Masa       │
-├─────────────────┼─────────────┤
-│  Best case      │  O(n log n) │
-│  Average case   │  O(n log n) │
-│  Worst case     │  O(n log n) │
-│  Space          │  O(n)       │
-└─────────────────┴─────────────┘
-
-Berbanding:
-  QuickSort  → O(n log n) avg, O(n²) worst
-  MergeSort  → O(n log n) guaranteed, O(n) space
-  HeapSort   → O(n log n) guaranteed, O(n) space (atau O(1) in-place)
-```
-
----
-
-# BAB 9: Pattern Lanjutan 🎯
-
-## Running Median (Dua Heap)
-
-```rust
-use std::collections::BinaryHeap;
-use std::cmp::Reverse;
-
-// Median dalam data stream guna dua heap:
-// max_heap: separuh bawah (elemen kecil)
-// min_heap: separuh atas (elemen besar)
-struct RunningMedian {
-    max_heap: BinaryHeap<i32>,          // separuh kecil — max di atas
-    min_heap: BinaryHeap<Reverse<i32>>, // separuh besar — min di atas
-}
-
-impl RunningMedian {
-    fn baru() -> Self {
-        RunningMedian {
-            max_heap: BinaryHeap::new(),
-            min_heap: BinaryHeap::new(),
-        }
-    }
-
-    fn tambah(&mut self, num: i32) {
-        // Masukkan ke max_heap (separuh kecil) dulu
-        self.max_heap.push(num);
-
-        // Pastikan semua dalam max_heap ≤ semua dalam min_heap
-        if let (Some(&top_max), Some(&Reverse(top_min))) =
-            (self.max_heap.peek(), self.min_heap.peek()) {
-            if top_max > top_min {
-                let val = self.max_heap.pop().unwrap();
-                self.min_heap.push(Reverse(val));
-            }
-        }
-
-        // Seimbangkan saiz — perbezaan max 1
-        if self.max_heap.len() > self.min_heap.len() + 1 {
-            let val = self.max_heap.pop().unwrap();
-            self.min_heap.push(Reverse(val));
-        } else if self.min_heap.len() > self.max_heap.len() {
-            let Reverse(val) = self.min_heap.pop().unwrap();
-            self.max_heap.push(val);
-        }
-    }
-
-    fn median(&self) -> f64 {
-        if self.max_heap.len() == self.min_heap.len() {
-            // Bilangan genap — purata dua tengah
-            let top_max = *self.max_heap.peek().unwrap() as f64;
-            let Reverse(top_min) = *self.min_heap.peek().unwrap();
-            (top_max + top_min as f64) / 2.0
-        } else {
-            // Bilangan ganjil — max_heap ada lebih satu
-            *self.max_heap.peek().unwrap() as f64
-        }
-    }
-}
-
-fn main() {
-    let mut rm = RunningMedian::baru();
-    let stream = [5, 15, 1, 3, 8, 7, 9, 2];
-
-    println!("Stream  | Median");
-    println!("--------|--------");
-    for &num in &stream {
-        rm.tambah(num);
-        println!("  {:3}   |  {:.1}", num, rm.median());
-    }
-}
-```
-
----
-
-## Sliding Window Maximum
-
-```rust
-use std::collections::BinaryHeap;
-
-fn sliding_window_max(data: &[i32], k: usize) -> Vec<i32> {
-    let mut hasil = Vec::new();
-    // (nilai, index) — max-heap
-    let mut heap: BinaryHeap<(i32, usize)> = BinaryHeap::new();
-
-    for (i, &val) in data.iter().enumerate() {
-        heap.push((val, i));
-
-        // Buang elemen yang dah keluar dari window
-        while let Some(&(_, idx)) = heap.peek() {
-            if idx + k <= i {
-                heap.pop();
-            } else {
-                break;
-            }
-        }
-
-        // Tambah ke hasil bila window penuh
-        if i + 1 >= k {
-            hasil.push(heap.peek().unwrap().0);
-        }
-    }
-    hasil
-}
-
-fn main() {
-    let data = [1, 3, -1, -3, 5, 3, 6, 7];
-    let k = 3;
-    println!("Data:   {:?}", data);
-    println!("k = {}", k);
-    println!("Window max: {:?}", sliding_window_max(&data, k));
-    // [3, 3, 5, 5, 6, 7]
-}
-```
-
----
-
-## 🧠 Brain Teaser #5 (Advanced)
-
-Terangkan bagaimana **Running Median** dengan dua heap berfungsi. Kenapa perlu DUA heap?
-
-<details>
-<summary>👀 Jawapan</summary>
-
-```
-Data stream: [5, 15, 1, 3, 8]
-
-Idea: Bahagi data kepada dua separuh
-  - max_heap (kiri)  = elemen kecil, root = terbesar dalam separuh kiri
-  - min_heap (kanan) = elemen besar, root = terkecil dalam separuh kanan
-
-Invariant:
-  1. max(max_heap) ≤ min(min_heap)
-  2. |len(max_heap) - len(min_heap)| ≤ 1
-
-Selepas tambah [5, 15, 1, 3, 8]:
-
-  max_heap: [5, 3, 1]  ← separuh kecil, root=5
-  min_heap: [8, 15]    ← separuh besar, root=8
-
-  Median = (5 + 8) / 2 = 6.5  (bilangan genap)
-
-Kenapa dua heap?
-  - Satu heap sahaja: untuk dapat median perlu O(n/2) pops
-  - Dua heap: median sentiasa O(1) — ambil root kedua-dua heap!
-  - Insert/rebalance: O(log n)
-```
-</details>
-
----
-
-# BAB 10: Mini Project — Task Scheduler ⚙️
-
-```rust
-use std::collections::BinaryHeap;
 use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-struct Tugasan {
-    id:           u32,
-    nama:         String,
-    keutamaan:    u8,   // 1-10, 10 = paling kritikal
-    anggaran_ms:  u32,  // anggaran masa siapkan (ms)
-    kategori:     Kategori,
-}
-
-#[derive(Debug, Clone, Eq, PartialEq)]
-enum Kategori {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tahap {
     Kritikal,
-    Tinggi,
-    Sederhana,
+    Biasa,
     Rendah,
 }
 
-impl Kategori {
-    fn nilai(&self) -> u8 {
-        match self {
-            Kategori::Kritikal  => 4,
-            Kategori::Tinggi    => 3,
-            Kategori::Sederhana => 2,
-            Kategori::Rendah    => 1,
-        }
-    }
+/// Satu entri dalam giliran. Yang terbesar keluar dahulu.
+#[derive(Debug, PartialEq, Eq)]
+struct Entri {
+    tahap: Tahap,
+    nombor: u32,
+}
 
-    fn label(&self) -> &str {
-        match self {
-            Kategori::Kritikal  => "🔴 KRITIKAL",
-            Kategori::Tinggi    => "🟠 TINGGI",
-            Kategori::Sederhana => "🟡 SEDERHANA",
-            Kategori::Rendah    => "🟢 RENDAH",
-        }
+impl Ord for Entri {
+    fn cmp(&self, lain: &Self) -> Ordering {
+        // tahap sama: nombor yang lebih awal dahulu
+        self.tahap.cmp(&lain.tahap).then(self.nombor.cmp(&lain.nombor))
     }
 }
 
-impl Ord for Tugasan {
-    fn cmp(&self, other: &Self) -> Ordering {
-        // 1. Kategori lebih tinggi dulu
-        // 2. Keutamaan lebih tinggi dulu
-        // 3. Anggaran masa lebih rendah dulu (tugasan cepat siap dulu)
-        self.kategori.nilai().cmp(&other.kategori.nilai())
-            .then(self.keutamaan.cmp(&other.keutamaan))
-            .then(other.anggaran_ms.cmp(&self.anggaran_ms))
+impl PartialOrd for Entri {
+    fn partial_cmp(&self, lain: &Self) -> Option<Ordering> {
+        Some(self.cmp(lain))
     }
 }
 
-impl PartialOrd for Tugasan {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+struct Tiket {
+    tajuk: String,
+    tahap: Tahap,
 }
 
-struct TaskScheduler {
-    giliran:     BinaryHeap<Tugasan>,
-    selesai:     Vec<Tugasan>,
-    masa_total:  u32,
+#[derive(Default)]
+struct Meja {
+    tiket: HashMap<u32, Tiket>, // kebenaran: tiket yang masih terbuka
+    giliran: BinaryHeap<Entri>, // susunan: boleh mengandungi entri yang sudah basi
+    terakhir: u32,
 }
 
-impl TaskScheduler {
-    fn baru() -> Self {
-        TaskScheduler {
-            giliran:    BinaryHeap::new(),
-            selesai:    Vec::new(),
-            masa_total: 0,
+impl Meja {
+    /// Buka tiket baru, dan pulangkan nombornya: 1, 2, 3 ...
+    fn buka(&mut self, tajuk: &str, tahap: Tahap) -> u32 {
+        self.terakhir += 1;
+        let nombor = self.terakhir;
+        self.tiket.insert(nombor, Tiket { tajuk: tajuk.to_string(), tahap });
+        self.giliran.push(Entri { tahap, nombor });
+        nombor
+    }
+
+    /// Pelanggan membatalkan tiketnya. false: tiada tiket itu.
+    fn tutup(&mut self, nombor: u32) -> bool {
+        self.tiket.remove(&nombor).is_some()
+    }
+
+    /// Ubah tahap tiket yang masih terbuka. false: tiada tiket itu.
+    fn tukar(&mut self, nombor: u32, tahap: Tahap) -> bool {
+        match self.tiket.get_mut(&nombor) {
+            Some(t) => {
+                t.tahap = tahap;
+                true
+            }
+            None => false,
         }
     }
 
-    fn tambah_tugasan(&mut self, t: Tugasan) {
-        println!("  ➕ Ditambah: [{}] {} (P{})",
-            t.kategori.label(), t.nama, t.keutamaan);
-        self.giliran.push(t);
+    /// Ambil tiket yang paling utama. None: tiada lagi tiket terbuka.
+    fn ambil(&mut self) -> Option<(u32, String)> {
+        let e = self.giliran.pop()?;
+        let t = self.tiket.remove(&e.nombor)?;
+        Some((e.nombor, t.tajuk))
     }
 
-    fn proses_satu(&mut self) -> Option<&Tugasan> {
-        if let Some(t) = self.giliran.pop() {
-            self.masa_total += t.anggaran_ms;
-            self.selesai.push(t);
-            self.selesai.last()
-        } else {
-            None
-        }
-    }
-
-    fn proses_semua(&mut self) {
-        println!("\n{}", "=".repeat(50));
-        println!("       MEMPROSES SEMUA TUGASAN");
-        println!("{}", "=".repeat(50));
-        let mut urutan = 1;
-        while let Some(t) = self.giliran.pop() {
-            println!("  #{} {} [{}] '{}' (~{}ms)",
-                urutan,
-                t.kategori.label(),
-                t.keutamaan,
-                t.nama,
-                t.anggaran_ms);
-            self.masa_total += t.anggaran_ms;
-            self.selesai.push(t);
-            urutan += 1;
-        }
-    }
-
-    fn laporan(&self) {
-        println!("\n{}", "=".repeat(50));
-        println!("         LAPORAN AKHIR");
-        println!("{}", "=".repeat(50));
-        println!("Tugasan selesai: {}", self.selesai.len());
-        println!("Masa total:      {}ms ({:.2}s)",
-            self.masa_total, self.masa_total as f64 / 1000.0);
-
-        // Kira tugasan per kategori
-        let mut kira = [0u32; 4];
-        for t in &self.selesai {
-            kira[(t.kategori.nilai() - 1) as usize] += 1;
-        }
-        println!("\nRingkasan kategori:");
-        println!("  🔴 Kritikal:  {}", kira[3]);
-        println!("  🟠 Tinggi:    {}", kira[2]);
-        println!("  🟡 Sederhana: {}", kira[1]);
-        println!("  🟢 Rendah:    {}", kira[0]);
+    /// `n` nombor yang akan dipanggil, mengikut susunan. Tidak mengubah apa-apa.
+    fn seterusnya(&self, n: usize) -> Vec<u32> {
+        self.giliran.iter().take(n).map(|e| e.nombor).collect()
     }
 }
 
 fn main() {
-    let mut scheduler = TaskScheduler::baru();
+    let mut m = Meja::default();
+    m.buka("Tukar kata laluan", Tahap::Biasa);
+    m.buka("Pencetak bising", Tahap::Rendah);
+    m.buka("Server mati", Tahap::Kritikal);
+    m.buka("Emel tidak masuk", Tahap::Biasa);
+    m.buka("Tetikus rosak", Tahap::Biasa);
 
-    println!("=== Menambah Tugasan ===");
-    scheduler.tambah_tugasan(Tugasan {
-        id: 1, nama: "Baiki crash production".into(),
-        keutamaan: 10, anggaran_ms: 300,
-        kategori: Kategori::Kritikal,
-    });
-    scheduler.tambah_tugasan(Tugasan {
-        id: 2, nama: "Kemaskini dokumentasi".into(),
-        keutamaan: 3, anggaran_ms: 120,
-        kategori: Kategori::Rendah,
-    });
-    scheduler.tambah_tugasan(Tugasan {
-        id: 3, nama: "Review pull request".into(),
-        keutamaan: 6, anggaran_ms: 45,
-        kategori: Kategori::Sederhana,
-    });
-    scheduler.tambah_tugasan(Tugasan {
-        id: 4, nama: "Deploy ke staging".into(),
-        keutamaan: 7, anggaran_ms: 200,
-        kategori: Kategori::Tinggi,
-    });
-    scheduler.tambah_tugasan(Tugasan {
-        id: 5, nama: "Security patch kritikal".into(),
-        keutamaan: 9, anggaran_ms: 150,
-        kategori: Kategori::Kritikal,
-    });
-    scheduler.tambah_tugasan(Tugasan {
-        id: 6, nama: "Tulis unit tests".into(),
-        keutamaan: 5, anggaran_ms: 90,
-        kategori: Kategori::Sederhana,
-    });
+    println!("seterusnya: {:?}", m.seterusnya(3));
+    println!("tutup 1: {}", m.tutup(1));
+    println!("tukar 5: {}", m.tukar(5, Tahap::Kritikal));
+    println!("tukar 9: {}", m.tukar(9, Tahap::Kritikal));
+    while let Some((nombor, tajuk)) = m.ambil() {
+        println!("#{nombor} {tajuk}");
+    }
+    println!("masih terbuka: {}", m.tiket.len());
+}
 
-    println!("\nTugasan dalam giliran: {}", scheduler.giliran.len());
+#[cfg(test)]
+mod tests {
+    use super::Tahap::*;
+    use super::*;
 
-    scheduler.proses_semua();
-    scheduler.laporan();
+    /// Buka satu tiket bagi setiap tahap: nombor 1, 2, 3 ...
+    fn meja(tahap: &[Tahap]) -> Meja {
+        let mut m = Meja::default();
+        for t in tahap {
+            m.buka("x", *t);
+        }
+        m
+    }
+
+    /// Ambil semuanya, dan pulangkan nombornya.
+    fn semua(m: &mut Meja) -> Vec<u32> {
+        let mut v = Vec::new();
+        while let Some((nombor, _)) = m.ambil() {
+            v.push(nombor);
+        }
+        v
+    }
+
+    #[test]
+    fn meja_kosong() {
+        let mut m = Meja::default();
+        assert_eq!(m.ambil(), None);
+        assert_eq!(m.seterusnya(3), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn satu_tiket() {
+        let mut m = Meja::default();
+        assert_eq!(m.buka("Server mati", Kritikal), 1);
+        assert_eq!(m.ambil(), Some((1, "Server mati".to_string())));
+        assert_eq!(m.ambil(), None);
+    }
+
+    #[test]
+    fn nombor_yang_tiada() {
+        let mut m = meja(&[Biasa]);
+        assert!(!m.tutup(9));
+        assert!(!m.tukar(9, Kritikal));
+        assert!(m.tutup(1));
+        assert!(!m.tukar(1, Kritikal)); // sudah ditutup
+        assert_eq!(m.ambil(), None);
+    }
+
+    #[test]
+    fn kritikal_dahulu() {
+        assert_eq!(semua(&mut meja(&[Rendah, Kritikal, Biasa])), [2, 3, 1]);
+    }
+
+    #[test]
+    fn tahap_sama_ikut_nombor() {
+        assert_eq!(semua(&mut meja(&[Biasa, Biasa, Biasa])), [1, 2, 3]);
+    }
+
+    #[test]
+    fn tiket_ditutup_dilangkau() {
+        let mut m = meja(&[Biasa, Biasa, Biasa]);
+        m.tutup(1);
+        m.tutup(3);
+        assert_eq!(semua(&mut m), [2]);
+    }
+
+    #[test]
+    fn tahap_boleh_berubah() {
+        let mut m = meja(&[Biasa, Biasa, Biasa, Kritikal]);
+        m.tukar(2, Kritikal); // naik
+        m.tukar(4, Rendah); // turun
+        m.tukar(3, Rendah); // turun, dan kembali
+        m.tukar(3, Biasa);
+        assert_eq!(semua(&mut m), [2, 1, 3, 4]);
+    }
+
+    #[test]
+    fn senarai_seterusnya() {
+        let mut m = meja(&[Biasa, Rendah, Biasa, Kritikal, Biasa]);
+        m.tutup(1);
+        m.tukar(5, Kritikal);
+        m.tukar(3, Rendah);
+        m.tukar(3, Biasa);
+        assert_eq!(m.seterusnya(3), [4, 5, 3]);
+        assert_eq!(m.seterusnya(99), [4, 5, 3, 2]);
+        assert_eq!(semua(&mut m), [4, 5, 3, 2]); // tidak mengubah apa-apa
+    }
 }
 ```
 
+`cargo test` sekarang: 3 lulus, 5 gagal.
+
+Jalankan `cargo run` juga. Pencetak yang bising dipanggil dahulu, kemudian giliran berhenti dengan `masih terbuka: 1`. Satu tiket yang tinggal itu ialah "Server mati".
+
+## Tugasan
+
+1. **`Tahap`**: `Kritikal` mesti keluar dahulu.
+2. **`Entri::cmp`**: tahap yang sama ikut nombor, yang kecil dahulu. Komennya sudah betul; kodnya tidak.
+3. **`ambil`**: tiket yang sudah ditutup dilangkau, bukan menghentikan giliran.
+4. **`tukar`**: tahap yang baru mesti mengubah **susunan**, naik atau turun. Tempatnya dalam tahap baru tetap mengikut nombor tiket, dan tiket yang turun kemudian kembali tidak hilang tempat. Setiap tiket dipanggil sekali sahaja.
+5. **`seterusnya`**: tiket terbuka sahaja, setiap satu sekali, mengikut susunan panggilan. Tidak mengubah apa-apa.
+
+**Output yang dijangka:**
+
+```text
+seterusnya: [3, 1, 4]
+tutup 1: true
+tukar 5: true
+tukar 9: false
+#3 Server mati
+#5 Tetikus rosak
+#4 Emel tidak masuk
+#2 Pencetak bising
+masih terbuka: 0
+```
+
+<details>
+<summary>💡 Petunjuk 1 — Tahap</summary>
+
+Dalam `derive(Ord)`, variant yang ditulis **terakhir** ialah yang terbesar.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — cmp</summary>
+
+`lain.x.cmp(&self.x)` membalikkan perbandingan untuk satu medan sahaja.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — ambil</summary>
+
+`?` selepas `remove` bermaksud "entri ini basi, jadi tiada tiket langsung". Anda perlukan `while let`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 4 — tukar</summary>
+
+Entri lama tidak boleh diubah di dalam heap. Masukkan entri yang **baru**. Kini ada dua entri untuk satu tiket. Bagaimana `ambil` tahu yang mana masih sah? Bandingkan dengan `HashMap`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — seterusnya</summary>
+
+`iter()` pada heap tidak tersusun, dan ada entri basi. Sumber yang sebenar ialah `tiket`. Bina `Vec<Entri>` daripadanya, dan susun.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+`buka`, `tutup` dan `main` tidak berubah.
+
+```rust,ignore
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tahap {
+    Rendah,
+    Biasa,
+    Kritikal, // paling bawah = paling besar
+}
+
+// dalam impl Ord for Entri:
+    fn cmp(&self, lain: &Self) -> Ordering {
+        // tahap sama: nombor yang lebih awal dahulu
+        self.tahap.cmp(&lain.tahap).then(lain.nombor.cmp(&self.nombor))
+    }
+
+// dalam impl Meja:
+    /// Ubah tahap tiket yang masih terbuka. false: tiada tiket itu.
+    fn tukar(&mut self, nombor: u32, tahap: Tahap) -> bool {
+        match self.tiket.get_mut(&nombor) {
+            Some(t) => {
+                t.tahap = tahap;
+                self.giliran.push(Entri { tahap, nombor }); // entri lama kini basi
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Ambil tiket yang paling utama. None: tiada lagi tiket terbuka.
+    fn ambil(&mut self) -> Option<(u32, String)> {
+        while let Some(e) = self.giliran.pop() {
+            // Sah hanya jika tiketnya masih terbuka, pada tahap yang sama
+            if self.tiket.get(&e.nombor).is_some_and(|t| t.tahap == e.tahap) {
+                return self.tiket.remove(&e.nombor).map(|t| (e.nombor, t.tajuk));
+            }
+        }
+        None
+    }
+
+    /// `n` nombor yang akan dipanggil, mengikut susunan. Tidak mengubah apa-apa.
+    fn seterusnya(&self, n: usize) -> Vec<u32> {
+        let mut v: Vec<Entri> = Vec::new();
+        for (nombor, t) in &self.tiket {
+            v.push(Entri { tahap: t.tahap, nombor: *nombor });
+        }
+        v.sort_by(|a, b| b.cmp(a)); // terbesar dahulu, sama seperti giliran
+        v.iter().take(n).map(|e| e.nombor).collect()
+    }
+```
+
+`cargo test` → `8 passed`.
+
+**Kenapa begini:**
+
+- **`HashMap` ialah kebenaran, heap ialah cadangan.** Entri heap hanya sah jika ia masih sepadan dengan tiketnya. Itulah jawapan kepada soalan dalam [Collections](collection.md): heap tidak boleh membuang entri lama dengan murah, jadi kita tidak membuangnya.
+- **Semak tahapnya, bukan kewujudannya sahaja.** Tiket yang diturunkan daripada `Kritikal` masih terbuka, dan entri lamanya masih di atas. Tanpa `t.tahap == e.tahap`, ia akan dipanggil dahulu.
+- **Tiket yang turun dan kembali ada dua entri yang sah.** `ambil` selamat: panggilan pertama membuang tiket itu daripada `HashMap`, dan entri kedua menjadi basi. Tetapi `seterusnya` yang menapis heap akan menyenaraikannya dua kali. Sebab itu ia bermula daripada `tiket`.
+- **`giliran.len()` bukan bilangan tiket terbuka**, dan `peek()` mungkin menunjukkan entri basi. Tanya `tiket.len()`.
+- **Nombor tidak pernah digunakan semula.** Jika ya, entri lama yang basi boleh kelihatan sah untuk tiket orang lain.
+</details>
+
+## 🏆 Cabaran
+
+1. Setiap `tukar` menambah satu entri. Pengguna yang menukar tahap berulang kali membesarkan heap tanpa had. Bina semula `giliran` daripada `tiket` apabila ia melebihi dua kali ganda bilangan tiket.
+2. Tiket `Rendah` mungkin tidak pernah dipanggil jika tiket baru sentiasa datang (*starvation*). Naikkan tahapnya selepas 10 tiket lain dipanggil. Uji.
+3. Gabungkan beberapa senarai yang sudah tersusun menjadi satu, dengan heap yang hanya menyimpan satu item daripada setiap senarai: `Reverse((nilai, senarai, kedudukan))`.
+4. Median yang bergerak: dua heap, separuh yang kecil dan separuh yang besar (`Reverse`), dengan beza saiz tidak lebih daripada satu. Bandingkan dengan `sort` untuk 300 senarai rawak.
+
 ---
 
-# 📋 Rujukan Pantas — BinaryHeap Cheat Sheet
+# ✅ Semak Kefahaman
 
-## Methods Penting
+**1. Pilihan berganda.** Anda mahu 5 produk **termurah** daripada fail yang sangat besar, dibaca baris demi baris. Heap yang mana?
 
-| Method | Kegunaan | Big-O |
-|--------|----------|-------|
-| `push(v)` | Masukkan elemen | O(log n) |
-| `pop()` | Ambil & buang max | O(log n) |
-| `peek()` | Tengok max | O(1) |
-| `peek_mut()` | Ubah max in-place | O(log n) |
-| `len()` | Bilangan elemen | O(1) |
-| `is_empty()` | Semak kosong | O(1) |
-| `into_sorted_vec()` | Ambil sorted ascending | O(n log n) |
-| `into_vec()` | Ambil Vec (tidak sorted) | O(1) |
-| `drain()` | Ambil semua, kosongkan | O(n) |
-| `clear()` | Kosongkan | O(n) |
+- A) `BinaryHeap<Reverse<u32>>`, simpan semua, `pop` 5 kali  B) `BinaryHeap<u32>`, had 5 item  C) `BinaryHeap<Reverse<u32>>`, had 5 item  D) `Vec`, `sort`, ambil 5
 
-## Buat Min-Heap (Ringkasan)
+<details><summary>Jawapan</summary>
+
+**B.** Yang perlu dibuang ialah yang **termahal** antara lima itu, jadi yang terbesar mesti di atas. A dan D betul, tetapi menyimpan seluruh fail. C membuang yang termurah.
+</details>
+
+**2. Ramal output.**
 
 ```rust
-// Cara 1: Reverse<T> — DISYORKAN
 use std::cmp::Reverse;
-let mut min_heap: BinaryHeap<Reverse<i32>> = BinaryHeap::new();
-min_heap.push(Reverse(5));
-let min = min_heap.pop(); // Some(Reverse(1))
+use std::collections::BinaryHeap;
 
-// Cara 2: Negatif (integer sahaja)
-let mut min_heap: BinaryHeap<i32> = BinaryHeap::new();
-min_heap.push(-5);
-let min = -min_heap.pop().unwrap();
-```
-
-## Custom Ordering Ringkasan
-
-```rust
-// Wajib implement semua empat:
-#[derive(Eq, PartialEq)]
-struct MyStruct { ... }
-
-impl Ord for MyStruct {
-    fn cmp(&self, other: &Self) -> Ordering {
-        // tentukan urutan di sini
-        // self.cmp(&other) → max-heap biasa
-        // other.cmp(&self) → min-heap
-    }
-}
-
-impl PartialOrd for MyStruct {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other)) // delegate ke Ord
-    }
+fn main() {
+    let mut h = BinaryHeap::from([(1, Reverse(9)), (2, Reverse(7)), (2, Reverse(4))]);
+    let a = h.pop();
+    h.push((2, Reverse(8)));
+    let b = h.pop();
+    println!("{a:?} {b:?} {}", h.len());
 }
 ```
 
-## Algoritma Yang Guna BinaryHeap
+<details><summary>Jawapan</summary>
 
-```
-Priority Queue      → push + pop mengikut keutamaan
-Dijkstra            → min-heap, pop jarak terpendek
-Top-K smallest      → max-heap saiz K
-Top-K largest       → min-heap saiz K
-Heap Sort           → push semua, pop semua
-Running Median      → dua heap (max + min)
-Sliding Window Max  → max-heap + buang elemen lama
-Merge K sorted      → min-heap dengan index tracking
-```
+`Some((2, Reverse(4))) Some((2, Reverse(7))) 2`. 2 mengalahkan 1. Antara yang seri, `Reverse` memilih nombor yang kecil: 4, kemudian 7 sebelum 8.
+</details>
+
+**3. Cari bug.** `fn tiga_teratas(h: &BinaryHeap<u32>) -> Vec<u32> { h.iter().take(3).copied().collect() }`. Ujian dengan `[1, 2, 3]` lulus selepas hasilnya disusun.
+
+<details><summary>Jawapan</summary>
+
+`iter()` hanya menjamin yang pertama. Dengan tiga item, "tiga yang pertama" ialah **semuanya**, jadi ujian itu tidak boleh gagal. `h.clone().into_sorted_vec()`, kemudian ambil tiga dari belakang; atau fungsi `teratas` dalam Bab 5. Uji dengan
+item yang lebih banyak daripada yang diambil.
+</details>
+
+**4. Betulkan.** `#[derive(PartialEq, Eq, PartialOrd)] struct Kerja { … }` dengan `impl Ord for Kerja` yang ditulis sendiri. Susunannya salah, tetapi ujian `a.cmp(&b)` semuanya lulus.
+
+<details><summary>Jawapan</summary>
+
+Heap menggunakan `<=`, iaitu `PartialOrd` daripada `derive`. Buang `PartialOrd` daripada `derive`, dan tulis `partial_cmp` yang memulangkan `Some(self.cmp(lain))`. `cargo clippy` menangkapnya.
+</details>
+
+**5. Terangkan.** Kenapa heap lebih murah daripada mengekalkan `Vec` yang sentiasa tersusun?
+
+<details><summary>Jawapan</summary>
+
+Ia menjanjikan lebih sedikit. `Vec` yang tersusun mesti menggerakkan semua item selepas tempat yang baru. Heap hanya memastikan ibu ≥ anak, jadi satu `push` atau `pop` hanya menyentuh satu laluan dari atas ke bawah: kira-kira 20 langkah untuk sejuta item.
+</details>
+
+**6. Senario.** Sistem menghantar e-mel mengikut `(tahap, Reverse(masa_dimasukkan))`. E-mel tahap rendah dari minggu lepas masih belum dihantar. Tiada bug dalam `Ord`. Apa yang berlaku?
+
+<details><summary>Jawapan</summary>
+
+*Starvation*. Selagi e-mel tahap tinggi terus masuk, yang rendah tidak pernah sampai ke atas. Heap melakukan tepat seperti yang diminta. Naikkan tahap mengikut usia (dengan entri baru), atau peruntukkan sebahagian daripada penghantaran kepada tahap rendah.
+</details>
 
 ---
 
-## 🏆 Cabaran Akhir
+# 📌 Intipati
 
-Cuba bina salah satu:
+- Heap menjawab "siapa seterusnya?", dan tiada yang lain. `iter()` dan `{:?}` tidak tersusun.
+- Terbesar dahulu. Untuk terkecil: `Reverse`.
+- Seri? Tambah nombor giliran: `(tahap, Reverse(nombor), …)`.
+- Tulis `Ord` sendiri? `partial_cmp` mesti `Some(self.cmp(lain))`, bukan `derive`.
+- Keutamaan berubah? Masukkan entri baru, dan langkau yang basi, dalam **gelung**.
+- Mahu semuanya tersusun? Itu `sort`, bukan heap.
 
-1. **A\* Pathfinding** — guna BinaryHeap untuk priority queue dalam grid 2D
-2. **Event Simulator** — simulate kejadian berdasarkan timestamp (min-heap by time)
-3. **Huffman Encoding** — bina pokok Huffman guna min-heap untuk compression
-4. **K-Way Merge** — merge K sorted files menggunakan BinaryHeap
-5. **CPU Scheduler** — simulate round-robin + priority scheduling
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Linked List](linkedlists.md) | **Seterusnya:** struktur yang jarang diperlukan, dan kenapa |
+| [Queue](queue_operations.md) | Siapa dahulu dia dapat, dan antara thread |
+| [Collections](collection.md) | `BTreeSet`, dan memilih collection |
+| [Derive](derive_guide.md) | `Ord` dan `PartialOrd` untuk jenis sendiri |
+| [HashMap](hashmap.md) | Kebenaran di sebelah giliran |
 
 ---
 
-*BinaryHeap in Rust — dari `push/pop` hingga Dijkstra dan Running Median. Selamat belajar!* 🦀
+# 📋 Rujukan Pantas: BinaryHeap
+
+| Mahu | Tulis | Hasil |
+|---|---|---|
+| masukkan | `h.push(x)` | |
+| ambil yang terbesar | `h.pop()` | `Option<T>` |
+| lihat | `h.peek()` | `Option<&T>` |
+| ubah yang teratas | `if let Some(mut t) = h.peek_mut() { *t = … }` | |
+| terkecil dahulu | `h.push(Reverse(x))` | |
+| daripada `Vec` | `BinaryHeap::from(v)` | |
+| semua, menaik | `h.into_sorted_vec()` | `Vec<T>`; `Reverse` menjadikannya menurun |
+| semua, tanpa susunan | `h.into_vec()` | `Vec<T>` |
+| gabung | `a.append(&mut b)` | `b` menjadi kosong |
+| tapis | `h.retain(\|x\| …)` | melihat setiap item |
+
+---
+
+*Zara dipanggil dahulu, kerana namanya bermula dengan Z. Ali masih menunggu.* 🦀

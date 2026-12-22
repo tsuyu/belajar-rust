@@ -63,7 +63,10 @@ menerangkan semula dari awal.
 | Semak izin: mana-mana atau semua | [HashSet › BAB 3: Mana-mana, atau Semua?](hashsets.md#bab-3-mana-mana-atau-semua-) | [Web Security › Role-Based Access Control](web_security.md#role-based-access-control) |
 | `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | — |
 | `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: Senarai: Vec dan VecDeque](collection.md#bab-2-senarai-vec-dan-vecdeque-) |
-| `BinaryHeap` & priority queue | [BinaryHeap](binaryheap.md) | — |
+| `BinaryHeap` & priority queue | [BinaryHeap › BAB 1: Yang di Atas Sahaja](binaryheap.md#bab-1-yang-di-atas-sahaja-) | [Queue › BAHAGIAN 5: BinaryHeap  Priority Queue](queue_operations.md#bahagian-5-binaryheap--priority-queue-) |
+| Keutamaan sendiri: `Ord`, `Reverse`, seri | [BinaryHeap › BAB 3: Keutamaan Anda Sendiri](binaryheap.md#bab-3-keutamaan-anda-sendiri-) | [Derive](derive_guide.md) |
+| Top-K (sepuluh terbaik) | [BinaryHeap › BAB 5: Sepuluh Terbaik daripada Sejuta](binaryheap.md#bab-5-sepuluh-terbaik-daripada-sejuta-) | — |
+| Laluan terpendek (Dijkstra) | [BinaryHeap › BAB 6: Laluan Terpendek](binaryheap.md#bab-6-laluan-terpendek-) | — |
 | Linked list | [Linked List](linkedlists.md) | — |
 | Integer overflow (checked/saturating/wrapping) | [Nombor Besar & Overflow › BAHAGIAN 2: Integer Overflow  Apa Berlaku?](large_numbers.md#bahagian-2-integer-overflow--apa-berlaku-) | [Asas Bahasa › Overflow: Bila Nombor Melebihi Had](asas_bahasa.md#overflow-bila-nombor-melebihi-had) |
 | Ketepatan float | [Nombor Besar & Overflow › BAHAGIAN 8: Float Precision Issues](large_numbers.md#bahagian-8-float-precision-issues-) | [Currency Handling](currency_handling_rust.md) |
