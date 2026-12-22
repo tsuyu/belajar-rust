@@ -2195,6 +2195,279 @@ Cuba implement salah satu:
 4. **Strategy Pattern** — guna `dyn Trait` untuk tukar algorithm pada runtime
 5. **Derive Macro** — tulis proc macro yang auto-implement trait untuk struct
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Baki pinjaman selepas setiap bulan. Anda hanya menulis `next`:
+
+```rust
+struct Baki {
+    sen: u32,
+    bayar: u32,
+}
+
+impl Iterator for Baki {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        if self.sen == 0 {
+            return None;
+        }
+        self.sen = self.sen.saturating_sub(self.bayar);
+        Some(self.sen)
+    }
+}
+
+fn main() {
+    let pinjaman = || Baki { sen: 1000, bayar: 300 };
+    assert_eq!(pinjaman().collect::<Vec<_>>(), [700, 400, 100, 0]);
+
+    let teks: Vec<String> = pinjaman()
+        .filter(|sen| sen % 200 == 0)
+        .map(|sen| format!("RM{}", sen / 100))
+        .take(1)
+        .collect();
+    assert_eq!(teks, ["RM4"]);
+
+    // Tiada bayaran: baki tidak pernah habis
+    let tersekat = Baki { sen: 1000, bayar: 0 };
+    assert_eq!(tersekat.take(3).collect::<Vec<_>>(), [1000, 1000, 1000]);
+}
+```
+
+`map`, `filter` dan `take` ialah **default method** dalam `trait Iterator`, dibina atas `next`. Itulah [Bab 1](#lebih-dari-interface-biasa) dalam `std`: laksanakan satu method, dapat puluhan. Bahagian terakhir berhenti kerana `take` tidak meminta item keempat. Dengan `collect` sahaja, program itu tidak akan tamat.
+
+Contoh lain: [Design Patterns](design_patterns.md#custom-iterator).
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+use std::marker::PhantomData;
+
+struct Closed;
+struct Listening;
+struct Connected;
+
+struct Tcp<K> {
+    port: u16,
+    dihantar: usize,
+    _keadaan: PhantomData<K>,
+}
+
+impl<K> Tcp<K> {
+    /// Satu-satunya tempat keadaan ditukar. Tidak `pub`.
+    fn ke<B>(self) -> Tcp<B> {
+        Tcp { port: self.port, dihantar: self.dihantar, _keadaan: PhantomData }
+    }
+}
+
+impl Tcp<Closed> {
+    fn baru(port: u16) -> Self {
+        Tcp { port, dihantar: 0, _keadaan: PhantomData }
+    }
+    fn dengar(self) -> Tcp<Listening> { self.ke() }
+}
+
+impl Tcp<Listening> {
+    fn terima(self) -> Tcp<Connected> { self.ke() }
+}
+
+impl Tcp<Connected> {
+    fn hantar(&mut self, data: &[u8]) { self.dihantar += data.len(); }
+    fn tutup(self) -> Tcp<Closed> { self.ke() }
+}
+
+fn main() {
+    let mut s = Tcp::baru(8080).dengar().terima();
+    s.hantar(b"helo");
+    let s = s.tutup();
+    assert_eq!((s.port, s.dihantar), (8080, 4));
+    assert_eq!(size_of::<Tcp<Connected>>(), size_of::<(u16, usize)>()); // keadaan: 0 bait
+}
+```
+
+Panggil `hantar` sebelum `terima`, dan compiler menolaknya:
+
+```text
+error[E0599]: no method named `hantar` found for struct `Tcp<Listening>` in the current scope
+  …
+  = note: the method was found for
+          - `Tcp<Connected>`
+```
+
+Setiap peralihan mengambil `self`, bukan `&self`. Selepas `tutup`, sambungan lama sudah berpindah dan tidak boleh digunakan lagi (E0382). `ke` membuang salinan struct yang berulang dalam [contoh Kunci](#phantomdata--ghost-type-parameters), dan kekal private kerana ia boleh melompat ke mana-mana keadaan.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use std::fmt::{Debug, Display};
+
+trait Nilai: Debug + Display + Clone + PartialEq {}
+impl<T: Debug + Display + Clone + PartialEq> Nilai for T {}
+
+/// Kemas kini `lama`, dan pulangkan catatan jika nilainya berubah.
+fn kemas_kini<T: Nilai>(lama: &mut T, baharu: &T) -> Option<String> {
+    if lama == baharu {
+        return None;
+    }
+    let catatan = format!("{lama} -> {baharu} ({baharu:?})");
+    *lama = baharu.clone();
+    Some(catatan)
+}
+
+fn main() {
+    let mut nama = String::from("Ali");
+    let baharu = String::from("Siti");
+    assert_eq!(kemas_kini(&mut nama, &baharu).as_deref(), Some("Ali -> Siti (\"Siti\")"));
+    assert_eq!(kemas_kini(&mut nama, &baharu), None);
+    assert_eq!(kemas_kini(&mut 1, &2).as_deref(), Some("1 -> 2 (2)"));
+}
+```
+
+Supertrait memberi fungsi itu keempat-empat kebolehan. Blanket impl pula memberi `Nilai` kepada setiap jenis yang layak, jadi tiada siapa perlu menulis `impl Nilai for …`.
+
+Satu had: `dyn Nilai` tidak boleh wujud (E0038), kerana `Clone` memerlukan `Sized` dan `PartialEq` menyebut `Self` sebagai parameter. Jika anda mahu menyimpannya dalam `Box<dyn …>`, gabungkan trait yang dyn compatible sahaja: [Advanced Traits](advanced_traits.md#satu-nama-untuk-banyak-bound).
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Kaedah penghantaran datang daripada fail tetapan, jadi compiler tidak mungkin tahu yang mana satu:
+
+```rust
+trait Penghantaran {
+    fn kos_sen(&self, gram: u32) -> u32;
+}
+
+struct Pos;
+struct Kurier { asas: u32, setiap_kg: u32 }
+
+impl Penghantaran for Pos {
+    fn kos_sen(&self, gram: u32) -> u32 {
+        if gram <= 500 { 400 } else { 700 }
+    }
+}
+
+impl Penghantaran for Kurier {
+    fn kos_sen(&self, gram: u32) -> u32 {
+        self.asas + gram.div_ceil(1000) * self.setiap_kg
+    }
+}
+
+fn pilih(tetapan: &str) -> Option<Box<dyn Penghantaran>> {
+    match tetapan {
+        "pos" => Some(Box::new(Pos)),
+        "kurier" => Some(Box::new(Kurier { asas: 600, setiap_kg: 200 })),
+        _ => None,
+    }
+}
+
+fn main() {
+    let kos = |nama: &str| pilih(nama).map(|p| p.kos_sen(1200));
+    assert_eq!(kos("pos"), Some(700));
+    assert_eq!(kos("kurier"), Some(1000));
+    assert_eq!(kos("merpati"), None);
+}
+```
+
+Dua cabang `match` itu menghasilkan jenis yang berbeza, jadi `impl Penghantaran` tidak boleh menjadi jenis pulangan `pilih`. `Box<dyn …>` menyatukannya. Untuk menambah kaedah baharu, tambah satu `impl` dan satu cabang; kod yang memanggil `kos_sen` tidak disentuh.
+
+Trait dengan satu method sahaja boleh diganti dengan `Box<dyn Fn(u32) -> u32>`. Pilih trait apabila strategi itu ada nama, tetapan, atau method kedua. Versi yang menukar strategi pada objek yang sama: [Design Patterns](design_patterns.md#trait-sebagai-strategy).
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+[Derive Guide](derive_guide.md#buat-derive-macro-sendiri) sudah membina derive yang menambah method biasa. Di sini derive itu melaksanakan **trait**, membaca nama medan, dan menyokong struct generic. Ia satu workspace dengan dua crate:
+
+```toml
+# Cargo.toml
+[workspace]
+members = ["medan", "medan_derive"]
+resolver = "3"
+
+# medan_derive/Cargo.toml: [lib] proc-macro = true, dengan syn = "2" dan quote = "1"
+# medan/Cargo.toml:        medan_derive = { path = "../medan_derive" }
+```
+
+**`medan_derive/src/lib.rs`**
+
+```rust,ignore
+use proc_macro::TokenStream;
+use quote::quote;
+use syn::{Data, DeriveInput, Error, Fields, parse_macro_input};
+
+#[proc_macro_derive(Medan)]
+pub fn derive_medan(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let jenis = &input.ident;
+    let medan = match &input.data {
+        Data::Struct(s) if matches!(s.fields, Fields::Named(_)) => {
+            s.fields.iter().filter_map(|f| f.ident.as_ref()).map(|n| n.to_string())
+        }
+        _ => {
+            return Error::new_spanned(jenis, "Medan hanya untuk struct dengan medan bernama")
+                .to_compile_error()
+                .into();
+        }
+    };
+    let (untuk, hujah, syarat) = input.generics.split_for_impl();
+    quote! {
+        impl #untuk ::medan::Medan for #jenis #hujah #syarat {
+            const MEDAN: &'static [&'static str] = &[#(#medan),*];
+        }
+    }
+    .into()
+}
+```
+
+**`medan/src/lib.rs`**
+
+```rust,ignore
+pub use medan_derive::Medan; // macro
+
+pub trait Medan {
+    const MEDAN: &'static [&'static str];
+}
+```
+
+**`medan/src/main.rs`**
+
+```rust,ignore
+use medan::Medan; // satu nama: trait dan macro
+
+#[allow(dead_code)]
+#[derive(Medan)]
+struct Pekerja<T: Clone> {
+    nama: String,
+    kod: T,
+}
+
+fn main() {
+    println!("{:?}", Pekerja::<u32>::MEDAN); // ["nama", "kod"]
+}
+```
+
+- Crate proc macro hanya boleh mengeksport macro. Sebab itu trait tinggal dalam `medan`, yang mengeksport semula macro itu, sama seperti `serde` dan `serde_derive`.
+- Kod yang dijana menulis `::medan::Medan` kerana ia ditampal dalam crate **pengguna**. Di situ, nama `Medan` mungkin belum di-`use`.
+- `split_for_impl` memecahkan `<T: Clone>` kepada tiga bahagian yang diperlukan oleh `impl`. Tanpanya, struct generic gagal.
+- Pada enum, pengguna melihat mesej anda sendiri, dan ia menunjuk kepada nama enum itu:
+
+```text
+error: Medan hanya untuk struct dengan medan bernama
+ --> medan\src\main.rs:4:6
+  |
+4 | enum Status {
+  |      ^^^^^^
+```
+
+</details>
+
 ---
 
 *Trait system Rust bukan sekadar interface — ia adalah bahasa untuk

@@ -941,6 +941,115 @@ Medan: `semasa: Option<u32>, // id lagu yang sedang dimainkan`. `tambah` dan `bu
 3. Tambah `susun_ikut_tajuk`. Adakah lagu semasa bertahan? Kenapa?
 4. Tulis `gabung_bersebelahan`: `[1, 1, 2, 3, 3, 3]` → `[(1, 2), (2, 1), (3, 3)]`. `last_mut()` membantu.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Satu keputusan yang munasabah: ya, lagu seterusnya dimainkan, seperti kebanyakan pemain muzik. Jika lagu yang dibuang ialah yang terakhir, tiada apa-apa dimainkan. `buang_artis` juga boleh membuang lagu semasa, jadi letakkan peraturan itu di satu tempat:
+
+```rust,ignore
+    /// Lagu semasa jika ia kekal; jika tidak, lagu pertama selepasnya yang kekal.
+    fn semasa_selepas_buang(&self, dibuang: impl Fn(&Lagu) -> bool) -> Option<u32> {
+        self.lagu.iter().skip_while(|l| Some(l.id) != self.semasa).find(|l| !dibuang(l)).map(|l| l.id)
+    }
+
+    fn buang(&mut self, nombor: usize) -> Result<String, String> {
+        let i = self.index(nombor)?;
+        let id = self.lagu[i].id;
+        self.semasa = self.semasa_selepas_buang(|l| l.id == id);
+        Ok(self.lagu.remove(i).tajuk)
+    }
+
+    fn buang_artis(&mut self, artis: &str) -> usize {
+        self.semasa = self.semasa_selepas_buang(|l| l.artis == artis);
+        let asal = self.lagu.len();
+        self.lagu.retain(|l| l.artis != artis);
+        asal - self.lagu.len()
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn buang_lagu_semasa_main_yang_seterusnya() {
+        let mut s = senarai("xyyx");
+        s.pilih(2).unwrap();
+        s.buang(2).unwrap();
+        assert_eq!(s.sedang_main(), Some("C"));
+        s.buang_artis("y");
+        assert_eq!(s.sedang_main(), Some("D"));
+        s.buang(2).unwrap(); // lagu terakhir
+        assert_eq!(s.sedang_main(), None);
+    }
+```
+
+Lagu seterusnya mesti dicari **sebelum** lagu itu dibuang. Selepas dibuang, kedudukannya sudah hilang.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+use std::num::NonZeroUsize;
+```
+
+```rust,ignore
+    fn halaman(&self, nombor: usize, saiz: NonZeroUsize) -> &[Lagu] {
+        match nombor.checked_sub(1) {
+            Some(i) => self.lagu.chunks(saiz.get()).nth(i).unwrap_or(&[]),
+            None => &[],
+        }
+    }
+```
+
+Sekarang `halaman(1, 0)` tidak compile. Teks daripada URL menjadi `NonZeroUsize` di satu tempat sahaja, dan di situlah pengguna menerima mesejnya:
+
+```rust,ignore
+let saiz: NonZeroUsize = teks.parse().map_err(|_| format!("saiz tidak sah: {teks}"))?;
+```
+
+`"0".parse::<NonZeroUsize>()` memberi `Err`, sama seperti `"abc"`. Dengan `Result` sebagai jenis pulangan `halaman`, setiap pemanggil pula mesti mengendalikan ralat itu, termasuk yang menulis `saiz` dalam kodnya sendiri.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+    fn susun_ikut_tajuk(&mut self) {
+        self.lagu.sort_by(|a, b| a.tajuk.cmp(&b.tajuk));
+    }
+```
+
+Ya, ia bertahan, tanpa satu baris tambahan. `semasa` menyimpan `id`, dan susunan tidak mengubah `id`. Dengan `semasa: usize` dalam kod permulaan, lagu yang dimainkan akan bertukar sebaik sahaja senarai disusun.
+
+`sort_by_key(|l| &l.tajuk)` nampak lebih pendek, tetapi tidak compile: kunci itu meminjam daripada item yang sedang disusun.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+fn gabung_bersebelahan<T: PartialEq + Copy>(v: &[T]) -> Vec<(T, usize)> {
+    let mut hasil: Vec<(T, usize)> = Vec::new();
+    for &x in v {
+        match hasil.last_mut() {
+            Some((nilai, bilangan)) if *nilai == x => *bilangan += 1,
+            _ => hasil.push((x, 1)),
+        }
+    }
+    hasil
+}
+
+fn main() {
+    assert_eq!(gabung_bersebelahan(&[1, 1, 2, 3, 3, 3]), [(1, 2), (2, 1), (3, 3)]);
+    assert_eq!(gabung_bersebelahan(&[1, 2, 1]), [(1, 1), (2, 1), (1, 1)]); // tidak bersebelahan
+    assert_eq!(gabung_bersebelahan::<i32>(&[]), []);
+}
+```
+
+Hanya item **terakhir** dalam `hasil` yang mungkin sama dengan `x`, jadi `last_mut` mencukupi. Senarai kosong tidak perlu kes khas: `last_mut` memberi `None`, dan cabang `_` menolak item pertama.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

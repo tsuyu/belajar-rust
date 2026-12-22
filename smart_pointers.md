@@ -1334,6 +1334,239 @@ nod hidup selepas graf dibuang: 0
 4. Tambah induk pada pokok `Kategori`: anak `Rc`, induk `Weak`. Cetak laluan penuh dari akar.
 5. Tukar `Rc` kepada `Arc` dalam makmal ini. Apa lagi yang mesti berubah sebelum graf itu boleh menyeberang thread?
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Tambah `BinaryHeap` pada `use std::collections`, dan `use std::cmp::Reverse;`. Kemudian, dalam `impl Graf`:
+
+```rust,ignore
+    /// Kilometer paling sedikit. `None` jika tiada laluan, atau nama tidak dikenali.
+    fn jarak(&self, dari: &str, ke: &str) -> Option<u32> {
+        let mula = self.nod.get(dari)?;
+        let mut selesai = HashSet::new();
+        let mut heap = BinaryHeap::from([Reverse((0, mula.nama))]);
+        while let Some(Reverse((km, nama))) = heap.pop() {
+            if nama == ke {
+                return Some(km);
+            }
+            if !selesai.insert(nama) {
+                continue; // entri basi: sudah sampai melalui jalan yang lebih dekat
+            }
+            let Some(nod) = self.nod.get(nama) else { continue };
+            heap.extend(nod.jiran().into_iter().map(|(jiran, tambah)| Reverse((km + tambah, jiran))));
+        }
+        None
+    }
+```
+
+```rust,ignore
+    #[test]
+    fn jauh_tetapi_dekat() {
+        let mut g = peta();
+        assert_eq!(g.jarak("JB", "Penang"), Some(330 + 200 + 160));
+        assert_eq!(g.jarak("KL", "KL"), Some(0));
+        assert_eq!(g.jarak("KL", "Kuching"), None);
+        g.tambah("Taiping");
+        g.sambung("KL", "Penang", 900); // terus, tetapi jauh
+        assert_eq!(g.laluan("KL", "Penang"), Some(vec!["KL", "Penang"]));
+        assert_eq!(g.jarak("KL", "Penang"), Some(360)); // melalui Ipoh
+    }
+```
+
+Bentuknya sama dengan `laluan`. Yang bertukar hanyalah baris gilirannya: `VecDeque` memberi yang paling awal masuk, heap memberi yang paling dekat. Perbezaan kedua: nod ditanda selesai semasa ia **keluar** daripada heap, bukan semasa ia masuk. Lihat [Laluan Terpendek](binaryheap.md#bab-6-laluan-terpendek-).
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust
+struct Nod {
+    nama: &'static str,
+    tepi: Vec<(usize, u32)>, // (index, km)
+}
+
+#[derive(Default)]
+struct Graf {
+    nod: Vec<Option<Nod>>, // None: sudah dibuang
+}
+
+impl Graf {
+    fn tambah(&mut self, nama: &'static str) -> usize {
+        self.nod.push(Some(Nod { nama, tepi: Vec::new() }));
+        self.nod.len() - 1
+    }
+
+    fn sambung(&mut self, dari: usize, ke: usize, km: u32) {
+        if let Some(Some(nod)) = self.nod.get_mut(dari) {
+            nod.tepi.push((ke, km));
+        }
+    }
+
+    fn jiran(&self, i: usize) -> Vec<(&'static str, u32)> {
+        let Some(Some(nod)) = self.nod.get(i) else { return Vec::new() };
+        nod.tepi.iter().filter_map(|&(ke, km)| Some((self.nod.get(ke)?.as_ref()?.nama, km))).collect()
+    }
+
+    fn buang(&mut self, i: usize) -> bool {
+        self.nod.get_mut(i).and_then(Option::take).is_some()
+    }
+}
+
+fn main() {
+    let mut g = Graf::default();
+    let (kl, ipoh, jb) = (g.tambah("KL"), g.tambah("Ipoh"), g.tambah("JB"));
+    g.sambung(kl, ipoh, 200);
+    g.sambung(kl, jb, 330);
+    g.sambung(jb, kl, 330); // bulatan, dan tiada apa-apa bocor
+    assert!(g.buang(ipoh) && !g.buang(ipoh));
+    assert_eq!(g.jiran(kl), [("JB", 330)]);
+}
+```
+
+**Lebih mudah:** tiada `Rc`, `Weak` atau `RefCell`. `Vec` ialah pemilik tunggal, jadi bulatan tidak boleh bocor. Graf ini juga boleh menyeberang thread tanpa apa-apa perubahan.
+
+**`buang` menjadi lebih sukar.** `Vec::remove(i)` menganjak semua nod selepas `i`, dan setiap tepi ke nod itu kini menunjuk ke bandar yang salah, tanpa ralat. `swap_remove` melakukan perkara yang sama kepada satu nod. Sebab itu slotnya dikosongkan dan tidak digunakan semula. `Vec` itu tidak mengecil sehingga anda membina semula graf.
+
+**Yang hilang:** tugasan 3. Tetingkap butiran hanya memegang nombor, dan nombor tidak menghidupkan nod.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+
+struct Gambar {
+    piksel: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Cache {
+    gambar: HashMap<String, Weak<Gambar>>,
+    dimuat: u32,
+}
+
+impl Cache {
+    fn ambil(&mut self, nama: &str) -> Rc<Gambar> {
+        if let Some(g) = self.gambar.get(nama).and_then(Weak::upgrade) {
+            return g;
+        }
+        self.gambar.retain(|_, g| g.strong_count() > 0); // buang entri yang mati
+        self.dimuat += 1;
+        let g = Rc::new(Gambar { piksel: vec![0; 1024] }); // baca fail di sini
+        self.gambar.insert(nama.to_string(), Rc::downgrade(&g));
+        g
+    }
+}
+
+fn main() {
+    let mut cache = Cache::default();
+    let a = cache.ambil("logo.png");
+    let b = cache.ambil("logo.png");
+    assert!(Rc::ptr_eq(&a, &b) && cache.dimuat == 1); // dikongsi
+
+    drop((a, b));
+    assert_eq!(cache.ambil("logo.png").piksel.len(), 1024);
+    assert_eq!(cache.dimuat, 2); // tiada yang menggunakannya, jadi dimuat semula
+
+    cache.ambil("peta.png");
+    assert_eq!(cache.gambar.len(), 1); // entri logo.png sudah dikemas
+}
+```
+
+Tanpa `retain`, gambarnya dibebaskan tetapi **namanya** tinggal dalam `HashMap` selama-lamanya. `retain` hanya berjalan apabila gambar perlu dimuat, dan membaca fail jauh lebih perlahan daripada itu.
+
+Cache ini tidak menyimpan apa-apa untuk kemudian. Jika gambar yang baru ditutup selalu dibuka semula, simpan juga beberapa `Rc` yang terakhir.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+```rust
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+struct Kategori {
+    nama: &'static str,
+    induk: Weak<Kategori>,
+    anak: RefCell<Vec<Rc<Kategori>>>,
+}
+
+impl Kategori {
+    fn akar(nama: &'static str) -> Rc<Self> {
+        Rc::new(Kategori { nama, induk: Weak::new(), anak: RefCell::default() })
+    }
+
+    fn tambah(self: &Rc<Self>, nama: &'static str) -> Rc<Self> {
+        let anak = Rc::new(Kategori { nama, induk: Rc::downgrade(self), anak: RefCell::default() });
+        self.anak.borrow_mut().push(Rc::clone(&anak));
+        anak
+    }
+
+    fn laluan(&self) -> String {
+        match self.induk.upgrade() {
+            Some(induk) => format!("{} > {}", induk.laluan(), self.nama),
+            None => self.nama.to_string(),
+        }
+    }
+}
+
+fn main() {
+    let kedai = Kategori::akar("Kedai");
+    let beras = kedai.tambah("Makanan").tambah("Beras");
+    assert_eq!(beras.laluan(), "Kedai > Makanan > Beras");
+
+    drop(kedai);
+    assert_eq!(beras.laluan(), "Beras"); // induknya sudah tiada
+}
+```
+
+`self: &Rc<Self>` diperlukan kerana `Rc::downgrade` memerlukan `Rc`, bukan `&Kategori`.
+
+Seseorang mesti memegang akar. Jika tidak, laluannya terpotong **tanpa ralat**, kerana `None` bermaksud "saya akar" dan juga "induk saya sudah dibuang". Jika perbezaan itu penting, simpan `Option<Weak<Kategori>>`: `None` hanya untuk akar.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+`Arc` sahaja tidak cukup. Hantar `Arc<Nod>` ke `thread::spawn`, dan compiler berkata:
+
+```text
+error[E0277]: `RefCell<Vec<Tepi>>` cannot be shared between threads safely
+…
+    = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` instead
+…
+    = note: required for `Arc<Nod>` to implement `Send`
+```
+
+`Arc` menjadikan **kiraannya** selamat, bukan isinya. Tukar isinya juga:
+
+| Dahulu | Sekarang |
+|---|---|
+| `std::rc::{Rc, Weak}` | `std::sync::{Arc, RwLock, Weak}` |
+| `Rc::new`, `Rc::clone`, `Rc::downgrade` | `Arc::new`, `Arc::clone`, `Arc::downgrade` |
+| `RefCell<Vec<Tepi>>` | `RwLock<Vec<Tepi>>` |
+| `.borrow()` | `.read().unwrap()` |
+| `.borrow_mut()` | `.write().unwrap()` |
+
+`Mutex` juga boleh. `RwLock` dipilih kerana graf dibaca jauh lebih kerap daripada diubah.
+
+Selepas itu makmal ini lulus 6/6, dan `&Graf` boleh dibaca oleh beberapa thread:
+
+```rust,ignore
+    let g = peta();
+    std::thread::scope(|s| {
+        s.spawn(|| g.sambung("KL", "Kuching", 1000));
+        s.spawn(|| println!("{:?}", g.laluan("KL", "Penang")));
+    });
+```
+
+`tambah` dan `buang` masih memerlukan `&mut self`. Jika thread perlu memanggilnya juga, bungkus graf itu: `RwLock<Graf>`. Ketika itu kunci pada setiap nod boleh dibuang, jika `sambung` dan `kemas` turut mengambil `&mut self` dan tiada siapa mengubah nod dari luar graf.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

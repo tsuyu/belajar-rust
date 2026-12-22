@@ -1228,6 +1228,169 @@ mod tests {
 5. **`query_as!`.** Tukar satu query kepada makro, jalankan `cargo sqlx prepare`, dan bina dengan
    `SQLX_OFFLINE=true`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Semua SQL dalam makmal ini kekal sama. Yang berubah:
+
+| SQLite | MySQL |
+|---|---|
+| `features = ["sqlite", …]` | `features = ["mysql", …]` |
+| `SqlitePool`, `SqlitePoolOptions` | `MySqlPool`, `MySqlPoolOptions` |
+| `id: i64`, `Path<i64>`, `TidakDijumpai(i64)` | `i32` (lajur `INT`) |
+| `INTEGER PRIMARY KEY AUTOINCREMENT`, `TEXT` | `INT AUTO_INCREMENT PRIMARY KEY`, `VARCHAR(100)` |
+
+SQLite memberi setiap ujian pangkalan data kosong secara percuma. Dengan MySQL, `#[sqlx::test]` melakukannya: ia mencipta satu pangkalan data sementara bagi setiap ujian, menjalankan fail dalam `migrations/`, dan memadamnya selepas ujian lulus. Letakkan `CREATE TABLE` dan `INSERT` itu dalam `migrations/0001_pekerja.sql`, kemudian:
+
+```rust,ignore
+    #[sqlx::test]
+    async fn kemas_kini_rekod_tiada(pool: MySqlPool) {
+        let app = app(pool);
+        let r = hantar(&app, "POST", "/pekerja/42", Some("department=A&name=B&email=c%40d")).await;
+        assert!(r.contains("404"));
+    }
+```
+
+`DATABASE_URL` mesti menunjuk ke pelayan **pembangunan**, dengan pengguna yang dibenarkan membuat `CREATE DATABASE`. Data sedia ada tidak disentuh.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+Salin `pengawal_csrf` dan `ORIGIN_DIBENARKAN` dari [Web Security](web_security.md#lapisan-pertama-fetch-metadata-sec-fetch-site), kemudian pasang ia selepas semua laluan:
+
+```rust,ignore
+        .route("/pekerja/{id}/padam", post(padam))
+        .layer(axum::middleware::from_fn(pengawal_csrf))
+        .with_state(pool)
+```
+
+`GET` dibiarkan lalu, jadi satu `layer` untuk semua laluan sudah cukup. Laluan POST yang ditambah kemudian pun dilindungi, asalkan ia didaftarkan **sebelum** `.layer`.
+
+Selepas ini `hantar` sendiri mendapat 403: ia tidak menghantar `Sec-Fetch-Site` atau `Origin`, tidak seperti pelayar. Tambah `.header("sec-fetch-site", "same-origin")` padanya, dan satu ujian untuk penyerang:
+
+```rust,ignore
+    #[tokio::test]
+    async fn borang_dari_laman_lain_ditolak() {
+        let app = app(pangkalan_data().await);
+        let req = Request::post("/pekerja/1/padam").header("sec-fetch-site", "cross-site");
+        let res = app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+```
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+```rust,ignore
+const SAIZ: i64 = 20;
+
+#[derive(Deserialize)]
+struct Tapisan {
+    mesej: Option<String>,
+    halaman: Option<i64>,
+}
+
+async fn senarai(State(pool): State<SqlitePool>, Query(q): Query<Tapisan>) -> Hasil<Html<String>> {
+    let halaman = q.halaman.unwrap_or(1).clamp(1, 1_000_000);
+    let mut pekerja = sqlx::query_as::<_, Pekerja>(
+        "SELECT id, department, name, email FROM pekerja ORDER BY id LIMIT ? OFFSET ?",
+    )
+    .bind(SAIZ + 1) // satu lebih: adakah halaman seterusnya?
+    .bind((halaman - 1) * SAIZ)
+    .fetch_all(&pool)
+    .await?;
+    let ada_lagi = pekerja.len() as i64 > SAIZ;
+    pekerja.truncate(SAIZ as usize);
+    let mesej = match q.mesej.as_deref() {
+        Some("ditambah") => Some("Pekerja ditambah."),
+        Some("dikemaskini") => Some("Pekerja dikemaskini."),
+        Some("dipadam") => Some("Pekerja dipadam."),
+        _ => None,
+    };
+    Ok(Html(SenaraiTemplate { pekerja, mesej, halaman, ada_lagi }.render()?))
+}
+```
+
+Tambah `halaman: i64` dan `ada_lagi: bool` pada `SenaraiTemplate`, dan pautannya di hujung `senarai.html`:
+
+```html
+{% if halaman > 1 %}<a href="/?halaman={{ halaman - 1 }}">Sebelum</a>{% endif %}
+{% if ada_lagi %}<a href="/?halaman={{ halaman + 1 }}">Seterusnya</a>{% endif %}
+```
+
+- Tanpa `ORDER BY`, pangkalan data bebas menukar susunan antara dua permintaan, dan seorang pekerja boleh muncul pada dua halaman.
+- `clamp` menolak halaman 0 dan nombor negatif, dan menghalang pendaraban itu daripada melimpah.
+- Mengambil 21 baris menjimatkan satu `SELECT COUNT(*)`. Jika anda mahu memaparkan "halaman 2 daripada 9", anda tetap memerlukannya.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Tambah `UNIQUE` pada lajur `email`, kemudian kenali ralat itu:
+
+```rust,ignore
+fn berulang(e: &sqlx::Error) -> bool {
+    e.as_database_error().is_some_and(|d| d.is_unique_violation())
+}
+```
+
+Dalam `cipta`, ganti `.execute(&pool).await?;` dan baris terakhir:
+
+```rust,ignore
+    let hasil = sqlx::query("INSERT INTO pekerja (department, name, email) VALUES (?, ?, ?)")
+        .bind(b.department.trim())
+        .bind(b.name.trim())
+        .bind(b.email.trim())
+        .execute(&pool)
+        .await;
+    match hasil {
+        Ok(_) => Ok(Redirect::to("/?mesej=ditambah").into_response()),
+        Err(e) if berulang(&e) => {
+            let ralat = vec!["Emel sudah digunakan".to_string()];
+            let t = BorangTemplate { tajuk: "Tambah Pekerja", tindakan: "/pekerja".into(), borang: b, ralat };
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, Html(t.render()?)).into_response())
+        }
+        Err(e) => Err(e.into()),
+    }
+```
+
+`kemas_kini` memerlukan perubahan yang sama: pengguna juga boleh menukar emel kepada emel orang lain.
+
+Kenapa tidak `SELECT` dahulu? Dua borang yang dihantar serentak boleh lulus semakan itu bersama-sama. Hanya `UNIQUE` yang menjamin satu sahaja masuk. Ingat juga bahawa keunikan bergantung pada pangkalan data: collation lalai MySQL menganggap `Ali@…` dan `ali@…` sama, SQLite tidak.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+Dalam `senarai`:
+
+```rust,ignore
+    let pekerja = sqlx::query_as!(Pekerja, "SELECT id, department, name, email FROM pekerja ORDER BY id")
+        .fetch_all(&pool)
+        .await?;
+```
+
+Makro itu memerlukan pangkalan data sebenar semasa compile, dan `sqlite::memory:` kosong. Letakkan `CREATE TABLE` dalam `migrations/0001_pekerja.sql`, kemudian:
+
+```bash
+cargo install sqlx-cli --version "^0.9" --no-default-features --features sqlite,rustls
+export DATABASE_URL=sqlite:dev.db
+cargo sqlx database create
+cargo sqlx migrate run
+cargo sqlx prepare          # menulis .sqlx/query-….json
+unset DATABASE_URL
+SQLX_OFFLINE=true cargo build
+```
+
+Commit `.sqlx/`, bukan `dev.db`. Cuba salah eja `email` dalam query itu sebelum `prepare`: ralatnya kini muncul semasa compile, bukan pada permintaan pertama.
+
+Jika `sqlx-cli` memberi `no driver found for URL scheme "sqlite"`, ia dipasang tanpa ciri `sqlite`. Jika `SQLX_OFFLINE=true` tetap mengadu selepas anda mengubah query, jalankan `prepare` semula: setiap fail dalam `.sqlx/` milik satu teks SQL yang tepat.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman

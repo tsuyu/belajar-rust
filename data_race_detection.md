@@ -1158,6 +1158,132 @@ Loom menemui setiap satu dalam sesaat. Angka anda akan berbeza, dan itulah masal
 4. Apa jadi jika seseorang memanggil `batal(10)` apabila hanya 2 terjual? Ubah `batal` supaya memulangkan `bool`.
 5. Uji tiga pembeli serentak untuk dua tiket. Berapa lama Loom mengambil masa? Cuba `LOOM_MAX_PREEMPTIONS=2`.
 
+Cuba dahulu sebelum membuka jawapan. Setiap jawapan ialah satu cara, bukan satu-satunya cara.
+
+<details><summary>Jawapan 1</summary>
+
+Ya, ketiga-tiganya lulus. Simpan `tiket` (tidak pernah berubah) dan `baki`, dan kira `terjual` daripadanya. Ganti struct dan `impl` itu, dengan import daripada kod permulaan:
+
+```rust,ignore
+pub struct Kaunter {
+    tiket: u32,
+    baki: AtomicU32,
+}
+
+impl Kaunter {
+    pub fn baharu(tiket: u32) -> Self {
+        Kaunter { tiket, baki: AtomicU32::new(tiket) }
+    }
+
+    pub fn jual(&self, n: u32) -> bool {
+        self.baki.try_update(Relaxed, Relaxed, |baki| baki.checked_sub(n)).is_ok()
+    }
+
+    pub fn batal(&self, n: u32) {
+        self.baki.fetch_add(n, Relaxed);
+    }
+
+    pub fn laporan(&self) -> (u32, u32) {
+        let baki = self.baki.load(Relaxed); // sekali sahaja
+        (baki, self.tiket - baki)
+    }
+}
+```
+
+Bug ketiga hilang kerana tiada lagi dua nilai yang boleh bercanggah. Jika `laporan` memanggil `load` dua kali, bug itu kembali. Pilih cara ini apabila semua yang perlu dilindungi muat dalam satu atomic; jika tidak, kekalkan `Mutex`.
+
+</details>
+
+<details><summary>Jawapan 2</summary>
+
+```rust,ignore
+    pub fn jual(&self, n: u32) -> bool {
+        if self.rekod.lock().unwrap().baki < n {
+            return false;
+        } // kunci dilepaskan di sini
+        let mut r = self.rekod.lock().unwrap();
+        r.baki = r.baki.wrapping_sub(n);
+        r.terjual += n;
+        true
+    }
+```
+
+`tiket_terakhir` menangkapnya, dengan mesej yang sama seperti kod permulaan: `saya: true, lain: true`. Dua ujian yang lain lulus.
+
+`Mutex` melindungi apa yang berlaku **semasa** ia dikunci. Di antara dua kunci, thread lain boleh masuk, dan semakan tadi sudah lapuk. Bentuknya sama dengan `load` diikuti `fetch_sub`.
+
+</details>
+
+<details><summary>Jawapan 3</summary>
+
+Ujian lulus, walaupun bug itu masih ada. Loom hanya boleh menukar giliran thread pada operasi yang **ia** kawal: jenis dalam `loom::sync`. `std::sync::atomic` tidak kelihatan kepadanya, jadi `load` dan `fetch_sub` berjalan tanpa sebarang pertukaran di antaranya. Susunan yang salah tidak pernah dicuba.
+
+Sebab itulah setiap ujian Loom patut dilihat **gagal** dahulu. Ujian yang lulus pada kod yang anda tahu rosak tidak menguji apa-apa.
+
+</details>
+
+<details><summary>Jawapan 4</summary>
+
+Dengan 5 tiket dan 2 terjual, `batal(10)`:
+
+- **Debug:** `r.terjual -= n` panic (`attempt to subtract with overflow`). Ketika itu `baki` sudah ditambah, dan kunci masih dipegang. `Mutex` menjadi *poisoned*, dan setiap `lock().unwrap()` selepasnya turut panic.
+- **Release:** tiada panic. `laporan()` memberi `(13, 4294967288)`.
+
+Semak dahulu, kemudian ubah:
+
+```rust,ignore
+    /// Pulangkan `n` tiket yang sudah dijual. `false` jika kurang daripada `n` terjual.
+    #[must_use]
+    pub fn batal(&self, n: u32) -> bool {
+        let mut r = self.rekod.lock().unwrap();
+        let Some(terjual) = r.terjual.checked_sub(n) else {
+            return false;
+        };
+        r.terjual = terjual;
+        r.baki += n;
+        true
+    }
+```
+
+Tiada apa-apa berubah sehingga semakan lulus. `#[must_use]` membuat compiler menegur pemanggil lama yang tidak melihat jawapannya, termasuk `k.batal(1);` dalam `main` dan ujian anda.
+
+</details>
+
+<details><summary>Jawapan 5</summary>
+
+```rust,ignore
+    #[test]
+    fn tiga_pembeli_dua_tiket() {
+        loom::model(|| {
+            let k = Arc::new(Kaunter::baharu(2));
+            let lain: Vec<_> = (0..2)
+                .map(|_| {
+                    let k = Arc::clone(&k);
+                    thread::spawn(move || k.jual(1))
+                })
+                .collect();
+            let mut dapat = u32::from(k.jual(1));
+            for t in lain {
+                dapat += u32::from(t.join().unwrap());
+            }
+            assert_eq!(dapat, 2);
+            assert_eq!(k.laporan(), (0, 2));
+        });
+    }
+```
+
+Tiga pembeli masih sekelip mata. Masalahnya ialah kadar pertumbuhannya. Bilangan susunan yang dicuba Loom, pada penyelesaian `Mutex` di komputer kami:
+
+| Pembeli | Tanpa had | `LOOM_MAX_PREEMPTIONS=2` |
+|---|---|---|
+| 2 | 4 | 4 |
+| 3 | 253 (19 ms) | 40 (3 ms) |
+| 4 | 109,284 (10.6 s) | 401 (38 ms) |
+
+`LOOM_MAX_PREEMPTIONS=2` hanya mencuba susunan yang memintas thread paling banyak dua kali. Kebanyakan bug concurrency muncul dengan dua pintasan atau kurang, tetapi ujian yang lulus tidak lagi bermaksud **semua** susunan telah dicuba. Kekalkan ujian Loom kecil: dua atau tiga thread, satu operasi setiap satu.
+
+</details>
+
 ---
 
 # ✅ Semak Kefahaman
