@@ -73,7 +73,7 @@ Variables        snake_case        nama_pengguna, harga_item
 Functions        snake_case        kira_purata(), tambah_item()
 Methods          snake_case        .to_string(), .push_str()
 Modules          snake_case        mod auth_service;
-Crates           snake_case        my_crate, kada_core
+Crates           snake_case        my_crate, bayu_core
 Struct           PascalCase        PenggunaSistem, KonfigApp
 Enum             PascalCase        StatusPesanan, JenisRalat
 Enum variants    PascalCase        StatusPesanan::Baru

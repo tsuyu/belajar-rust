@@ -539,7 +539,7 @@ impl<'a> PemilihToken<'a> {
 }
 
 fn main() {
-    let ayat = String::from("Ali Ahmad bekerja di KADA");
+    let ayat = String::from("Ali Ahmad bekerja di BAYU");
     let mut pemilih = PemilihToken::baru(&ayat);
 
     while let Some(token) = pemilih.seterusnya() {

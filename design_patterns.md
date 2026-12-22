@@ -756,7 +756,7 @@ impl Dokumen<Terbit> {
 }
 
 fn main() {
-    let mut draf = Dokumen::<Draf>::baru(1, "Dasar KADA 2024");
+    let mut draf = Dokumen::<Draf>::baru(1, "Dasar BAYU 2024");
     draf.tulis("Kandungan dasar yang penting...");
 
     // Tidak boleh terbit terus — mesti semak dulu!
@@ -990,7 +990,7 @@ impl Pesanan {
 }
 
 fn main() {
-    let mut p = Pesanan::baru(1, "Laptop KADA");
+    let mut p = Pesanan::baru(1, "Laptop BAYU");
 
     p.transisi(TransisiPesanan::Bayar { rujukan: "PAY-123".into() }).unwrap();
     p.transisi(TransisiPesanan::Proses { pengendali: "Ali".into() }).unwrap();

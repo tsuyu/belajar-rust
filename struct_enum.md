@@ -1997,15 +1997,15 @@ fn main() {
     let mut daftar = DaftarStaf::baru();
 
     let data = vec![
-        Staf::baru("KADA001", "Ali Ahmad", Bahagian::ICT, Gred::Gred44)
+        Staf::baru("BAYU001", "Ali Ahmad", Bahagian::ICT, Gred::Gred44)
             .dengan_emel("ali@example.com"),
-        Staf::baru("KADA002", "Siti Hawa", Bahagian::ICT, Gred::Gred41),
-        Staf::baru("KADA003", "Amin Razak", Bahagian::Kewangan, Gred::Gred29)
+        Staf::baru("BAYU002", "Siti Hawa", Bahagian::ICT, Gred::Gred41),
+        Staf::baru("BAYU003", "Amin Razak", Bahagian::Kewangan, Gred::Gred29)
             .dengan_status(Status::Kontrak { tamat: "2026-06-30".to_string() }),
-        Staf::baru("KADA004", "Zara Lina", Bahagian::Pengurusan, Gred::Gred19)
+        Staf::baru("BAYU004", "Zara Lina", Bahagian::Pengurusan, Gred::Gred19)
             .dengan_status(Status::Percubaan { bulan: 3 })
             .dengan_emel("zara@example.com"),
-        Staf::baru("KADA005", "Razi Malik", Bahagian::Pertanian, Gred::Gred41)
+        Staf::baru("BAYU005", "Razi Malik", Bahagian::Pertanian, Gred::Gred41)
             .dengan_status(Status::Bersara),
     ];
 
@@ -2015,29 +2015,29 @@ fn main() {
         }
     }
 
-    let duplikat = Staf::baru("KADA001", "Penipu", Bahagian::ICT, Gred::Gred19);
+    let duplikat = Staf::baru("BAYU001", "Penipu", Bahagian::ICT, Gred::Gred19);
     if let Err(e) = daftar.tambah(duplikat) {
         println!("Ralat tambah: {e}");
     }
 
-    match daftar.naik_gred("KADA002", Gred::Gred44) {
-        Ok(()) => println!("Naik gred: KADA002 -> Gred44"),
+    match daftar.naik_gred("BAYU002", Gred::Gred44) {
+        Ok(()) => println!("Naik gred: BAYU002 -> Gred44"),
         Err(e) => println!("Ralat naik gred: {e}"),
     }
-    match daftar.naik_gred("KADA005", Gred::Gred29) {
-        Ok(()) => println!("Naik gred: KADA005 -> Gred29"),
+    match daftar.naik_gred("BAYU005", Gred::Gred29) {
+        Ok(()) => println!("Naik gred: BAYU005 -> Gred29"),
         Err(e) => println!("Ralat naik gred: {e}"),
     }
-    match daftar.naik_gred("KADA999", Gred::Gred44) {
-        Ok(()) => println!("Naik gred: KADA999 -> Gred44"),
+    match daftar.naik_gred("BAYU999", Gred::Gred44) {
+        Ok(()) => println!("Naik gred: BAYU999 -> Gred44"),
         Err(e) => println!("Ralat naik gred: {e}"),
     }
 
-    match daftar.cari("KADA003") {
-        Some(s) => println!("Cari KADA003: {} ({})", s.nama, s.status.label()),
-        None => println!("Cari KADA003: tidak dijumpai"),
+    match daftar.cari("BAYU003") {
+        Some(s) => println!("Cari BAYU003: {} ({})", s.nama, s.status.label()),
+        None => println!("Cari BAYU003: tidak dijumpai"),
     }
-    println!("Cari KADA999: {:?}", daftar.cari("KADA999"));
+    println!("Cari BAYU999: {:?}", daftar.cari("BAYU999"));
     println!();
     daftar.laporan();
 }
@@ -2071,24 +2071,24 @@ fn main() {
    `{:.2}`.
 
 **Output yang dijangka:** (Hasil sebenar `cargo run`; gaji Gred44 = RM4890.00, Gred29 =
-RM2394.00, Gred19 = RM1680.00. `KADA005` ialah `Bersara` jadi tidak aktif dan tidak muncul
+RM2394.00, Gred19 = RM1680.00. `BAYU005` ialah `Bersara` jadi tidak aktif dan tidak muncul
 dalam senarai, walaupun statusnya kekal.)
 
 ```text
-Ralat tambah: no pekerja 'KADA001' sudah wujud
-Naik gred: KADA002 -> Gred44
-Ralat naik gred: staf 'KADA005' tidak aktif
-Ralat naik gred: staf 'KADA999' tidak dijumpai
-Cari KADA003: Amin Razak (Kontrak hingga 2026-06-30)
-Cari KADA999: None
+Ralat tambah: no pekerja 'BAYU001' sudah wujud
+Naik gred: BAYU002 -> Gred44
+Ralat naik gred: staf 'BAYU005' tidak aktif
+Ralat naik gred: staf 'BAYU999' tidak dijumpai
+Cari BAYU003: Amin Razak (Kontrak hingga 2026-06-30)
+Cari BAYU999: None
 
 ====================================================================
 DAFTAR STAF AKTIF
 ====================================================================
-[KADA001] Ali Ahmad | ICT | Gred44 | RM4890.00 | Tetap | ali@example.com
-[KADA002] Siti Hawa | ICT | Gred44 | RM4890.00 | Tetap | -
-[KADA003] Amin Razak | Kewangan | Gred29 | RM2394.00 | Kontrak hingga 2026-06-30 | -
-[KADA004] Zara Lina | Pengurusan | Gred19 | RM1680.00 | Percubaan 3 bulan | zara@example.com
+[BAYU001] Ali Ahmad | ICT | Gred44 | RM4890.00 | Tetap | ali@example.com
+[BAYU002] Siti Hawa | ICT | Gred44 | RM4890.00 | Tetap | -
+[BAYU003] Amin Razak | Kewangan | Gred29 | RM2394.00 | Kontrak hingga 2026-06-30 | -
+[BAYU004] Zara Lina | Pengurusan | Gred19 | RM1680.00 | Percubaan 3 bulan | zara@example.com
 --------------------------------------------------------------------
 Jumlah staf aktif: 4
 Jumlah gaji bulanan: RM13854.00
@@ -2315,15 +2315,15 @@ fn main() {
     let mut daftar = DaftarStaf::baru();
 
     let data = vec![
-        Staf::baru("KADA001", "Ali Ahmad", Bahagian::ICT, Gred::Gred44)
+        Staf::baru("BAYU001", "Ali Ahmad", Bahagian::ICT, Gred::Gred44)
             .dengan_emel("ali@example.com"),
-        Staf::baru("KADA002", "Siti Hawa", Bahagian::ICT, Gred::Gred41),
-        Staf::baru("KADA003", "Amin Razak", Bahagian::Kewangan, Gred::Gred29)
+        Staf::baru("BAYU002", "Siti Hawa", Bahagian::ICT, Gred::Gred41),
+        Staf::baru("BAYU003", "Amin Razak", Bahagian::Kewangan, Gred::Gred29)
             .dengan_status(Status::Kontrak { tamat: "2026-06-30".to_string() }),
-        Staf::baru("KADA004", "Zara Lina", Bahagian::Pengurusan, Gred::Gred19)
+        Staf::baru("BAYU004", "Zara Lina", Bahagian::Pengurusan, Gred::Gred19)
             .dengan_status(Status::Percubaan { bulan: 3 })
             .dengan_emel("zara@example.com"),
-        Staf::baru("KADA005", "Razi Malik", Bahagian::Pertanian, Gred::Gred41)
+        Staf::baru("BAYU005", "Razi Malik", Bahagian::Pertanian, Gred::Gred41)
             .dengan_status(Status::Bersara),
     ];
 
@@ -2333,29 +2333,29 @@ fn main() {
         }
     }
 
-    let duplikat = Staf::baru("KADA001", "Penipu", Bahagian::ICT, Gred::Gred19);
+    let duplikat = Staf::baru("BAYU001", "Penipu", Bahagian::ICT, Gred::Gred19);
     if let Err(e) = daftar.tambah(duplikat) {
         println!("Ralat tambah: {e}");
     }
 
-    match daftar.naik_gred("KADA002", Gred::Gred44) {
-        Ok(()) => println!("Naik gred: KADA002 -> Gred44"),
+    match daftar.naik_gred("BAYU002", Gred::Gred44) {
+        Ok(()) => println!("Naik gred: BAYU002 -> Gred44"),
         Err(e) => println!("Ralat naik gred: {e}"),
     }
-    match daftar.naik_gred("KADA005", Gred::Gred29) {
-        Ok(()) => println!("Naik gred: KADA005 -> Gred29"),
+    match daftar.naik_gred("BAYU005", Gred::Gred29) {
+        Ok(()) => println!("Naik gred: BAYU005 -> Gred29"),
         Err(e) => println!("Ralat naik gred: {e}"),
     }
-    match daftar.naik_gred("KADA999", Gred::Gred44) {
-        Ok(()) => println!("Naik gred: KADA999 -> Gred44"),
+    match daftar.naik_gred("BAYU999", Gred::Gred44) {
+        Ok(()) => println!("Naik gred: BAYU999 -> Gred44"),
         Err(e) => println!("Ralat naik gred: {e}"),
     }
 
-    match daftar.cari("KADA003") {
-        Some(s) => println!("Cari KADA003: {} ({})", s.nama, s.status.label()),
-        None => println!("Cari KADA003: tidak dijumpai"),
+    match daftar.cari("BAYU003") {
+        Some(s) => println!("Cari BAYU003: {} ({})", s.nama, s.status.label()),
+        None => println!("Cari BAYU003: tidak dijumpai"),
     }
-    println!("Cari KADA999: {:?}", daftar.cari("KADA999"));
+    println!("Cari BAYU999: {:?}", daftar.cari("BAYU999"));
     println!();
     daftar.laporan();
 }
@@ -2370,8 +2370,8 @@ mod tests {
 
     #[test]
     fn baru_dan_builder_set_default() {
-        let s = contoh("KADA010", Gred::Gred41);
-        assert_eq!(s.no, "KADA010");
+        let s = contoh("BAYU010", Gred::Gred41);
+        assert_eq!(s.no, "BAYU010");
         assert_eq!(s.status, Status::Tetap);
         assert_eq!(s.emel, None);
 
@@ -2403,8 +2403,8 @@ mod tests {
     #[test]
     fn daftar_menolak_no_duplikat() {
         let mut daftar = DaftarStaf::baru();
-        assert!(daftar.tambah(contoh("KADA001", Gred::Gred19)).is_ok());
-        let e = daftar.tambah(contoh("KADA001", Gred::Gred29)).unwrap_err();
+        assert!(daftar.tambah(contoh("BAYU001", Gred::Gred19)).is_ok());
+        let e = daftar.tambah(contoh("BAYU001", Gred::Gred29)).unwrap_err();
         assert!(e.contains("sudah wujud"));
         assert_eq!(daftar.senarai.len(), 1);
     }
@@ -2412,24 +2412,24 @@ mod tests {
     #[test]
     fn naik_gred_hanya_untuk_staf_aktif() {
         let mut daftar = DaftarStaf::baru();
-        daftar.tambah(contoh("KADA001", Gred::Gred19)).unwrap();
-        daftar.tambah(contoh("KADA002", Gred::Gred19).dengan_status(Status::Bersara)).unwrap();
+        daftar.tambah(contoh("BAYU001", Gred::Gred19)).unwrap();
+        daftar.tambah(contoh("BAYU002", Gred::Gred19).dengan_status(Status::Bersara)).unwrap();
 
-        assert!(daftar.naik_gred("KADA001", Gred::Gred44).is_ok());
-        assert_eq!(daftar.cari("KADA001").unwrap().gred, Gred::Gred44);
-        assert!(daftar.naik_gred("KADA002", Gred::Gred44).unwrap_err().contains("tidak aktif"));
-        assert!(daftar.naik_gred("KADA999", Gred::Gred44).unwrap_err().contains("tidak dijumpai"));
+        assert!(daftar.naik_gred("BAYU001", Gred::Gred44).is_ok());
+        assert_eq!(daftar.cari("BAYU001").unwrap().gred, Gred::Gred44);
+        assert!(daftar.naik_gred("BAYU002", Gred::Gred44).unwrap_err().contains("tidak aktif"));
+        assert!(daftar.naik_gred("BAYU999", Gred::Gred44).unwrap_err().contains("tidak dijumpai"));
     }
 
     #[test]
     fn cari_dan_jumlah_gaji() {
         let mut daftar = DaftarStaf::baru();
-        daftar.tambah(contoh("KADA001", Gred::Gred44)).unwrap();
-        daftar.tambah(contoh("KADA002", Gred::Gred29)).unwrap();
-        daftar.tambah(contoh("KADA003", Gred::Gred19).dengan_status(Status::Bersara)).unwrap();
+        daftar.tambah(contoh("BAYU001", Gred::Gred44)).unwrap();
+        daftar.tambah(contoh("BAYU002", Gred::Gred29)).unwrap();
+        daftar.tambah(contoh("BAYU003", Gred::Gred19).dengan_status(Status::Bersara)).unwrap();
 
-        assert_eq!(daftar.cari("KADA002").unwrap().no, "KADA002");
-        assert!(daftar.cari("KADA404").is_none());
+        assert_eq!(daftar.cari("BAYU002").unwrap().no, "BAYU002");
+        assert!(daftar.cari("BAYU404").is_none());
         assert!((daftar.jumlah_gaji_aktif() - (4890.0 + 2394.0)).abs() < 1e-9);
     }
 }

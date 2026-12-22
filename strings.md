@@ -587,7 +587,7 @@ fn main() {
     println!("{:?}", bersih.find("Zara"));        // None
 
     // Gabung string
-    let mut s = String::from("KADA");
+    let mut s = String::from("BAYU");
     s.push_str("-001");                           // .= dalam PHP
     s += "-A";                                    // juga boleh
     let gabung = format!("{s} / {}", "2026");     // cara paling jelas
@@ -721,13 +721,13 @@ fn main() {
     println!("{s}");
 
     // + mengambil pemilikan String di kiri dan menambah &str di kanan
-    let kiri = String::from("KADA ");
+    let kiri = String::from("BAYU ");
     let gabung = kiri + "2026";
     // println!("{kiri}"); // ❌ kiri sudah di-move ke dalam gabung
     println!("{gabung}");
 
     // format! tidak memindahkan pemilik input; paling fleksibel untuk pembaca
-    let a = String::from("KADA");
+    let a = String::from("BAYU");
     let b = String::from("2026");
     println!("{}-{}", a, b);
     println!("{a} {b} masih hidup");

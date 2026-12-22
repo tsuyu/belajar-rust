@@ -120,7 +120,7 @@ kiraan += 1;
 const MAX: u32 = 100;
 
 // Static
-static NAMA_APP: &str = "KADA";
+static NAMA_APP: &str = "BAYU";
 
 // Shadowing — declare semula dengan nama sama
 let x = 5;

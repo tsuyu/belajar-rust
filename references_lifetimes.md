@@ -878,7 +878,7 @@ fn main() {
     let s: &'static str = "Hello, world!";
 
     // 'static lifetime bermaksud data hidup selama program jalan
-    static PESAN: &str = "Selamat datang ke KADA!";
+    static PESAN: &str = "Selamat datang ke BAYU!";
     println!("{}", PESAN);
 
     // Fungsi yang return 'static
@@ -1526,28 +1526,28 @@ fn perkataan_terpanjang_dalam<'a>(teks: &'a str) -> Option<&'a str> {
 
 fn main() {
     let kandungan1 = "\
-KADA telah meningkatkan pengeluaran padi tahun ini.
+BAYU telah meningkatkan pengeluaran padi tahun ini.
 Program bantuan benih dan baja membantu petani tempatan.
 Jumlah keluasan tanaman meningkat kepada dua puluh ribu hektar.
-Kerjasama dengan petani di Kemubu terus diperkukuhkan.
-KADA komited membangunkan sektor pertanian padi negara.";
+Kerjasama dengan petani di Seroja terus diperkukuhkan.
+BAYU komited membangunkan sektor pertanian padi negara.";
 
     let kandungan2 = "\
 Penanaman padi memerlukan persiapan tanah yang rapi dan teliti.
 Petani perlu memastikan sistem pengairan berfungsi dengan baik.
 Benih padi berkualiti tinggi perlu dipilih untuk hasil maksimum.
-Pembajaan dilakukan mengikut jadual yang ditetapkan pakar KADA.
-Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
+Pembajaan dilakukan mengikut jadual yang ditetapkan pakar BAYU.
+Musim menuai biasanya berlaku dua kali setahun di kawasan Seroja.";
 
     let kandungan3 = String::from(
-        "Semua kakitangan KADA perlu menggunakan sistem KADA Mobile App.\n\
+        "Semua kakitangan BAYU perlu menggunakan sistem BAYU Mobile App.\n\
          Sistem GPS digunakan untuk pengesahan lokasi kehadiran harian.\n\
          Gambar selfie diperlukan untuk pengesahan identiti pekerja ICT.\n\
          ICT Unit menyediakan sokongan teknikal untuk semua pengguna sistem.\n\
          Sebarang masalah teknikal perlu dilaporkan melalui sistem tiket.",
     );
 
-    let tajuk1 = "Laporan Tahunan KADA 2024";
+    let tajuk1 = "Laporan Tahunan BAYU 2024";
     let tajuk2 = "Panduan Penanaman Padi";
     let tajuk3 = "Pekeliling ICT Terbaru";
 
@@ -1573,8 +1573,8 @@ Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
         println!("  {kata:<12} {kali}x");
     }
 
-    println!("\n=== Ayat mengandungi 'KADA' ===");
-    for baris in cari_ayat_dengan(kandungan1, "KADA") {
+    println!("\n=== Ayat mengandungi 'BAYU' ===");
+    for baris in cari_ayat_dengan(kandungan1, "BAYU") {
         println!("  → {baris}");
     }
 
@@ -1624,7 +1624,7 @@ Jumlah perkataan: 124
 --------------------------------------------------------------
 Bil  Tajuk                         Perkataan    Aksara   Baris
 --------------------------------------------------------------
-1    Laporan Tahunan KADA 2024            38       283       5
+1    Laporan Tahunan BAYU 2024            38       283       5
 2    Panduan Penanaman Padi               44       322       5
 3    Pekeliling ICT Terbaru               42       323       5
 --------------------------------------------------------------
@@ -1636,18 +1636,18 @@ Panduan Penanaman Padi — 44 patah kata
 Pekeliling ICT Terbaru — 5 baris
 
 === Top 5 perkataan ===
-  KADA         5x
+  BAYU         5x
   padi         4x
   perlu        4x
   sistem       4x
   untuk        4x
 
-=== Ayat mengandungi 'KADA' ===
-  → KADA telah meningkatkan pengeluaran padi tahun ini.
-  → KADA komited membangunkan sektor pertanian padi negara.
+=== Ayat mengandungi 'BAYU' ===
+  → BAYU telah meningkatkan pengeluaran padi tahun ini.
+  → BAYU komited membangunkan sektor pertanian padi negara.
 
 === Perkataan terpanjang ===
-  Laporan Tahunan KADA 2024: 'diperkukuhkan'
+  Laporan Tahunan BAYU 2024: 'diperkukuhkan'
   Panduan Penanaman Padi: 'ditetapkan'
   Pekeliling ICT Terbaru: 'menyediakan'
 ```
@@ -1798,28 +1798,28 @@ fn perkataan_terpanjang_dalam<'a>(teks: &'a str) -> Option<&'a str> {
 
 fn main() {
     let kandungan1 = "\
-KADA telah meningkatkan pengeluaran padi tahun ini.
+BAYU telah meningkatkan pengeluaran padi tahun ini.
 Program bantuan benih dan baja membantu petani tempatan.
 Jumlah keluasan tanaman meningkat kepada dua puluh ribu hektar.
-Kerjasama dengan petani di Kemubu terus diperkukuhkan.
-KADA komited membangunkan sektor pertanian padi negara.";
+Kerjasama dengan petani di Seroja terus diperkukuhkan.
+BAYU komited membangunkan sektor pertanian padi negara.";
 
     let kandungan2 = "\
 Penanaman padi memerlukan persiapan tanah yang rapi dan teliti.
 Petani perlu memastikan sistem pengairan berfungsi dengan baik.
 Benih padi berkualiti tinggi perlu dipilih untuk hasil maksimum.
-Pembajaan dilakukan mengikut jadual yang ditetapkan pakar KADA.
-Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
+Pembajaan dilakukan mengikut jadual yang ditetapkan pakar BAYU.
+Musim menuai biasanya berlaku dua kali setahun di kawasan Seroja.";
 
     let kandungan3 = String::from(
-        "Semua kakitangan KADA perlu menggunakan sistem KADA Mobile App.\n\
+        "Semua kakitangan BAYU perlu menggunakan sistem BAYU Mobile App.\n\
          Sistem GPS digunakan untuk pengesahan lokasi kehadiran harian.\n\
          Gambar selfie diperlukan untuk pengesahan identiti pekerja ICT.\n\
          ICT Unit menyediakan sokongan teknikal untuk semua pengguna sistem.\n\
          Sebarang masalah teknikal perlu dilaporkan melalui sistem tiket.",
     );
 
-    let tajuk1 = "Laporan Tahunan KADA 2024";
+    let tajuk1 = "Laporan Tahunan BAYU 2024";
     let tajuk2 = "Panduan Penanaman Padi";
     let tajuk3 = "Pekeliling ICT Terbaru";
 
@@ -1845,8 +1845,8 @@ Musim menuai biasanya berlaku dua kali setahun di kawasan Kemubu.";
         println!("  {kata:<12} {kali}x");
     }
 
-    println!("\n=== Ayat mengandungi 'KADA' ===");
-    for baris in cari_ayat_dengan(kandungan1, "KADA") {
+    println!("\n=== Ayat mengandungi 'BAYU' ===");
+    for baris in cari_ayat_dengan(kandungan1, "BAYU") {
         println!("  → {baris}");
     }
 
