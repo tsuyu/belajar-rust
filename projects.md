@@ -55,7 +55,7 @@ aplikasi web production:
 | Sistem Kehadiran | [HashSet › BAB 10: Mini Project  Sistem Kehadiran](hashsets.md#bab-10-mini-project--sistem-kehadiran-) | `HashSet`, operasi set |
 | Task Scheduler | [BinaryHeap › BAB 10: Mini Project  Task Scheduler](binaryheap.md#bab-10-mini-project--task-scheduler-) | `BinaryHeap`, `Ord` |
 | Browser History | [Linked List › BAB 8: Mini Project  Browser History](linkedlists.md#bab-8-mini-project--browser-history-) | `VecDeque`/linked list |
-| Sistem Inventori Kedai | [Collections: Peta Besar › BAB 10: Mini Project  Sistem Inventori Kedai](collection.md#bab-10-mini-project--sistem-inventori-kedai-) | pelbagai collection |
+| Stok Kedai (satu kebenaran) | [Collections: Peta Besar › Makmal: Stok Kedai](collection.md#-makmal-stok-kedai) | `BTreeMap`, `BTreeSet` sebagai indeks, dua collection yang selaras |
 | Job Queue | [Queue › BAHAGIAN 10: Mini Project  KADA Job Queue](queue_operations.md#bahagian-10-mini-project--kada-job-queue-) | `VecDeque`, channel, worker |
 | Kalkulator Presisi Tinggi | [Nombor Besar & Overflow › BAHAGIAN 10: Mini Project  Kalkulator Presisi Tinggi](large_numbers.md#bahagian-10-mini-project--kalkulator-presisi-tinggi-) | overflow, bigint, decimal |
 | PHP vs Rust: null | [Null vs Rust › BAB 10: Mini Project  PHP vs Rust](null_vs_rust.md#bab-10-mini-project--php-vs-rust-) | Option |

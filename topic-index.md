@@ -51,8 +51,8 @@ menerangkan semula dari awal.
 | Teknik array PHP → Rust | [Teknik Array PHP → Rust](array_techniques.md) | [Cheat Sheet (PHP → Rust) › 9. Arrays](cheat-sheet.md#9-arrays) |
 | `HashMap` & Entry API | [HashMap › BAB 5: Entry API  Pattern Paling Power](hashmap.md#bab-5-entry-api--pattern-paling-power-) | — |
 | `HashSet` & operasi set | [HashSet › BAB 5: Set Operations  Union, Intersection, Difference](hashsets.md#bab-5-set-operations--union-intersection-difference-) | — |
-| `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap<K,V>  Kamus Tersusun](collection.md#bab-4-btreemapkv--kamus-tersusun-) | [HashSet › BAB 7: HashSet vs BTreeSet](hashsets.md#bab-7-hashset-vs-btreeset-) |
-| `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: VecDeque<T>  Dua Hujung](collection.md#bab-2-vecdequet--dua-hujung-) |
+| `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | [HashSet › BAB 7: HashSet vs BTreeSet](hashsets.md#bab-7-hashset-vs-btreeset-) |
+| `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: Senarai: Vec dan VecDeque](collection.md#bab-2-senarai-vec-dan-vecdeque-) |
 | `BinaryHeap` & priority queue | [BinaryHeap](binaryheap.md) | — |
 | Linked list | [Linked List](linkedlists.md) | — |
 | Integer overflow (checked/saturating/wrapping) | [Nombor Besar & Overflow › BAHAGIAN 2: Integer Overflow  Apa Berlaku?](large_numbers.md#bahagian-2-integer-overflow--apa-berlaku-) | [Asas Bahasa › Overflow: Bila Nombor Melebihi Had](asas_bahasa.md#overflow-bila-nombor-melebihi-had) |

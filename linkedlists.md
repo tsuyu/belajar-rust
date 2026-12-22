@@ -727,7 +727,7 @@ fn main() {
 
 ```
 VecDeque   → Queue, Deque, push/pop depan & belakang, perlu akses index
-LinkedList → Sangat banyak insert/delete di tengah dengan iterator
+LinkedList → Kerap gabung (append) senarai besar tanpa menyalin item (jarang)
 Vec        → Array biasa, push/pop belakang, akses by index kerap
 ```
 
@@ -1258,7 +1258,7 @@ fn main() {
 │  Nak push/pop belakang sahaja?     → Vec            │
 │  Nak push/pop depan & belakang?    → VecDeque       │
 │  Nak akses by index?               → Vec / VecDeque │
-│  Banyak insert/delete di tengah?   → LinkedList     │
+│  Banyak insert/delete di tengah?   → Vec (ukur!)    │
 │  Nak Stack (LIFO)?                 → Vec (push/pop) │
 │  Nak Queue (FIFO)?                 → VecDeque       │
 │  Perlu urutan & no duplikat?       → BTreeSet       │
