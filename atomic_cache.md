@@ -1,4 +1,4 @@
-# ⚛️ Atomic & Cache dalam Rust — Panduan Lengkap
+# ⚛️ Atomic & Cache: Tanpa Kunci, Bukan Tanpa Harga
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
 > 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
@@ -6,1239 +6,1204 @@
 > 📋 **Prasyarat:** [Multithreading](multithreading.md)
 >
 > 🎯 **Anda akan boleh:**
-> - guna jenis atomic dan memory ordering
-> - elak false sharing dan reka struktur mesra cache
+> - guna `fetch_add`, `swap`, `update` dan `compare_exchange`
+> - pilih `Relaxed`, `Release`/`Acquire` atau `SeqCst` dengan sebab
+> - terangkan kenapa ujian pada x86 menyembunyikan ordering yang salah
+> - kenal *false sharing*, dan baikinya dengan `align`
+> - kurangkan perkongsian dengan kiraan tempatan dan kelompok
+> - susun data mengikut cara ia dibaca
+> - baca dan betulkan 5 ralat atomic dan `packed`
+> - tentukan bila `Mutex` ialah jawapan yang lebih baik
 >
 > ➡️ **Seterusnya:** [Async/Await Asas](async.md) · 🔗 **Berkaitan:** [Data Race Detection](data_race_detection.md), [Multithreading](multithreading.md)
 <!-- meta:end -->
 
-> Dari counter thread-safe hingga cache-friendly data structures.
-> Faham Atomic operations, Memory Ordering, dan bagaimana CPU cache
-> mempengaruhi performance Rust code.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi jenis atomic, *memory ordering*, `compare_exchange`, *false sharing*, dan susunan data yang mesra cache CPU.
+> Race logik dan `try_update` asas → [Data Race](data_race_detection.md#bab-3-baiki-race-logik-). `Mutex`, `RwLock`, channel → [Multithreading](multithreading.md). Padding dan `repr(C)` → [Struct & Enum](struct_enum.md#-di-bawah-tabir-susun-atur-struct-enum-dan-niche). Cara mengukur → [Benchmarking](benchmarking.md). Cache Redis ialah perkara lain: [Redis](redis_integration.md).
+>
+> Output daripada rustc 1.100.1, edition 2024. Miri dan kod mesin daripada nightly 1.103.0 (2026-12-21). Semua masa diukur dengan `-O` pada satu PC: Intel i7-14700, Windows. **Nombor anda akan berbeza; bentuknya sepatutnya serupa.** Kami tiada mesin ARM, jadi tiada masa ARM di sini. Ralat ialah petikan.
 
 ---
 
-## Kenapa Atomic & Cache Penting?
+## 🎬 Senario: Dua Orang, Dua Kaunter, Empat Kali Lebih Lambat
 
+Ali dan Siti masing-masing mempunyai kaunter sendiri. Tiada kunci. Tiada data yang dikongsi. Setiap seorang menambah 20 juta kali:
+
+```rust
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::thread;
+use std::time::Instant;
+
+const N: u64 = 20_000_000;
+
+#[repr(align(64))]
+struct Kaunter {
+    ali: AtomicU64,
+    siti: AtomicU64,
+}
+
+fn tambah(kaunter: &AtomicU64) {
+    for _ in 0..N {
+        kaunter.fetch_add(1, Relaxed);
+    }
+}
+
+fn main() {
+    let k = Kaunter { ali: AtomicU64::new(0), siti: AtomicU64::new(0) };
+
+    let mula = Instant::now();
+    tambah(&k.ali);
+    println!("seorang: {} ms", mula.elapsed().as_millis());
+
+    let mula = Instant::now();
+    thread::scope(|s| {
+        s.spawn(|| tambah(&k.ali));
+        s.spawn(|| tambah(&k.siti));
+    });
+    println!("berdua:  {} ms", mula.elapsed().as_millis());
+}
 ```
-ATOMIC:
-  Masalah: Mutex terlalu berat untuk operasi mudah (counter, flag)
-  Penyelesaian: Atomic operations — thread-safe TANPA lock
 
-  Mutex:   lock → baca/tulis → unlock  (overhead besar!)
-  Atomic:  satu CPU instruction → thread-safe!
+Dua thread, dua teras, dua kaunter. Masanya sepatutnya sama. Satu larian kami, dengan `--release`:
 
-CACHE:
-  Masalah: RAM lambat (100ns), L1 cache laju (1ns)
-  Penyelesaian: Reka struktur data yang "cache-friendly"
-
-  Cache miss:  CPU tunggu data dari RAM  → 100× lebih lambat
-  Cache hit:   CPU ambil dari L1 cache   → cepat!
+```text
+seorang: 172 ms
+berdua:  711 ms
 ```
+
+Jawapannya betul. Tiada race. Tiada kunci. Cuma empat kali lebih lambat.
+
+Puncanya tidak kelihatan dalam kod: `ali` dan `siti` duduk **bersebelahan** dalam memori. Bagi Rust, ia dua pemboleh ubah. Bagi CPU, ia satu benda.
+
+Bab ini tentang dua soalan yang `Mutex` jawab untuk anda secara senyap, dan yang anda mesti jawab sendiri sebaik sahaja anda membuangnya:
+
+1. Apabila saya menulis, **bila** thread lain nampak? (Bahagian A)
+2. Apabila dua teras menyentuh memori yang berdekatan, **berapa harganya**? (Bahagian B)
+
+## 🤔 Fikir Dulu
+
+1. Adakah atomic sentiasa lebih laju daripada kerja biasa tanpa atomic?
+2. Thread A menulis `data = 42`, kemudian `sedia = true`. Thread B nampak `sedia = true`. Mestikah ia nampak 42?
+3. Lapan pekerja mengira sesuatu. Apa cara terpantas untuk mendapat jumlahnya?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Tidak. Dalam ukuran kami, tambah atomic kira-kira 17 kali lebih mahal daripada tambah biasa, walaupun hanya satu thread. [B2](#b2-cache-line--false-sharing-).
+2. Tidak, jika kedua-duanya `Relaxed`. [A3](#a3-memory-ordering--yang-paling-mengelirukan-).
+3. Kira sendiri-sendiri, dan gabungkan sekali-sekala. [Makmal](#-makmal-kaunter-yang-makin-perlahan).
+</details>
+
+## 🗺️ Visual: Apa yang CPU Nampak
+
+```text
+ Anda menulis:         ali            siti
+
+ Dalam memori:    ┌────────┬────────┬──────────────────────────────┐
+                  │  ali   │  siti  │   48 bait lain               │
+                  └────────┴────────┴──────────────────────────────┘
+                  └────────────── satu cache line (64 bait) ───────┘
+
+ Teras 1 mahu menulis ali   → "beri saya seluruh baris itu"
+ Teras 2 mahu menulis siti  → "beri saya seluruh baris itu"
+ Teras 1 mahu menulis ali   → "beri saya semula…"        × 40 juta
+```
+
+## 📒 Analogi: Satu Buku di Dua Kaunter
+
+| Pejabat | CPU |
+|---|---|
+| Ali dan Siti menulis pada halaman berbeza dalam **buku yang sama** | *false sharing* |
+| Buku itu berlari antara dua kaunter | cache line berpindah antara teras |
+| Beri setiap orang buku sendiri | `#[repr(align(64))]` |
+| Kira pada kertas sendiri, tulis jumlah pada akhir jam | kaunter tempatan |
+| "Borang sudah siap" sebelum borang itu diletakkan di atas meja | `Relaxed` yang salah tempat |
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian A — Atomic Types
-  A1 → Kenapa Atomic?
-  A2 → AtomicBool, AtomicUsize, AtomicI32...
-  A3 → Memory Ordering — Orderings Explained
-  A4 → AtomicPtr — Atomic Pointer
-  A5 → Lock-free Patterns
-
-Bahagian B — Cache Concepts
-  B1 → CPU Cache Asas
-  B2 → Cache Line & False Sharing
-  B3 → Cache-Friendly Data Structures
-  B4 → Padding & Alignment
-  B5 → Mini Project: High-Performance Counter
-```
+| Bahagian | Soalan |
+|---|---|
+| A1–A2 | Apa itu atomic, dan apa yang boleh dibuat dengannya? |
+| A3 | Bila thread lain nampak tulisan saya? |
+| A4–A5 | Bagaimana membina sesuatu daripadanya, dan bila berhenti? |
+| B1–B2 | Kenapa memori yang dekat menjadi mahal? |
+| B3–B4 | Bagaimana menyusun data supaya laju? |
+| B5 | Jadi, apa yang patut saya pilih? |
 
 ---
 
-# BAHAGIAN A: Atomic Types ⚛️
+# BAHAGIAN A: Atomic ⚛️
 
-## A1: Kenapa Atomic?
+## A1: Satu Langkah yang Tidak Boleh Dibelah
+
+`n += 1` ialah tiga langkah: baca, tambah, tulis. Thread lain boleh masuk di tengah. Operasi atomic ialah **satu** langkah bagi semua thread:
 
 ```rust
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::thread;
 
-// ─── Masalah tanpa synchronization ───────────────────────────
-
-static mut KIRAAN: u64 = 0; // TIDAK selamat untuk multi-thread! (contoh buruk — jangan tiru)
-
-fn demo_masalah() {
-    // Data race — undefined behavior!
-    let handles: Vec<_> = (0..10)
-        .map(|_| thread::spawn(|| {
-            for _ in 0..1000 {
-                unsafe { KIRAAN += 1; } // DATA RACE!
-            }
-        }))
-        .collect();
-
-    for h in handles { h.join().unwrap(); }
-    // Salin nilai dulu — edition 2024 tolak reference ke static mut (static_mut_refs)
-    let hasil = unsafe { KIRAAN };
-    println!("Tidak selamat: {}", hasil);
-    // Mungkin kurang dari 10000! (lost updates)
-}
-
-// ─── Penyelesaian 1: Mutex ────────────────────────────────────
-fn demo_mutex() {
-    let kiraan = Arc::new(Mutex::new(0u64));
-    let mut handles = vec![];
-
-    for _ in 0..10 {
-        let k = Arc::clone(&kiraan);
-        handles.push(thread::spawn(move || {
-            for _ in 0..1000 {
-                *k.lock().unwrap() += 1; // lock → ubah → unlock
-            }
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-    println!("Mutex: {}", *kiraan.lock().unwrap()); // 10000 ✔
-}
-
-// ─── Penyelesaian 2: Atomic — lebih LAJU! ────────────────────
-use std::sync::atomic::{AtomicU64, Ordering};
-
-fn demo_atomic() {
-    let kiraan = Arc::new(AtomicU64::new(0));
-    let mut handles = vec![];
-
-    for _ in 0..10 {
-        let k = Arc::clone(&kiraan);
-        handles.push(thread::spawn(move || {
-            for _ in 0..1000 {
-                k.fetch_add(1, Ordering::Relaxed); // atomic! tiada lock
-            }
-        }));
-    }
-
-    for h in handles { h.join().unwrap(); }
-    println!("Atomic: {}", kiraan.load(Ordering::Relaxed)); // 10000 ✔
+fn main() {
+    let jumlah = AtomicU64::new(0);
+    thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| {
+                for _ in 0..100_000 {
+                    jumlah.fetch_add(1, Relaxed); // &self, bukan &mut self
+                }
+            });
+        }
+    });
+    println!("{}", jumlah.load(Relaxed));
 }
 ```
+
+```text
+400000
+```
+
+Tiada `mut`, tiada `lock()`, tiada guard. Kaedahnya menerima `&self`, jadi ia satu bentuk [interior mutability](interior_mutability.md) yang juga `Sync`.
+
+Atomic melindungi **satu nilai kecil**. Sebaik sahaja dua nilai mesti sepadan, anda memerlukan `Mutex` ([kenapa](data_race_detection.md#bab-2-data-race-lawan-race-condition-)).
 
 ---
 
-## A2: Semua Atomic Types
+## A2: Jenis dan Operasi
+
+| Jenis | Menyimpan |
+|---|---|
+| `AtomicBool` | `bool` |
+| `AtomicU8` … `AtomicU64`, `AtomicUsize` | integer tanpa tanda |
+| `AtomicI8` … `AtomicI64`, `AtomicIsize` | integer bertanda |
+| `AtomicPtr<T>` | `*mut T`; menggunakan penunjuk itu memerlukan `unsafe` |
+
+Tiada `AtomicF64` dan tiada `AtomicString`. Dalam mesej ralat, `AtomicU32` muncul sebagai `Atomic<u32>`; ia jenis yang sama.
+
+Setiap operasi yang mengubah memulangkan nilai **lama**, kecuali `store`, yang tidak memulangkan apa-apa. Itu yang paling kerap mengejutkan orang:
 
 ```rust
-use std::sync::atomic::{
-    AtomicBool,   // bool
-    AtomicI8, AtomicI16, AtomicI32, AtomicI64, AtomicIsize,
-    AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize,
-    AtomicPtr,    // *mut T
-    Ordering,
-};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 fn main() {
-    // ─── AtomicBool ───────────────────────────────────────────
-    let aktif = AtomicBool::new(false);
+    let n = AtomicU32::new(10);
 
-    // load — baca nilai
-    println!("Aktif: {}", aktif.load(Ordering::Acquire));
-
-    // store — tulis nilai
-    aktif.store(true, Ordering::Release);
-
-    // swap — tukar dan return nilai lama
-    let lama = aktif.swap(false, Ordering::AcqRel);
-    println!("Nilai lama: {}", lama); // true
-
-    // compare_exchange — CAS (Compare And Swap)
-    let result = aktif.compare_exchange(
-        false,            // jangkaan nilai semasa
-        true,             // nilai baru
-        Ordering::AcqRel, // success ordering
-        Ordering::Acquire // failure ordering
-    );
-    println!("{:?}", result); // Ok(false) — berjaya, nilai lama false
-
-    // ─── AtomicUsize / AtomicU64 ──────────────────────────────
-    let kiraan = AtomicUsize::new(0);
-
-    // fetch_add — tambah dan return nilai LAMA
-    let sebelum = kiraan.fetch_add(10, Ordering::SeqCst);
-    println!("Sebelum: {}", sebelum); // 0
-    println!("Sekarang: {}", kiraan.load(Ordering::SeqCst)); // 10
-
-    // fetch_sub — tolak dan return nilai LAMA
-    let sebelum2 = kiraan.fetch_sub(3, Ordering::SeqCst);
-    println!("Sebelum: {}", sebelum2); // 10
-    println!("Sekarang: {}", kiraan.load(Ordering::SeqCst)); // 7
-
-    // fetch_max / fetch_min
-    kiraan.fetch_max(100, Ordering::Relaxed);
-    println!("Max: {}", kiraan.load(Ordering::Relaxed)); // 100
-
-    kiraan.fetch_min(50, Ordering::Relaxed);
-    println!("Min: {}", kiraan.load(Ordering::Relaxed)); // 50
-
-    // Bitwise operations
-    let flags = AtomicU32::new(0b0000_1111);
-    flags.fetch_or(0b1111_0000, Ordering::Relaxed);  // OR
-    println!("OR: {:b}", flags.load(Ordering::Relaxed)); // 11111111
-
-    flags.fetch_and(0b0101_0101, Ordering::Relaxed); // AND
-    println!("AND: {:b}", flags.load(Ordering::Relaxed)); // 01010101
-
-    flags.fetch_xor(0b1111_1111, Ordering::Relaxed); // XOR
-    println!("XOR: {:b}", flags.load(Ordering::Relaxed)); // 10101010
+    println!("fetch_add(5) → {}, kini {n:?}", n.fetch_add(5, Relaxed));
+    println!("fetch_sub(3) → {}, kini {n:?}", n.fetch_sub(3, Relaxed));
+    println!("fetch_max(50) → {}, kini {n:?}", n.fetch_max(50, Relaxed));
+    println!("fetch_min(20) → {}, kini {n:?}", n.fetch_min(20, Relaxed));
+    println!("swap(7) → {}, kini {n:?}", n.swap(7, Relaxed));
+    println!("update(x2) → {}, kini {n:?}", n.update(Relaxed, Relaxed, |x| x * 2));
 }
 ```
+
+```text
+fetch_add(5) → 10, kini 15
+fetch_sub(3) → 15, kini 12
+fetch_max(50) → 12, kini 50
+fetch_min(20) → 50, kini 20
+swap(7) → 20, kini 7
+update(x2) → 7, kini 14
+```
+
+Ada juga `fetch_and`, `fetch_or` dan `fetch_xor` untuk bendera bit. `update` dan `try_update` stabil sejak Rust 1.95.
+
+> ⚠️ `fetch_add` **berpusing** apabila melimpah, walaupun dalam build debug. `u32::MAX` tambah 1 menjadi 0, tanpa panic. Jika had itu penting, guna `try_update` dengan `checked_add`.
 
 ---
 
 ## A3: Memory Ordering — Yang Paling Mengelirukan 🧠
 
-```
-Memory Ordering mengawal BILA perubahan memori KELIHATAN kepada thread lain.
-
-Tanpa ordering: CPU dan compiler BOLEH reorder instructions!
-  (untuk performance — instruction reordering adalah normal)
-
-Dengan ordering: kita tetapkan constraints pada reordering.
-
-LIMA ORDERING (dari paling lemah ke paling kuat):
-
-  Relaxed     → Hanya atomicity dijamin, tiada ordering.
-                Paling laju, untuk counter yang tidak depend on other ops.
-
-  Acquire     → Baca. Semua reads/writes SELEPAS ini tidak boleh
-                naik SEBELUM operation ini.
-
-  Release     → Tulis. Semua reads/writes SEBELUM ini tidak boleh
-                turun SELEPAS operation ini.
-
-  AcqRel      → Acquire + Release serentak. Untuk read-modify-write.
-
-  SeqCst      → Sequential Consistency. Paling kuat. Semua thread
-                nampak perubahan dalam ORDER yang sama.
-                Paling selamat tapi paling lambat.
-```
+Setiap operasi atomic meminta satu `Ordering`. Ia bukan tentang nilai itu sendiri. Nilai itu sentiasa selamat. Ia tentang **memori lain di sekelilingnya**.
 
 ```rust
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::Arc;
-use std::thread;
-
-// ─── Contoh Acquire/Release ───────────────────────────────────
-// Pattern: Producer/Consumer dengan flag
-
-fn demo_acquire_release() {
-    let data = Arc::new(AtomicI32::new(0));
-    let sedia = Arc::new(AtomicBool::new(false));
-
-    let data2 = Arc::clone(&data);
-    let sedia2 = Arc::clone(&sedia);
-
-    // Producer thread
-    let producer = thread::spawn(move || {
-        data2.store(42, Ordering::Relaxed);      // tulis data
-        sedia2.store(true, Ordering::Release);   // RELEASE: pastikan data
-                                                  // nampak sebelum flag
-    });
-
-    // Consumer thread
-    let consumer = thread::spawn(move || {
-        // Spin sampai sedia
-        while !sedia.load(Ordering::Acquire) {} // ACQUIRE: pastikan data
-                                                 // nampak selepas flag
-        let nilai = data.load(Ordering::Relaxed);
-        println!("Data: {}", nilai); // Dijamin 42!
-    });
-
-    producer.join().unwrap();
-    consumer.join().unwrap();
-}
-
-// ─── Kenapa Relaxed untuk counter? ───────────────────────────
-fn demo_relaxed_counter() {
-    let total = Arc::new(AtomicU64::new(0));
-
-    // Counter tidak depend on ordering dengan data lain
-    // Hanya perlu atomicity (tiada lost updates)
-    // Relaxed adalah cukup dan paling laju
-    let handles: Vec<_> = (0..4)
-        .map(|_| {
-            let t = Arc::clone(&total);
-            thread::spawn(move || {
-                for _ in 0..100_000 {
-                    t.fetch_add(1, Ordering::Relaxed); // cukup!
-                }
-            })
-        })
-        .collect();
-
-    for h in handles { h.join().unwrap(); }
-    println!("Total: {}", total.load(Ordering::Relaxed)); // 400000
-}
-
-// Guna AtomicU64 dari std::sync::atomic
-use std::sync::atomic::AtomicU64;
-
-fn demo_relaxed_counter() {} // defined above
-```
-
----
-
-## Panduan Ringkas Memory Ordering
-
-```
-SOAL: "Apa ordering yang aku perlukan?"
-
-  Baca nilai untuk cek status (bendera, flag)?
-    → Acquire
-
-  Tulis nilai untuk isyarat thread lain?
-    → Release
-
-  Read-modify-write (fetch_add, swap, CAS)?
-    → AcqRel
-
-  Counter yang tidak related dengan data lain?
-    → Relaxed
-
-  Nak jamin semua thread nampak order yang sama?
-    → SeqCst
-
-  Tidak pasti?
-    → SeqCst (selamat, tapi lambat)
-
-Hierarchy:
-  Relaxed < Acquire/Release < AcqRel < SeqCst
-  Lebih kuat = lebih selamat = lebih lambat
-```
-
----
-
-## 🧠 Brain Teaser A1
-
-Kenapa kod ini MUNGKIN print "Data: 0" walaupun producer sudah simpan 42?
-
-```rust
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::thread;
 
 fn main() {
-    let data  = Arc::new(AtomicI32::new(0));
-    let sedia = Arc::new(AtomicBool::new(false));
+    let data = AtomicU32::new(0);
+    let sedia = AtomicBool::new(false);
 
-    let (d2, s2) = (Arc::clone(&data), Arc::clone(&sedia));
-    thread::spawn(move || {
-        d2.store(42, Ordering::Relaxed);
-        s2.store(true, Ordering::Relaxed); // ← masalah!
+    thread::scope(|s| {
+        s.spawn(|| {
+            data.store(42, Relaxed);
+            sedia.store(true, Relaxed);
+        });
+        s.spawn(|| {
+            while !sedia.load(Relaxed) {
+                thread::yield_now();
+            }
+            println!("{}", data.load(Relaxed));
+        });
     });
-
-    while !sedia.load(Ordering::Relaxed) {}
-    println!("Data: {}", data.load(Ordering::Relaxed));
-    // Mungkin print 0!
 }
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
-
-**Masalah:** Kedua-dua `store` menggunakan `Relaxed` ordering.
-
-`Relaxed` hanya menjamin **atomicity** (operasi tidak boleh terbahagi), tapi **tidak menjamin ordering** antara operasi yang berbeza.
-
-CPU/compiler bebas untuk reorder:
-```
-# Boleh jadi producer buat dalam order ini:
-s2.store(true)  // ← disimpan DULU!
-d2.store(42)    // ← baru simpan data
-
-# Dan consumer nampak:
-sedia = true    ← nampak
-data  = 0       ← belum nampak! (masih 0 dalam cache lain)
+```text
+42
 ```
 
-**Penyelesaian:**
+Pada PC kami, 50,000 larian memberi 42 setiap kali. Kemudian kami menjalankannya di bawah [Miri](data_race_detection.md#banyak-jadual) dengan 128 jadual:
+
+| Tulis `sedia` | Baca `sedia` | Jadual yang mencetak `0` |
+|---|---|---|
+| `Relaxed` | `Relaxed` | 73 daripada 128 |
+| `Release` | `Relaxed` | 73 daripada 128 |
+| `Relaxed` | `Acquire` | 73 daripada 128 |
+| `Release` | `Acquire` | **0** daripada 128 |
+
+`0` bermaksud: bendera sudah naik, tetapi datanya belum kelihatan. Tiada data race di sini, kerana semuanya atomic. Program itu hanya **salah**.
+
+### Kenapa Boleh Begitu?
+
+Compiler dan CPU kedua-duanya menukar susunan operasi memori supaya laju. Dalam **satu** thread, anda tidak akan perasan. Thread **lain** boleh melihatnya. (Ini bukan kerana cache teras itu "lapuk": cache CPU moden disegerakkan oleh perkakasan.)
+
+`Release` dan `Acquire` ialah satu **pasangan**:
+
+```text
+   PENULIS                                    PEMBACA
+
+   data.store(42, Relaxed)                    while !sedia.load(Acquire) {}
+   ───────── tiada yang turun ─────────       ───────── tiada yang naik ──────────
+   sedia.store(true, Release) ──────────────▶ data.load(Relaxed)   → 42
+                               nampak true
+```
+
+Semua yang ditulis **sebelum** `Release` kelihatan **selepas** `Acquire` yang membaca nilai itu. Separuh pasangan tidak berguna, seperti jadual di atas.
+
+| Ordering | Janji | Digunakan pada |
+|---|---|---|
+| `Relaxed` | operasi ini satu langkah. Itu sahaja. | semua |
+| `Release` | tulisan saya sebelum ini sudah siap | `store`, atau `fetch_…`/`swap` |
+| `Acquire` | saya nampak semua yang siap sebelum `Release` itu | `load`, atau `fetch_…`/`swap` |
+| `AcqRel` | kedua-duanya | `fetch_…`, `swap`, `compare_exchange` |
+| `SeqCst` | seperti di atas, **dan** semua operasi `SeqCst` mempunyai satu urutan yang dipersetujui semua thread | semua |
+
+`lock()` ialah `Acquire`, dan melepaskan guard ialah `Release`. Sebab itu `Mutex` tidak pernah bertanya soalan ini kepada anda.
+
+### Bila `SeqCst` Diperlukan?
+
+Apabila dua thread masing-masing **menulis satu tempat, kemudian membaca tempat yang lain**. Ini bukan teori ARM. Ia berlaku pada PC Intel anda:
+
 ```rust
-// Producer:
-d2.store(42, Ordering::Relaxed);       // data boleh Relaxed
-s2.store(true, Ordering::Release);     // flag MESTI Release
+use std::sync::atomic::{AtomicU32, Ordering, Ordering::{Acquire, Relaxed, Release, SeqCst}};
+use std::thread;
 
-// Consumer:
-while !sedia.load(Ordering::Acquire) {} // flag MESTI Acquire
-println!("{}", data.load(Ordering::Relaxed));
+#[derive(Default)]
+struct Pusingan {
+    bendera: [AtomicU32; 2],
+    nampak: [AtomicU32; 2],
+}
+
+/// Setiap thread menaikkan bendera sendiri, kemudian melihat bendera yang lain.
+/// Mungkinkah kedua-duanya tidak nampak apa-apa?
+fn kedua_dua_nampak_sifar(tulis: Ordering, baca: Ordering) -> bool {
+    let semua: Vec<Pusingan> = (0..200_000).map(|_| Pusingan::default()).collect();
+    thread::scope(|s| {
+        for saya in 0..2 {
+            let semua = &semua;
+            s.spawn(move || {
+                for p in semua {
+                    p.bendera[saya].store(1, tulis);
+                    let dia = p.bendera[1 - saya].load(baca);
+                    p.nampak[saya].store(dia, Relaxed);
+                }
+            });
+        }
+    });
+    semua.iter().any(|p| p.nampak.iter().all(|n| n.load(Relaxed) == 0))
+}
+
+fn main() {
+    println!("Release/Acquire: {}", kedua_dua_nampak_sifar(Release, Acquire));
+    println!("SeqCst:          {}", kedua_dua_nampak_sifar(SeqCst, SeqCst));
+}
 ```
 
-`Release` + `Acquire` membentuk **synchronization pair** yang menjamin semua writes sebelum Release kelihatan selepas Acquire yang berjaya.
-</details>
+Dengan `--release`, 50 larian daripada 50 memberi:
+
+```text
+Release/Acquire: true
+SeqCst:          false
+```
+
+`true` kelihatan mustahil: kedua-dua thread menulis **sebelum** membaca, tetapi kedua-duanya membaca 0. Setiap teras menyimpan tulisannya dalam satu penimbal kecil (*store buffer*) dan terus membaca, sebelum tulisan itu sampai kepada yang lain. Jika anda membina kunci daripada dua bendera ini, kedua-dua thread akan masuk.
+
+### Berapa Harganya?
+
+Satu thread, satu atomic, nanosaat bagi setiap operasi:
+
+| Operasi (x86-64) | `Relaxed` | `Acquire`/`Release` | `SeqCst` |
+|---|---|---|---|
+| `load` | 0.65 | 0.65 | 0.65 |
+| `store` | 0.24 | 0.24 | **8.2** |
+| `fetch_add` | 8.6 | | 8.7 |
+
+"Lebih kuat bermakna lebih perlahan" tidak tepat pada x86: hanya `store` `SeqCst` yang membayar. [Di Bawah Tabir](#-di-bawah-tabir) menunjukkan sebabnya, dan kenapa ARM berbeza.
+
+### Pilih
+
+| Keadaan | Guna |
+|---|---|
+| Kaunter atau statistik; tiada memori lain bergantung padanya | `Relaxed` |
+| "Data itu sudah sedia" | `Release` untuk menulis, `Acquire` untuk membaca |
+| Kurangkan kaunter, dan yang terakhir membersihkan | `AcqRel` |
+| Dua thread menulis, kemudian saling membaca | `SeqCst` |
+| Anda tidak pasti | `Mutex`. Bukan `SeqCst`. |
+
+Baris terakhir itu penting. `SeqCst` menghapuskan kekeliruan tentang susunan. Ia tidak membaiki [race logik](data_race_detection.md#tiga-bentuk-yang-biasa).
 
 ---
 
 ## A4: Compare-And-Swap (CAS) — Asas Lock-free
 
-```rust
-use std::sync::atomic::{AtomicU64, Ordering};
-
-fn main() {
-    let nilai = AtomicU64::new(10);
-
-    // compare_exchange(current, new, success_ord, failure_ord)
-    // → Ok(old) jika current == actual value (berjaya ditukar)
-    // → Err(actual) jika current != actual value (gagal)
-
-    // Cuba tukar dari 10 ke 20
-    match nilai.compare_exchange(10, 20, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(v)  => println!("CAS berjaya! Nilai lama: {}", v), // v = 10
-        Err(v) => println!("CAS gagal! Nilai sebenar: {}", v),
-    }
-    println!("Nilai sekarang: {}", nilai.load(Ordering::Relaxed)); // 20
-
-    // Cuba lagi (akan gagal kerana nilai dah 20, bukan 10)
-    match nilai.compare_exchange(10, 30, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(v)  => println!("CAS berjaya: {}", v),
-        Err(v) => println!("CAS gagal! Nilai sebenar: {}", v), // v = 20
-    }
-
-    // compare_exchange_weak — boleh gagal spuriously (false negative)
-    // Lebih laju pada beberapa platform (ARM)
-    // Guna dalam loop:
-    let mut semasa = nilai.load(Ordering::Relaxed);
-    loop {
-        let baru = semasa * 2;
-        match nilai.compare_exchange_weak(
-            semasa, baru,
-            Ordering::AcqRel,
-            Ordering::Relaxed
-        ) {
-            Ok(_)  => { println!("Kali dua: {}", baru); break; }
-            Err(v) => { semasa = v; } // nilai berubah, cuba lagi
-        }
-    }
-}
-```
-
----
-
-## A5: Lock-free Patterns
+`compare_exchange(jangkaan, baharu, …)` berkata: *"tukar, tetapi hanya jika nilainya masih seperti yang saya sangka."* Ia sesuai untuk keadaan yang berubah mengikut langkah:
 
 ```rust
-use std::sync::atomic::{AtomicUsize, AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering::{Acquire, Relaxed}};
 use std::thread;
 
-// ─── Pattern 1: Lock-free Flag (Once) ────────────────────────
-
-struct SekaliSahaja {
-    dilakukan: AtomicBool,
-}
-
-impl SekaliSahaja {
-    const fn baru() -> Self {
-        SekaliSahaja { dilakukan: AtomicBool::new(false) }
-    }
-
-    fn laksana<F: FnOnce()>(&self, f: F) {
-        // compare_exchange — hanya satu thread akan berjaya
-        if self.dilakukan
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            f();
-        }
-    }
-}
-
-static INISIALISASI: SekaliSahaja = SekaliSahaja::baru();
-
-// ─── Pattern 2: Lock-free Counter dengan Reset ────────────────
-
-struct KiraSemula {
-    nilai:   AtomicUsize,
-    had:     usize,
-}
-
-impl KiraSemula {
-    fn baru(had: usize) -> Self {
-        KiraSemula { nilai: AtomicUsize::new(0), had }
-    }
-
-    /// Return true jika telah sampai had dan reset
-    fn tambah(&self) -> bool {
-        let mut semasa = self.nilai.load(Ordering::Relaxed);
-        loop {
-            let baru = semasa + 1;
-            if baru >= self.had {
-                match self.nilai.compare_exchange_weak(
-                    semasa, 0,
-                    Ordering::AcqRel,
-                    Ordering::Relaxed
-                ) {
-                    Ok(_)  => return true,
-                    Err(v) => { semasa = v; continue; }
-                }
-            } else {
-                match self.nilai.compare_exchange_weak(
-                    semasa, baru,
-                    Ordering::Relaxed,
-                    Ordering::Relaxed
-                ) {
-                    Ok(_)  => return false,
-                    Err(v) => { semasa = v; continue; }
-                }
-            }
-        }
-    }
-}
-
-// ─── Pattern 3: Spin Lock ─────────────────────────────────────
-
-struct SpinLock {
-    dikunci: AtomicBool,
-}
-
-impl SpinLock {
-    const fn baru() -> Self {
-        SpinLock { dikunci: AtomicBool::new(false) }
-    }
-
-    fn kunci(&self) {
-        while self.dikunci
-            .compare_exchange_weak(
-                false, true,
-                Ordering::Acquire,
-                Ordering::Relaxed
-            )
-            .is_err()
-        {
-            // Spin sambil tunggu — hint kepada CPU untuk kurangkan power
-            std::hint::spin_loop();
-        }
-    }
-
-    fn buka(&self) {
-        self.dikunci.store(false, Ordering::Release);
-    }
-}
+const MENUNGGU: u8 = 0;
+const DIPROSES: u8 = 1;
 
 fn main() {
-    // Demo SekaliSahaja
-    let handles: Vec<_> = (0..5)
-        .map(|i| thread::spawn(move || {
-            INISIALISASI.laksana(|| {
-                println!("Thread {} inisialisasi! (hanya sekali)", i);
-            });
-        }))
-        .collect();
-    for h in handles { h.join().unwrap(); }
+    let kerja = AtomicU8::new(MENUNGGU);
 
-    // Demo SpinLock
-    let lock  = Arc::new(SpinLock::baru());
-    let kiraan = Arc::new(AtomicUsize::new(0));
-
-    let handles: Vec<_> = (0..4)
-        .map(|_| {
-            let (l, k) = (Arc::clone(&lock), Arc::clone(&kiraan));
-            thread::spawn(move || {
-                for _ in 0..1000 {
-                    l.kunci();
-                    let v = k.load(Ordering::Relaxed);
-                    k.store(v + 1, Ordering::Relaxed);
-                    l.buka();
-                }
-            })
-        })
-        .collect();
-
-    for h in handles { h.join().unwrap(); }
-    println!("Kiraan: {}", kiraan.load(Ordering::Relaxed)); // 4000
+    // Lapan pekerja berebut satu kerja
+    let berjaya = thread::scope(|s| {
+        let pekerja: Vec<_> = (0..8)
+            .map(|_| s.spawn(|| kerja.compare_exchange(MENUNGGU, DIPROSES, Acquire, Relaxed)))
+            .collect();
+        pekerja.into_iter().filter_map(|p| p.join().unwrap().ok()).count()
+    });
+    println!("{berjaya} pekerja mendapat kerja itu");
+    println!("{:?}", kerja.compare_exchange(MENUNGGU, DIPROSES, Acquire, Relaxed));
 }
 ```
+
+```text
+1 pekerja mendapat kerja itu
+Err(1)
+```
+
+`Ok` membawa nilai lama. `Err` membawa nilai **sebenar**, supaya anda boleh mencuba lagi. Dua ordering itu untuk kejayaan dan untuk kegagalan.
+
+Gelung "baca, kira, CAS, ulang jika gagal" sudah ditulis untuk anda: itulah `update` dan `try_update`. Jangan tulis sendiri kecuali anda perlu berbuat sesuatu di antara cubaan.
+
+`compare_exchange_weak` boleh gagal walaupun nilainya sepadan. Ia hanya untuk **dalam gelung**. Pada x86, kedua-duanya sama; pada sesetengah CPU ARM, versi `weak` lebih murah.
+
+> **ABA.** CAS membandingkan **nilai**, bukan sejarah. Jika nilai itu berubah daripada 1 ke 2 dan kembali ke 1, `compare_exchange(1, …)` tetap berjaya. Untuk kaunter, itu tidak mengapa. Untuk penunjuk, objek di alamat itu mungkin sudah menjadi objek lain. Inilah salah satu sebab struktur data *lock-free* sukar ditulis, dan sebab untuk menggunakan crate seperti `crossbeam`.
 
 ---
 
-# BAHAGIAN B: Cache Concepts 🏎️
+## A5: Corak yang Berguna, dan yang Tidak
 
-## B1: CPU Cache Asas
+```rust
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::thread;
 
+static ID_SETERUSNYA: AtomicU64 = AtomicU64::new(1);
+
+fn id_baharu() -> u64 {
+    ID_SETERUSNYA.fetch_add(1, Relaxed) // nilai lama, jadi tiada dua yang sama
+}
+
+fn main() {
+    let berhenti = AtomicBool::new(false);
+
+    let unik: HashSet<u64> = thread::scope(|s| {
+        s.spawn(|| {
+            while !berhenti.load(Relaxed) {
+                thread::yield_now(); // kerja latar belakang
+            }
+            println!("kerja latar berhenti");
+        });
+
+        let pekerja: Vec<_> =
+            (0..4).map(|_| s.spawn(|| (0..1000).map(|_| id_baharu()).collect::<Vec<_>>())).collect();
+        let unik = pekerja.into_iter().flat_map(|p| p.join().unwrap()).collect();
+
+        berhenti.store(true, Relaxed);
+        unik
+    });
+    println!("{} ID unik", unik.len());
+}
 ```
-Hierarki memori (dari paling laju ke paling lambat):
 
-  Register   │ < 1ns    │ beberapa dozen bytes
-  L1 Cache   │ ~1-4ns   │ 32-64 KB per core
-  L2 Cache   │ ~10ns    │ 256KB-1MB per core
-  L3 Cache   │ ~30-50ns │ 4-64 MB shared
-  RAM        │ ~100ns   │ GBs
-  SSD        │ ~100µs   │ TBs
-  HDD        │ ~10ms    │ TBs
-
-Cache Line = unit terkecil yang dipindah antara cache & RAM
-           = biasanya 64 BYTES
-
-Bila CPU akses memori:
-  1. Check L1 → ada? (CACHE HIT) → laju!
-  2. Check L2 → ada? → agak laju
-  3. Check L3 → ada? → lebih lambat
-  4. RAM → tiada dalam cache (CACHE MISS) → lambat!
-
-Consecutive access = cache-friendly (data dalam cache line yang sama)
-Random access      = cache-unfriendly (banyak cache misses)
+```text
+kerja latar berhenti
+4000 ID unik
 ```
+
+`Relaxed` cukup untuk kedua-duanya: tiada memori lain bergantung pada ID itu atau pada bendera itu.
+
+| Corak | Tulis | Awas |
+|---|---|---|
+| ID unik | `fetch_add(1, Relaxed)` | bermula semula apabila program dimulakan semula |
+| Bendera berhenti | `AtomicBool` | pekerja hanya melihatnya **antara** kerja |
+| Yang pertama menang | `!siap.swap(true, …)` | yang kalah terus berjalan **sebelum** yang menang selesai |
+| Sediakan sesuatu sekali | [`OnceLock`, `LazyLock`](interior_mutability.md#bab-7-oncecell--oncelock-) | yang kalah **menunggu**. Biasanya inilah yang anda mahu. |
+| Konfigurasi yang bertukar semasa berjalan | `RwLock<Arc<Config>>` | klon `Arc`, lepaskan kunci, baru guna |
+
+**SpinLock** ialah gelung `while !cuba_kunci() {}`. Ia kelihatan mudah dan laju. Tetapi jika sistem operasi menghentikan thread yang memegang kunci itu, semua yang lain membakar CPU sambil menunggu. `std::sync::Mutex` berpusing sebentar, kemudian **tidur**. Guna `Mutex`.
+
+---
+
+# BAHAGIAN B: Cache CPU 🏎️
+
+## B1: Memori Tidak Sama Rata
+
+CPU jauh lebih laju daripada RAM. Jadi ia menyimpan salinan data yang baru digunakan dalam beberapa lapisan cache: L1 yang kecil dan laju, kemudian L2 dan L3. Kami mengukur dua cara membaca `Vec<usize>` yang sama:
+
+| Saiz data | Melompat rawak | Berturutan |
+|---|---|---|
+| 16 KB | 2.4 ns | 0.15 ns |
+| 256 KB | 6.9 ns | 0.16 ns |
+| 1 MB | 10 ns | 0.17 ns |
+| 8 MB | 35 ns | 0.30 ns |
+| 24 MB | 62 ns | 0.41 ns |
+| 256 MB | 143 ns | 0.59 ns |
+
+(Bagi setiap elemen. "Melompat" bermaksud setiap elemen memberitahu di mana yang seterusnya, seperti senarai berpaut.)
+
+Dua pelajaran:
+
+- **Berapa banyak** data yang anda sentuh menentukan kos setiap sentuhan.
+- **Susunan** lebih penting lagi. Pada 256 MB, bezanya lebih 200 kali.
+
+Berturutan menang kerana tiga sebab: memori diambil dalam blok, CPU meneka blok seterusnya dan mengambilnya awal, dan CPU boleh menjumlahkan beberapa elemen serentak (SIMD). Melompat rawak menewaskan ketiga-tiganya. Sebab itu [`LinkedList` kalah](linkedlists.md#bab-6-bila-ia-berbaloi-).
 
 ---
 
 ## B2: Cache Line & False Sharing 😱
 
+Blok itu dipanggil **cache line**: 64 bait pada x86-64. Ia unit terkecil yang bergerak antara cache.
+
+Peraturan perkakasan: untuk **menulis**, satu teras mesti memiliki seluruh baris itu seorang diri. Banyak teras boleh **membaca** baris yang sama serentak. Itu bunyinya biasa, bukan? Banyak `&`, atau satu `&mut`. CPU mempunyai borrow checker sendiri, tetapi pinjamannya sebesar 64 bait.
+
+*False sharing* berlaku apabila dua thread menulis pemboleh ubah **berbeza** dalam baris yang **sama**. Berikan baris sendiri kepada setiap satu:
+
 ```rust
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::Instant;
+use std::sync::atomic::AtomicU64;
 
-// ─── FALSE SHARING — masalah tersembunyi ──────────────────────
+#[repr(align(64))]
+struct SebarisSendiri(AtomicU64);
 
-// Dua counter ini dalam memori bersebelahan (false sharing!)
-struct KiraFalseShar {
-    a: AtomicU64, // bytes 0-7
-    b: AtomicU64, // bytes 8-15
-    // Kedua-dua dalam CACHE LINE YANG SAMA (64 bytes)!
+struct Kaunter {
+    ali: SebarisSendiri,
+    siti: SebarisSendiri,
 }
 
-// Bila thread 1 tulis 'a' dan thread 2 tulis 'b':
-// Walaupun ia variable BERBEZA, cache line yang SAMA!
-// CPU perlu "negotiate" cache line ownership → LAMBAT!
-
-// ─── Penyelesaian: Padding ────────────────────────────────────
-
-// Cara 1: Manual padding
-#[repr(C)]
-struct KiraSelamat {
-    a:      AtomicU64,
-    _pad_a: [u8; 56], // pad hingga 64 bytes (cache line size)
-    b:      AtomicU64,
-    _pad_b: [u8; 56],
-}
-
-// Cara 2: Guna #[repr(align)] 
-#[repr(align(64))] // align ke cache line boundary
-struct CacheLine<T> {
-    nilai: T,
-}
-
-struct KiraAligned {
-    a: CacheLine<AtomicU64>,
-    b: CacheLine<AtomicU64>,
-}
-
-// ─── Benchmark: False Sharing vs Padded ──────────────────────
-
-fn benchmark_false_sharing() {
-    let iterasi = 10_000_000u64;
-
-    // Versi dengan false sharing
-    let kira = Arc::new(KiraFalseShar {
-        a: AtomicU64::new(0),
-        b: AtomicU64::new(0),
-    });
-
-    let kira2 = Arc::clone(&kira);
-    let mula = Instant::now();
-
-    let h1 = thread::spawn(move || {
-        for _ in 0..iterasi { kira.a.fetch_add(1, Ordering::Relaxed); }
-    });
-    let h2 = thread::spawn(move || {
-        for _ in 0..iterasi { kira2.b.fetch_add(1, Ordering::Relaxed); }
-    });
-
-    h1.join().unwrap();
-    h2.join().unwrap();
-    println!("False sharing: {}ms", mula.elapsed().as_millis());
-}
-
-fn demo_cache_line_size() {
-    println!("Cache line size (estimated): 64 bytes");
-    println!("AtomicU64 size: {} bytes", std::mem::size_of::<AtomicU64>());
-    println!("CacheLine<AtomicU64> align: {} bytes", 
-             std::mem::align_of::<CacheLine<AtomicU64>>());
+fn main() {
+    let k = Kaunter { ali: SebarisSendiri(AtomicU64::new(0)), siti: SebarisSendiri(AtomicU64::new(0)) };
+    println!("{} bait, bukan {}", size_of::<Kaunter>(), 2 * size_of::<AtomicU64>());
+    println!("{:?} {:?}", k.ali.0, k.siti.0);
 }
 ```
+
+```text
+128 bait, bukan 16
+0 0
+```
+
+Senario dengan `Kaunter` ini: berdua mengambil masa yang hampir sama dengan seorang.
+
+Sekarang gambaran penuh. Nanosaat untuk satu tambah, bagi setiap thread:
+
+| Cara | 1 thread | 2 | 4 | 8 |
+|---|---|---|---|---|
+| Satu `Mutex` dikongsi | 21 | 154 | 496 | 1410 |
+| Satu atomic dikongsi | 8.7 | 36 | 74 | 144 |
+| Atomic sendiri, **bersebelahan** | 8.7 | 36 | 40 | 127 |
+| Atomic sendiri, baris sendiri | 8.7 | 8.8 | 8.8 | 9.0 |
+| `u64` biasa, tempatan | 0.5 | 0.5 | 0.5 | 0.6 |
+| Hanya **membaca** satu atomic | 0.5 | 0.5 | 0.5 | 0.6 |
+
+(`Mutex` paling tidak stabil: larian kami memberi kira-kira 150 hingga 240 ns pada 2 thread, dan 1300 hingga 1800 ns pada 8.)
+
+Baca perlahan-lahan:
+
+- **Baris 2:** dengan 8 thread, setiap tambah mengambil 144 ns. Lapan thread bersama-sama menyiapkan satu tambah setiap 18 ns. Seorang diri: setiap 8.7 ns. **Lapan pekerja lebih perlahan daripada seorang.**
+- **Baris 3:** kaunter sendiri tidak membantu langsung pada 2 thread.
+- **Baris 5:** jawapan terbaik ialah tidak berkongsi.
+- **Baris 6:** berkongsi untuk **dibaca** adalah percuma. Yang mahal ialah menulis.
+
+### 64 atau 128?
+
+Crate `crossbeam-utils` mempunyai `CachePadded<T>`, dan ia memilih 128 untuk x86-64 dan ARM 64-bit. Sebabnya, menurut kod sumbernya: sesetengah CPU Intel mengambil baris secara berpasangan, dan sesetengah teras ARM mempunyai baris 128 bait. Dalam ujian kami, 64 dan 128 memberi masa yang sama. 128 lebih selamat jika program anda berjalan pada banyak jenis CPU; harganya memori.
 
 ---
 
-## B3: Cache-Friendly Data Structures 📐
+## B3: Susun Data Mengikut Cara Ia Dibaca 📐
+
+Jadual 5000 × 5000 dalam satu `Vec`. Jumlah yang sama, dua turutan:
 
 ```rust
-// ─── Array of Structs (AoS) vs Struct of Arrays (SoA) ────────
+use std::hint::black_box;
+use std::time::Instant;
 
-// AoS — biasa, tapi cache-unfriendly untuk sebahagian access
-#[derive(Debug)]
-struct PekerjaAoS {
-    id:    u32,
-    gaji:  f64,
-    aktif: bool,
-}
+const N: usize = 5000;
 
-// SoA — cache-friendly untuk access sebahagian data
-struct PekerjaSoA {
-    id:    Vec<u32>,
-    gaji:  Vec<f64>,
-    aktif: Vec<bool>,
-    // Bilangan pekerja mesti sama!
-}
+fn main() {
+    let jadual = black_box(vec![1u32; N * N]);
 
-impl PekerjaSoA {
-    fn baru() -> Self {
-        PekerjaSoA { id: vec![], gaji: vec![], aktif: vec![] }
+    let mula = Instant::now();
+    let mut jumlah = 0u32;
+    for baris in 0..N {
+        for lajur in 0..N {
+            jumlah += jadual[baris * N + lajur];
+        }
     }
+    println!("baris demi baris: {jumlah}, {} ms", mula.elapsed().as_millis());
 
-    fn tambah(&mut self, id: u32, gaji: f64, aktif: bool) {
-        self.id.push(id);
-        self.gaji.push(gaji);
-        self.aktif.push(aktif);
+    let mula = Instant::now();
+    let mut jumlah = 0u32;
+    for lajur in 0..N {
+        for baris in 0..N {
+            jumlah += jadual[baris * N + lajur];
+        }
     }
-
-    // Cache-friendly: hanya load 'gaji' array ke cache
-    fn jumlah_gaji_aktif(&self) -> f64 {
-        self.gaji.iter()
-            .zip(self.aktif.iter())
-            .filter(|(_, &aktif)| aktif)
-            .map(|(&gaji, _)| gaji)
-            .sum()
-    }
-}
-
-fn demo_aos_vs_soa() {
-    // AoS — untuk cari satu pekerja, load semua fields
-    let pekerja_aos = vec![
-        PekerjaAoS { id: 1, gaji: 5000.0, aktif: true },
-        PekerjaAoS { id: 2, gaji: 4500.0, aktif: false },
-        PekerjaAoS { id: 3, gaji: 6000.0, aktif: true },
-    ];
-
-    // Kira jumlah gaji aktif (AoS — setiap struct load semua fields)
-    let jumlah_aos: f64 = pekerja_aos.iter()
-        .filter(|p| p.aktif)
-        .map(|p| p.gaji)
-        .sum();
-    // Problem: Kita cuma nak 'aktif' dan 'gaji', tapi load 'id' juga!
-
-    // SoA — lebih cache-friendly untuk bulk operations
-    let mut pekerja_soa = PekerjaSoA::baru();
-    pekerja_soa.tambah(1, 5000.0, true);
-    pekerja_soa.tambah(2, 4500.0, false);
-    pekerja_soa.tambah(3, 6000.0, true);
-
-    // Cache-friendly: hanya load 'gaji' dan 'aktif' arrays
-    let jumlah_soa = pekerja_soa.jumlah_gaji_aktif();
-
-    println!("AoS jumlah: {}", jumlah_aos); // 11000
-    println!("SoA jumlah: {}", jumlah_soa); // 11000
+    println!("lajur demi lajur: {jumlah}, {} ms", mula.elapsed().as_millis());
 }
 ```
+
+Satu larian kami, `--release`:
+
+```text
+baris demi baris: 25000000, 7 ms
+lajur demi lajur: 25000000, 243 ms
+```
+
+Dua `for` bertukar tempat. Itu sahaja. Setiap cache line membawa 16 nombor `u32`. Gelung pertama menggunakan semuanya. Gelung kedua menggunakan satu, dan melompat 20,000 bait. (Sebahagian daripada bezanya datang daripada SIMD: tanpa SIMD, gelung pertama mengambil 88 ms.)
+
+### Satu Struct, atau Satu Lajur?
+
+4 juta pekerja, setiap satu 64 bait. Anda hanya mahu jumlah gaji mereka yang aktif:
+
+```text
+ Vec<Pekerja>   │gaji aktif nama............ id│gaji aktif nama............ id│ …
+                 ^^^^^^^^^^ 5 bait berguna daripada 64
+
+ gaji:  Vec<u32>   │gaji gaji gaji gaji gaji gaji …│
+ aktif: Vec<bool>  │a a a a a a a a a a a a a a a …│
+```
+
+| Susunan | Masa |
+|---|---|
+| `Vec<Pekerja>` (*array of structs*) | 15 ms |
+| `Vec` berasingan bagi setiap medan (*struct of arrays*) | 2 ms |
+
+Harganya: dua `Vec` mesti sentiasa sama panjang, dan mengambil **satu** pekerja lengkap kini memerlukan beberapa bacaan. Mulakan dengan `Vec<Pekerja>`. Tukar hanya apabila [pengukuran](benchmarking.md) menunjukkan gelung itu.
 
 ---
 
 ## B4: Alignment & Padding
 
+Setiap jenis mempunyai *alignment*: `u64` mesti bermula di alamat yang boleh dibahagi 8. Compiler mengisi celah dengan *padding*, dan ia **menyusun semula medan** untuk mengurangkannya:
+
 ```rust
-use std::mem;
-
-// Alignment — CPU suka data yang aligned pada boundary yang sesuai
-// u32 mahu pada 4-byte boundary
-// u64 mahu pada 8-byte boundary
-// f64 mahu pada 8-byte boundary
-
-#[derive(Debug)]
-struct Celupar {
-    a: u8,    // 1 byte
-    // compiler insert 3 bytes padding di sini!
-    b: u32,   // 4 bytes — mahu align 4
-    c: u8,    // 1 byte
-    // compiler insert 7 bytes padding di sini!
-    d: u64,   // 8 bytes — mahu align 8
-}
-// Total: 1 + 3 + 4 + 1 + 7 + 8 = 24 bytes!
-
-#[derive(Debug)]
-struct Teratur {
-    d: u64,   // 8 bytes
-    b: u32,   // 4 bytes
-    a: u8,    // 1 byte
-    c: u8,    // 1 byte
-    // 2 bytes padding di akhir untuk align struct
-}
-// Total: 8 + 4 + 1 + 1 + 2 = 16 bytes! (lebih kecil!)
-
-fn demo_alignment() {
-    println!("Celupar:  {} bytes", mem::size_of::<Celupar>());  // 24
-    println!("Teratur:  {} bytes", mem::size_of::<Teratur>());  // 16
-
-    println!("align u8:  {}", mem::align_of::<u8>());  // 1
-    println!("align u32: {}", mem::align_of::<u32>()); // 4
-    println!("align u64: {}", mem::align_of::<u64>()); // 8
-    println!("align f64: {}", mem::align_of::<f64>()); // 8
-}
-
-// #[repr(C)] — layout seperti C (tiada reordering)
-#[repr(C)]
-struct LayoutC {
+struct Biasa {
     a: u8,
     b: u32,
     c: u8,
+    d: u64,
 }
-// Sama seperti C — tidak dioptimumkan oleh compiler
 
-// #[repr(packed)] — tiada padding (mungkin unaligned!)
-#[repr(packed)]
-struct Packed {
+#[repr(C)] // kekalkan susunan, seperti C
+struct GayaC {
     a: u8,
     b: u32,
     c: u8,
-}
-// 6 bytes, tapi akses ke 'b' mungkin lambat atau UB pada beberapa CPU!
-
-// Explicit alignment
-#[repr(align(64))] // align ke cache line
-struct CacheAligned {
-    data: [u8; 64],
-}
-```
-
----
-
-## B5: Mini Project — High-Performance Counter 🏎️
-
-```rust
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
-
-// ─── Versi 1: Counter mudah (baseline) ───────────────────────
-
-struct CounterMudah {
-    nilai: AtomicU64,
-}
-
-impl CounterMudah {
-    fn baru() -> Self { CounterMudah { nilai: AtomicU64::new(0) } }
-    fn tambah(&self) { self.nilai.fetch_add(1, Ordering::Relaxed); }
-    fn baca(&self)   -> u64 { self.nilai.load(Ordering::Relaxed) }
-}
-
-// ─── Versi 2: Sharded Counter (kurangkan contention) ─────────
-
-// Setiap core/thread ada "shard" sendiri
-// Tambah ke shard tempatan → tiada contention!
-// Baca → jumlah semua shards
-
-const BILANGAN_SHARD: usize = 8;
-
-#[repr(align(64))] // Elak false sharing!
-struct Shard {
-    nilai: AtomicU64,
-}
-
-struct CounterShard {
-    shards: Vec<Shard>,
-}
-
-impl CounterShard {
-    fn baru() -> Self {
-        CounterShard {
-            shards: (0..BILANGAN_SHARD)
-                .map(|_| Shard { nilai: AtomicU64::new(0) })
-                .collect(),
-        }
-    }
-
-    fn tambah(&self, thread_id: usize) {
-        let shard_idx = thread_id % BILANGAN_SHARD;
-        self.shards[shard_idx].nilai.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn baca(&self) -> u64 {
-        self.shards.iter()
-            .map(|s| s.nilai.load(Ordering::Relaxed))
-            .sum()
-    }
-}
-
-// ─── Versi 3: Padded Counter (elak false sharing sepenuhnya) ──
-
-struct CounterPadded {
-    shards: Vec<ShardPadded>,
-}
-
-#[repr(C)]
-struct ShardPadded {
-    nilai: AtomicU64,
-    _pad:  [u8; 56], // total = 64 bytes (satu cache line)
-}
-
-impl ShardPadded {
-    fn baru() -> Self {
-        ShardPadded { nilai: AtomicU64::new(0), _pad: [0; 56] }
-    }
-}
-
-impl CounterPadded {
-    fn baru(n_shard: usize) -> Self {
-        CounterPadded {
-            shards: (0..n_shard).map(|_| ShardPadded::baru()).collect()
-        }
-    }
-
-    fn tambah(&self, thread_id: usize) {
-        let idx = thread_id % self.shards.len();
-        self.shards[idx].nilai.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn baca(&self) -> u64 {
-        self.shards.iter()
-            .map(|s| s.nilai.load(Ordering::SeqCst))
-            .sum()
-    }
-}
-
-// ─── Benchmark ────────────────────────────────────────────────
-
-fn benchmark<F: Fn(usize) + Send + Sync + 'static>(
-    nama: &str,
-    fungsi: Arc<F>,
-    n_thread: usize,
-    iterasi: u64,
-) -> Duration {
-    let handles: Vec<_> = (0..n_thread)
-        .map(|id| {
-            let f = Arc::clone(&fungsi);
-            thread::spawn(move || {
-                for _ in 0..iterasi {
-                    f(id);
-                }
-            })
-        })
-        .collect();
-
-    let mula = Instant::now();
-    for h in handles { h.join().unwrap(); }
-    let masa = mula.elapsed();
-
-    println!("{:<20} {:>8}ms  ({} threads × {} ops)",
-        nama, masa.as_millis(), n_thread, iterasi);
-
-    masa
+    d: u64,
 }
 
 fn main() {
-    let n_thread = 4;
-    let iterasi = 1_000_000u64;
-
-    println!("Benchmark Counter ({} threads, {} iterasi each)\n",
-             n_thread, iterasi);
-    println!("{:-<60}", "");
-
-    // Versi 1: Counter mudah
-    let counter1 = Arc::new(CounterMudah::baru());
-    let c1 = Arc::clone(&counter1);
-    benchmark("CounterMudah", Arc::new(move |_| c1.tambah()), n_thread, iterasi);
-    println!("  Nilai: {}", counter1.baca());
-
-    // Versi 2: Sharded
-    let counter2 = Arc::new(CounterShard::baru());
-    let c2 = Arc::clone(&counter2);
-    benchmark("CounterShard", Arc::new(move |id| c2.tambah(id)), n_thread, iterasi);
-    println!("  Nilai: {}", counter2.baca());
-
-    // Versi 3: Padded
-    let counter3 = Arc::new(CounterPadded::baru(n_thread));
-    let c3 = Arc::clone(&counter3);
-    benchmark("CounterPadded", Arc::new(move |id| c3.tambah(id)), n_thread, iterasi);
-    println!("  Nilai: {}", counter3.baca());
-
-    println!("{:-<60}", "");
-    println!("\nSaiz struct:");
-    println!("  AtomicU64:           {} bytes", std::mem::size_of::<AtomicU64>());
-    println!("  Shard (no pad):      {} bytes", std::mem::size_of::<Shard>());
-    println!("  ShardPadded:         {} bytes", std::mem::size_of::<ShardPadded>());
-    println!("  align ShardPadded:   {} bytes", std::mem::align_of::<ShardPadded>());
-
-    // ─── Demo Atomic Operations ───────────────────────────────
-
-    println!("\n=== Atomic Operations Demo ===\n");
-
-    let nilai = AtomicU64::new(100);
-
-    println!("Asal:           {}", nilai.load(Ordering::Relaxed));
-
-    println!("fetch_add(10):  {} → {}",
-        nilai.fetch_add(10, Ordering::Relaxed),
-        nilai.load(Ordering::Relaxed));
-
-    println!("fetch_sub(5):   {} → {}",
-        nilai.fetch_sub(5, Ordering::Relaxed),
-        nilai.load(Ordering::Relaxed));
-
-    println!("fetch_max(200): {} → {}",
-        nilai.fetch_max(200, Ordering::Relaxed),
-        nilai.load(Ordering::Relaxed));
-
-    println!("fetch_min(150): {} → {}",
-        nilai.fetch_min(150, Ordering::Relaxed),
-        nilai.load(Ordering::Relaxed));
-
-    // CAS pattern
-    let semasa = nilai.load(Ordering::Relaxed);
-    match nilai.compare_exchange(semasa, semasa * 2, Ordering::AcqRel, Ordering::Acquire) {
-        Ok(lama)  => println!("CAS berjaya: {} → {}", lama, nilai.load(Ordering::Relaxed)),
-        Err(sebenar) => println!("CAS gagal, nilai: {}", sebenar),
-    }
-
-    println!("\n=== Cache-Friendly vs Unfriendly ===\n");
-
-    let n = 1_000_000usize;
-    let data: Vec<i64> = (0..n as i64).collect();
-
-    // Sequential access — cache friendly
-    let mula = Instant::now();
-    let jumlah: i64 = data.iter().sum();
-    println!("Sequential sum:  {}ms ({})",
-        mula.elapsed().as_micros(), jumlah);
-
-    // Random access — cache unfriendly
-    let mut indices: Vec<usize> = (0..n).collect();
-    // Fisher-Yates shuffle
-    for i in (1..n).rev() {
-        let j = i / 2; // simplified, not truly random
-        indices.swap(i, j);
-    }
-
-    let mula = Instant::now();
-    let jumlah2: i64 = indices.iter().map(|&i| data[i]).sum();
-    println!("Random access:   {}ms ({})",
-        mula.elapsed().as_micros(), jumlah2);
+    let x = Biasa { a: 1, b: 2, c: 3, d: 4 };
+    let y = GayaC { a: 1, b: 2, c: 3, d: 4 };
+    println!("{} {}", size_of::<Biasa>(), size_of::<GayaC>());
+    println!("{}", x.a as u64 + x.b as u64 + x.c as u64 + x.d + y.a as u64 + y.b as u64 + y.c as u64 + y.d);
 }
 ```
+
+```text
+16 24
+20
+```
+
+Jadi anda tidak perlu menyusun medan "daripada besar ke kecil" dengan tangan, kecuali dengan `repr(C)`. Butirannya ada di [Struct & Enum](struct_enum.md#-di-bawah-tabir-susun-atur-struct-enum-dan-niche).
+
+| Atribut | Kesan |
+|---|---|
+| tiada | compiler menyusun; paling padat yang ia boleh |
+| `#[repr(C)]` | susunan anda; untuk FFI |
+| `#[repr(align(64))]` | bermula di sempadan 64, dan saiznya gandaan 64 |
+| `#[repr(packed)]` | tiada padding; `&medan` mungkin ditolak ([Ralat 5](#ralat-5-rujukan-ke-dalam-struct-packed)) |
 
 ---
 
-## 🧠 Brain Teaser B
+## B5: Pilih yang Mana? 🧭
 
-Mengapa versi B lebih lambat dari versi A walaupun kedua-dua buat operasi yang sama?
+| Keperluan | Pilih |
+|---|---|
+| Jumlah akhir sahaja | kira tempatan, gabungkan melalui `join` ([scope](multithreading.md#pinjam-sahaja-threadscope)) |
+| Jumlah semasa, dikemas kini jarang | satu atomic `Relaxed` |
+| Jumlah semasa, dikemas kini berjuta kali | tempatan, hantar sekelompok kepada satu atomic |
+| Seperti di atas, tetapi jumlah semasa tidak boleh ketinggalan | satu slot bagi setiap thread, setiap satu dengan baris sendiri |
+| Dua nilai yang mesti sepadan | `Mutex` |
+| Banyak dibaca, jarang ditulis | atomic biasa sudah laju; untuk data besar, `RwLock<Arc<T>>` (lihat di bawah) |
 
-```rust
-use std::sync::{Arc, Mutex};
-use std::thread;
+`RwLock<Arc<T>>` tidak percuma seperti baris 6 dalam jadual B2. `read()` dan `Arc::clone` masing-masing **menulis** satu kiraan yang dikongsi, jadi pembaca pun berebut cache line. Sekali bagi setiap permintaan web, itu tidak terasa. Dalam gelung yang panas, klon `Arc` sekali di luar gelung.
 
-// Versi A
-fn versi_a() {
-    let counter = Arc::new([
-        AtomicU64::new(0), // index 0
-        AtomicU64::new(0), // index 1
-        AtomicU64::new(0), // index 2
-        AtomicU64::new(0), // index 3
-    ]);
+Satu `fetch_add` mengambil kira-kira 9 hingga 170 ns. Satu query pangkalan data biasanya mengambil ratusan ribu hingga berjuta ns. Jika kaunter itu dipanggil sekali bagi setiap permintaan web, semua dalam jadual ini cukup laju. Bahagian B hanya untuk gelung yang panas.
 
-    let handles: Vec<_> = (0..4).map(|i| {
-        let c = Arc::clone(&counter);
-        thread::spawn(move || {
-            for _ in 0..1_000_000 {
-                c[i].fetch_add(1, Ordering::Relaxed); // thread i guna index i
-            }
-        })
-    }).collect();
+---
 
-    for h in handles { h.join().unwrap(); }
+# 🔬 Di Bawah Tabir
+
+Kod mesin yang dihasilkan oleh compiler untuk `AtomicU64`:
+
+| Operasi | x86-64 | ARM 64-bit |
+|---|---|---|
+| `load(Relaxed)` | `mov` | `ldr` |
+| `load(Acquire)` | `mov` | `ldar` |
+| `load(SeqCst)` | `mov` | `ldar` |
+| `store(Relaxed)` | `mov` | `str` |
+| `store(Release)` | `mov` | `stlr` |
+| `store(SeqCst)` | **`xchg`** | `stlr` |
+| `fetch_add(1)`, semua | `lock inc`, atau `lock xadd` jika nilai lama digunakan | panggilan berbeza mengikut ordering |
+
+**x86 sudah ketat.** `Relaxed` dan `Acquire` menghasilkan arahan yang **sama**. Sebab itu ujian pada PC anda jarang menangkap `Relaxed` yang salah, dan sebab itu kod yang sama mungkin rosak apabila anda memindahkannya ke pelayan ARM. x86 pun bukan jaminan: compiler bebas menukar susunan operasi `Relaxed` pada mana-mana CPU.
+
+**`xchg` dan `lock`** menunggu *store buffer* dikosongkan. Itulah 8 ns dalam jadual A3, dan itulah yang menghalang keputusan `true` yang mustahil tadi.
+
+**Kenapa satu `fetch_add` 17 kali lebih mahal daripada tambah biasa**, walaupun seorang diri? Atas sebab yang sama. Apabila ada teras lain, tambah pula masa untuk mengambil baris itu daripada mereka.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: Mencetak Atomic dengan `{}`
+
+```rust,compile_fail,E0277
+use std::sync::atomic::AtomicU32;
+
+fn main() {
+    let jumlah = AtomicU32::new(5);
+    println!("{jumlah}");
+}
+```
+
+```text
+error[E0277]: `Atomic<u32>` doesn't implement `std::fmt::Display`
+ --> src/main.rs:5:15
+  |
+5 |     println!("{jumlah}");
+  |               ^^^^^^^^ `Atomic<u32>` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `Atomic<u32>`
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+```
+
+**Baca:** untuk mencetak, ia perlu membaca. Untuk membaca, ia perlu tahu ordering yang mana. `Display` tidak mahu meneka.
+
+**Betulkan:** `jumlah.load(Relaxed)`. (`{jumlah:?}` berfungsi, dan membaca dengan `Relaxed`.)
+
+## Ralat 2: `+=` pada Atomic
+
+```rust,compile_fail,E0368
+use std::sync::atomic::AtomicU32;
+
+fn main() {
+    let jumlah = AtomicU32::new(5);
+    jumlah += 1;
+}
+```
+
+```text
+error[E0368]: binary assignment operation `+=` cannot be applied to type `Atomic<u32>`
+   --> src/main.rs:5:5
+    |
+  5 |     jumlah += 1;
+    |     ------^^^^^
+    |     |
+    |     cannot use `+=` on type `Atomic<u32>`
+```
+
+**Betulkan:** `jumlah.fetch_add(1, Relaxed);`. Jangan "betulkan" dengan `store(load() + 1)`: ia compile, dan kehilangan tambahan orang lain.
+
+## Ralat 3: `Release` pada `load`
+
+```rust,compile_fail
+use std::sync::atomic::{AtomicBool, Ordering};
+
+fn main() {
+    let sedia = AtomicBool::new(true);
+    println!("{}", sedia.load(Ordering::Release));
+}
+```
+
+```text
+error: atomic loads cannot have `Release` or `AcqRel` ordering
+ --> src/main.rs:5:31
+  |
+5 |     println!("{}", sedia.load(Ordering::Release));
+  |                               ^^^^^^^^^^^^^^^^^
+  |
+  = help: consider using ordering modes `Acquire`, `SeqCst` or `Relaxed`
+  = note: `#[deny(invalid_atomic_ordering)]` on by default
+```
+
+**Baca:** ini lint, tetapi ia menghentikan compile secara lalai. `load` tidak menulis apa-apa, jadi tiada apa yang boleh "dilepaskan".
+
+**Betulkan:** `Acquire` untuk membaca, `Release` untuk menulis. Jika ordering itu datang daripada pemboleh ubah, lint tidak nampak, dan program panic semasa berjalan.
+
+## Ralat 4: `derive(Clone)` pada Struct yang Ada Atomic
+
+```rust,compile_fail,E0277
+use std::sync::atomic::AtomicU64;
+
+#[derive(Clone)]
+struct Metrik {
+    jumlah: AtomicU64,
 }
 
-// Versi B — sama logic, sedikit berbeza
-fn versi_b() {
-    #[repr(C)]
-    struct Counters {
-        a: AtomicU64,
-        b: AtomicU64,
-        c: AtomicU64,
-        d: AtomicU64,
+fn main() {
+    let a = Metrik { jumlah: AtomicU64::new(1) };
+    let b = a.clone();
+    println!("{:?} {:?}", a.jumlah, b.jumlah);
+}
+```
+
+```text
+error[E0277]: the trait bound `Atomic<u64>: Clone` is not satisfied
+ --> src/main.rs:5:5
+  |
+3 | #[derive(Clone)]
+  |          ----- in this derive macro expansion
+4 | struct Metrik {
+5 |     jumlah: AtomicU64,
+  |     ^^^^^^^^^^^^^^^^^ the trait `Clone` is not implemented for `Atomic<u64>`
+```
+
+**Baca:** apa maksud "salin kaunter"? Satu kaunter dengan dua nama, atau dua kaunter? Rust tidak tahu.
+
+**Betulkan:** satu kaunter, banyak pemegang: `Arc<Metrik>`, dan `Arc::clone`. Dua kaunter: tulis `impl Clone` sendiri, dengan `load`.
+
+## Ralat 5: Rujukan ke Dalam Struct `packed`
+
+```rust,compile_fail,E0793
+#[repr(C, packed)]
+struct Pengepala {
+    jenis: u8,
+    panjang: u32,
+}
+
+fn main() {
+    let p = Pengepala { jenis: 1, panjang: 500 };
+    println!("{} {}", p.jenis, p.panjang);
+}
+```
+
+```text
+error[E0793]: reference to field of packed struct is unaligned
+ --> src/main.rs:9:32
+  |
+9 |     println!("{} {}", p.jenis, p.panjang);
+  |                                ^^^^^^^^^
+  |
+  = note: this struct is 1-byte aligned, but the type of this field may require higher alignment
+  = note: creating a misaligned reference is undefined behavior (even if that reference is never dereferenced)
+```
+
+**Baca:** `println!` mengambil `&p.panjang`. Tanpa padding, `panjang` bermula 1 bait selepas permulaan struct, jadi tiada jaminan alamatnya boleh dibahagi 4. `&u32` yang tidak sejajar ialah *undefined behavior*.
+
+**Betulkan:** salin dahulu: `{ p.panjang }`. Lebih baik lagi, baca bait dengan `u32::from_le_bytes` dan simpan dalam struct biasa.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Maka… |
+|---|---|
+| …saya menulis `const ID: AtomicU32` dan bukan `static`? | Setiap kegunaan mendapat **salinan baharu**. `ID.fetch_add(1, …)` dua kali memberi `1` dan `1`. Compiler hanya memberi amaran. |
+| …kaunter melimpah? | Ia berpusing ke 0 tanpa panic, walaupun dalam debug. |
+| …saya guna `Relaxed` untuk "data sudah sedia"? | Berfungsi pada PC anda, dan mungkin rosak selepas naik taraf compiler atau pindah ke ARM. |
+| …saya tambah `align(64)` pada semua struct? | Membazir memori, jadi lebih sedikit data muat dalam cache. Hanya untuk medan yang **ditulis** oleh thread berbeza. |
+| …dua thread hanya **membaca** cache line yang sama? | Tiada masalah. |
+| …saya mengukur dalam build debug? | Kos tambahan debug menyembunyikan bezanya. Guna `--release`. |
+
+---
+
+# 🏗️ Makmal: Kaunter yang Makin Perlahan
+
+Lapan pekerja melayan permintaan dan mencatat setiap satu. Satu papan pemuka menunggu mereka siap, kemudian melaporkan jumlahnya. Ada **dua** bug yang tidak berkaitan:
+
+1. Mencatat mengambil lebih banyak masa daripada kerja itu sendiri.
+2. Papan pemuka boleh melaporkan angka yang salah. Pada PC anda, ia mungkin tidak pernah berlaku.
+
+## Kod Permulaan
+
+`cargo new kaunter`, kemudian `src/main.rs`:
+
+```rust
+//! Berapa permintaan sudah dilayan? Lapan pekerja mencatat, satu papan pemuka melapor.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::thread;
+use std::time::Instant;
+
+const PEKERJA: usize = 8;
+const SETIAP: u64 = if cfg!(miri) { 3 } else { 1_000_000 }; // Miri perlahan
+
+struct Metrik {
+    jumlah: AtomicU64,
+    siap: AtomicUsize, // berapa pekerja sudah habis
+}
+
+impl Metrik {
+    fn baharu() -> Self {
+        Metrik { jumlah: AtomicU64::new(0), siap: AtomicUsize::new(0) }
     }
 
-    let counter = Arc::new(Counters {
-        a: AtomicU64::new(0),
-        b: AtomicU64::new(0),
-        c: AtomicU64::new(0),
-        d: AtomicU64::new(0),
+    fn catat(&self, _pekerja: usize, n: u64) {
+        self.jumlah.fetch_add(n, Relaxed);
+    }
+
+    fn jumlah(&self) -> u64 {
+        self.jumlah.load(Relaxed)
+    }
+}
+
+fn main() {
+    let metrik = &Metrik::baharu();
+    let mula = Instant::now();
+
+    thread::scope(|s| {
+        for pekerja in 0..PEKERJA {
+            s.spawn(move || {
+                for _ in 0..SETIAP {
+                    std::hint::black_box(pekerja); // kerja sebenar di sini
+                    metrik.catat(pekerja, 1);
+                }
+                metrik.siap.fetch_add(1, Relaxed);
+            });
+        }
+
+        // Papan pemuka: tunggu semua siap, kemudian lapor. Ia tidak memanggil join.
+        s.spawn(move || {
+            while metrik.siap.load(Relaxed) < PEKERJA {
+                thread::yield_now();
+            }
+            println!("{} permintaan", metrik.jumlah());
+        });
     });
-
-    let (c1, c2, c3, c4) = (
-        Arc::clone(&counter), Arc::clone(&counter),
-        Arc::clone(&counter), Arc::clone(&counter)
-    );
-
-    let handles = vec![
-        thread::spawn(move || { for _ in 0..1_000_000 { c1.a.fetch_add(1, Ordering::Relaxed); } }),
-        thread::spawn(move || { for _ in 0..1_000_000 { c2.b.fetch_add(1, Ordering::Relaxed); } }),
-        thread::spawn(move || { for _ in 0..1_000_000 { c3.c.fetch_add(1, Ordering::Relaxed); } }),
-        thread::spawn(move || { for _ in 0..1_000_000 { c4.d.fetch_add(1, Ordering::Relaxed); } }),
-    ];
-
-    for h in handles { h.join().unwrap(); }
+    eprintln!("{:.1} ms", mula.elapsed().as_secs_f64() * 1000.0);
 }
 ```
+
+Jalankan **dengan `--release`**:
+
+```bash
+cargo run --release
+```
+
+```text
+8000000 permintaan
+```
+
+Masa dicetak ke stderr. Pada PC kami: kira-kira 180 ms.
+
+## Langkah 1: Satu Slot Bagi Setiap Pekerja
+
+Tukar `jumlah` kepada `slot: [AtomicU64; PEKERJA]`. `catat` menambah pada slot pekerja itu, dan `jumlah()` menjumlahkan semuanya. Tiada lagi dua pekerja yang menulis kaunter yang sama.
+
+Ramalkan masanya dahulu. Kemudian ukur beberapa kali.
+
+## Langkah 2: Jarakkan
+
+Berikan setiap slot cache line sendiri. Ukur semula.
+
+## Langkah 3: Berhenti Berkongsi
+
+Dalam pekerja, kira dalam satu `u64` tempatan, dan panggil `catat` sekali bagi setiap 1024 permintaan. Jangan lupa baki yang terakhir.
+
+Sekarang buang semua slot, dan kembali kepada **satu** `AtomicU64`. Ukur sekali lagi.
+
+## Langkah 4: Papan Pemuka
+
+Lihat `siap`. Pekerja menulisnya, dan papan pemuka membacanya untuk memutuskan bahawa `jumlah` sudah lengkap. Itu bendera "data sudah sedia".
+
+Jika anda ada nightly, jalankan kod permulaan dengan Miri:
+
+```bash
+MIRIFLAGS="-Zmiri-many-seeds=0..32" cargo +nightly miri run
+```
+
+(PowerShell: `$env:MIRIFLAGS="-Zmiri-many-seeds=0..32"` dahulu, kemudian `cargo +nightly miri run`.)
+
+`SETIAP` menjadi 3 di bawah Miri, jadi jawapan yang betul ialah 24. Kami mendapat 0, 5, 7, 8… dan hanya dua kali 24. Baiki dengan menukar dua perkataan (dan baris `use`).
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1: slot</summary>
 
-**False Sharing!**
+`Default::default()` membina `[AtomicU64; 8]`. Untuk Langkah 2, bungkus dalam struct dengan `#[repr(align(128))]` dan `#[derive(Default)]`.
+</details>
 
-Dalam Versi B, `a`, `b`, `c`, `d` adalah dalam `struct Counters` dengan `#[repr(C)]`. Mereka berada dalam memori bersebelahan:
+<details>
+<summary>💡 Petunjuk 2: kelompok</summary>
 
-```
-Memori: [a: 8 bytes][b: 8 bytes][c: 8 bytes][d: 8 bytes]
-         <────────── satu cache line (64 bytes) ──────────>
-```
+`catat(pekerja, n)` sudah menerima `n`. Selepas gelung, masih ada kiraan yang belum dihantar, jika jumlahnya bukan gandaan 1024.
+</details>
 
-Walaupun setiap thread hanya touch field sendiri, **semua dalam cache line yang sama**! Apabila thread 1 menulis `a`, cache line tersebut "dirty" dalam CPU thread 1. CPU thread 2 perlu "invalidate" cache line dan ambil semula dari shared cache untuk tulis `b`. Ini berulang-ulang → CACHE CONTENTION!
+<details>
+<summary>💡 Petunjuk 3: papan pemuka</summary>
 
-**Versi A** menggunakan array `[AtomicU64; 4]` — sama masalah! Array juga bersebelahan dalam memori.
+Yang **menulis** bendera memerlukan `Release`. Yang **membaca** bendera memerlukan `Acquire`. `jumlah` sendiri boleh kekal `Relaxed`.
+</details>
 
-**Penyelesaian:**
-```rust
-#[repr(align(64))]  // Setiap counter pada cache line sendiri!
-struct PaddedCounter(AtomicU64);
+<details>
+<summary>✅ Penyelesaian</summary>
 
-struct Counters {
-    a: PaddedCounter,  // cache line 1
-    b: PaddedCounter,  // cache line 2
-    c: PaddedCounter,  // cache line 3
-    d: PaddedCounter,  // cache line 4
+**Langkah 1:**
+
+```rust,ignore
+struct Metrik {
+    slot: [AtomicU64; PEKERJA],
+    siap: AtomicUsize, // berapa pekerja sudah habis
+}
+
+impl Metrik {
+    fn baharu() -> Self {
+        Metrik { slot: Default::default(), siap: AtomicUsize::new(0) }
+    }
+
+    fn catat(&self, pekerja: usize, n: u64) {
+        self.slot[pekerja].fetch_add(n, Relaxed);
+    }
+
+    fn jumlah(&self) -> u64 {
+        self.slot.iter().map(|s| s.load(Relaxed)).sum()
+    }
 }
 ```
 
-Atau guna padding manual:
+**Langkah 2:**
+
+```rust,ignore
+#[derive(Default)]
+#[repr(align(128))] // satu slot, satu blok sendiri
+struct Slot(AtomicU64);
+
+struct Metrik {
+    slot: [Slot; PEKERJA],
+    siap: AtomicUsize, // berapa pekerja sudah habis
+}
+
+impl Metrik {
+    fn baharu() -> Self {
+        Metrik { slot: Default::default(), siap: AtomicUsize::new(0) }
+    }
+
+    fn catat(&self, pekerja: usize, n: u64) {
+        self.slot[pekerja].0.fetch_add(n, Relaxed);
+    }
+
+    fn jumlah(&self) -> u64 {
+        self.slot.iter().map(|s| s.0.load(Relaxed)).sum()
+    }
+}
+```
+
+**Langkah 3 dan 4**, program penuh:
+
 ```rust
-#[repr(C)]
-struct Counters {
-    a: AtomicU64,
-    _pad_a: [u8; 56],  // 8 + 56 = 64 bytes (satu cache line)
-    b: AtomicU64,
-    _pad_b: [u8; 56],
-    // ...
+//! Berapa permintaan sudah dilayan? Lapan pekerja mencatat, satu papan pemuka melapor.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
+use std::thread;
+use std::time::Instant;
+
+const PEKERJA: usize = 8;
+const SETIAP: u64 = if cfg!(miri) { 3 } else { 1_000_000 }; // Miri perlahan
+const KELOMPOK: u64 = if cfg!(miri) { 2 } else { 1024 };
+
+struct Metrik {
+    jumlah: AtomicU64,
+    siap: AtomicUsize, // berapa pekerja sudah habis
+}
+
+impl Metrik {
+    fn baharu() -> Self {
+        Metrik { jumlah: AtomicU64::new(0), siap: AtomicUsize::new(0) }
+    }
+
+    fn catat(&self, _pekerja: usize, n: u64) {
+        self.jumlah.fetch_add(n, Relaxed);
+    }
+
+    fn jumlah(&self) -> u64 {
+        self.jumlah.load(Relaxed)
+    }
+}
+
+fn main() {
+    let metrik = &Metrik::baharu();
+    let mula = Instant::now();
+
+    thread::scope(|s| {
+        for pekerja in 0..PEKERJA {
+            s.spawn(move || {
+                let mut belum_dicatat = 0;
+                for _ in 0..SETIAP {
+                    std::hint::black_box(pekerja); // kerja sebenar di sini
+                    belum_dicatat += 1;
+                    if belum_dicatat == KELOMPOK {
+                        metrik.catat(pekerja, belum_dicatat);
+                        belum_dicatat = 0;
+                    }
+                }
+                metrik.catat(pekerja, belum_dicatat); // baki terakhir
+                metrik.siap.fetch_add(1, Release);
+            });
+        }
+
+        // Papan pemuka: tunggu semua siap, kemudian lapor. Ia tidak memanggil join.
+        s.spawn(move || {
+            while metrik.siap.load(Acquire) < PEKERJA {
+                thread::yield_now();
+            }
+            println!("{} permintaan", metrik.jumlah());
+        });
+    });
+    eprintln!("{:.1} ms", mula.elapsed().as_secs_f64() * 1000.0);
 }
 ```
 </details>
 
----
+## Apa yang Anda Patut Lihat
 
-# 📋 Rujukan Pantas — Atomic & Cache Cheat Sheet
+Median 9 larian, `-O`:
 
-## Atomic Types
+| Langkah | Masa | Kenapa |
+|---|---|---|
+| Permulaan: satu atomic | 184 ms | lapan teras berebut satu baris |
+| 1: satu slot setiap pekerja | 129 ms (96 hingga 175) | masih berebut satu atau dua baris |
+| 2: slot dijarakkan | 13 ms | setiap teras memegang barisnya sendiri |
+| 3: kelompok 1024, **satu** atomic | 1.6 ms | baris itu disentuh 1024 kali lebih jarang |
 
-```rust
-AtomicBool     → bool
-AtomicI8/16/32/64/Isize  → signed integers
-AtomicU8/16/32/64/Usize  → unsigned integers
-AtomicPtr<T>   → *mut T
+Langkah 2 ialah helah yang terkenal. Langkah 3 mengalahkannya dengan **satu** atomic: tiada slot, tiada padding. **Kurangkan perkongsian dahulu, baru fikirkan cache line.** Inilah juga sebabnya [mengunci sekali di hujung](multithreading.md#bab-5-mutex--thread-safe-mutability-) menang.
 
-// Buat
-let a = AtomicU64::new(0);
-static A: AtomicU64 = AtomicU64::new(0);
-```
+Harganya:
 
-## Atomic Operations
+- Jumlah semasa boleh ketinggalan sehingga 1023 bagi setiap pekerja.
+- Jika pekerja panic, kiraan yang belum dihantar hilang.
 
-```rust
-a.load(ord)                           // baca nilai
-a.store(val, ord)                     // tulis nilai
-a.swap(val, ord)                      // tukar, return lama
-a.compare_exchange(cur, new, s, f)    // CAS — return Ok(lama)/Err(sebenar)
-a.compare_exchange_weak(...)          // CAS weak (boleh fail spuriously, laju)
+**Kenapa satu `Acquire` cukup untuk lapan pekerja?** Setiap `fetch_add` menyambung rantai yang sebelumnya. Apabila papan pemuka membaca 8, ia membaca hujung rantai yang mengandungi lapan `Release`. Jika setiap pekerja menggunakan `store` biasa, rantai itu putus.
 
-// Integer operations (return nilai LAMA)
-a.fetch_add(n, ord)
-a.fetch_sub(n, ord)
-a.fetch_max(n, ord)
-a.fetch_min(n, ord)
-a.fetch_and(n, ord)  // bitwise
-a.fetch_or(n, ord)
-a.fetch_xor(n, ord)
-```
+## 🏆 Cabaran
 
-## Memory Ordering
-
-```rust
-Ordering::Relaxed  // hanya atomicity, tiada ordering
-Ordering::Acquire  // guna untuk load/read (synchronize dengan Release)
-Ordering::Release  // guna untuk store/write (synchronize dengan Acquire)
-Ordering::AcqRel   // guna untuk read-modify-write (fetch_add, CAS)
-Ordering::SeqCst   // paling kuat, semua thread nampak order yang sama
-
-// Panduan cepat:
-// load  → Acquire (atau Relaxed kalau independent)
-// store → Release (atau Relaxed kalau independent)
-// CAS   → AcqRel success, Acquire failure
-// counter → Relaxed
-// tidak pasti → SeqCst
-```
-
-## Cache Concepts
-
-```
-Cache line = 64 bytes (biasa)
-L1 hit     = ~1-4 ns
-L1 miss    = ~100 ns (ke RAM)
-
-FALSE SHARING:
-  Berlaku bila dua thread tulis ke field berbeza
-  dalam struct yang sama cache line.
-  FIX: padding atau #[repr(align(64))]
-
-CACHE-FRIENDLY:
-  ✔ Sequential access (arrays, Vec)
-  ✔ Small structs
-  ✔ SoA untuk bulk operations
-  ✘ Linked lists (random memory access)
-  ✘ Large structs dengan random field access
-```
-
-## Code Patterns
-
-```rust
-// Satu kali inisialisasi
-static INISIALISASI: std::sync::Once = std::sync::Once::new();
-INISIALISASI.call_once(|| { /* setup */ });
-
-// Atau OnceLock (Rust 1.70+)
-static DATA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-DATA.get_or_init(|| "setup".to_string());
-
-// Sharded counter (kurangkan contention)
-struct ShardedCounter {
-    shards: Vec<ShardedPadded>,
-}
-
-// Padded struct
-#[repr(align(64))]
-struct Padded<T>(T);
-```
+1. Cuba `KELOMPOK` 1, 16, 256 dan 65536. Di mana faedahnya berhenti? Berapa ketinggalan jumlah semasa pada setiap satu?
+2. Buat satu pekerja panic di tengah gelung. Apa jadi kepada papan pemuka? Baiki dengan satu struct yang menaikkan `siap` dalam `Drop`.
+3. Tukar `siap` kepada `[AtomicBool; PEKERJA]`, satu bagi setiap pekerja. Ordering apa yang diperlukan sekarang?
+4. Buang `siap` sepenuhnya: pekerja memulangkan kiraannya, dan `main` memanggil `join`. Berapa banyak atomic yang tinggal?
+5. Buat papan pemuka mencetak jumlah semasa setiap 10 ms.
 
 ---
 
-## 🏆 Cabaran Akhir
+# ✅ Semak Kefahaman
 
-Cuba implement salah satu:
+**1. Pilihan berganda.** Kaunter permintaan untuk halaman statistik. Ordering mana?
 
-1. **Lock-free Queue** — SPSC (Single Producer Single Consumer) queue menggunakan AtomicUsize untuk head/tail
-2. **RCU (Read-Copy-Update)** — optimistic read, atomic swap untuk update
-3. **Seqlock** — readers tiada lock, writer increment sequence counter
-4. **Cache-Oblivious Matrix Multiply** — susun data untuk minimumkan cache misses
-5. **Thread-local Counter** — counter per-thread yang digabung semasa baca (zero contention write!)
+- A) `SeqCst`, supaya selamat  B) `Relaxed`  C) `AcqRel`, kerana ia read-modify-write  D) Tiada; guna `Mutex`
+
+<details><summary>Jawapan</summary>
+
+**B.** Tiada memori lain bergantung pada kaunter itu. `fetch_add` tidak pernah kehilangan tambahan, walau apa pun orderingnya.
+</details>
+
+**2. Ramal output.**
+
+```rust,ignore
+let n = AtomicU32::new(5);
+let a = n.fetch_add(1, Relaxed);
+let b = n.swap(9, Relaxed);
+println!("{a} {b} {}", n.load(Relaxed));
+```
+
+<details><summary>Jawapan</summary>
+
+`5 6 9`. Kedua-duanya memulangkan nilai **lama**.
+</details>
+
+**3. Cari bug.** Penulis: `DATA.store(x, Relaxed); SEDIA.store(true, Release);`. Pembaca: `if SEDIA.load(Relaxed) { guna(DATA.load(Relaxed)) }`.
+
+<details><summary>Jawapan</summary>
+
+Separuh pasangan. Pembaca memerlukan `SEDIA.load(Acquire)`. Dengan `Relaxed`, `Release` penulis tidak berpasangan dengan apa-apa.
+</details>
+
+**4. Betulkan.** `struct Pelayan { diterima: AtomicU64, dihantar: AtomicU64 }`. Satu thread menerima, satu thread menghantar, berjuta kali sesaat. Profil menunjukkan kedua-dua `fetch_add` sangat mahal.
+
+<details><summary>Jawapan</summary>
+
+False sharing: dua medan, satu cache line, dua penulis. Bungkus setiap satu dalam struct `#[repr(align(128))]`, atau lebih baik, kira tempatan dan hantar sekelompok.
+</details>
+
+**5. Terangkan.** Kenapa ujian pada laptop Intel tidak dapat membuktikan ordering anda betul?
+
+<details><summary>Jawapan</summary>
+
+Pada x86, `load(Relaxed)` dan `load(Acquire)` menjadi arahan yang sama. CPU itu memberi lebih daripada yang anda minta. Miri dan [Loom](data_race_detection.md#bab-7-loom-cuba-semua-susunan-) menguji janji Rust, bukan janji CPU anda.
+</details>
+
+**6. Senario.** Rakan anda mahu menggantikan `Mutex<HashMap>` dalam API dengan peta *lock-free* tulisan sendiri, "kerana Mutex perlahan". API itu melayan 200 permintaan sesaat. Apa respons anda?
+
+<details><summary>Jawapan</summary>
+
+Tanya ukurannya dahulu. 200 kali sesaat, walaupun setiap kunci mengambil 1 µs, ialah 0.2 ms bagi setiap saat. Masanya hampir pasti di pangkalan data. Jika ukuran kemudian menunjukkan `Mutex` itu, cuba memendekkan masa ia dipegang, kemudian `RwLock`, kemudian crate yang sudah diuji. Menulis sendiri ialah pilihan terakhir.
+</details>
 
 ---
 
-*Atomic operations dan cache awareness adalah senjata untuk kod concurrent yang benar-benar laju.*
-*Faham hardware, tulis kod yang berfungsi bersama CPU, bukan menentangnya.* 🦀
+# 📌 Intipati
+
+- Atomic menjadikan **satu** operasi tidak boleh dibelah. Operasi yang mengubah memulangkan nilai lama (kecuali `store`).
+- Ordering ialah tentang memori **lain**. Kaunter: `Relaxed`. "Data sudah sedia": `Release` dan `Acquire`, sentiasa berpasangan.
+- Jika anda tidak pasti ordering yang mana, jawapannya `Mutex`.
+- x86 menyembunyikan ordering yang salah. "Berfungsi pada PC saya" bukan bukti.
+- Yang mahal bukan atomic, tetapi **menulis baris yang sama** dari beberapa teras. Membaca bersama adalah percuma.
+- Kurangkan perkongsian dahulu: kira tempatan, gabungkan sekelompok. Padding ialah langkah kedua.
+- Baca data mengikut susunannya dalam memori.
+
+# 🔗 Sambung Pengetahuan
+
+| Bab | Bila |
+|---|---|
+| [Async](async.md) | **Seterusnya:** beribu tugas yang menunggu, bukan mengira |
+| [Data Race](data_race_detection.md) | Race logik, Miri, Loom |
+| [Multithreading](multithreading.md) | `Mutex`, channel, berapa thread |
+| [Benchmarking](benchmarking.md) | Mengukur sebelum mengubah |
+| [Struct & Enum](struct_enum.md) | Susun atur, niche, padding |
+
+---
+
+# 📋 Rujukan Pantas: Atomic & Cache
+
+| Mahu | Tulis |
+|---|---|
+| kaunter global | `static N: AtomicU64 = AtomicU64::new(0);` |
+| tambah | `n.fetch_add(1, Relaxed)` |
+| baca | `n.load(Relaxed)` |
+| ubah dengan formula | `n.update(Relaxed, Relaxed, \|x\| x * 2)` |
+| ubah jika dibenarkan | `n.try_update(Relaxed, Relaxed, \|x\| x.checked_sub(1))` |
+| tuntut satu keadaan | `k.compare_exchange(LAMA, BAHARU, Acquire, Relaxed).is_ok()` |
+| umumkan data | `sedia.store(true, Release)` |
+| tunggu data | `sedia.load(Acquire)` |
+| ambil nilai dengan `&mut` atau pemilikan | `*n.get_mut()`, `n.into_inner()` (tiada ordering diperlukan) |
+| baris sendiri | `#[repr(align(64))] struct Slot(AtomicU64);` |
+| saiz dan alignment | `size_of::<T>()`, `align_of::<T>()` |
+
+---
+
+*Ali dan Siti kini menulis pada kertas masing-masing. Buku itu akhirnya berehat.* 🦀
