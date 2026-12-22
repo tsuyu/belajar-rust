@@ -4,1751 +4,996 @@
 > 🧭 **Rujukan**
 >
 > 🎯 **Guna halaman ini untuk:**
-> - cari setara Rust bagi construct PHP
+> - cari padanan Rust bagi fungsi, operator atau sintaks PHP
+> - nampak perbezaan kelakuan antara kedua-duanya sebelum ia menjadi pepijat
+> - cari crate yang menggantikan fungsi terbina dalam PHP
 >
 > 🔗 **Berkaitan:** [Rust Quick Reference](rust_quick_reference.md), [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md)
 <!-- meta:end -->
 
-> Berdasarkan topik dari: https://websitesetup.org/php-cheat-sheet/
-> Setiap construct PHP ditukar kepada Rust idiomatic.
+> Anda tahu nama fungsi PHP. Halaman ini memberi padanannya dalam Rust, dan **apa yang berbeza** antara kedua-duanya.
+>
+> - Lajur **Awas** kosong? Tiada perbezaan besar untuk kegunaan biasa.
+> - Mahu faham sebabnya? Ikut pautan ke bab. Halaman ini kamus, bukan pelajaran.
+> - Baru datang dari PHP? Mulakan dengan [Cara Berfikir Rust](thinking_in_rust_from_php.md).
+>
+> Contoh dijalankan pada PHP 8.3.22 dan rustc 1.100.1, edition 2024. "*Panic*" bermaksud program (atau *thread* itu) berhenti dengan mesej ralat.
 
-> 🧭 **Dua cheat sheet:** Halaman ini = **terjemahan PHP → Rust** (fungsi PHP mana, setara Rust apa). Untuk rujukan sintaks Rust tulen ikut topik, lihat [Rust Quick Reference](rust_quick_reference.md).
+**Lompat ke:** [Strings](#4-strings) · [Numbers](#5-numbers) · [Operators](#6-operators) · [Loops](#8-loops) · [Arrays](#9-arrays) · [Functions](#10-functions) · [Error Handling](#11-error-handling) · [OOP](#12-object-oriented-programming) · [File](#13-file-handling) · [Regex](#14-regular-expressions) · [Date](#15-date--time) · [Web](#25-web)
+
+---
+
+## Tujuh yang Paling Kerap Menipu
+
+Semua ini **nampak** sama. Jawapannya tidak.
+
+| Anda tulis | PHP memberi | Rust memberi |
+|---|---|---|
+| `7 / 2` | 3.5 | 3 |
+| `"42abc"` kepada integer | 42 | `Err` |
+| `"0"` kosong atau tidak? | `empty("0")` ialah `true` | `"0".is_empty()` ialah `false` |
+| elemen ke-6 bagi senarai satu elemen | `null` dan amaran | `v[5]` *panic*; `v.get(5)` memberi `None` |
+| gelung melalui map | ikut susunan masuk | `HashMap`: susunan rawak |
+| integer terbesar + 1 | menjadi `float`, senyap | *panic* (*debug*), berpusing (*release*) |
+| 31 Januari 2024 + 1 bulan | 2 Mac | 29 Februari (crate `chrono`) |
 
 ---
 
 ## 1. Basic Syntax
 
-### PHP
-```php
-<?php
-echo "Hello, World!";
-print "Hello again";
-
-// Single-line comment
-# Also single-line
-/* Multi-line
-   comment */
-```
-
-### Rust
-```rust
-fn main() {
-    print!("Hello, World!");    // echo / print: tiada baris baru
-    println!("With newline");   // echo "...\n"
-
-    // Single-line comment
-    /* Multi-line
-       comment */
-}
-```
-
-| PHP | Rust |
-|---|---|
-| `echo "..."`, `print "..."` | `print!("...")` |
-| `echo "...\n"` | `println!("...")` |
-| `<?php ... ?>` | `fn main() { ... }` |
-| `;` wajib | `;` wajib (kecuali last expression) |
-
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `echo $x;` `print $x;` | `print!("{x}");` | tiada baris baharu, kedua-duanya |
+| `echo "$x\n";` | `println!("{x}");` | |
+| `echo true;` | `print!("{}", true);` | PHP mencetak `1`, dan `false` tidak mencetak apa-apa. Rust mencetak `true` / `false` |
+| `// …` `# …` `/* … */` | `// …` `/* … */` | `#` dalam Rust memulakan [atribut](special_symbols.md#--dan-komen) |
+| `<?php … ?>` | `fn main() { … }` | |
+| `print_r($x)` `var_dump($x)` | `println!("{x:#?}");` `dbg!(&x);` | jenis itu perlu `#[derive(Debug)]` |
+| `die("…");` | `eprintln!("…"); std::process::exit(1);` | PHP mencetak ke *stdout* dan keluar dengan kod **0** (berjaya) |
+| `exit(1);` | `std::process::exit(1);` | `Drop` tidak berjalan: fail mungkin [tidak lengkap](drop_lifecycle.md#bab-10-bila-drop-tidak-berjalan-) |
+| `namespace App\Model;` `use App\Model\X;` | `mod model;` `use crate::model::X;` | |
+| `require 'util.php';` | `mod util;` | [Modules](modules_project_structure.md#bab-4-split-ke-fail-berbeza-) |
 
 ## 2. Variables & Data Types
 
-### PHP
 ```php
-$name    = "Alice";       // string
-$age     = 25;            // int
-$price   = 9.99;          // float
-$active  = true;          // bool
-$nothing = null;          // null
-
-// Weak typing — boleh tukar jenis
-$x = 5;
-$x = "now a string";
+<?php
+$nama = "Ali";
+$umur = 25;
+$umur = 26;
+echo "$nama, $umur\n";
 ```
 
-### Rust
 ```rust
-let name: &str  = "Alice";   // string slice (static)
-let name = String::from("Alice"); // owned String
-let age: i32    = 25;
-let price: f64  = 9.99;
-let active: bool = true;
-let nothing: Option<i32> = None;  // PHP null → Option<T>
-
-// Rust: strongly typed, immutable by default
-let mut x: i32 = 5;
-// x = "string";  ← TIDAK BOLEH — compile error
+fn main() {
+    let nama = "Ali"; // tidak boleh diubah
+    let mut umur = 25; // `mut`: boleh diubah
+    println!("{nama}, {umur}");
+    umur = 26;
+    println!("{nama}, {umur}");
+}
 ```
 
-### Type Casting
-
-#### PHP
-```php
-$x = (int)"42";
-$y = (float)"3.14";
-$z = (string)100;
-$b = (bool)1;
-```
-
-#### Rust
-```rust
-let x: i32 = "42".parse().unwrap();        // string → int
-let y: f64 = "3.14".parse().unwrap();      // string → float
-let z: String = 100.to_string();           // int → String
-let b: bool = 1 != 0;                      // int → bool
-let n: i64 = 3.14f64 as i64;              // float → int (truncate)
-```
+`let` tanpa `mut` tidak boleh diberi nilai baharu. [Asas Bahasa Rust](asas_bahasa.md)
 
 ### Data Types Comparison
 
-| PHP | Rust | Nota |
+| PHP | Rust | Awas |
 |---|---|---|
-| `int` | `i8/i16/i32/i64/u8/u16/u32/u64` | pilih saiz explicit |
-| `float` | `f32/f64` | default `f64` |
-| `string` | `&str` / `String` | `&str` = borrow, `String` = owned |
-| `bool` | `bool` | sama |
-| `null` | `Option<T>` | `None` = null, `Some(v)` = ada nilai |
-| `array` | `Vec<T>` / `HashMap<K,V>` | typed |
-| `object` | `struct` / `enum` | |
-| `mixed` | `enum` dengan variants | |
+| `int` | `i64` | PHP: melebihi had menjadi `float`, senyap. Rust: *panic* dalam *debug*, berpusing dalam *release*. [Nombor Besar](large_numbers.md#bab-2-empat-jawapan-apabila-tidak-muat-) |
+| `float` | `f64` | kedua-duanya tidak tepat untuk [wang](currency_handling_rust.md) |
+| `string` | `String`, `&str` | mesti UTF-8. Bait sebarang: `Vec<u8>`. [Strings](strings.md) |
+| `bool` | `bool` | syarat `if` mesti `bool`; tiada "truthy" |
+| `?int`, `null` | `Option<i64>`, `None` | [Null vs Rust](null_vs_rust.md) |
+| `array` (senarai) | `Vec<T>` | semua elemen satu jenis |
+| `array` (berkunci) | `HashMap<K, V>` | **susunan hilang.** Perlu tersusun? `BTreeMap`, atau `Vec<(K, V)>` |
+| `array` (rekod tetap) | `struct` | medan yang salah eja ditangkap semasa compile |
+| `int\|string`, `mixed` | `enum` dengan data | [Enum dengan Data](struct_enum.md#bab-5-enum-dengan-data-) |
+| `callable` | `impl Fn(i64) -> i64` | |
+| `void`, `never` | `()`, `!` | |
 
----
+### Type Casting
+
+| PHP | Rust | Awas |
+|---|---|---|
+| `(int)"42"` | `"42".parse::<i64>()` | PHP: `"42abc"` → 42, `"abc"` → 0. Rust: `Err` untuk kedua-duanya, dan untuk `" 42 "` |
+| `(float)"3.14"` | `"3.14".parse::<f64>()` | Rust menerima `"NaN"` dan `"inf"` |
+| `(int)3.99` | `3.99_f64 as i64` | kedua-duanya memotong: 3, dan `-3.99` → -3 |
+| `(string)$n` | `n.to_string()` | |
+| `(bool)$n` | `n != 0` | |
+| `(bool)$s` | `!s.is_empty()` | PHP: `"0"` ialah `false` |
+
+[Type Conversions](type_conversions.md) menerangkan bila `as` memotong nilai tanpa memberitahu anda.
 
 ## 3. Constants
 
-### PHP
-```php
-define('MAX_SIZE', 100);
-const VERSION = "1.0";
-
-echo MAX_SIZE;
-echo VERSION;
-```
-
-### Rust
-```rust
-const MAX_SIZE: u32 = 100;
-const VERSION: &str = "1.0";
-
-// Static (global mutable — avoid bila boleh)
-static GREETING: &str = "Hello";
-
-println!("{}", MAX_SIZE);
-println!("{}", VERSION);
-```
-
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `const MAX = 5;` `define('MAX', 5);` | `const MAX: i32 = 5;` | jenis wajib; nilai mesti diketahui semasa compile |
+| `class A { const X = 1; }` | `impl A { const X: i32 = 1; }` | dibaca sebagai `A::X` |
+| (tiada) | `static NAMA: &str = "…";` | satu alamat sepanjang program. **Bukan** pembolehubah global yang boleh diubah |
+| `global` yang diubah | `AtomicU64`, atau `Mutex` dalam `static` | [Interior Mutability](interior_mutability.md) |
+| nilai dikira semasa mula | `static X: LazyLock<T>` | dikira sekali, pada penggunaan pertama |
 
 ## 4. Strings
 
-### PHP
-```php
-$name = "World";
-echo "Hello $name";           // interpolation
-echo 'Hello ' . $name;       // concatenation
-echo strlen($name);           // length
-echo strtoupper($name);       // uppercase
-echo strtolower($name);       // lowercase
-echo str_replace("o","0",$name); // replace
-echo substr($name, 1, 3);    // substring
-echo strpos($name, "or");    // find position
-echo trim("  hello  ");      // trim
-echo str_repeat("ab", 3);    // "ababab"
-var_dump(str_contains($name, "or"));     // true
-var_dump(str_starts_with($name, "Wo"));  // true
-echo str_word_count($name);  // word count
-echo strrev($name);          // reverse
-echo sprintf("%05d", 42);    // format
-```
+`s` di bawah ialah `&str` atau `String`. Indeks dan panjang dikira dalam **bait**.
 
-### Rust
+| PHP | Rust | Awas |
+|---|---|---|
+| `strlen($s)` | `s.len()` | bait, bukan aksara: `"é"` ialah 2 |
+| `mb_strlen($s)` | `s.chars().count()` | |
+| `"Hai $nama"` | `format!("Hai {nama}")` | di dalam `{}` hanya nama; `{x.y}` ditolak |
+| `$a . $b` | `format!("{a}{b}")` | |
+| `$a .= $b` | `a.push_str(b)` | `a` mesti `mut String` |
+| `strtoupper($s)` `strtolower($s)` | `s.to_ascii_uppercase()` `s.to_ascii_lowercase()` | A–Z sahaja; `é` tidak berubah (PHP 8.2+) |
+| `mb_strtoupper($s)` `mb_strtolower($s)` | `s.to_uppercase()` `s.to_lowercase()` | semua huruf: `é` → `É` |
+| `"\n"` `"\t"` `"\\"` | sama | `"\$"` PHP menjadi `"$"`. `'…'` dalam Rust ialah **satu** aksara (`char`), bukan teks |
+| `ucfirst($s)` | [tulis sendiri](#ucfirst-dan-number_format) | |
+| `trim($s)` | `s.trim()` | Rust turut membuang ruang Unicode, contohnya *non-breaking space* |
+| `ltrim($s)` `rtrim($s)` | `s.trim_start()` `s.trim_end()` | ruang Unicode juga, seperti `trim` |
+| `trim($s, "/")` `ltrim($s, "0")` | `s.trim_matches('/')` `s.trim_start_matches('0')` | |
+| `str_replace("a", "b", $s)` | `s.replace("a", "b")` | |
+| `substr($s, 1, 3)` | `s.get(1..4)` | `Option`. PHP memendekkan julat yang terlebih; Rust memberi `None`. `None` juga jika memotong di tengah aksara seperti `é`. `&s[1..4]` pula *panic* |
+| `mb_substr($s, 1, 3)` | `s.chars().skip(1).take(3).collect::<String>()` | |
+| `strpos($s, $x)` `strrpos($s, $x)` | `s.find(x)` `s.rfind(x)` | `Some(0)` dan `None`, jadi pepijat `0 == false` tidak wujud |
+| `str_contains` `str_starts_with` `str_ends_with` | `s.contains(x)` `s.starts_with(x)` `s.ends_with(x)` | |
+| `explode(",", $s)` | `s.split(',').collect::<Vec<_>>()` | teks kosong memberi **satu** elemen kosong, bukan senarai kosong |
+| `explode("=", $s, 2)` | `s.splitn(2, '=')` | tepat dua bahagian? `s.split_once('=')` |
+| `implode(", ", $v)` | `v.join(", ")` | `v` mesti senarai teks. Nombor: `map(\|n\| n.to_string())` dahulu |
+| `str_repeat($s, 3)` | `s.repeat(3)` | |
+| `strrev($s)` | `s.chars().rev().collect::<String>()` | PHP menterbalikkan bait, dan merosakkan `é` |
+| `mb_str_split($s)` | `s.chars()` | |
+| `str_pad($s, 5)` | `format!("{s:<5}")` | PHP mengira bait, Rust mengira aksara |
+| `str_pad($s, 5, "0", STR_PAD_LEFT)` | `format!("{s:0>5}")` | |
+| `substr_count($s, $x)` | `s.matches(x).count()` | |
+| `str_word_count($s)` | `s.split_whitespace().count()` | PHP tidak mengira nombor: `"3 ekor kucing"` ialah 2, bukan 3 |
+| `strcmp($a, $b)` | `a.cmp(b)` | `Ordering`, bukan nombor |
+| `strcasecmp($a, $b) == 0` | `a.eq_ignore_ascii_case(b)` | |
+| `ctype_digit($s)` | `!s.is_empty() && s.bytes().all(\|b\| b.is_ascii_digit())` | tanpa `!s.is_empty()`, teks kosong lulus |
+| `ord($s)` `chr(65)` | `s.as_bytes()[0]` `char::from(65u8)` | `s` kosong: Rust *panic* |
+| `nl2br($s)` | `s.replace('\n', "<br>\n")` | *escape* HTML dahulu |
+| `htmlspecialchars($s)` | `{{ s }}` dalam Askama | automatik: [Askama](askama_guide.md#bab-6-escape-bergantung-pada-tempat-) |
+| `<<<EOT … EOT` | `"…"` merentasi baris, atau `r#"…"#` | [Raw String](strings.md#escape-raw-string-dan-byte-string) |
+
+`replace`, `trim` dan lain-lain **tidak** mengubah `s`. Ambil nilai yang dipulangkan, seperti dalam PHP.
+
+### ucfirst dan number_format
+
+Pustaka standard Rust tidak menyediakan kedua-duanya. Tulis sekali, simpan dalam modul anda:
+
 ```rust
-let name = "World";
-let name_s = String::from("World");
+fn ucfirst(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(h) => h.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
 
-println!("Hello {}", name);               // interpolation
-let combined = "Hello ".to_string() + name; // concatenation
-println!("{}", name.len());               // strlen
-println!("{}", name.to_uppercase());      // strtoupper
-println!("{}", name.to_lowercase());      // strtolower
-println!("{}", name.replace("o", "0"));  // str_replace
-println!("{}", &name[1..4]);             // substr(1,3)
-println!("{:?}", name.find("or"));       // strpos → Option<usize>
-println!("{}", "  hello  ".trim());      // trim
-println!("{}", "ab".repeat(3));          // str_repeat → "ababab"
-println!("{}", name.contains("or"));     // str_contains → true
-println!("{}", name.starts_with("Wo"));  // str_starts_with → true
-println!("{}", name.split_whitespace().count()); // str_word_count
-let rev: String = name.chars().rev().collect(); // strrev
-println!("{:05}", 42);                   // sprintf "%05d"
+/// Seperti `number_format($n)` untuk integer.
+fn ribu(n: i64) -> String {
+    let digit = n.unsigned_abs().to_string();
+    let mut keluar = String::new();
+    for (i, c) in digit.chars().enumerate() {
+        if i > 0 && (digit.len() - i) % 3 == 0 {
+            keluar.push(',');
+        }
+        keluar.push(c);
+    }
+    if n < 0 { format!("-{keluar}") } else { keluar }
+}
+
+fn main() {
+    println!("{} {}", ucfirst("ali baba"), ucfirst("élan"));
+    println!("{} {} {}", ribu(999), ribu(1000), ribu(-1234567));
+}
 ```
 
-### Escape Characters
-
-| PHP | Rust |
-|---|---|
-| `\n` | `\n` |
-| `\t` | `\t` |
-| `\r` | `\r` |
-| `\\` | `\\` |
-| `\"` | `\"` |
-| `\$` (dalam double-quote) | tiada — `{}` untuk interpolation |
-
-### Heredoc / Multiline
-
-#### PHP
-```php
-$text = <<<EOT
-Line one
-Line two
-EOT;
+```text
+Ali baba Élan
+999 1,000 -1,234,567
 ```
 
-#### Rust
-```rust
-let text = "Line one
-Line two";
-
-// Atau dengan raw string (tiada escape processing)
-let raw = r#"Line with "quotes" and \n literal backslash"#;
-```
-
----
+`ucfirst` ini setara dengan `mb_ucfirst` (PHP 8.4): ia menukar `é` juga. `ucfirst` PHP biasa hanya menukar a–z. Untuk wang dengan sen, lihat [Wang & Currency](currency_handling_rust.md#bab-6-baca-dan-papar-).
 
 ## 5. Numbers
 
-### PHP
-```php
-echo abs(-5);          // 5
-echo ceil(4.3);        // 5
-echo floor(4.7);       // 4
-echo round(4.5);       // 5
-echo sqrt(16);         // 4
-echo pow(2, 8);        // 256
-echo max(1,2,3);       // 3
-echo min(1,2,3);       // 1
-echo rand(1, 100);     // random
-echo intdiv(7, 2);     // 3
-echo fmod(7.5, 2.0);   // 1.5
-echo pi();             // 3.14159...
-echo number_format(1234567.891, 2); // "1,234,567.89"
-```
+| PHP | Rust | Awas |
+|---|---|---|
+| `7 / 2` | `7 / 2` | **PHP 3.5, Rust 3.** Mahukan 3.5: `7.0 / 2.0`, atau `f64::from(a) / f64::from(b)` untuk `i32` |
+| `intdiv($a, $b)` | `a / b` | sifar: PHP melontar, Rust *panic*. `a.checked_div(b)` memberi `None` |
+| `$a % $b` | `a % b` | `-7 % 3` ialah -1 dalam kedua-duanya |
+| `2 ** 8` `pow(2, 8)` | `2i64.pow(8)` | `float`: `x.powf(1.5)`. `2 ** -1` ialah 0.5: guna `2f64.powi(-1)` |
+| `round($x)` | `x.round()` | separuh menjauhi sifar, kedua-duanya |
+| `round($x, 2)` | `(x * 100.0).round() / 100.0` | `1.005`: PHP memberi 1.01, Rust 1.0. Untuk wang: [Wang](currency_handling_rust.md#bab-2-bahagi-bermaksud-bundar-) |
+| `echo 0.1 + 0.2;` | `print!("{}", 0.1 + 0.2);` | PHP mencetak 0.3, Rust 0.30000000000000004. Nilainya sama; hanya paparan berbeza |
+| `number_format($x, 2)` | [tulis sendiri](#ucfirst-dan-number_format) | `{:.2}` tidak memberi koma ribu |
+| `random_int(1, 6)` `rand(1, 6)` `mt_rand(1, 6)` | `rand::random_range(1..=6)` | crate `rand` 0.10 |
 
-### Rust
-```rust
-println!("{}", i32::abs(-5));           // abs
-println!("{}", f64::ceil(4.3));         // ceil
-println!("{}", f64::floor(4.7));        // floor
-println!("{}", f64::round(4.5));        // round
-println!("{}", f64::sqrt(16.0));        // sqrt
-println!("{}", i32::pow(2, 8));         // pow
-println!("{:?}", [1,2,3].iter().max()); // Some(3) — max() pulangkan Option, guna {:?}
-println!("{:?}", [1,2,3].iter().min()); // Some(1) — tatasusunan kosong → None
-
-use rand::RngExt; // rand 0.10 (crate: rand)
-let n = rand::rng().random_range(1..=100);
-
-println!("{}", 7 / 2);                 // intdiv = 3 (integer division)
-println!("{}", 7.5f64 % 2.0);         // fmod
-println!("{}", std::f64::consts::PI);  // pi()
-
-// number_format — guna format dengan separator manual atau numfmt crate
-```
-
----
+`$n` daripada borang? Baca dengan `parse`, kemudian guna `checked_add` atau `checked_mul`. [Nombor Besar](large_numbers.md)
 
 ## 6. Operators
 
-### PHP
-```php
-// Arithmetic
-$a + $b; $a - $b; $a * $b; $a / $b; $a % $b; $a ** $b;
+Aritmetik, perbandingan, `&&`, `||`, `!` dan `+=` sama. Yang berbeza:
 
-// Assignment
-$a = 1; $a += 1; $a -= 1; $a *= 2; $a /= 2; $a %= 3;
+| PHP | Rust | Awas |
+|---|---|---|
+| `$a === $b` | `a == b` | jenis berlainan tidak compile |
+| `$a == $b` | tiada | PHP: `"1" == "01"` ialah `true`. Tukar jenis dahulu, kemudian banding |
+| `$a <=> $b` | `a.cmp(&b)` | `f64`: `a.total_cmp(&b)` |
+| `$a and $b` `$a or $b` | `a && b` `a \|\| b` | `and` PHP lebih **lemah** daripada `=` |
+| `$a xor $b` | `a ^ b` | untuk `bool` |
+| `$x ?? 'a'` | `x.unwrap_or("a")` | [`??`, `?:`, `?->`](null_vs_rust.md#bab-3-terjemah-----dan-isset-) |
+| `$x ??= 'a'` | `x.get_or_insert("a")` | |
+| `$i++` | `i += 1` | |
+| `$x instanceof Foo` | `match` pada `enum` | jenis `struct` sudah diketahui semasa compile |
 
-// Comparison
-$a == $b;   // equal (loose)
-$a === $b;  // identical (strict type)
-$a != $b;   $a !== $b;
-$a > $b;    $a < $b;    $a >= $b;   $a <= $b;
-$a <=> $b;  // spaceship
-
-// Logical
-$a && $b;   $a || $b;   !$a;
-$a and $b;  $a or $b;   $a xor $b;
-
-// Null coalescing
-$val = $x ?? "default";
-$x ??= "default";  // assign if null
-```
-
-### Rust
-```rust
-// Arithmetic
-a + b; a - b; a * b; a / b; a % b; i32::pow(a, b);
-
-// Assignment
-let mut a = 1; a += 1; a -= 1; a *= 2; a /= 2; a %= 3;
-
-// Comparison
-a == b;   // equal (strict — Rust tiada loose ==)
-a != b;
-a > b;    a < b;    a >= b;   a <= b;
-a.cmp(&b); // → Ordering::{Less, Equal, Greater} (setara <=>)
-
-// Logical
-a && b;   a || b;   !a;
-
-// Null coalescing (Option)
-let val = x.unwrap_or("default");          // ?? "default"
-let val = x.unwrap_or_else(|| compute());  // ?? lazy
-x.get_or_insert("default");               // ??=
-```
-
-> Rust tiada `==` loose — semua comparison adalah strict (setara PHP `===`).
-
----
+Simbol yang tiada dalam Rust, dengan mesej ralatnya: [Special Symbols](special_symbols.md#3-datang-dari-php-).
 
 ## 7. Conditionals
 
-### if / else if / else
-
-#### PHP
 ```php
-if ($age >= 18) {
-    echo "Adult";
-} elseif ($age >= 13) {
-    echo "Teen";
+<?php
+$markah = 72;
+if ($markah >= 80) {
+    $gred = "A";
+} elseif ($markah >= 50) {
+    $gred = "B";
 } else {
-    echo "Child";
+    $gred = "C";
 }
-```
-
-#### Rust
-```rust
-if age >= 18 {
-    println!("Adult");
-} else if age >= 13 {
-    println!("Teen");
-} else {
-    println!("Child");
-}
-
-// if sebagai expression
-let label = if age >= 18 { "Adult" } else { "Minor" };
-```
-
-### switch / match
-
-#### PHP
-```php
-switch ($day) {
-    case "Mon": echo "Monday";    break;
-    case "Tue": echo "Tuesday";   break;
-    default:    echo "Other";
-}
-```
-
-#### Rust
-```rust
-match day {
-    "Mon" => println!("Monday"),
-    "Tue" => println!("Tuesday"),
-    _     => println!("Other"),   // default
-}
-
-// match sebagai expression
-let name = match day {
-    "Mon" => "Monday",
-    "Tue" => "Tuesday",
-    _     => "Other",
+$ulasan = match ($gred) {
+    "A" => "cemerlang",
+    "B", "C" => "teruskan",
 };
+echo "$gred: $ulasan\n";
+```
 
-// match dengan multiple patterns
-match day {
-    "Sat" | "Sun" => println!("Weekend"),
-    _             => println!("Weekday"),
+```rust
+fn main() {
+    let markah = 72;
+    let gred = if markah >= 80 {
+        "A"
+    } else if markah >= 50 {
+        "B"
+    } else {
+        "C"
+    };
+    let ulasan = match gred {
+        "A" => "cemerlang",
+        _ => "teruskan", // wajib: `&str` ada nilai lain yang mungkin
+    };
+    println!("{gred}: {ulasan}");
 }
 ```
 
-### Ternary
+Kedua-duanya mencetak:
 
-#### PHP
-```php
-$result = ($score >= 50) ? "Pass" : "Fail";
+```text
+B: teruskan
 ```
 
-#### Rust
-```rust
-let result = if score >= 50 { "Pass" } else { "Fail" };
-```
+| PHP | Rust | Awas |
+|---|---|---|
+| `if ($s)` | `if !s.is_empty()` | `"0"` ialah palsu dalam PHP |
+| `$x = $ok ? 1 : 2;` | `let x = if ok { 1 } else { 2 };` | |
+| `switch` | `match` | `switch` membanding dengan `==` dan jatuh ke `case` berikutnya tanpa `break`. `match` tidak |
+| `match` (PHP 8) | `match` | tiada padanan: PHP melontar semasa berjalan, Rust menolak semasa compile |
+| `case 'Sab': case 'Ahd':` | `"Sab" \| "Ahd" =>` | |
 
----
+Lebih lanjut: [Match Lanjutan](match_advanced.md), [if let](if_let.md).
 
 ## 8. Loops
 
-### while
-
-#### PHP
 ```php
-$i = 0;
-while ($i < 5) {
-    echo $i;
-    $i++;
+<?php
+$barang = ["buku" => 3, "pen" => 10];
+foreach ($barang as $nama => $kuantiti) {
+    echo "$nama: $kuantiti\n";
+}
+for ($i = 3; $i > 0; $i--) {
+    if ($i === 2) continue;
+    echo "$i\n";
 }
 ```
 
-#### Rust
 ```rust
-let mut i = 0;
-while i < 5 {
-    println!("{}", i);
-    i += 1;
+fn main() {
+    let barang = [("buku", 3), ("pen", 10)]; // tatasusunan pasangan: susunan kekal
+    for (nama, kuantiti) in &barang {
+        println!("{nama}: {kuantiti}");
+    }
+    for i in (1..=3).rev() {
+        if i == 2 {
+            continue;
+        }
+        println!("{i}");
+    }
 }
 ```
 
-### do...while
+Kedua-duanya mencetak:
 
-#### PHP
-```php
-$i = 0;
-do {
-    echo $i;
-    $i++;
-} while ($i < 5);
+```text
+buku: 3
+pen: 10
+3
+1
 ```
 
-#### Rust
-```rust
-let mut i = 0;
-loop {
-    println!("{}", i);
-    i += 1;
-    if i >= 5 { break; }
-}
-```
-
-### for
-
-#### PHP
-```php
-for ($i = 0; $i < 5; $i++) {
-    echo $i;
-}
-```
-
-#### Rust
-```rust
-for i in 0..5 {        // 0,1,2,3,4
-    println!("{}", i);
-}
-
-for i in 0..=5 {       // 0,1,2,3,4,5 (inclusive)
-    println!("{}", i);
-}
-```
-
-### foreach
-
-#### PHP
-```php
-$fruits = ["apple", "banana", "cherry"];
-foreach ($fruits as $fruit) {
-    echo $fruit;
-}
-
-foreach ($fruits as $index => $fruit) {
-    echo "$index: $fruit";
-}
-
-// Associative
-foreach ($map as $key => $value) {
-    echo "$key = $value";
-}
-```
-
-#### Rust
-```rust
-let fruits = vec!["apple", "banana", "cherry"];
-
-for fruit in &fruits {
-    println!("{}", fruit);
-}
-
-for (index, fruit) in fruits.iter().enumerate() {
-    println!("{}: {}", index, fruit);
-}
-
-// HashMap
-use std::collections::HashMap;
-let map = HashMap::from([("a", 1), ("b", 2)]);
-for (key, value) in &map {
-    println!("{} = {}", key, value);
-}
-```
-
-### break / continue
-
-#### PHP
-```php
-for ($i = 0; $i < 10; $i++) {
-    if ($i == 3) continue;
-    if ($i == 7) break;
-    echo $i;
-}
-```
-
-#### Rust
-```rust
-for i in 0..10 {
-    if i == 3 { continue; }
-    if i == 7 { break; }
-    println!("{}", i);
-}
-
-// break dengan nilai (dari loop)
-let result = loop {
-    if condition { break 42; }
-};
-```
-
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `for ($i = 0; $i < 5; $i++)` | `for i in 0..5` | `0..=5` termasuk 5 |
+| `for ($i = 5; $i > 0; $i--)` | `for i in (1..=5).rev()` | `5..=1` ialah julat **kosong**, bukan menurun. `range(5, 1)` PHP menurun |
+| `foreach ($v as $x)` | `for x in &v` | tanpa `&`, `v` habis digunakan |
+| `foreach ($v as $i => $x)` | `for (i, x) in v.iter().enumerate()` | |
+| `foreach ($v as &$x)` | `for x in &mut v` | `*x += 1`. Tiada pembolehubah `$x` yang tertinggal selepas gelung |
+| `foreach ($m as $k => $x)` | `for (k, x) in &m` | susunan `HashMap` rawak |
+| `while ($i < 5)` | `while i < 5` | |
+| `do { … } while ($i < 5);` | `loop { …; if i >= 5 { break; } }` | |
+| `break 2;` | `break 'luar;` | dengan [label](asas_bahasa.md#continue-break-dan-label-loop) |
+| `while (true)` | `loop` | `let x = loop { break 42; };` memberi nilai |
 
 ## 9. Arrays
 
-### Indexed Array
+`array` PHP ialah senarai **dan** kamus. Dalam Rust anda memilih salah satu dahulu: `Vec` atau `HashMap`.
 
-#### PHP
-```php
-$fruits = ["apple", "banana", "cherry"];
-echo $fruits[0];           // apple
-$fruits[] = "date";        // append
-echo count($fruits);       // 4
-array_push($fruits, "elderberry");
-array_pop($fruits);
-array_shift($fruits);      // remove first
-array_unshift($fruits, "avocado"); // prepend
-echo in_array("banana", $fruits);
-sort($fruits);
-rsort($fruits);
-$sliced = array_slice($fruits, 1, 2);
-$merged = array_merge($a, $b);
-$unique = array_unique($fruits);
-$reversed = array_reverse($fruits);
-echo implode(", ", $fruits);
-$arr = explode(",", "a,b,c");
-```
+### Senarai (`Vec`)
 
-#### Rust
-```rust
-let mut fruits = vec!["apple", "banana", "cherry"];
-println!("{}", fruits[0]);          // apple
-fruits.push("date");                // append
-println!("{}", fruits.len());       // count
-fruits.push("elderberry");          // array_push
-fruits.pop();                       // array_pop
-fruits.remove(0);                   // array_shift
-fruits.insert(0, "avocado");       // array_unshift
-println!("{}", fruits.contains(&"banana")); // in_array
-fruits.sort();                      // sort
-fruits.sort_by(|a,b| b.cmp(a));    // rsort
-let sliced = &fruits[1..3];        // array_slice
-let merged: Vec<_> = a.iter().chain(b.iter()).collect(); // array_merge
-fruits.dedup();                     // buang pendua bersebelahan (sort dahulu; susunan asal hilang)
-fruits.reverse();                   // array_reverse
-println!("{}", fruits.join(", ")); // implode
-let arr: Vec<&str> = "a,b,c".split(',').collect(); // explode
-```
+| PHP | Rust | Awas |
+|---|---|---|
+| `count($v)` | `v.len()` | |
+| `$v[0]` | `v[0]` | di luar julat: PHP memberi `null` dan amaran, Rust *panic*. `v.get(0)` memberi `Option` |
+| `$v[] = $x` `array_push` | `v.push(x)` | |
+| `array_pop($v)` | `v.pop()` | kosong: `null` / `None` |
+| `array_shift($v)` | `v.remove(0)` | kosong: Rust *panic*. Kerap? [`VecDeque`](queue_operations.md) |
+| `array_unshift($v, $x)` | `v.insert(0, x)` | |
+| `in_array($x, $v)` | `v.contains(&x)` | PHP membanding dengan `==`: `in_array("1e0", ["1"])` ialah `true` |
+| `array_search($x, $v)` | `v.iter().position(\|y\| *y == x)` | `None`, bukan `false` |
+| `sort($v)` `rsort($v)` | `v.sort()` `v.sort_by(\|a, b\| b.cmp(a))` | `f64`: `v.sort_by(f64::total_cmp)` |
+| `usort($v, fn($a, $b) => $a['umur'] <=> $b['umur'])` | `v.sort_by_key(\|a\| a.umur)` | [beberapa lajur](array_techniques.md#bab-3-susun-ikut-beberapa-lajur-) |
+| `ksort($m)` `asort($m)` `uasort($m, $f)` | kumpul ke `Vec<(K, V)>`, susun | `HashMap` tidak boleh disusun. [Kenapa](array_techniques.md#uasort-susun-map-mengikut-nilai) |
+| `array_reverse($v)` | `v.reverse()` | mengubah `v` sendiri. Salinan: `v.iter().rev()` |
+| `array_unique($v)` | `v.retain(\|x\| nampak.insert(*x))` | `nampak` ialah `HashSet`. `sort` + `dedup` mengubah susunan. `String`: `x.clone()` |
+| `array_slice($v, 1, 2)` | `v.iter().skip(1).take(2)` | `&v[1..3]` *panic* jika terlebih; PHP memendekkannya |
+| `array_slice($v, -2)` | `&v[v.len().saturating_sub(2)..]` | |
+| `array_merge($a, $b)` (senarai) | `a.extend(b)` | mengubah `a` |
+| `array_merge($a, $b)` (berkunci) | `a.extend(b)` | yang kemudian menang, dalam kedua-duanya. [Empat cara](array_techniques.md#bab-5-gabung--empat-cara-empat-jawapan-) |
+| `$a + $b` (berkunci) | `for (k, x) in b { a.entry(k).or_insert(x); }` | yang **pertama** menang |
+| `array_map($f, $v)` | `v.iter().map(f).collect::<Vec<_>>()` | |
+| `array_filter($v, $f)` | `v.iter().filter(f)` | PHP mengekalkan kunci lama, jadi ada lubang: `[0, 2]` |
+| `array_reduce($v, $f, 0)` | `v.iter().fold(0, f)` | |
+| `array_sum($v)` `array_product($v)` | `v.iter().sum::<i64>()` `v.iter().product::<i64>()` | |
+| `array_column($v, 'umur')` | `v.iter().map(\|x\| x.umur).collect::<Vec<_>>()` | |
+| `array_chunk($v, 2)` | `v.chunks(2)` | |
+| `array_fill(0, 3, 'x')` | `vec!["x"; 3]` | |
+| `range(1, 10)` | `(1..=10).collect::<Vec<_>>()` | |
+| `array_diff($a, $b)` | `a.iter().filter(\|x\| !b.contains(x))` | senarai besar: [`HashSet`](hashsets.md) |
+| `array_count_values($v)` | `*m.entry(x).or_insert(0) += 1` | [Entry API](hashmap.md#bab-5-entry-api--pattern-paling-power-) |
+| `array_combine($k, $v)` | `k.into_iter().zip(v).collect::<HashMap<_, _>>()` | panjang berbeza: PHP melontar, `zip` memotong **senyap** |
+| `array_flip($m)` | `m.into_iter().map(\|(k, x)\| (x, k)).collect::<HashMap<_, _>>()` | |
 
-### Associative Array (HashMap)
+### Berkunci (`HashMap`)
 
-#### PHP
-```php
-$person = [
-    "name"  => "Alice",
-    "age"   => 30,
-    "email" => "alice@example.com",
-];
+| PHP | Rust | Awas |
+|---|---|---|
+| `$m['a']` | `m["a"]` | tiada kunci: PHP memberi `null` dan amaran, Rust *panic*. `m.get("a")` memberi `Option` |
+| `$m['a'] = 1;` | `m.insert("a", 1);` | |
+| `unset($m['a']);` | `m.remove("a");` | |
+| `array_key_exists('a', $m)` | `m.contains_key("a")` | |
+| `isset($m['a'])` | `m.get("a").is_some()` | PHP: `false` jika nilainya `null`. [Bezanya](null_vs_rust.md#isset-lawan-array_key_exists) |
+| `array_keys($m)` `array_values($m)` | `m.keys()` `m.values()` | susunan rawak |
 
-echo $person["name"];
-$person["phone"] = "012-3456789";
-unset($person["email"]);
-echo array_key_exists("age", $person);
-echo isset($person["name"]);
-$keys   = array_keys($person);
-$values = array_values($person);
-ksort($person);   // sort by key
-asort($person);   // sort by value, preserve keys
-```
-
-#### Rust
-```rust
-use std::collections::HashMap;
-
-let mut person: HashMap<&str, &str> = HashMap::from([
-    ("name",  "Alice"),
-    ("email", "alice@example.com"),
-]);
-
-println!("{}", person["name"]);
-person.insert("phone", "012-3456789");  // tambah / update
-person.remove("email");                 // unset
-println!("{}", person.contains_key("age")); // array_key_exists
-println!("{}", person.get("name").is_some()); // isset
-
-let keys:   Vec<&&str> = person.keys().collect();
-let values: Vec<&&str> = person.values().collect();
-
-// sort by key
-let mut sorted: Vec<_> = person.iter().collect();
-sorted.sort_by_key(|(k, _)| *k);          // ksort
-sorted.sort_by_key(|(_, v)| *v);          // asort
-```
-
-### Array Functions
-
-| PHP | Rust |
-|---|---|
-| `count($arr)` | `arr.len()` |
-| `array_push($arr, $v)` | `arr.push(v)` |
-| `array_pop($arr)` | `arr.pop()` |
-| `array_shift($arr)` | `arr.remove(0)` |
-| `array_unshift($arr, $v)` | `arr.insert(0, v)` |
-| `in_array($v, $arr)` | `arr.contains(&v)` |
-| `array_search($v, $arr)` | `arr.iter().position(\|x\| x == &v)` |
-| `array_reverse($arr)` | `arr.iter().rev().collect()` |
-| `sort($arr)` | `arr.sort()` |
-| `rsort($arr)` | `arr.sort_by(\|a,b\| b.cmp(a))` |
-| `usort($arr, $fn)` | `arr.sort_by(\|a,b\| a.cmp(b))` |
-| `array_unique($arr)` | `arr.retain(\|x\| nampak.insert(x.clone()))` dengan `HashSet`; `arr.sort(); arr.dedup()` hanya jika susunan tidak penting |
-| `array_slice($arr, $off, $n)` | `&arr[off..off+n]` |
-| `array_merge($a, $b)` | `a.extend(b)` |
-| `implode($sep, $arr)` | `arr.join(sep)` |
-| `explode($sep, $str)` | `str.split(sep).collect()` |
-| `array_map($fn, $arr)` | `arr.iter().map(fn).collect()` |
-| `array_filter($arr, $fn)` | `arr.iter().filter(fn).collect()` |
-| `array_reduce($arr, $fn, $init)` | `arr.iter().fold(init, fn)` |
-| `array_keys($arr)` | `map.keys().collect()` |
-| `array_values($arr)` | `map.values().collect()` |
-| `array_key_exists($k, $arr)` | `map.contains_key(&k)` |
-| `array_column($arr, 'umur')` | `arr.iter().map(\|x\| x.umur).collect()` |
-| `array_sum($arr)` | `arr.iter().sum::<i64>()` |
-| `array_combine($k, $v)` | semak `k.len() == v.len()`, kemudian `k.into_iter().zip(v).collect()` |
-| `array_flip($arr)` | `map.into_iter().map(\|(k, v)\| (v, k)).collect()` |
-| `uasort($arr, $fn)` | kumpul ke `Vec<(K, V)>`, kemudian `sort_by` ([kenapa](array_techniques.md#uasort-susun-map-mengikut-nilai)) |
-| `range(1, 10)` | `(1..=10).collect::<Vec<_>>()` |
-
----
+Fungsi yang nampak setara tetapi mengubah kunci, susunan atau jumlah baris: [Teknik Array PHP → Rust](array_techniques.md).
 
 ## 10. Functions
 
-### PHP
 ```php
-function greet(string $name, string $greeting = "Hello"): string {
-    return "$greeting, $name!";
+<?php
+function sapa(string $nama, string $salam = "Hai"): string {
+    return "$salam, $nama";
 }
-
-echo greet("Alice");
-echo greet("Bob", "Hi");
-
-// Variadic
-function sum(int ...$nums): int {
-    return array_sum($nums);
+function tambah(int ...$n): int {
+    return array_sum($n);
 }
-echo sum(1, 2, 3, 4); // 10
-
-// Anonymous / closure
-$double = function($x) { return $x * 2; };
-$triple = fn($x) => $x * 3; // arrow function
-
-// Passing function
-function apply(callable $fn, int $x): int {
-    return $fn($x);
-}
-echo apply($double, 5); // 10
+echo sapa("Ali"), "\n";
+echo sapa("Siti", "Selamat pagi"), "\n";
+echo tambah(1, 2, 3), "\n";
 ```
 
-### Rust
 ```rust
-fn greet(name: &str, greeting: &str) -> String {
-    format!("{}, {}!", greeting, name)
+fn sapa(nama: &str, salam: Option<&str>) -> String {
+    let salam = salam.unwrap_or("Hai");
+    format!("{salam}, {nama}") // tiada `;`: inilah nilai yang dipulangkan
 }
 
-println!("{}", greet("Alice", "Hello"));
-println!("{}", greet("Bob", "Hi"));
-
-// Default parameter → overloading atau Option
-fn greet_default(name: &str, greeting: Option<&str>) -> String {
-    let g = greeting.unwrap_or("Hello");
-    format!("{}, {}!", g, name)
+fn tambah(n: &[i64]) -> i64 {
+    n.iter().sum()
 }
 
-// Variadic → slice
-fn sum(nums: &[i32]) -> i32 {
-    nums.iter().sum()
+fn main() {
+    println!("{}", sapa("Ali", None));
+    println!("{}", sapa("Siti", Some("Selamat pagi")));
+    println!("{}", tambah(&[1, 2, 3]));
 }
-println!("{}", sum(&[1, 2, 3, 4])); // 10
-
-// Closure
-let double = |x: i32| x * 2;
-let triple = |x: i32| x * 3;
-
-// Higher-order function
-fn apply<F: Fn(i32) -> i32>(f: F, x: i32) -> i32 {
-    f(x)
-}
-println!("{}", apply(double, 5)); // 10
 ```
 
-### Return Multiple Values
+Kedua-duanya mencetak:
 
-#### PHP
-```php
-function minMax(array $arr): array {
-    return [min($arr), max($arr)];
-}
-[$min, $max] = minMax([3, 1, 4, 1, 5]);
+```text
+Hai, Ali
+Selamat pagi, Siti
+6
 ```
 
-#### Rust
-```rust
-fn min_max(arr: &[i32]) -> (i32, i32) {
-    (*arr.iter().min().unwrap(), *arr.iter().max().unwrap())
-}
+| PHP | Rust | Awas |
+|---|---|---|
+| `function f(int $n): int` | `fn f(n: i64) -> i64` | jenis wajib, dan tidak ditukar secara automatik |
+| `$salam = "Hai"` (nilai lalai) | `salam: Option<&str>`, atau `struct` tetapan | Rust **tiada** parameter lalai dan tiada *overloading* |
+| `f(nama: "Ali")` | `struct` dengan nama medan | |
+| `int ...$n` | `n: &[i64]` | panggil `f(&[1, 2, 3])` |
+| `array &$v` | `v: &mut Vec<i64>` | pemanggil turut menulis `&mut` |
+| `return [$a, $b];` | `(a, b)` | terima dengan `let (a, b) = f();` |
+| `callable $f` | `f: impl Fn(i64) -> i64` | [Closure sebagai Parameter](closures_iterators.md#bab-8-closure-sebagai-parameter-dan-nilai-pulangan-) |
+| `static $n = 0;` | medan `struct`, atau [`AtomicU64`](atomic_cache.md) | |
 
-let (min, max) = min_max(&[3, 1, 4, 1, 5]);
-println!("{} {}", min, max);
-```
-
----
+Terima `&str`, bukan `&String`; `&[T]`, bukan `&Vec<T>`. Pemanggil boleh memberi kedua-duanya.
 
 ## 11. Error Handling
 
-### PHP
 ```php
-// try/catch
-try {
-    if (!file_exists("file.txt")) {
-        throw new Exception("File not found");
+<?php
+function bahagi(int $a, int $b): int {
+    if ($b === 0) {
+        throw new InvalidArgumentException("bahagi dengan sifar");
     }
-} catch (Exception $e) {
-    echo "Error: " . $e->getMessage();
-} finally {
-    echo "Always runs";
+    return intdiv($a, $b);
 }
-
-// Custom exception
-class ValidationException extends Exception {}
-
-try {
-    throw new ValidationException("Invalid input");
-} catch (ValidationException $e) {
-    echo $e->getMessage();
+function purata(int $jumlah, int $orang): string {
+    $p = bahagi($jumlah, $orang); // exception naik sendiri
+    return "purata $p";
+}
+foreach ([4, 0] as $orang) {
+    try {
+        echo purata(20, $orang), "\n";
+    } catch (InvalidArgumentException $e) {
+        echo "ralat: ", $e->getMessage(), "\n";
+    }
 }
 ```
 
-### Rust
 ```rust
-use std::fs;
-
-// Result<T, E> — setara try/catch
-match fs::read_to_string("file.txt") {
-    Ok(content)  => println!("{}", content),
-    Err(e)       => eprintln!("Error: {}", e),
-}
-
-// ? operator — propagate error (setara throw)
-fn read_file(path: &str) -> Result<String, std::io::Error> {
-    let content = fs::read_to_string(path)?;  // throw jika error
-    Ok(content)
-}
-
-// Custom error type (guna thiserror)
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-enum AppError {
-    #[error("File not found: {0}")]
-    NotFound(String),
-    #[error("Validation error: {0}")]
-    Validation(String),
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-}
-
-fn validate(input: &str) -> Result<(), AppError> {
-    if input.is_empty() {
-        return Err(AppError::Validation("Input kosong".into()));
+fn bahagi(a: i64, b: i64) -> Result<i64, String> {
+    if b == 0 {
+        return Err("bahagi dengan sifar".to_string());
     }
-    Ok(())
+    Ok(a / b)
 }
 
-// "finally" → defer dengan Drop atau struktur
-// Rust tiada finally — guna RAII (destructor dipanggil auto)
+fn purata(jumlah: i64, orang: i64) -> Result<String, String> {
+    let p = bahagi(jumlah, orang)?; // `?`: ralat naik, dan anda nampak di mana
+    Ok(format!("purata {p}"))
+}
+
+fn main() {
+    for orang in [4, 0] {
+        match purata(20, orang) {
+            Ok(teks) => println!("{teks}"),
+            Err(e) => println!("ralat: {e}"),
+        }
+    }
+}
 ```
 
-| PHP | Rust |
-|---|---|
-| `try { } catch { }` | `match result { Ok() => , Err() => }` |
-| `throw new Exception(...)` | `return Err(AppError::...)` |
-| `$e->getMessage()` | `e.to_string()` |
-| `finally` | RAII — destructor dipanggil auto |
-| `Exception` | `std::error::Error` trait |
-| Custom exception class | `#[derive(Error)]` enum |
+Kedua-duanya mencetak:
 
----
+```text
+purata 5
+ralat: bahagi dengan sifar
+```
+
+`String` sebagai ralat cukup untuk contoh. Dalam aplikasi, guna `enum`: [Error Handling](error_handling.md#bab-6-custom-error-types-).
+
+| PHP | Rust | Awas |
+|---|---|---|
+| `throw new X("…")` | `return Err(X::…)` | pemanggil **nampak** `Result` dalam tandatangan |
+| `try { … } catch (X $e)` | `match f() { Ok(x) => …, Err(e) => … }` | |
+| (biar ia naik) | `f()?` | naik **satu** fungsi, bukan sehingga `catch` terdekat |
+| `catch (A \| B $e)` | `Err(X::A \| X::B) =>` | |
+| `finally` | `Drop` | berjalan juga apabila `?` pulang awal. [RAII](drop_lifecycle.md#bab-1-raii--the-core-pattern-) |
+| `$e->getMessage()` | `e.to_string()` | |
+| `$e->getPrevious()` | `e.source()` | [Error context](error_handling.md#error-context) |
+| `class X extends Exception` | `enum X` dengan `thiserror` | [Custom Error](error_handling.md#bab-7-thiserror--anyhow-) |
+| `@f()` | `let _ = f();` | menyembunyikan ralat, sama buruknya |
+| ralat yang tidak ditangkap | `panic!` | untuk pepijat sahaja, bukan input pengguna |
+
+Bila `unwrap`, bila `?`: [unwrap vs ?](unwrap_vs_question_mark.md).
 
 ## 12. Object-Oriented Programming
 
-### Class & Object
-
-#### PHP
 ```php
-class Animal {
-    public string $name;
-    protected int $age;
-    private string $secret = "hidden";
-
-    public function __construct(string $name, int $age) {
-        $this->name = $name;
-        $this->age  = $age;
-    }
-
-    public function speak(): string {
-        return "{$this->name} says hello";
-    }
-
-    public static function create(string $name): static {
-        return new static($name, 0);
+<?php
+interface Pemberitahu {
+    public function hantar(string $mesej): string;
+}
+class Emel implements Pemberitahu {
+    public function __construct(private string $alamat) {}
+    public function hantar(string $mesej): string {
+        return "emel {$this->alamat}: $mesej";
     }
 }
-
-$a = new Animal("Cat", 3);
-echo $a->speak();
-echo Animal::create("Dog")->name;
+class Sms implements Pemberitahu {
+    public function __construct(private string $nombor) {}
+    public function hantar(string $mesej): string {
+        return "sms {$this->nombor}: $mesej";
+    }
+}
+function umum(array $senarai, string $mesej): void {
+    foreach ($senarai as $p) echo $p->hantar($mesej), "\n";
+}
+umum([new Emel("ali@example.com"), new Sms("555-0100")], "Hai");
 ```
-
-#### Rust
-```rust
-pub struct Animal {
-    pub name: String,
-    age:      u32,       // private by default dalam module
-}
-
-impl Animal {
-    // Constructor (setara __construct)
-    pub fn new(name: &str, age: u32) -> Self {
-        Animal { name: name.to_string(), age }
-    }
-
-    // Static method (setara static::create)
-    pub fn create(name: &str) -> Self {
-        Animal::new(name, 0)
-    }
-
-    // Instance method
-    pub fn speak(&self) -> String {
-        format!("{} says hello", self.name)
-    }
-
-    // Mutable method
-    pub fn grow_older(&mut self) {
-        self.age += 1;
-    }
-}
-
-let a = Animal::new("Cat", 3);
-println!("{}", a.speak());
-let d = Animal::create("Dog");
-println!("{}", d.name);
-```
-
-### Inheritance
-
-#### PHP
-```php
-class Dog extends Animal {
-    public function speak(): string {
-        return "{$this->name} says Woof!";
-    }
-}
-```
-
-#### Rust — Traits (tiada extends, guna trait)
-```rust
-trait Speak {
-    fn speak(&self) -> String;
-    fn name(&self) -> &str;
-}
-
-struct Dog { name: String }
-struct Cat { name: String }
-
-impl Speak for Dog {
-    fn speak(&self) -> String { format!("{} says Woof!", self.name) }
-    fn name(&self) -> &str    { &self.name }
-}
-
-impl Speak for Cat {
-    fn speak(&self) -> String { format!("{} says Meow!", self.name) }
-    fn name(&self) -> &str    { &self.name }
-}
-
-// Polymorphism via trait object
-fn make_noise(animal: &dyn Speak) {
-    println!("{}", animal.speak());
-}
-
-make_noise(&Dog { name: "Rex".into() });
-make_noise(&Cat { name: "Whiskers".into() });
-```
-
-### Interface
-
-#### PHP
-```php
-interface Drawable {
-    public function draw(): string;
-    public function area(): float;
-}
-
-class Circle implements Drawable {
-    public function __construct(private float $radius) {}
-    public function draw(): string  { return "Drawing circle"; }
-    public function area(): float   { return M_PI * $this->radius ** 2; }
-}
-```
-
-#### Rust
-```rust
-trait Drawable {
-    fn draw(&self) -> String;
-    fn area(&self) -> f64;
-}
-
-struct Circle { radius: f64 }
-
-impl Drawable for Circle {
-    fn draw(&self) -> String { "Drawing circle".into() }
-    fn area(&self) -> f64   { std::f64::consts::PI * self.radius.powi(2) }
-}
-```
-
-### Abstract Class
-
-#### PHP
-```php
-abstract class Shape {
-    abstract public function area(): float;
-
-    public function describe(): string {
-        return "Area is " . $this->area();
-    }
-}
-```
-
-#### Rust — trait dengan default method
-```rust
-trait Shape {
-    fn area(&self) -> f64; // abstract — mesti implement
-
-    fn describe(&self) -> String { // default method
-        format!("Area is {}", self.area())
-    }
-}
-
-struct Rectangle { width: f64, height: f64 }
-
-impl Shape for Rectangle {
-    fn area(&self) -> f64 { self.width * self.height }
-}
-
-let r = Rectangle { width: 4.0, height: 5.0 };
-println!("{}", r.describe()); // "Area is 20"
-```
-
-### Magic Methods / Traits
-
-| PHP Magic Method | Rust Equivalent |
-|---|---|
-| `__construct` | `fn new() -> Self` dalam `impl` |
-| `__toString` | `impl std::fmt::Display` |
-| `__clone` | `#[derive(Clone)]` |
-| `__get` / `__set` | tiada — akses field terus atau getter/setter fn |
-| `__destruct` | `impl Drop` |
-| `__invoke` | `impl Fn` / closure |
 
 ```rust
-use std::fmt;
+trait Pemberitahu {
+    fn hantar(&self, mesej: &str) -> String;
+}
 
-struct Point { x: f64, y: f64 }
+struct Emel {
+    alamat: String, // tanpa `pub`: peribadi kepada modul ini
+}
 
-// __toString
-impl fmt::Display for Point {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "({}, {})", self.x, self.y)
+impl Emel {
+    fn baru(alamat: &str) -> Self {
+        Self { alamat: alamat.to_string() }
     }
 }
 
-// __destruct
-impl Drop for Point {
-    fn drop(&mut self) {
-        println!("Point dropped");
+impl Pemberitahu for Emel {
+    fn hantar(&self, mesej: &str) -> String {
+        format!("emel {}: {mesej}", self.alamat)
     }
 }
 
-let p = Point { x: 1.0, y: 2.0 };
-println!("{}", p);  // "(1, 2)"
+struct Sms {
+    nombor: String,
+}
+
+impl Pemberitahu for Sms {
+    fn hantar(&self, mesej: &str) -> String {
+        format!("sms {}: {mesej}", self.nombor)
+    }
+}
+
+fn umum(senarai: &[Box<dyn Pemberitahu>], mesej: &str) {
+    for p in senarai {
+        println!("{}", p.hantar(mesej));
+    }
+}
+
+fn main() {
+    let sms = Sms { nombor: "555-0100".to_string() };
+    umum(&[Box::new(Emel::baru("ali@example.com")), Box::new(sms)], "Hai");
+}
 ```
 
----
+Kedua-duanya mencetak:
+
+```text
+emel ali@example.com: Hai
+sms 555-0100: Hai
+```
+
+`Box<dyn Pemberitahu>` membolehkan jenis berlainan berada dalam satu senarai. [Trait System](trait_system.md)
+
+| PHP | Rust | Awas |
+|---|---|---|
+| `class` | `struct` + `impl` | |
+| `new Akaun("Ali")` | `Akaun::baru("Ali")` | tiada konstruktor khas; `new` hanyalah kelaziman nama |
+| `$this->nama` | `self.nama` | |
+| `$a->simpan(5)` | `a.simpan(5)` | mengubah medan? `&mut self`, dan `let mut a` |
+| `Akaun::cari()` `self::X` `static::X` | `Akaun::cari()` `Self::X` | tiada *late static binding* |
+| `public` | `pub` | lalai Rust ialah peribadi |
+| `private` | (tiada `pub`) | peribadi kepada **modul**, bukan kepada `struct` |
+| `protected` | tiada | `pub(crate)` atau `pub(super)` paling hampir |
+| `readonly` | medan tanpa `pub`, dan satu *getter* | |
+| `interface` | `trait` | boleh dilaksanakan untuk jenis yang sudah wujud |
+| `abstract class` | `trait` dengan method lalai | trait tidak menyimpan medan |
+| `trait` (`use T;`) | `trait` dengan method lalai | namanya sama, mekanismenya lain |
+| `extends` | tiada | simpan induk sebagai medan, atau kongsi melalui trait |
+| `$b = $a` (objek) | `Rc::clone(&a)` | `let b = a;` memindahkan `a`. [Smart Pointers](smart_pointers.md) |
+
+### Magic Methods
+
+| PHP | Rust | Awas |
+|---|---|---|
+| `__construct` | `fn baru(…) -> Self` | |
+| `__destruct` | `impl Drop` | [Drop](drop_lifecycle.md#bab-2-drop-trait--custom-destructor-) |
+| `__toString` | `impl Display` | memberi `.to_string()` percuma |
+| `__clone`, `clone $a` | `#[derive(Clone)]`, `a.clone()` | PHP: cetek, objek di dalam masih dikongsi. Rust: setiap medan di-*clone* |
+| `__get` `__set` `__call` | tiada | medan dan method ditentukan semasa compile |
+| `__invoke` | method biasa, atau *closure* | melaksanakan `Fn` sendiri belum stabil |
+| `__serialize` | `#[derive(Serialize)]` | [Serde](serde.md) |
+| `ArrayAccess` | `impl Index` | [Index](advanced_traits.md#bab-3-index-dengan-kunci-sendiri-) |
+| `Countable`, `IteratorAggregate` | `fn len(&self)`, `impl IntoIterator` | |
 
 ## 13. File Handling
 
-### PHP
-```php
-// Baca fail
-$content = file_get_contents("file.txt");
-$lines   = file("file.txt");               // array of lines
+`p` ialah `&Path`; `fs` ialah `std::fs`. Hampir semua memulangkan `Result`, sedangkan PHP memberi `false` dan amaran.
 
-// Tulis fail
-file_put_contents("file.txt", "Hello");
-file_put_contents("file.txt", "More", FILE_APPEND);
+| PHP | Rust | Awas |
+|---|---|---|
+| `file_get_contents($p)` | `fs::read_to_string(p)?` | bukan UTF-8? `Err`. Guna `fs::read(p)?` untuk bait |
+| `file($p)` | `teks.lines()` | PHP mengekalkan `\n` di hujung setiap baris; Rust tidak |
+| `file_put_contents($p, $s)` | `fs::write(p, s)?` | menggantikan semuanya. [Tulis dengan selamat](file_operations.md#bab-4-tulis-fail-selamat--atomic-write-) |
+| `file_put_contents($p, $s, FILE_APPEND)` | `OpenOptions::new().append(true).create(true).open(p)?` | tanpa `create(true)`, fail yang tiada memberi `Err` |
+| `fopen` … `feof` … `fgets` … `fclose` | `BufReader::new(File::open(p)?).lines()` | tanpa `\n` di hujung, tidak seperti `fgets`. Ditutup sendiri oleh `Drop` |
+| `file_exists($p)` `is_file` `is_dir` | `p.exists()` `p.is_file()` `p.is_dir()` | jangan semak kemudian guna: [cuba terus](file_operations.md) |
+| `filesize($p)` | `fs::metadata(p)?.len()` | |
+| `unlink` `copy` `rename` | `fs::remove_file` `fs::copy` `fs::rename` | |
+| `mkdir($d, 0777, true)` | `fs::create_dir_all(d)?` | tanpa ralat jika sudah ada; PHP memberi amaran |
+| `rmdir($d)` | `fs::remove_dir(d)?` | kosong sahaja, kedua-duanya |
+| `scandir($d)` | `fs::read_dir(d)?` | Rust: tanpa `.` dan `..`, dan **tidak** disusun |
+| `glob("*.csv")` | crate `glob` | [Direktori](file_operations.md#bab-5-direktori-) |
+| `basename($p)` `dirname($p)` | `p.file_name()` `p.parent()` | `Option` |
+| `pathinfo($p, PATHINFO_EXTENSION)` | `p.extension()` | tanpa titik, kedua-duanya |
+| `tempnam()` | crate `tempfile` | [Fail Sementara](file_operations.md#bab-8-fail-sementara--async-) |
 
-// Guna fopen
-$fh = fopen("file.txt", "r");
-while (!feof($fh)) {
-    echo fgets($fh);
+Tambah satu baris pada fail log:
+
+```rust,no_run
+use std::fs::OpenOptions;
+use std::io::Write;
+
+fn main() -> std::io::Result<()> {
+    let mut f = OpenOptions::new().append(true).create(true).open("aktiviti.log")?;
+    writeln!(f, "log masuk: ali")?; // `writeln!` menambah `\n`; `write!` tidak
+    Ok(())
 }
-fclose($fh);
-
-// Check exists
-if (file_exists("file.txt")) { ... }
-unlink("file.txt");         // delete
-rename("old.txt", "new.txt");
-copy("src.txt", "dst.txt");
-mkdir("newdir");
-rmdir("newdir");
 ```
 
-### Rust
-```rust
-use std::fs;
-use std::io::{self, BufRead, Write};
-
-// Baca fail
-let content = fs::read_to_string("file.txt")?;           // file_get_contents
-let lines: Vec<String> = content.lines()
-    .map(String::from).collect();                         // file()
-
-// Tulis fail
-fs::write("file.txt", "Hello")?;                         // file_put_contents
-let mut file = fs::OpenOptions::new()
-    .append(true).open("file.txt")?;
-writeln!(file, "More")?;                                  // FILE_APPEND
-
-// Line-by-line (fgets)
-use std::io::BufReader;
-use std::fs::File;
-let fh = BufReader::new(File::open("file.txt")?);
-for line in fh.lines() {
-    println!("{}", line?);
-}
-
-// Check exists
-if std::path::Path::new("file.txt").exists() { }
-fs::remove_file("file.txt")?;                            // unlink
-fs::rename("old.txt", "new.txt")?;                       // rename
-fs::copy("src.txt", "dst.txt")?;                         // copy
-fs::create_dir("newdir")?;                               // mkdir
-fs::remove_dir("newdir")?;                               // rmdir
-```
-
-| PHP | Rust |
-|---|---|
-| `file_get_contents` | `fs::read_to_string` |
-| `file_put_contents` | `fs::write` |
-| `fopen / fclose` | `File::open` / auto-close (Drop) |
-| `fgets` | `BufReader::lines()` |
-| `file_exists` | `Path::new(...).exists()` |
-| `unlink` | `fs::remove_file` |
-| `rename` | `fs::rename` |
-| `copy` | `fs::copy` |
-| `mkdir` | `fs::create_dir` |
-| `rmdir` | `fs::remove_dir` |
-
----
+Nama fail datang daripada pengguna? Baca [ini](file_operations.md#nama-fail-daripada-pengguna) dahulu.
 
 ## 14. Regular Expressions
 
-### PHP
-```php
-// Test match
-preg_match('/^\d+$/', "123");         // returns 1 or 0
+Crate `regex`. Bina `Regex` sekali dalam `LazyLock`, bukan setiap kali fungsi dipanggil: membina corak jauh lebih mahal daripada menggunakannya.
 
-// Capture groups
-preg_match('/(\d{4})-(\d{2})-(\d{2})/', "2024-03-20", $m);
-echo $m[1]; // 2024
-
-// Find all
-preg_match_all('/\d+/', "3 cats and 5 dogs", $matches);
-print_r($matches[0]); // [3, 5]
-
-// Replace
-echo preg_replace('/\s+/', '-', "hello world"); // "hello-world"
-
-// Split
-$parts = preg_split('/[\s,]+/', "one, two three");
-```
-
-### Rust — crate `regex`
 ```rust
 use regex::Regex;
+use std::sync::LazyLock;
 
-// Test match
-let re = Regex::new(r"^\d+$").unwrap();
-println!("{}", re.is_match("123")); // true
+static TARIKH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"([0-9]{4})-([0-9]{2})").expect("corak sah"));
 
-// Capture groups
-let re = Regex::new(r"(\d{4})-(\d{2})-(\d{2})").unwrap();
-if let Some(caps) = re.captures("2024-03-20") {
-    println!("{}", &caps[1]); // 2024
-    println!("{}", &caps[2]); // 03
+fn main() {
+    if let Some(caps) = TARIKH.captures("dikemas kini 2024-03") {
+        println!("tahun {} bulan {}", &caps[1], &caps[2]);
+    }
 }
-
-// Find all
-let re = Regex::new(r"\d+").unwrap();
-let nums: Vec<&str> = re.find_iter("3 cats and 5 dogs")
-    .map(|m| m.as_str()).collect();
-println!("{:?}", nums); // ["3", "5"]
-
-// Replace
-let re = Regex::new(r"\s+").unwrap();
-println!("{}", re.replace_all("hello world", "-")); // "hello-world"
-
-// Split
-let re = Regex::new(r"[\s,]+").unwrap();
-let parts: Vec<&str> = re.split("one, two three").collect();
 ```
 
-```toml
-# Cargo.toml
-[dependencies]
-regex = "1"
+```text
+tahun 2024 bulan 03
 ```
 
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `preg_match('/…/', $s)` | `re.is_match(s)` | |
+| `preg_match('/…/', $s, $m)` | `re.captures(s)` | `caps[1]` *panic* jika kumpulan tiada; `caps.get(1)` memberi `Option` |
+| `preg_match_all` | `re.find_iter(s)` `re.captures_iter(s)` | |
+| `preg_replace('/…/', '-', $s)` | `re.replace_all(s, "-")` | `re.replace` hanya yang pertama |
+| `'$2_$1'` dalam gantian | `"${2}_$1"` | Rust membaca `$2_` sebagai kumpulan bernama `2_`. Kumpulan itu tiada, jadi `"a b"` menjadi `"a"`, tanpa ralat |
+| `preg_replace_callback` | `re.replace_all(s, \|c: &Captures\| …)` | |
+| `preg_split('/…/', $s)` | `re.split(s)` | |
+| `preg_quote($s)` | `regex::escape(s)` | |
+| `/…/i` | `(?i)…` | |
+| `$` di hujung corak | `$` | PHP: `/^\d+$/` menerima `"123\n"`. Rust menolaknya |
+| `\d` `\w` | `[0-9]` `[A-Za-z0-9_]` | `\d` Rust menerima digit Unicode seperti `٣`; PHP hanya dengan `/u` |
+| `(?=…)` `(?<!…)` `\1` | tiada | crate `regex` menolak *lookaround* dan *backreference*, supaya masanya terjamin |
+
+`contains`, `starts_with` atau `split_once` selalunya cukup, tanpa regex.
 
 ## 15. Date & Time
 
-### PHP
-```php
-echo date("Y-m-d");              // "2024-03-20"
-echo date("H:i:s");              // "14:30:00"
-echo date("D, d M Y");           // "Wed, 20 Mar 2024"
-echo time();                     // Unix timestamp
+Crate `chrono`. `tarikh` di bawah ialah `NaiveDate`.
 
-$ts = mktime(12, 0, 0, 3, 20, 2024);
-echo date("Y-m-d", $ts);
+| PHP | Rust | Awas |
+|---|---|---|
+| `date('Y-m-d H:i:s')` | `Local::now().format("%Y-%m-%d %H:%M:%S")` | `i` minit menjadi `%M`; `%m` ialah bulan. Zon: [Hari Ini, di Mana?](datetime_timezone.md#bab-2-hari-ini-di-mana-) |
+| `d/m/y` `j/n/Y` | `%d/%m/%y` `%-d/%-m/%Y` | |
+| `D, d M Y` `l, j F Y` | `%a, %d %b %Y` `%A, %-d %B %Y` | nama Inggeris, kedua-duanya |
+| `h:i A` `N` | `%I:%M %p` `%u` | |
+| `time()` | `Utc::now().timestamp()` | |
+| `strtotime('+7 days')` | `tarikh + Days::new(7)` | |
+| `strtotime('+1 month')` | `tarikh + Months::new(1)` | 31 Januari 2024: PHP memberi 2 Mac, chrono 29 Februari. [Bulan](datetime_timezone.md#bulan-tidak-sama-panjang) |
+| `strtotime($teks)` `date_create($teks)` | `NaiveDate::parse_from_str(s, "%d/%m/%Y")` | tiada tekaan: anda nyatakan formatnya. [Baca Tarikh](datetime_timezone.md#bab-3-baca-tarikh-daripada-manusia-) |
+| `date_diff($a, $b)->days` | `(b - a).num_days()` | PHP sentiasa positif; Rust negatif jika terbalik |
+| `checkdate(2, 30, 2024)` | `NaiveDate::from_ymd_opt(2024, 2, 30).is_some()` | |
+| `mktime(0, 0, 0, 13, 32, 2024)` | `from_ymd_opt(2024, 13, 32)` | PHP melimpah ke 2025-02-01; Rust memberi `None` |
+| `microtime(true)` | `Instant::now()` … `t.elapsed()` | untuk mengukur tempoh sahaja |
 
-echo date("Y-m-d", strtotime("+7 days"));
-echo date_diff(
-    date_create("2024-01-01"),
-    date_create("2024-12-31")
-)->days;
-```
-
-### Rust — crate `chrono`
-```rust
-use chrono::{Local, Utc, Duration, NaiveDate};
-
-// Current date/time
-let now = Local::now();
-println!("{}", now.format("%Y-%m-%d"));       // date("Y-m-d")
-println!("{}", now.format("%H:%M:%S"));       // date("H:i:s")
-println!("{}", now.format("%a, %d %b %Y"));  // date("D, d M Y")
-println!("{}", now.timestamp());              // time()
-
-// Specific datetime
-let dt = NaiveDate::from_ymd_opt(2024, 3, 20).unwrap()
-    .and_hms_opt(12, 0, 0).unwrap();
-
-// Add duration
-let later = now + Duration::days(7);         // strtotime("+7 days")
-println!("{}", later.format("%Y-%m-%d"));
-
-// Difference
-let d1 = NaiveDate::from_ymd_opt(2024, 1,  1).unwrap();
-let d2 = NaiveDate::from_ymd_opt(2024, 12, 31).unwrap();
-let diff = d2.signed_duration_since(d1);
-println!("{} days", diff.num_days());        // date_diff → .days
-```
-
-```toml
-[dependencies]
-chrono = { version = "0.4", features = ["serde"] }
-```
-
----
+Zon masa, tarikh dalam database dan had umur: [Datetime & Timezone](datetime_timezone.md).
 
 ## 16. Math Functions
 
-| PHP | Rust |
-|---|---|
-| `abs($x)` | `x.abs()` |
-| `ceil($x)` | `x.ceil()` |
-| `floor($x)` | `x.floor()` |
-| `round($x)` | `x.round()` |
-| `sqrt($x)` | `x.sqrt()` |
-| `pow($x,$n)` | `x.powi(n)` / `x.powf(n)` |
-| `log($x)` | `x.ln()` |
-| `log10($x)` | `x.log10()` |
-| `exp($x)` | `x.exp()` |
-| `max($a,$b)` | `a.max(b)` |
-| `min($a,$b)` | `a.min(b)` |
-| `pi()` | `std::f64::consts::PI` |
-| `M_E` | `std::f64::consts::E` |
-| `intdiv($a,$b)` | `a / b` (integer division) |
-| `fmod($a,$b)` | `a % b` |
-| `rand($min,$max)` | `rand::rng().random_range(min..=max)` (crate: rand 0.10, `use rand::RngExt`) |
-| `mt_rand()` | `rand::random::<u32>()` |
-| `number_format($n,$dec)` | `format!("{:.dec$}", n)` |
-| `is_nan($x)` | `x.is_nan()` |
-| `is_finite($x)` | `x.is_finite()` |
-| `is_infinite($x)` | `x.is_infinite()` |
+`x` ialah `f64` atau integer; `v` ialah `Vec`.
 
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `abs($x)` | `x.abs()` | `abs(PHP_INT_MIN)` menjadi `float`; `i64::MIN.abs()` *panic* dalam *debug* |
+| `ceil($x)` `floor($x)` | `x.ceil()` `x.floor()` | hasilnya masih `float` dalam kedua-duanya |
+| `sqrt($x)` `exp($x)` | `x.sqrt()` `x.exp()` | |
+| `log($x)` `log10($x)` `log($x, 2)` | `x.ln()` `x.log10()` `x.log2()` | `log` PHP ialah `ln` |
+| `fmod($a, $b)` | `a % b` | |
+| `max($a, $b)` `min($a, $b)` | `a.max(b)` `a.min(b)` | |
+| `max($v)` `min($v)` | `v.iter().max()` `v.iter().min()` | `Option`: senarai kosong memberi `None`. PHP melontar `ValueError` |
+| `max($v)` untuk `float` | `v.iter().copied().max_by(f64::total_cmp)` | `f64` tiada `Ord`, kerana [NaN](advanced_traits.md#bab-4-susunan-separa-) |
+| `pi()` `M_E` | `std::f64::consts::PI` `std::f64::consts::E` | |
+| `is_nan` `is_finite` `is_infinite` | `x.is_nan()` `x.is_finite()` `x.is_infinite()` | |
+| `dechex($n)` `decbin($n)` | `format!("{n:x}")` `format!("{n:b}")` | |
+| `hexdec($s)` `bindec($s)` | `i64::from_str_radix(s, 16)` `i64::from_str_radix(s, 2)` | PHP mengabaikan aksara yang salah (*deprecated*); Rust memberi `Err` |
 
 ## 17. Type Checking
 
-### PHP
-```php
-is_int($x);     is_float($x);   is_string($x);
-is_bool($x);    is_null($x);    is_array($x);
-is_object($x);  is_numeric($x);
-gettype($x);    // returns "integer", "string", etc.
-```
-
-### Rust — compile-time, tiada runtime type check diperlukan
-```rust
-// Rust: type diketahui pada compile time
-// Untuk dynamic/enum variants guna match
-
-enum Value {
-    Int(i32),
-    Float(f64),
-    Str(String),
-    Bool(bool),
-    Null,
-}
-
-fn describe(v: &Value) {
-    match v {
-        Value::Int(n)   => println!("int: {}", n),
-        Value::Float(f) => println!("float: {}", f),
-        Value::Str(s)   => println!("string: {}", s),
-        Value::Bool(b)  => println!("bool: {}", b),
-        Value::Null     => println!("null"),
-    }
-}
-
-// Untuk numeric string check
-let s = "42";
-let is_numeric = s.parse::<f64>().is_ok(); // is_numeric()
-```
-
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `is_int` `is_float` `is_bool` `is_string` `is_array` `is_object` | tidak perlu | jenis sudah diketahui. Data bebas: [`serde_json::Value`](serde.md#value-bentuk-yang-tidak-diketahui) |
+| `is_null($x)` | `x.is_none()` | |
+| `is_numeric($s)` | `s.parse::<f64>().is_ok()` | berbeza pada `" 42"` (PHP ya, Rust tidak) dan `"NaN"` (PHP tidak, Rust ya) |
+| `empty($s)` | `s.is_empty()` | PHP: `"0"` juga kosong |
+| `empty($v)` | `v.is_empty()` | |
+| `isset($x)` | `x.is_some()` | hanya untuk `Option`; pembolehubah yang tiada tidak compile |
+| `gettype($x)` | `std::any::type_name_of_val(&x)` | untuk *debug* sahaja |
 
 ## 18. Output & Formatting
 
-### PHP
-```php
-echo "Hello";
-print "Hello";
-echo "Value: $var";
-printf("%.2f", 3.14159);
-$s = sprintf("Name: %s, Age: %d", "Alice", 30);
-var_dump($var);        // debug
-print_r($array);       // pretty print array
-```
+| PHP | Rust | Awas |
+|---|---|---|
+| `%s` `%d` | `{}` | |
+| `%f` | `{:.6}` | `%f` sentiasa enam perpuluhan |
+| `%.2f` | `{:.2}` | |
+| `%8.2f` | `{:8.2}` | |
+| `%05d` | `{:05}` | |
+| `%+d` | `{:+}` | |
+| `%-10s` `%10s` | `{:<10}` `{:>10}` | PHP mengira bait, Rust aksara |
+| `%'*10s` | `{:*>10}` | |
+| `%.3s` | `{:.3}` | |
+| `%x` `%X` `%o` `%b` | `{:x}` `{:X}` `{:o}` `{:b}` | |
+| `%e` | `{:.6e}` | PHP `1.500000e+3`, Rust `1.500000e3`. `{:e}` tanpa `.6` memberi `1.5e3` |
+| `%1$s %2$s %1$s` | `{0} {1} {0}` | |
+| `%%` | `%` | tetapi `{` ditulis `{{` |
+| `fwrite(STDERR, …)` | `eprintln!(…)` | |
 
-### Rust
-```rust
-println!("Hello");                              // echo
-print!("Hello");                                // echo (no newline)
-println!("Value: {}", var);                     // string interpolation
-println!("{:.2}", 3.14159_f64);                 // printf("%.2f")
-let s = format!("Name: {}, Age: {}", "Alice", 30); // sprintf
-println!("{:?}", var);                          // var_dump (Debug)
-println!("{:#?}", array);                       // print_r (pretty Debug)
-eprintln!("Error: {}", msg);                    // stderr output
-```
-
-### Format Specifiers
-
-| PHP `printf` | Rust `println!` |
-|---|---|
-| `%s` | `{}` |
-| `%d` | `{}` (integer) |
-| `%f` | `{}` |
-| `%.2f` | `{:.2}` |
-| `%05d` | `{:05}` |
-| `%-10s` | `{:<10}` |
-| `%10s` | `{:>10}` |
-| `%b` | `{:b}` (binary) |
-| `%x` | `{:x}` (hex) |
-| `%o` | `{:o}` (octal) |
-| `%e` | `{:e}` (scientific) |
-
----
+`sprintf` menjadi `format!`, dan `printf` menjadi `print!`. Lebar daripada pembolehubah, `Debug` dan binari: [Dalam `println!`](special_symbols.md#4-dalam-println-).
 
 ## 19. Scope & Closures
 
-### PHP
 ```php
-$x = 10;
-
-function noAccess() {
-    // echo $x; // ERROR — PHP tiada implicit capture
-}
-
-function withGlobal() {
-    global $x;
-    echo $x; // 10
-}
-
-// Closure capture
-$multiplier = 3;
-$fn = function($n) use ($multiplier) {
-    return $n * $multiplier;
-};
-
-// Capture by reference
-$fn2 = function($n) use (&$multiplier) {
-    $multiplier += 1;
-    return $n * $multiplier;
-};
+<?php
+$kadar = 8;
+$cukai = fn($harga) => $harga * $kadar / 100;
+$kiraan = 0;
+$catat = function () use (&$kiraan) { $kiraan++; };
+$catat();
+$catat();
+echo $cukai(200), " ", $kiraan, "\n";
 ```
 
-### Rust
 ```rust
-let x = 10;
-
-fn no_access() {
-    // println!("{}", x); // ERROR — Rust juga tiada implicit capture dalam fn
+fn main() {
+    let kadar = 8;
+    let cukai = |harga: i32| harga * kadar / 100;
+    let mut kiraan = 0;
+    let mut catat = || kiraan += 1;
+    catat();
+    catat();
+    println!("{} {}", cukai(200), kiraan);
 }
-
-// Closure capture (auto-detect borrow/move)
-let multiplier = 3;
-let fn1 = |n: i32| n * multiplier;       // capture by borrow
-
-// Capture by move
-let fn2 = move |n: i32| n * multiplier;  // clone nilai ke dalam closure
-
-// Mutable capture
-let mut count = 0;
-let mut increment = || { count += 1; count };
-println!("{}", increment()); // 1
-println!("{}", increment()); // 2
 ```
 
----
+Kedua-duanya mencetak:
+
+```text
+16 2
+```
+
+| PHP | Rust | Awas |
+|---|---|---|
+| `global $x;` | hantar `x` sebagai parameter | |
+| `function ($n) use ($m)` | `move \|n\| n * m` | kedua-duanya mengambil nilai semasa *closure* **dibuat**. Jenis bukan `Copy`, contohnya `String`, dipindahkan masuk |
+| `fn($n) => $n * $m` | `\|n\| n * m` | PHP menyalin; Rust **meminjam**, jadi `m` tidak boleh diubah selagi *closure* itu digunakan |
+| `function () use (&$n) { $n++; }` | `let mut f = \|\| n += 1;` | |
+
+[Closures & Iterators](closures_iterators.md#bab-2-closure-menangkap-variable-)
 
 ## 20. Enums
 
-### PHP
 ```php
-// PHP 8.1+ Backed Enum
+<?php
 enum Status: string {
-    case Active   = 'active';
-    case Inactive = 'inactive';
-    case Pending  = 'pending';
-}
+    case Aktif = "aktif";
+    case Gantung = "gantung";
 
-echo Status::Active->value;   // "active"
-$s = Status::from('active');  // → Status::Active
+    public function bolehMasuk(): bool {
+        return $this === self::Aktif;
+    }
+}
+foreach (["aktif", "gantung", "entah"] as $teks) {
+    $s = Status::tryFrom($teks);
+    echo $teks, ": ", $s === null ? "tidak dikenali" : ($s->bolehMasuk() ? "masuk" : "tolak"), "\n";
+}
 ```
 
-### Rust — Enum (lebih powerful)
 ```rust
-// Basic enum
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Status {
-    Active,
-    Inactive,
-    Pending,
+    Aktif,
+    Gantung,
 }
 
-// Enum dengan data (tiada dalam PHP)
-#[derive(Debug)]
-enum Message {
-    Quit,
-    Move { x: i32, y: i32 },
-    Write(String),
-    Color(u8, u8, u8),
-}
-
-let msg = Message::Move { x: 10, y: 20 };
-match msg {
-    Message::Quit             => println!("Quit"),
-    Message::Move { x, y }   => println!("Move to {},{}", x, y),
-    Message::Write(s)         => println!("Write: {}", s),
-    Message::Color(r, g, b)   => println!("Color: {},{},{}", r, g, b),
-}
-
-// Backed enum (setara PHP 8.1)
-#[derive(Debug, PartialEq)]
-enum StatusStr {
-    Active,
-    Inactive,
-}
-
-impl StatusStr {
-    fn value(&self) -> &str {
-        match self {
-            StatusStr::Active   => "active",
-            StatusStr::Inactive => "inactive",
-        }
+impl Status {
+    fn boleh_masuk(self) -> bool {
+        self == Status::Aktif
     }
-    fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "active"   => Some(StatusStr::Active),
-            "inactive" => Some(StatusStr::Inactive),
-            _          => None,
+}
+
+impl TryFrom<&str> for Status {
+    type Error = String;
+
+    fn try_from(teks: &str) -> Result<Self, Self::Error> {
+        match teks {
+            "aktif" => Ok(Status::Aktif),
+            "gantung" => Ok(Status::Gantung),
+            lain => Err(format!("status tidak dikenali: {lain}")),
         }
     }
 }
-```
 
----
-
-## 21. Generics (Tiada dalam PHP — Rust only)
-
-```rust
-// Generic function
-fn largest<T: PartialOrd>(list: &[T]) -> &T {
-    let mut largest = &list[0];
-    for item in list {
-        if item > largest { largest = item; }
-    }
-    largest
-}
-
-println!("{}", largest(&[34, 50, 25, 100])); // 100
-println!("{}", largest(&["apple", "mango"])); // "mango"
-
-// Generic struct
-struct Pair<T> {
-    first:  T,
-    second: T,
-}
-
-impl<T: std::fmt::Display> Pair<T> {
-    fn show(&self) {
-        println!("{} and {}", self.first, self.second);
+fn main() {
+    for teks in ["aktif", "gantung", "entah"] {
+        let jawapan = match Status::try_from(teks) {
+            Ok(s) if s.boleh_masuk() => "masuk",
+            Ok(_) => "tolak",
+            Err(_) => "tidak dikenali",
+        };
+        println!("{teks}: {jawapan}");
     }
 }
-
-Pair { first: 5, second: 10 }.show();
-Pair { first: "a", second: "b" }.show();
 ```
 
----
+Kedua-duanya mencetak:
 
-## 22. Ownership & Borrowing (Rust Unik)
-
-> Tiada equivalent dalam PHP. Ini adalah konsep terpenting dalam Rust.
-
-```rust
-// OWNERSHIP — setiap nilai ada satu owner
-let s1 = String::from("hello");
-let s2 = s1;           // s1 di-MOVE ke s2 — s1 tidak boleh digunakan lagi
-// println!("{}", s1); // ERROR: s1 moved
-
-// CLONE — deep copy explicit
-let s1 = String::from("hello");
-let s2 = s1.clone();   // kedua-dua valid
-println!("{} {}", s1, s2);
-
-// BORROWING — pinjam tanpa ambil ownership
-fn print_len(s: &String) {
-    println!("{}", s.len());
-}
-let s = String::from("hello");
-print_len(&s);         // pinjam dengan &
-println!("{}", s);     // s masih valid
-
-// MUTABLE BORROW — satu pada satu masa
-fn add_world(s: &mut String) {
-    s.push_str(", world");
-}
-let mut s = String::from("hello");
-add_world(&mut s);
-println!("{}", s);    // "hello, world"
+```text
+aktif: masuk
+gantung: tolak
+entah: tidak dikenali
 ```
 
----
+| PHP | Rust | Awas |
+|---|---|---|
+| `Status::Aktif->value` | method `nilai(&self)`, atau `Display` | |
+| `Status::from('x')` | `Status::try_from("x")?` | PHP melontar `ValueError` |
+| `Status::tryFrom('x')` | `Status::try_from("x").ok()` | `null` / `None` |
+| `Status::cases()` | tatasusunan `const` anda sendiri, atau crate `strum` | |
+| (tiada) | `enum` dengan data dalam setiap varian | [Enum dengan Data](struct_enum.md#bab-5-enum-dengan-data-) |
+
+## 21. Generics
+
+PHP tiada generics; `@template` dalam PHPDoc hanya dibaca oleh alat seperti PHPStan. Dalam Rust, `fn terbesar<T: Ord>(v: &[T])` disemak oleh compiler. [Generics](generics.md)
+
+## 22. Ownership & Borrowing
+
+PHP tiada padanan. `$b = $a` bagi array dalam PHP memberi anda dua array. `let b = a;` bagi `Vec` dalam Rust **memindahkannya**, dan `a` tidak boleh digunakan lagi.
+
+| Anda mahu | Tulis |
+|---|---|
+| baca sahaja | `&a` |
+| ubah di tempat asal | `&mut a` |
+| dua salinan berasingan | `a.clone()` |
+| serahkan terus | `a` |
+
+[Ownership](ownership.md) · [Move vs Copy](move_vs_copy.md)
 
 ## 23. Cargo & Project Structure
 
-### PHP (Composer)
-```
-composer.json        ← dependencies
-vendor/              ← packages
-src/                 ← source
-index.php            ← entry point
-```
+| PHP | Rust | Awas |
+|---|---|---|
+| `composer init` | `cargo new nama` | |
+| `composer require x` | `cargo add x` | |
+| `composer install` | `cargo build` | memuat turun **dan** membina |
+| `composer update` | `cargo update` | |
+| `composer.json` `composer.lock` | `Cargo.toml` `Cargo.lock` | *commit* kedua-duanya |
+| `vendor/` | `~/.cargo/registry` | dikongsi antara projek. `target/` ialah hasil binaan |
+| `php index.php` | `cargo run` | |
+| `phpunit` | `cargo test` | terbina dalam |
+| `phpstan` | `cargo clippy` | |
+| `php-cs-fixer` | `cargo fmt` | |
+| autoload PSR-4 | `mod` dan `use` | fail tanpa `mod` diabaikan **senyap** |
 
-### Rust (Cargo)
-```
-Cargo.toml           ← setara composer.json
-Cargo.lock           ← setara composer.lock
-src/
-  main.rs            ← binary entry point
-  lib.rs             ← library entry point
-  module/
-    mod.rs
-target/              ← compiled output (gitignore)
-```
-
-```toml
-# Cargo.toml
-[package]
-name    = "my-app"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-serde       = { version = "1", features = ["derive"] }
-serde_json  = "1"
-tokio       = { version = "1", features = ["full"] }
-sqlx        = { version = "0.9", features = ["mysql", "runtime-tokio", "tls-rustls"] }
-chrono      = "0.4"
-regex       = "1"
-thiserror   = "2"
-rand        = "0.10"
-```
-
-```bash
-cargo new my-app        # composer create-project
-cargo build             # compile
-cargo run               # php index.php
-cargo test              # phpunit
-cargo add serde         # composer require
-cargo update            # composer update
-cargo doc --open        # phpdoc
-```
-
----
+[Cargo](cargo.md) · [Modules & Struktur Projek](modules_project_structure.md)
 
 ## 24. Turbofish `::<>` (Rust Unik)
 
-> Tiada equivalent dalam PHP. Turbofish adalah cara untuk **nyatakan jenis generik secara explicit** pada panggilan fungsi atau method — bila Rust tidak boleh infer sendiri.
+`::<Jenis>` memberitahu fungsi generic jenis yang anda mahu. Anda memerlukannya apabila compiler tidak dapat meneka:
 
-### Kenapa dipanggil "turbofish"?
-
-Sintaksnya `::<>` menyerupai ikan yang melompat — dan komuniti Rust menamaknya *turbofish* secara jenaka.
-
-```
-::<T>   ← turbofish
- ^^
- ||__ muncung ikan
- |___ badan + sirip
-```
-
----
-
-### Sintaks Asas
-
-```rust
-fungsi::<Jenis>(args)
-value.method::<Jenis>()
-```
-
----
-
-### Bila perlu Turbofish?
-
-Turbofish diperlukan bila Rust **tidak dapat infer jenis** daripada konteks. Ini berlaku dalam 3 situasi utama:
-
-#### 1. `parse()` — tukar String kepada jenis lain
-
-Tanpa turbofish, Rust tidak tahu nak parse kepada jenis apa:
-
-```rust
-// ❌ ERROR — Rust tidak tahu jenis apa
-let n = "42".parse().unwrap();
-
-// ✅ Cara 1: turbofish
-let n = "42".parse::<i32>().unwrap();
-
-// ✅ Cara 2: type annotation (sama kuat, berbeza gaya)
-let n: i32 = "42".parse().unwrap();
-```
-
-#### 2. `collect()` — kumpul iterator ke dalam collection
-
-```rust
-let words = vec!["hello", "world"];
-
-// ❌ ERROR — collect kepada apa?
-let upper = words.iter().map(|w| w.to_uppercase()).collect();
-
-// ✅ Turbofish — nyata jenis collection
-let upper = words.iter().map(|w| w.to_uppercase()).collect::<Vec<String>>();
-
-// ✅ Atau type annotation
-let upper: Vec<String> = words.iter().map(|w| w.to_uppercase()).collect();
-```
-
-#### 3. Fungsi generik — pilih implementasi spesifik
-
-```rust
-fn buat_default<T: Default>() -> T {
-    T::default()
+```rust,compile_fail
+fn main() {
+    let n = "42".parse().unwrap(); // parse kepada apa?
+    println!("{n}");
 }
-
-// ❌ ERROR — T apa?
-let x = buat_default();
-
-// ✅ Turbofish — specify T
-let x = buat_default::<i32>();   // → 0
-let y = buat_default::<String>(); // → ""
-let z = buat_default::<Vec<u8>>(); // → []
 ```
 
----
+```text
+error[E0284]: type annotations needed
+    --> src/main.rs:2:9
+     |
+   2 |     let n = "42".parse().unwrap(); // parse kepada apa?
+     |         ^        ----- type must be known at this point
+     |
+     = note: cannot satisfy `<_ as FromStr>::Err == _`
+     = note: the type must also implement `FromStr`
+…
+help: consider giving `n` an explicit type
+     |
+   2 |     let n: /* Type */ = "42".parse().unwrap(); // parse kepada apa?
+     |          ++++++++++++
+```
 
-### Contoh Lanjut
+(`…`: nota tentang kod dalam pustaka standard, dipendekkan.)
 
-#### `String::from` vs turbofish pada method chaining
+Dua cara membetulkannya. Kedua-duanya sama:
 
 ```rust
-// Turbofish berguna dalam method chain panjang
-let result = ["1", "2", "3", "4", "5"]
-    .iter()
-    .map(|s| s.parse::<i32>().unwrap())
-    .filter(|n| n % 2 == 0)
-    .collect::<Vec<i32>>();
-
-println!("{:?}", result);  // [2, 4]
+fn main() {
+    let a: i32 = "42".parse().unwrap(); // jenis pada pembolehubah
+    let b = "42".parse::<i32>().unwrap(); // turbofish
+    println!("{}", a + b);
+}
 ```
 
-#### HashMap collect
-
-```rust
-use std::collections::HashMap;
-
-let pairs = vec![("a", 1), ("b", 2), ("c", 3)];
-
-// Turbofish untuk HashMap
-let map = pairs.into_iter().collect::<HashMap<&str, i32>>();
-
-// Atau underscore — Rust infer dari annotation
-let map: HashMap<_, _> = pairs.into_iter().collect();
+```text
+84
 ```
 
-#### Fungsi dalam standard library
+| Situasi | Tulis |
+|---|---|
+| ada pembolehubah | `let n: i32 = s.parse()?;` |
+| di tengah rantaian, tiada pembolehubah | `s.parse::<i32>()? * 2` |
+| kumpul ke koleksi | `.collect::<Vec<_>>()` (`_`: compiler teka jenis elemen) |
+| tiada argumen untuk diteka | `size_of::<u64>()` |
 
-```rust
-// Vec::with_capacity — pilih jenis elemen
-let v = Vec::<i32>::with_capacity(10);
+Compiler meneka daripada penggunaan juga: jika `n` dihantar kepada fungsi yang menerima `i32`, anda tidak perlu menulis apa-apa. Kenapa `collect` perlu tahu: [`collect`](closures_iterators.md#collect-perlu-tahu-jenis-hasil).
 
-// std::mem::size_of
-let size = std::mem::size_of::<u64>();  // → 8 bytes
-println!("u64 = {} bytes", size);
+## 25. Web
 
-// Into/From dengan turbofish
-let s = String::from("hello");
-let bytes = Vec::<u8>::from(s.clone());
-```
-
----
-
-### Turbofish vs Type Annotation — Bila Guna Mana?
-
-| Situasi | Pilihan | Contoh |
+| PHP | Rust | Awas |
 |---|---|---|
-| Single assignment, jelas | Type annotation | `let x: i32 = "5".parse().unwrap()` |
-| Method chain panjang | Turbofish | `.collect::<Vec<_>>()` |
-| Tiada variable (terus pass) | Turbofish | `foo("5".parse::<i32>().unwrap())` |
-| Generic function tanpa return assign | Turbofish | `size_of::<f64>()` |
+| `$_GET` `$_POST` | `Query<T>` `Form<T>` | [Axum: Extractors](axum_guide.md#bahagian-3-extractors--baca-request-) |
+| `$_SESSION` | `tower-sessions` | [Session](session_management.md) |
+| `header('Location: …')` | `Redirect::to("…")` | [Axum: Response](axum_guide.md#bahagian-4-response--hantar-balas-) |
+| `mysqli`, `PDO` | `sqlx` | [Prepared Statement](ps.md) |
+| `password_hash` `password_verify` | crate `argon2` | jangan `md5` atau `sha1`: [Password Hashing](web_security.md#bahagian-2-password-hashing-yang-betul-) |
+| `json_encode($x)` | `serde_json::to_string(&x)?` | PHP menulis `é` sebagai `\u00e9` dan `/` sebagai `\/`; `1.0` menjadi `1`. [Serde](serde.md) |
+| `json_decode($s)` | `serde_json::from_str::<T>(s)?` | PHP memberi `null` untuk JSON yang rosak, tanpa ralat |
+| `base64_encode($s)` | `BASE64_STANDARD.encode(s)` | crate `base64`, `use base64::prelude::*` |
+| `fgetcsv` `fputcsv` | crate `csv` | [CSV](csv_manipulation.md) |
+| `curl_exec`, `file_get_contents('https://…')` | crate `reqwest` | [Klien HTTP](network_programming.md#bab-6-klien-http-dengan-reqwest-) |
+| `getenv('X')` | `std::env::var("X")` | `Err`, bukan `false`. [Config](config_management.md) |
+| `error_log($s)` | `tracing::error!(…)` | [Logging](audit_trail_logging.md) |
+| `uniqid()` | `Uuid::new_v4()` | crate `uuid`. `uniqid` boleh diteka: jangan guna untuk token |
+| `sleep(2)` | `thread::sleep(Duration::from_secs(2))` | dalam `async`: `tokio::time::sleep(…).await` |
 
-```rust
-// Tiada variable — MESTI turbofish
-println!("{}", "42".parse::<i32>().unwrap() * 2);
-
-// Ada variable — annotation lebih readable
-let n: i32 = "42".parse().unwrap();
-println!("{}", n * 2);
-```
-
----
-
-### Wildcards dalam Turbofish
-
-Gunakan `_` bila sebahagian jenis boleh di-infer:
-
-```rust
-// Fully explicit
-let v = vec![1, 2, 3].into_iter().collect::<Vec<i32>>();
-
-// Partial — Rust infer inner type
-let v = vec![1, 2, 3].into_iter().collect::<Vec<_>>();
-
-// HashMap — infer kedua-dua K dan V
-let map = pairs.into_iter().collect::<HashMap<_, _>>();
-```
+Sebelum menulis borang log masuk: [Web Security](web_security.md).
 
 ---
 
-### Ringkasan
+## Rujukan Bersilang
 
-| Perkara | Keterangan |
+| Anda mahu | Pergi ke |
 |---|---|
-| Sintaks | `fungsi::<T>()` atau `method::<T>()` |
-| Tujuan | Nyatakan jenis generik bila Rust tidak dapat infer |
-| Alternatif | Type annotation `let x: T = ...` |
-| Bila MESTI turbofish | Tiada variable untuk letak annotation |
-| Simbol `_` | Biar Rust infer sebahagian jenis |
-
----
-
-## Rujukan Pantas: PHP → Rust
-
-| Konsep PHP | Rust |
-|---|---|
-| `echo` / `print` | `println!` / `print!` |
-| `$variable` | `let variable` |
-| `null` | `Option<T>` → `None` |
-| `array []` | `Vec<T>` / `HashMap<K,V>` |
-| `try/catch` | `Result<T,E>` + `match` / `?` |
-| `class` | `struct` + `impl` |
-| `interface` | `trait` |
-| `abstract class` | `trait` dengan default methods |
-| `extends` | `impl Trait for Struct` |
-| `function` | `fn` |
-| `callable` / `closure` | `Fn` / `FnMut` / `FnOnce` closures |
-| `foreach` | `for x in iter` |
-| `require` / `include` | `mod` + `use` |
-| `namespace` | `mod` |
-| `composer.json` | `Cargo.toml` |
-| `->` (method call) | `.` |
-| `::` (static) | `::` |
-| `$this` | `self` |
-| `self::` | `Self::` |
-| `new Foo()` | `Foo::new()` |
-| `&$ref` (pass by ref) | `&mut` borrow |
-| `var_dump()` | `println!("{:#?}", val)` |
-| `isset()` | `.is_some()` |
-| `empty()` | `.is_empty()` |
-| `count()` | `.len()` |
-| `strtotime()` | `chrono::DateTime::parse_from_str` |
-| `json_encode()` | `serde_json::to_string()` |
-| `json_decode()` | `serde_json::from_str()` |
-| `base64_encode()` | `base64::encode()` (crate: base64) |
-| `md5()` / `sha1()` | crate: `md5` / `sha1` |
-| `sleep($sec)` | `std::thread::sleep(Duration::from_secs(n))` |
-| `getenv()` | `std::env::var("KEY")` |
-| `phpinfo()` | `rustc --version` / `cargo --version` |
+| Kenapa tabiat PHP gagal dalam Rust | [Cara Berfikir Rust (dari PHP)](thinking_in_rust_from_php.md) |
+| `null`, `??`, `isset` | [Null vs Rust](null_vs_rust.md) |
+| Maksud satu simbol | [Special Symbols](special_symbols.md) |
+| Sintaks Rust tanpa PHP | [Rust Quick Reference](rust_quick_reference.md) |
+| Maksud satu istilah | [Glosari](glosari.md) |

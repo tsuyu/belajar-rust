@@ -87,7 +87,7 @@ D = {
  "topic-index": ("R", [], ["cari bab canonical untuk sesuatu konsep"], None, ["projects", "glosari"]),
  "projects": ("R", [], ["pilih projek latihan mengikut tahap"], None, ["topic-index"]),
  "glosari": ("R", [], ["cari maksud istilah Rust (Inggeris ↔ Melayu)"], None, ["topic-index", "special_symbols"]),
- "cheat-sheet": ("R", [], ["cari setara Rust bagi construct PHP"], None, ["rust_quick_reference", "thinking_in_rust_from_php"]),
+ "cheat-sheet": ("R", [], ["cari padanan Rust bagi fungsi, operator atau sintaks PHP", "nampak perbezaan kelakuan antara kedua-duanya sebelum ia menjadi pepijat", "cari crate yang menggantikan fungsi terbina dalam PHP"], None, ["rust_quick_reference", "thinking_in_rust_from_php"]),
  "rust_quick_reference": ("R", [], ["cari sintaks Rust mengikut topik"], None, ["cheat-sheet", "special_symbols"]),
  "rust_ownership_tree": ("R", ["ownership", "smart_pointers"], ["pilih antara borrow, `Rc`, `Arc` dan gabungannya"], None, ["ownership", "smart_pointers", "clone_vs_alternatives"]),
  "special_symbols": ("R", [], ["cari maksud simbol mengikut rupa dan kedudukannya", "tahu operator mana dikira dahulu", "terjemah simbol PHP yang tiada dalam Rust", "cari arahan format `{:…}`"], None, ["glosari", "rust_quick_reference", "macros_declarative"]),
