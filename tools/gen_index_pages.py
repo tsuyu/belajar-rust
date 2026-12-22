@@ -244,6 +244,7 @@ semasa `mdbook build`. Jumpa pautan rosak atau konsep yang hilang? Buka isu di r
 # ── projects ───────────────────────────────────────────────────
 P = {
  "Tahap 1 · Asas": [
+  ("Resit (empat bug, empat alat)", ref("debugging_guide", "Makmal: Resit"), "amaran, backtrace, `dbg!`, ujian sempadan"),
   ("Kalkulator Bil Elektrik", ref("asas_bahasa", "Makmal: Kalkulator Bil"), "`const`, fungsi, `if` expression, `for`"),
   ("CLI Todo App", ref("head-first", "Mini Project — CLI Todo"), "struct, enum, `Vec`, `match`, Result"),
   ("Inventory System", ref("ownership", "Makmal: Sistem Inventori"), "ownership, move, borrow"),

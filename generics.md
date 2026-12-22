@@ -2285,7 +2285,7 @@ Sized       saiz diketahui (lalai)    ?Sized      benarkan unsized (str, slice, 
 | E0277 | Trait bound tidak dipenuhi | Tambah bound pada definisi, atau derive/impl trait pada jenis konkrit |
 | E0283 | Jenis tidak dapat ditentukan | Anotasi jenis atau turbofish |
 | E0308 | Jenis tidak sepadan (termasuk cabang `impl Trait`) | Betulkan jenis, satukan cabang, atau `Box<dyn Trait>` |
-| E0412 | `T` tidak dikenali (`impl S<T>` tanpa `<T>`) | Tulis `impl<T> S<T>` |
+| E0425 (dahulu E0412) | `T` tidak dikenali (`impl S<T>` tanpa `<T>`) | Tulis `impl<T> S<T>` |
 | E0599 | Method/associated function tiada untuk `T` | Biasanya bound trait hilang; tambah bound yang sepadan |
 
 ## Golden Rules
