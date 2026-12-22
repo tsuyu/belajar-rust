@@ -90,7 +90,7 @@ D = {
  "cheat-sheet": ("R", [], ["cari setara Rust bagi construct PHP"], None, ["rust_quick_reference", "thinking_in_rust_from_php"]),
  "rust_quick_reference": ("R", [], ["cari sintaks Rust mengikut topik"], None, ["cheat-sheet", "special_symbols"]),
  "rust_ownership_tree": ("R", ["ownership", "smart_pointers"], ["pilih antara borrow, `Rc`, `Arc` dan gabungannya"], None, ["ownership", "smart_pointers", "clone_vs_alternatives"]),
- "special_symbols": ("R", [], ["cari maksud simbol dan operator Rust"], None, ["glosari", "rust_quick_reference"]),
+ "special_symbols": ("R", [], ["cari maksud simbol mengikut rupa dan kedudukannya", "tahu operator mana dikira dahulu", "terjemah simbol PHP yang tiada dalam Rust", "cari arahan format `{:…}`"], None, ["glosari", "rust_quick_reference", "macros_declarative"]),
  "idiomatic_rust": ("R", ["error_handling", "trait_system"], ["ikut konvensyen nama API Rust (`as_`/`to_`/`into_`, getter tanpa `get_`)", "pilih jenis parameter yang betul (`&str`, `String`, `impl Into<String>`)", "kenal pasti dan betulkan anti-pattern biasa"], None, ["chaining_idiomatic", "design_patterns"]),
  "chaining_idiomatic": ("R", ["closures_iterators", "option_result"], ["tulis rantai iterator dan Option yang mudah dibaca", "tahu bila perlu memecahkan rantai"], None, ["idiomatic_rust", "closures_iterators"]),
  "design_patterns": ("R", ["trait_system"], ["guna builder, newtype, type state dan state machine dalam Rust", "laksana undo/redo dengan Command pattern (`Box<dyn Arahan>`)", "tahu pattern OOP yang tidak perlu dalam Rust"], None, ["idiomatic_rust", "orphan_rule"]),

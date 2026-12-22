@@ -23,6 +23,7 @@ menerangkan semula dari awal.
 | Jenis data asas (integer, float, bool, char, tuple) | [Asas Bahasa › BAB 2: Jenis Skalar](asas_bahasa.md#bab-2-jenis-skalar-) | [Asas Bahasa › BAB 3: Jenis Majmuk](asas_bahasa.md#bab-3-jenis-majmuk-), [Nombor Besar & Overflow › BAB 1: Pilih Saiz daripada Nombor Terbesar](large_numbers.md#bab-1-pilih-saiz-daripada-nombor-terbesar-) |
 | Fungsi, statement vs expression | [Asas Bahasa › BAB 4: Fungsi](asas_bahasa.md#bab-4-fungsi-) | [Head First Rust (Lawatan Pantas) › BAB 3: Fungsi dan Aliran](head-first.md#bab-3-fungsi-dan-aliran-) |
 | Control flow (`if`, `loop`, `while`, `for`, label) | [Asas Bahasa › BAB 5: Aliran Kawalan](asas_bahasa.md#bab-5-aliran-kawalan-) | [Match & Pattern Matching](match_advanced.md) |
+| Simbol & keutamaan operator | [Special Symbols › 2. Siapa Dahulu? Keutamaan Operator](special_symbols.md#2-siapa-dahulu-keutamaan-operator-) | [Special Symbols › 3. Datang dari PHP](special_symbols.md#3-datang-dari-php-) |
 | Baca mesej error compiler | [Debugging & Baca Error Compiler › TAHAP 2: Baca Mesej Error Compiler](debugging_guide.md#tahap-2-baca-mesej-error-compiler-) | [Glosari](glosari.md) |
 | Stack vs heap | [Ownership › BAB 1: Memory Asas  Stack vs Heap](ownership.md#bab-1-memory-asas--stack-vs-heap-) | [Move vs Copy (Pendalaman) › BAB 1: Ulang Kaji  Stack vs Heap](move_vs_copy.md#bab-1-ulang-kaji--stack-vs-heap-) |
 | 3 peraturan ownership | [Ownership › BAB 2: Ownership Rules (3 Peraturan)](ownership.md#bab-2-ownership-rules-3-peraturan-) | — |

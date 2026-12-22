@@ -307,22 +307,11 @@ _     Wildcard
 ## Operator Precedence (tinggi ke rendah)
 
 ```
-1.  Method call, field access:   .
-2.  Unary:                       -x, !x, *x, &x, &mut x
-3.  Dereference:                 as
-4.  Multiply / Divide:           * / %
-5.  Add / Subtract:              + -
-6.  Shift:                       << >>
-7.  Bitwise AND:                 &
-8.  Bitwise XOR:                 ^
-9.  Bitwise OR:                  |
-10. Comparison:                  == != < > <= >=
-11. Logical AND:                 &&
-12. Logical OR:                  ||
-13. Range:                       .. ..=
-14. Assignment:                  = += -= ...
-15. Return / break / continue:   return break continue
+method, medan, panggilan, ?  →  - ! * & (unary)  →  as  →  * / %  →  + -
+→  << >>  →  &  →  ^  →  |  →  == < >  →  &&  →  ||  →  .. ..=  →  = +=
 ```
+
+Jadual penuh, dan perangkapnya (`-2i32.pow(2)` ialah -4): [Keutamaan Operator](special_symbols.md#2-siapa-dahulu-keutamaan-operator-).
 
 ---
 

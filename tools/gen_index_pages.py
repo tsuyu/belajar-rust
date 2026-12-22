@@ -61,6 +61,7 @@ T1 = [
  ("Jenis data asas (integer, float, bool, char, tuple)", ref("asas_bahasa", "BAB 2: Jenis Skalar"), [ref("asas_bahasa", "BAB 3: Jenis Majmuk"), ref("large_numbers", "BAB 1: Pilih Saiz")]),
  ("Fungsi, statement vs expression", ref("asas_bahasa", "BAB 4: Fungsi"), [ref("head-first", "BAB 3: Fungsi dan Aliran")]),
  ("Control flow (`if`, `loop`, `while`, `for`, label)", ref("asas_bahasa", "BAB 5: Aliran Kawalan"), [ref("match_advanced")]),
+ ("Simbol & keutamaan operator", ref("special_symbols", "Keutamaan Operator"), [ref("special_symbols", "Datang dari PHP")]),
  ("Baca mesej error compiler", ref("debugging_guide", "Baca Mesej Error"), [ref("glosari")]),
  ("Stack vs heap", ref("ownership", "Stack vs Heap"), [ref("move_vs_copy", "Stack vs Heap")]),
  ("3 peraturan ownership", ref("ownership", "Ownership Rules"), []),
