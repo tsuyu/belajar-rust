@@ -312,6 +312,7 @@ P = {
   ("Login, Profil, Logout (sesi)", ref("session_management", "Makmal: Login"), "tower-sessions, `cycle_id`, `flush`, `oneshot`"),
   ("Sistem Audit", ref("audit_trail_logging", "Mini Project"), "tracing, audit middleware"),
   ("Pelayan yang Berhenti dengan Sopan", ref("deployment", "Makmal: Pelayan yang Berhenti"), "liveness/readiness, graceful shutdown"),
+  ("Tukar Syif (alat harian)", ref("tooling", "Makmal: Tukar Syif"), "`fmt`, `clippy --fix`, naik edition"),
   ("Kedai Kopi (workspace)", ref("cargo", "Makmal: Kedai Kopi"), "workspace, path dependency, feature, `overflow-checks`"),
  ],
 }
