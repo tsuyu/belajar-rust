@@ -448,7 +448,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --all-targets --locked
+      - run: cargo test --locked
 
   bina:
     needs: semak
@@ -507,7 +507,7 @@ semak:
     - rustup component add rustfmt clippy
     - cargo fmt --all --check
     - cargo clippy --all-targets --locked -- -D warnings
-    - cargo test --all-targets --locked
+    - cargo test --locked
 
 bina:
   stage: bina
