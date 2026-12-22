@@ -182,8 +182,11 @@ T2 = [
 ]
 T3 = [
  ("Operator overloading", ref("advanced_traits", "Operator Overloading"), []),
- ("Supertrait & fully qualified syntax", ref("advanced_traits", "Supertraits"), []),
- ("GAT & RPITIT", ref("trait_system", "Advanced Trait Patterns"), [ref("advanced_traits", "Blanket Impl, impl Trait, RPITIT")]),
+ ("Supertrait, upcasting, `Any`", ref("advanced_traits", "Supertraits"), [ref("advanced_traits", "Upcasting:"), ref("advanced_traits", "Kembali ke Jenis Asal")]),
+ ("Fully qualified syntax, method yang bertembung", ref("advanced_traits", "Nama yang Sama"), [ref("advanced_traits", "Di Bawah Tabir")]),
+ ("`PartialOrd`, susunan separa, `total_cmp`", ref("advanced_traits", "Susunan Separa"), [ref("derive_guide", "Custom Ordering")]),
+ ("`Index` & `IndexMut`", ref("advanced_traits", "Index dengan Kunci"), []),
+ ("GAT & RPITIT", ref("trait_system", "Advanced Trait Patterns"), []),
  ("`PhantomData` & marker trait", ref("trait_system", "PhantomData"), [ref("trait_system", "Marker Traits")]),
  ("Orphan rule & newtype", ref("orphan_rule"), [ref("design_patterns", "Newtype")]),
  ("Extension trait", ref("orphan_rule", "Extension Trait"), [ref("design_patterns", "Extension Trait")]),
@@ -222,15 +225,17 @@ T3 = [
  ("Runtime Tokio", ref("async", "Tokio Runtime"), [ref("async_rust_guide", "Executors dan Runtimes")]),
  ("`join!` & `select!`", ref("async", "join! & select!"), [ref("async", "Dari Salah ke Betul")]),
  ("`Semaphore`, `timeout`, retry", ref("async", "Semaphore — Hadkan Concurrency"), [ref("async", "Makmal: Pemproses Pesanan")]),
- ("`JoinSet` & task `'static + Send`", ref("async_rust_guide", "Spawn Banyak Task"), [ref("async_rust_guide", "Ownership dalam Async Tasks")]),
- ("Channel async", ref("async", "Channels — Komunikasi Antara Tasks"), [ref("async_rust_guide", "Ulang Kaji: Channel dan Lock")]),
+ ("`JoinSet` & task `'static + Send`", ref("async_rust_guide", "Spawn Banyak Task"), [ref("async_rust_guide", "Task Yatim"), ref("async", "Ralat 3")]),
+ ("Channel async", ref("async", "Channels — Komunikasi Antara Tasks"), [ref("async_rust_guide", "Aktor: Satu Task")]),
  ("Polling & state machine Future", ref("async_rust_guide", "State Machine di Bawah Tabir"), []),
  ("`Pin` & `Unpin`", ref("async_rust_guide", "Pin dan Unpin"), [ref("async", "Ralat 5")]),
  ("Blocking dalam async, `spawn_blocking`", ref("async_rust_guide", "Blocking Pitfalls"), []),
  ("Stream", ref("async_rust_guide", "Streams dan Async Data Flow"), []),
+ ("Pembatalan future, *cancellation safe*", ref("async_rust_guide", "BAB 7: Cancellation"), [ref("async_rust_guide", "Uji Pembatalan")]),
  ("Cancellation & graceful shutdown", ref("async_rust_guide", "Cancellation dan Graceful Shutdown"), [ref("deployment", "Graceful Shutdown")]),
  ("Testing kod async", ref("async_rust_guide", "Testing Async Rust"), [ref("unit_testing", "Async Tests")]),
  ("Kesan & ukur clone dalam hot path", ref("clone_bottleneck_refactor", "Cara Kesan Clone Bottleneck"), [ref("clone_bottleneck_refactor", "Makmal: Ukur Sebelum Refactor"), ref("benchmarking", "BAB 6: Profiling")]),
+ ("Kira alokasi, ujian alokasi, `dhat`", ref("clone_bottleneck_refactor", "Jadikan Ia Ujian"), [ref("clone_bottleneck_refactor", "dhat: Baris Mana"), ref("unsafe_rust", "GlobalAlloc: Mengira")]),
  ("`thread::scope` (pinjam merentas thread)", ref("multithreading", "Pinjam Sahaja"), [ref("clone_vs_alternatives", "Ralat 2")]),
 ]
 T4 = [
@@ -378,7 +383,7 @@ P = {
   ("Ukur Sebelum Pilih (Vec vs HashSet)", ref("benchmarking", "Makmal: Ukur Sebelum Pilih"), "criterion, `black_box`, titik silang"),
  ],
  "Tahap 3 · Lanjutan": [
-  ("Jenis Wang (operator & supertrait)", ref("advanced_traits", "Makmal: Jenis Wang"), "`Add`, `Mul<i64>`, `Sum`, supertrait, E0034"),
+  ("Jadual Syif (operator & supertrait)", ref("advanced_traits", "Makmal: Jadual Syif"), "`Sub`, `Mul<Kadar>`, `PartialOrd`, `Index`, supertrait"),
   ("Pustaka Pembalut (Wrapper Library)", ref("orphan_rule", "Makmal: Pustaka Pembalut"), "newtype, RFC 2451, extension trait, blanket impl"),
   ("Undo/Redo (Command Pattern)", ref("design_patterns", "Makmal: Undo/Redo"), "trait object, `Box<dyn>`, undo/redo"),
   ("Kaunter Tanpa Ulangan", ref("macros_declarative", "Makmal: Kaunter"), "`macro_rules!`, enum daripada satu senarai"),
@@ -387,6 +392,7 @@ P = {
   ("Kaunter yang Lulus Semua Ujian", ref("data_race_detection", "Makmal: Kaunter yang Lulus"), "race condition, `try_update`, `Mutex`, Loom"),
   ("Kaunter yang Makin Perlahan", ref("atomic_cache", "Makmal: Kaunter yang Makin"), "atomic, false sharing, kelompok, `Release`/`Acquire`"),
   ("Pemproses Pesanan Serentak", ref("async", "Makmal: Pemproses Pesanan"), "`spawn`, `Arc`, `Semaphore`, `timeout`"),
+  ("Enam Pepijat di `.await`", ref("async_rust_guide", "Makmal: Enam Pepijat"), "`buffered`, `select!`, `CancellationToken`, `JoinSet`, jam palsu"),
   ("Async Web Scraper (perlu internet)", ref("async", "Projek Sebenar"), "Tokio, `reqwest`, cache, `join_all`"),
  ],
  "Tahap 4 · Production": [

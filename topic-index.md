@@ -149,9 +149,12 @@ menerangkan semula dari awal.
 
 | Konsep | Bab canonical | Lihat juga |
 |---|---|---|
-| Operator overloading | [Advanced Traits › BAB 4: Operator Overloading (std::ops)](advanced_traits.md#bab-4-operator-overloading-stdops-) | — |
-| Supertrait & fully qualified syntax | [Advanced Traits › BAB 6: Supertraits & Inheritance](advanced_traits.md#bab-6-supertraits--inheritance-) | — |
-| GAT & RPITIT | [Trait System › BAB 9: Advanced Trait Patterns](trait_system.md#bab-9-advanced-trait-patterns-) | [Advanced Traits › Bab 78: Blanket Impl, impl Trait, RPITIT  Trait System](advanced_traits.md#bab-78-blanket-impl-impl-trait-rpitit--trait-system-) |
+| Operator overloading | [Advanced Traits › BAB 1: Operator Overloading](advanced_traits.md#bab-1-operator-overloading-) | — |
+| Supertrait, upcasting, `Any` | [Advanced Traits › BAB 5: Supertraits](advanced_traits.md#bab-5-supertraits-) | [Advanced Traits › Upcasting: Daripada dyn Syif kepada dyn Display](advanced_traits.md#upcasting-daripada-dyn-syif-kepada-dyn-display), [Advanced Traits › Kembali ke Jenis Asal dengan Any](advanced_traits.md#kembali-ke-jenis-asal-dengan-any) |
+| Fully qualified syntax, method yang bertembung | [Advanced Traits › BAB 6: Nama yang Sama](advanced_traits.md#bab-6-nama-yang-sama-) | [Advanced Traits › Di Bawah Tabir: Bagaimana Titik Mencari Method](advanced_traits.md#-di-bawah-tabir-bagaimana-titik-mencari-method) |
+| `PartialOrd`, susunan separa, `total_cmp` | [Advanced Traits › BAB 4: Susunan Separa](advanced_traits.md#bab-4-susunan-separa-) | [Derive › Custom Ordering](derive_guide.md#custom-ordering) |
+| `Index` & `IndexMut` | [Advanced Traits › BAB 3: Index dengan Kunci Sendiri](advanced_traits.md#bab-3-index-dengan-kunci-sendiri-) | — |
+| GAT & RPITIT | [Trait System › BAB 9: Advanced Trait Patterns](trait_system.md#bab-9-advanced-trait-patterns-) | — |
 | `PhantomData` & marker trait | [Trait System › PhantomData  Ghost Type Parameters](trait_system.md#phantomdata--ghost-type-parameters) | [Trait System › BAB 8: Marker Traits](trait_system.md#bab-8-marker-traits-) |
 | Orphan rule & newtype | [Orphan Rule](orphan_rule.md) | [Design Patterns › BAHAGIAN 5: Newtype Pattern](design_patterns.md#bahagian-5-newtype-pattern-) |
 | Extension trait | [Orphan Rule › BAB 5: Cara Kerja Sekeliling 3: Extension Trait](orphan_rule.md#bab-5-cara-kerja-sekeliling-3-extension-trait-) | [Design Patterns › BAHAGIAN 9: Extension Trait](design_patterns.md#bahagian-9-extension-trait-) |
@@ -187,18 +190,20 @@ menerangkan semula dari awal.
 | False sharing & cache line | [Atomic & Cache › B2: Cache Line & False Sharing](atomic_cache.md#b2-cache-line--false-sharing-) | — |
 | ThreadSanitizer, Miri, Loom | [Data Race Detection › BAB 6: ThreadSanitizer, Pemerhati di Lapangan](data_race_detection.md#bab-6-threadsanitizer-pemerhati-di-lapangan-) | [Data Race Detection › BAB 5: Miri, Penterjemah yang Curiga](data_race_detection.md#bab-5-miri-penterjemah-yang-curiga-), [Data Race Detection › BAB 7: Loom, Cuba Semua Susunan](data_race_detection.md#bab-7-loom-cuba-semua-susunan-) |
 | `async`/`.await` & Future asas | [Async/Await Asas › BAB 1: Future & async/await Asas](async.md#bab-1-future--asyncawait-asas-) | — |
-| Runtime Tokio | [Async/Await Asas › BAB 2: Tokio Runtime](async.md#bab-2-tokio-runtime-) | [Async Rust Lanjutan › 4. Executors dan Runtimes](async_rust_guide.md#4-executors-dan-runtimes) |
+| Runtime Tokio | [Async/Await Asas › BAB 2: Tokio Runtime](async.md#bab-2-tokio-runtime-) | [Async Rust Lanjutan › BAB 3: Executors dan Runtimes](async_rust_guide.md#bab-3-executors-dan-runtimes-) |
 | `join!` & `select!` | [Async/Await Asas › BAB 4: join! & select!  Concurrent Execution](async.md#bab-4-join--select--concurrent-execution-) | [Async/Await Asas › Dari Salah ke Betul: 5 Ralat Async Biasa](async.md#-dari-salah-ke-betul-5-ralat-async-biasa) |
 | `Semaphore`, `timeout`, retry | [Async/Await Asas › Semaphore  Hadkan Concurrency](async.md#semaphore--hadkan-concurrency) | [Async/Await Asas › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) |
-| `JoinSet` & task `'static + Send` | [Async Rust Lanjutan › Spawn Banyak Task & Kumpul Hasil](async_rust_guide.md#spawn-banyak-task--kumpul-hasil) | [Async Rust Lanjutan › Ownership dalam Async Tasks](async_rust_guide.md#ownership-dalam-async-tasks) |
-| Channel async | [Async/Await Asas › BAB 5: Channels  Komunikasi Antara Tasks](async.md#bab-5-channels--komunikasi-antara-tasks-) | [Async Rust Lanjutan › Ulang Kaji: Channel dan Lock](async_rust_guide.md#ulang-kaji-channel-dan-lock) |
+| `JoinSet` & task `'static + Send` | [Async Rust Lanjutan › Spawn Banyak Task & Kumpul Hasil](async_rust_guide.md#spawn-banyak-task--kumpul-hasil) | [Async Rust Lanjutan › Task Yatim](async_rust_guide.md#task-yatim), [Async/Await Asas › Ralat 3: E0373  task meminjam data tempatan](async.md#ralat-3-e0373--task-meminjam-data-tempatan) |
+| Channel async | [Async/Await Asas › BAB 5: Channels  Komunikasi Antara Tasks](async.md#bab-5-channels--komunikasi-antara-tasks-) | [Async Rust Lanjutan › Aktor: Satu Task, Satu Pemilik](async_rust_guide.md#aktor-satu-task-satu-pemilik) |
 | Polling & state machine Future | [Async Rust Lanjutan › State Machine di Bawah Tabir](async_rust_guide.md#state-machine-di-bawah-tabir) | — |
 | `Pin` & `Unpin` | [Async Rust Lanjutan › Pin dan Unpin  Kenapa Future Perlu Dipin](async_rust_guide.md#pin-dan-unpin--kenapa-future-perlu-dipin) | [Async/Await Asas › Ralat 5: E0277  `PhantomPinned` cannot be unpinned dalam select!](async.md#ralat-5-e0277--phantompinned-cannot-be-unpinned-dalam-select) |
-| Blocking dalam async, `spawn_blocking` | [Async Rust Lanjutan › 6. Blocking Pitfalls dan Performance Traps](async_rust_guide.md#6-blocking-pitfalls-dan-performance-traps) | — |
-| Stream | [Async Rust Lanjutan › 8. Streams dan Async Data Flow](async_rust_guide.md#8-streams-dan-async-data-flow) | — |
-| Cancellation & graceful shutdown | [Async Rust Lanjutan › 9. Cancellation dan Graceful Shutdown](async_rust_guide.md#9-cancellation-dan-graceful-shutdown) | [Deployment, CI/CD & Troubleshooting › Graceful Shutdown](deployment.md#graceful-shutdown) |
-| Testing kod async | [Async Rust Lanjutan › 10. Testing Async Rust](async_rust_guide.md#10-testing-async-rust) | [Unit Testing › BAHAGIAN 6: Async Tests](unit_testing.md#bahagian-6-async-tests-) |
+| Blocking dalam async, `spawn_blocking` | [Async Rust Lanjutan › BAB 4: Blocking Pitfalls](async_rust_guide.md#bab-4-blocking-pitfalls-) | — |
+| Stream | [Async Rust Lanjutan › BAB 6: Streams dan Async Data Flow](async_rust_guide.md#bab-6-streams-dan-async-data-flow-) | — |
+| Pembatalan future, *cancellation safe* | [Async Rust Lanjutan › BAB 7: Cancellation  Dibatalkan di Mana-mana .await](async_rust_guide.md#bab-7-cancellation--dibatalkan-di-mana-mana-await-) | [Async Rust Lanjutan › Uji Pembatalan](async_rust_guide.md#uji-pembatalan) |
+| Cancellation & graceful shutdown | [Async Rust Lanjutan › BAB 8: Cancellation dan Graceful Shutdown](async_rust_guide.md#bab-8-cancellation-dan-graceful-shutdown-) | [Deployment, CI/CD & Troubleshooting › Graceful Shutdown](deployment.md#graceful-shutdown) |
+| Testing kod async | [Async Rust Lanjutan › BAB 9: Testing Async Rust](async_rust_guide.md#bab-9-testing-async-rust-) | [Unit Testing › BAHAGIAN 6: Async Tests](unit_testing.md#bahagian-6-async-tests-) |
 | Kesan & ukur clone dalam hot path | [Clone dalam Hot Path (Ukur & Refactor) › Cara Kesan Clone Bottleneck](clone_bottleneck_refactor.md#cara-kesan-clone-bottleneck) | [Clone dalam Hot Path (Ukur & Refactor) › Makmal: Ukur Sebelum Refactor](clone_bottleneck_refactor.md#-makmal-ukur-sebelum-refactor), [Benchmarking & Profiling › BAB 6: Profiling  Di Mana Masa Dihabiskan](benchmarking.md#bab-6-profiling--di-mana-masa-dihabiskan-) |
+| Kira alokasi, ujian alokasi, `dhat` | [Clone dalam Hot Path (Ukur & Refactor) › Jadikan Ia Ujian](clone_bottleneck_refactor.md#jadikan-ia-ujian) | [Clone dalam Hot Path (Ukur & Refactor) › dhat: Baris Mana?](clone_bottleneck_refactor.md#dhat-baris-mana), [Unsafe Rust › GlobalAlloc: Mengira Peruntukan Memori](unsafe_rust.md#globalalloc-mengira-peruntukan-memori) |
 | `thread::scope` (pinjam merentas thread) | [Multithreading › Pinjam Sahaja: thread::scope](multithreading.md#pinjam-sahaja-threadscope) | [Clone vs Alternatif › Ralat 2: E0373  thread meminjam data tempatan](clone_vs_alternatives.md#ralat-2-e0373--thread-meminjam-data-tempatan) |
 
 ## Tahap 4 · Production

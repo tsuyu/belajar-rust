@@ -3401,7 +3401,7 @@ anda pilih?
 | [HashMap](hashmap.md) | `Hash + Eq` sebagai kunci, collision, Entry API |
 | [HashSet](hashsets.md) | Deduplikasi dan operasi set menggunakan `Hash + Eq` |
 | [BinaryHeap](binaryheap.md) | Keperluan `Ord` untuk priority queue |
-| [Advanced Traits](advanced_traits.md) | Operator overloading, supertrait, blanket impl, manual `Ord`/`Hash` |
+| [Advanced Traits](advanced_traits.md) | Operator overloading, susunan separa (`PartialOrd`), supertrait |
 | [Unit Testing](unit_testing.md) | Menguji kontrak derive (`HashSet`, susunan, `Debug` tidak bocor) |
 | [Debugging Guide](debugging_guide.md) | Membaca diagnostik E0277/E0204 dan cadangan compiler |
 

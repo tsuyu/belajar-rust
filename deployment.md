@@ -1128,7 +1128,7 @@ production ialah lalai yang lebih selamat untuk pasukan kecil.
 |---|---|
 | [Configuration Management](config_management.md) | Env var servis, rahsia, gagal awal bila config tidak lengkap |
 | [Audit Trail & Logging](audit_trail_logging.md) | `tracing`, format JSON, journald |
-| [Async Rust Lanjutan](async_rust_guide.md) | Isyarat OS, pembatalan tugas, panduan production |
+| [Async Rust Lanjutan](async_rust_guide.md) | Isyarat OS, pembatalan tugas, penutupan yang teratur |
 | [Session Management](session_management.md) | Kenapa `MemoryStore` membuat pengguna terkeluar selepas deploy |
 | [Web Security](web_security.md) | Rate limit di belakang proxy, header keselamatan |
 | [Cargo](cargo.md) | Profil, cross-compile, workspace |

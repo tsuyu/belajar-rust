@@ -2211,7 +2211,7 @@ anda perlukan prestasi statik atau kepelbagaian jenis runtime.
 |---|---|
 | [Struct & Enum](struct_enum.md) | Asas struct/enum; sepadan dengan `struct Kotak<T>` dan `enum Mungkin<T>` |
 | [Trait System](trait_system.md) | Trait, associated type, static vs dynamic dispatch, object safety, auto traits, `PhantomData` |
-| [Advanced Traits](advanced_traits.md) | Operator overloading (`Add`, `PartialOrd`), supertrait, blanket impl |
+| [Advanced Traits](advanced_traits.md) | Operator overloading (`Add`, `Mul`), `PartialOrd`, supertrait |
 | [Array](array.md) | Const generic `[T; N]`, `struct Tetap<T, const N: usize>` |
 | [Closures & Iterators](closures_iterators.md) | Iterator malas, `impl Iterator` dalam pulangan, trait closure |
 | [Option & Result](option_result.md) | Enum generic dalam `std`, `?` pada `Option` dalam fungsi `Option` |

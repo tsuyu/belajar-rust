@@ -19,7 +19,7 @@
 <!-- meta:end -->
 
 > Bab ini rumah **canonical** bagi trait `Drop`: RAII, susunan drop, `_` lawan `_nama`, guard, ralat yang hilang semasa drop, dan bila `Drop` tidak berjalan.
-> Pinjaman yang hidup sepanjang `match` atau gelung → [Interior Mutability](interior_mutability.md#nilai-sementara-dalam-kepala-pernyataan). Deadlock dua kunci dan poisoning → [Multithreading](multithreading.md#deadlock--bahaya). Kitaran `Rc` → [Smart Pointers](smart_pointers.md#bab-6-weakt--elak-reference-cycle-). Pembatalan future → [Async Rust Guide](async_rust_guide.md#9-cancellation-dan-graceful-shutdown).
+> Pinjaman yang hidup sepanjang `match` atau gelung → [Interior Mutability](interior_mutability.md#nilai-sementara-dalam-kepala-pernyataan). Deadlock dua kunci dan poisoning → [Multithreading](multithreading.md#deadlock--bahaya). Kitaran `Rc` → [Smart Pointers](smart_pointers.md#bab-6-weakt--elak-reference-cycle-). Pembatalan future → [Async Rust Guide](async_rust_guide.md#bab-7-cancellation--dibatalkan-di-mana-mana-await-).
 >
 > Semua output daripada rustc 1.100.1, edition 2024, Windows 64-bit. Beberapa mesej compiler hanya menunjukkan baris yang penting.
 

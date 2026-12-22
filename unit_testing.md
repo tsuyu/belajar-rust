@@ -609,7 +609,7 @@ test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
 - Task yang di-*spawn* mungkin belum sempat berjalan apabila ujian tamat. Jika sempat pun, panicnya tinggal dalam `JoinHandle`. Tulis `handle.await.unwrap()`.
 - Tanpa `let _ =`, compiler memberi amaran tentang `.await` yang tertinggal. Dengan `let _ =`, compiler diam, tetapi `cargo clippy --all-targets` memberi amaran (`let_underscore_future`). Tambah `-- -D warnings` dalam CI supaya amaran itu menjadi merah. Tanpa `--all-targets`, clippy tidak membaca kod ujian.
 
-`sleep(200ms)` "supaya task sempat siap" ialah ujian rapuh. Tunggu isyarat, bukan masa. Contohnya, mock async, dan runtime multi-thread: [Async Rust Guide](async_rust_guide.md#10-testing-async-rust).
+`sleep(200ms)` "supaya task sempat siap" ialah ujian rapuh. Tunggu isyarat, bukan masa. Contohnya, mock async, dan runtime multi-thread: [Async Rust Guide](async_rust_guide.md#bab-9-testing-async-rust-).
 
 ---
 

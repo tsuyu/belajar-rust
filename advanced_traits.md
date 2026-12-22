@@ -1,1132 +1,1674 @@
-# 🎭 Advanced Traits — Operator, Supertrait & Trait std
+# 🎭 Advanced Traits: Operator, Supertrait & Nama yang Bertembung
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Trait System](trait_system.md)
 >
 > 🎯 **Anda akan boleh:**
-> - laksana operator overloading yang bermakna untuk jenis sendiri (`Add`, `Mul<i64>`, `Sum`)
-> - guna supertrait dan fully qualified syntax untuk menyelesaikan pertembungan nama
-> - pastikan `Hash`, `PartialEq` dan `Ord` konsisten
+> - beri `+`, `*`, `+=` dan `sum()` kepada jenis sendiri, dengan `Output` dan jenis kanan yang berbeza
+> - guna jenis supaya operasi yang salah tidak compile
+> - tentukan bila operator meminjam dan bila ia memakan
+> - tulis `Index` dengan enum sebagai kunci
+> - guna `PartialOrd` untuk nilai yang tidak semuanya boleh dibandingkan
+> - guna supertrait, *upcasting* dan `Any`
+> - pilih method yang betul apabila dua nama bertembung
+> - baca dan betulkan 5 ralat operator dan supertrait
 >
 > ➡️ **Seterusnya:** [Orphan Rule](orphan_rule.md) · 🔗 **Berkaitan:** [Trait System](trait_system.md), [Design Patterns](design_patterns.md)
 <!-- meta:end -->
 
-> Bab ini rumah **canonical** untuk: operator overloading (`std::ops`), perbandingan
-> (`PartialEq`/`Eq`/`PartialOrd`/`Ord`), `Index`/`Deref`, supertrait, fully qualified
-> syntax, dan jelajah trait penting dalam `std`.
+> Bab ini rumah **canonical** bagi operator (`std::ops`), `Index`, susunan separa (`PartialOrd`), supertrait, *upcasting*, dan nama method yang bertembung.
+> Asas trait, `dyn`, blanket impl, GAT → [Trait System](trait_system.md). `#[derive]`, `Ord` dan `Hash` manual → [Derive](derive_guide.md). `From`/`TryFrom` → [Type Conversions](type_conversions.md). `Deref` → [Smart Pointers](smart_pointers.md#implement-deref).
 >
-> 🧭 **Prasyarat:** asas trait (definisi, default method, associated type, trait bound,
-> blanket impl, `dyn Trait`, dyn compatibility, `impl Trait`, RPITIT, GAT) diterangkan
-> sekali sahaja dalam [Trait System](trait_system.md). Sealed trait: [Orphan Rule](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement).
+> Output daripada rustc 1.100.1, edition 2024, Windows 11 64-bit. Program yang lengkap juga dijalankan pada Ubuntu.
+
+---
+
+## 🎬 Senario: Semua Orang Kerja Lebih Masa
+
+Sistem kehadiran mengira kerja lebih masa: apa-apa yang melebihi 8 jam. Pada hujung bulan, semua kakitangan layak dibayar lebih masa, termasuk yang balik awal.
+
+```rust
+/// Minit sejak tengah malam.
+struct Rekod {
+    nama: &'static str,
+    masuk: i64,
+    keluar: i64,
+}
+
+fn lebih_masa(r: &Rekod) -> i64 {
+    let kerja = r.keluar - r.masuk;
+    if kerja > 8 { kerja - 8 } else { 0 }
+}
+
+fn main() {
+    let rekod = [
+        Rekod { nama: "Aina", masuk: 8 * 60, keluar: 16 * 60 + 30 }, // 8j 30m
+        Rekod { nama: "Badrul", masuk: 8 * 60, keluar: 13 * 60 },    // balik awal
+    ];
+    for r in &rekod {
+        println!("{}: lebih masa {}", r.nama, lebih_masa(r));
+    }
+}
+```
+
+```text
+Aina: lebih masa 502
+Badrul: lebih masa 292
+```
+
+`kerja` ialah **minit**. `8` ialah **jam**. Kedua-duanya `i64`, jadi pengkompil tidak nampak apa-apa yang pelik. Ia juga akan menerima `r.keluar + r.masuk`: waktu tambah waktu, yang tidak bermakna langsung.
+
+Nombor tidak tahu apa yang diwakilinya. Jenis tahu:
+
+```rust,compile_fail,E0308
+use std::ops::Sub;
+
+#[derive(Clone, Copy)]
+struct Masa(i64); // satu titik pada jam
+
+#[derive(PartialEq, PartialOrd)]
+struct Tempoh(i64); // jarak antara dua titik
+
+impl Sub for Masa {
+    type Output = Tempoh;
+    fn sub(self, lain: Masa) -> Tempoh {
+        Tempoh(self.0 - lain.0)
+    }
+}
+
+fn main() {
+    let (masuk, keluar) = (Masa(480), Masa(990));
+    println!("{}", keluar - masuk > 8);
+}
+```
+
+```text
+error[E0308]: mismatched types
+  --> src\main.rs:18:37
+   |
+18 |     println!("{}", keluar - masuk > 8);
+   |                    --------------   ^ expected `Tempoh`, found integer
+   |                    |
+   |                    expected because this is `Tempoh`
+   |
+help: try wrapping the expression in `Tempoh`
+   |
+18 |     println!("{}", keluar - masuk > Tempoh(8));
+   |                                     +++++++ +
+```
+
+"8 apa?" tanya pengkompil. Itulah kegunaan sebenar *operator overloading*: bukan supaya kod kelihatan pandai, tetapi supaya operasi yang salah **tidak compile**.
+
+> 🐘 **Dari PHP:** PHP tidak membenarkan anda mentakrifkan `+` untuk class sendiri. `DateTime` mempunyai method `diff()` dan `add()`. Rust membenarkannya, melalui trait biasa.
+
+## 🤔 Fikir Dulu
+
+1. Anda menulis `impl Add for Tempoh`. Adakah `jumlah += t` berfungsi?
+2. Satu struct mempunyai method `kira` sendiri, dan satu trait juga memberinya `kira`. Yang mana berjalan apabila anda menulis `x.kira()`?
+3. `p < q` ialah `false`. Adakah `p >= q` mesti `true`?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Tidak. `+=` ialah trait lain. [Ralat 1](#ralat-1-e0368---tidak-datang-bersama-).
+2. **Biasanya** yang sendiri. Bukan sentiasa. [Bab 6](#bab-6-nama-yang-sama-).
+3. Tidak. [Bab 4](#bab-4-susunan-separa-).
+</details>
+
+## 🗺️ Visual: Aljabar Masa
+
+```text
+        Masa ──────── Tempoh ────────► Masa
+       08:00           8j 30m          16:30
+
+   Masa   − Masa    = Tempoh       ✅
+   Masa   + Tempoh  = Masa         ✅
+   Tempoh + Tempoh  = Tempoh       ✅
+   Tempoh × 5       = Tempoh       ✅
+   Tempoh × Kadar   = Sen          ✅  (makmal)
+
+   Masa   + Masa    = ???          ❌  tidak ditulis, jadi tidak compile
+   Tempoh > 8       = ???          ❌
+```
+
+Setiap ✅ ialah satu `impl`. Setiap ❌ ialah satu `impl` yang **sengaja tidak ditulis**.
+
+## 🔌 Analogi: Plag dan Soket
+
+| Elektrik | Rust |
+|---|---|
+| Bentuk soket | trait: `Add`, `Index`, `PartialOrd` |
+| Plag yang sepadan | `impl Add<Tempoh> for Masa` |
+| Plag yang tidak muat | `Masa + Masa` |
+| "Hanya untuk alat yang sudah berbumi" | supertrait: `trait Syif: Display` |
+| Dua suis berlabel "Lampu" | dua trait dengan method yang sama nama |
+
+Soket yang menerima apa-apa sahaja bukanlah lebih baik. Ia lebih berbahaya.
 
 ---
 
 ## Peta Pembelajaran
 
-```text
-Ulang kaji → Asas trait (pautan ke Trait System)
-Bab 4  → Operator Overloading (std::ops)
-Bab 6  → Supertraits & Fully Qualified Syntax
-Bab 9  → Trait Penting dalam Standard Library
-🏗️     → Makmal: Jenis Wang dengan Operator & Supertrait
-📌     → Intipati · 🔗 Sambung Pengetahuan
-```
-
----
-
-# Ulang Kaji: Asas Trait 🌱
-
-| Topik | Di mana |
+| Bab | Soalan |
 |---|---|
-| Takrif trait, implement, default method | [Trait System › Bab 1](trait_system.md#bab-1-trait-asas--default-methods-) |
-| Trait bound, `where`, banyak bound | [Trait System › Bab 3](trait_system.md#bab-3-trait-bounds--t-trait-) |
-| Associated type vs parameter generic (contoh `Iterator`) | [Trait System › Bab 2](trait_system.md#bab-2-associated-types-vs-generic-parameters-) |
-| Static vs dynamic dispatch, `dyn Trait`, `impl Trait` | [Trait System › Bab 5](trait_system.md#bab-5-static-dispatch-vs-dynamic-dispatch-) |
-| Dyn compatibility (dahulu "object safety") | [Trait System › Bab 6](trait_system.md#bab-6-object-safety-), [Ralat E0038](trait_system.md#ralat-2-e0038--trait-tidak-dyn-compatible) |
-| Blanket impl (contoh `ToString`) | [Trait System › Bab 4](trait_system.md#bab-4-blanket-implementations-) |
-| RPITIT, GAT | [Trait System › Bab 9](trait_system.md#bab-9-advanced-trait-patterns-) |
-| Sealed trait | [Orphan Rule](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement) |
+| 1 | Bagaimana memberi `+`, `*` dan `sum()` kepada jenis sendiri? |
+| 2 | Adakah `a + b` memakan `a`? |
+| 3 | Bagaimana `jadual[Hari::Isnin]` berfungsi? |
+| 4 | Bagaimana jika dua nilai tidak boleh dibandingkan? |
+| 5 | Bagaimana satu trait bergantung pada trait lain? |
+| 6 | Method yang mana berjalan apabila namanya sama? |
+| 7 | Trait `std` yang mana patut saya tulis? |
 
 ---
 
-# BAB 4: Operator Overloading (std::ops) ➕
+# BAB 1: Operator Overloading ➕
 
-## Implement Add, Sub, Mul
+`a + b` ialah cara lain menulis `Add::add(a, b)`. Untuk memberi `+` kepada jenis anda, tulis trait itu:
 
 ```rust
-use std::ops::{Add, Sub, Mul, Neg};
-use std::fmt;
+use std::iter::Sum;
+use std::ops::{Add, AddAssign, Mul, Neg, Sub};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Vektor2D {
-    x: f64,
-    y: f64,
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Masa(i64);
 
-impl Vektor2D {
-    fn baru(x: f64, y: f64) -> Self { Vektor2D { x, y } }
-    fn magnitud(&self) -> f64 { (self.x*self.x + self.y*self.y).sqrt() }
-    fn normal(&self) -> Self {
-        let m = self.magnitud();
-        Vektor2D { x: self.x/m, y: self.y/m }
-    }
-    fn titik(&self, lain: &Self) -> f64 { self.x*lain.x + self.y*lain.y }
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+struct Tempoh(i64);
 
-// v1 + v2
-impl Add for Vektor2D {
-    type Output = Self;
-    fn add(self, lain: Self) -> Self {
-        Vektor2D { x: self.x + lain.x, y: self.y + lain.y }
+impl Tempoh {
+    const fn jam(j: i64) -> Tempoh {
+        Tempoh(j * 60)
     }
 }
 
-// v1 - v2
-impl Sub for Vektor2D {
-    type Output = Self;
-    fn sub(self, lain: Self) -> Self {
-        Vektor2D { x: self.x - lain.x, y: self.y - lain.y }
+impl Sub for Masa {
+    type Output = Tempoh; // hasilnya jenis LAIN
+    fn sub(self, lain: Masa) -> Tempoh {
+        Tempoh(self.0 - lain.0)
     }
 }
 
-// v * scalar
-impl Mul<f64> for Vektor2D {
-    type Output = Self;
-    fn mul(self, skalar: f64) -> Self {
-        Vektor2D { x: self.x * skalar, y: self.y * skalar }
+impl Add<Tempoh> for Masa { // sebelah kanan jenis LAIN
+    type Output = Masa;
+    fn add(self, t: Tempoh) -> Masa {
+        Masa(self.0 + t.0)
     }
 }
 
-// scalar * v (kedua arah!)
-impl Mul<Vektor2D> for f64 {
-    type Output = Vektor2D;
-    fn mul(self, v: Vektor2D) -> Vektor2D {
-        Vektor2D { x: self * v.x, y: self * v.y }
+impl Add for Tempoh {
+    type Output = Tempoh;
+    fn add(self, lain: Tempoh) -> Tempoh {
+        Tempoh(self.0 + lain.0)
     }
 }
 
-// -v (negasi)
-impl Neg for Vektor2D {
-    type Output = Self;
-    fn neg(self) -> Self {
-        Vektor2D { x: -self.x, y: -self.y }
+impl Neg for Tempoh {
+    type Output = Tempoh;
+    fn neg(self) -> Tempoh {
+        Tempoh(-self.0)
     }
 }
 
-impl fmt::Display for Vektor2D {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "({:.2}, {:.2})", self.x, self.y)
+impl AddAssign for Tempoh {
+    fn add_assign(&mut self, lain: Tempoh) {
+        *self = *self + lain; // guna `+` yang sudah ada
+    }
+}
+
+impl Mul<i64> for Tempoh {
+    type Output = Tempoh;
+    fn mul(self, n: i64) -> Tempoh {
+        Tempoh(self.0 * n)
+    }
+}
+
+impl Mul<Tempoh> for i64 { // arah sebaliknya: satu impl lagi
+    type Output = Tempoh;
+    fn mul(self, t: Tempoh) -> Tempoh {
+        t * self
+    }
+}
+
+impl Sum for Tempoh {
+    fn sum<I: Iterator<Item = Tempoh>>(iter: I) -> Tempoh {
+        iter.fold(Tempoh::default(), |a, b| a + b)
+    }
+}
+
+impl<'a> Sum<&'a Tempoh> for Tempoh {
+    fn sum<I: Iterator<Item = &'a Tempoh>>(iter: I) -> Tempoh {
+        iter.copied().sum()
     }
 }
 
 fn main() {
-    let v1 = Vektor2D::baru(3.0, 4.0);
-    let v2 = Vektor2D::baru(1.0, 2.0);
+    let (masuk, keluar) = (Masa(480), Masa(990));
+    let kerja = keluar - masuk;
+    println!("kerja {kerja:?}, lebih 8 jam? {}", kerja > Tempoh::jam(8));
+    println!("rehat tamat {:?}", masuk + Tempoh::jam(5));
 
-    println!("v1 = {}", v1);
-    println!("v2 = {}", v2);
-    println!("v1 + v2 = {}", v1 + v2);
-    println!("v1 - v2 = {}", v1 - v2);
-    println!("v1 * 2  = {}", v1 * 2.0);
-    println!("3 * v2  = {}", 3.0 * v2);
-    println!("-v1     = {}", -v1);
-    println!("|v1|    = {:.2}", v1.magnitud()); // 5.00
-    println!("v1·v2   = {:.2}", v1.titik(&v2));  // 11.00
+    let mut minggu = 5 * kerja;
+    minggu += -Tempoh(30);
+    println!("minggu {minggu:?}");
+
+    let hari = [kerja, Tempoh(300), Tempoh::jam(9)];
+    let pinjam: Tempoh = hari.iter().sum();
+    let milik: Tempoh = hari.into_iter().sum();
+    println!("{pinjam:?} {milik:?}");
 }
 ```
 
+```text
+kerja Tempoh(510), lebih 8 jam? true
+rehat tamat Masa(780)
+minggu Tempoh(2520)
+Tempoh(1350) Tempoh(1350)
+```
+
+Tiga perkara yang boleh dipilih dalam setiap operator:
+
+| Bahagian | Contoh | Maksud |
+|---|---|---|
+| `impl … for X` | `for Masa` | jenis di **kiri** |
+| `Add<Y>` | `Add<Tempoh>` | jenis di **kanan** (lalai: sama dengan kiri) |
+| `type Output` | `Tempoh` | jenis hasil |
+
+Kos semasa berjalan tiada: `Masa` dan `Tempoh` masing-masing 8 bait, sama seperti `i64` di dalamnya.
+
+Perhatikan **dua** `Sum`. Dengan satu sahaja, `hari.iter().sum()` atau `hari.into_iter().sum()` akan gagal compile.
+
+## Semua Operator
+
+| Operator | Trait | Tulis apabila |
+|---|---|---|
+| `a + b`, `a - b` | `Add`, `Sub` | ada makna "tambah" yang tidak perlu diterangkan |
+| `a * b`, `a / b`, `a % b` | `Mul`, `Div`, `Rem` | kuantiti, kadar, skala |
+| `-a`, `!a` | `Neg`, `Not` | ada lawan yang jelas |
+| `a += b`, `a *= b` | `AddAssign`, `MulAssign` | anda sudah menulis `Add`, `Mul` |
+| `a \| b`, `a & b`, `a ^ b` | `BitOr`, `BitAnd`, `BitXor` | set dan bendera |
+| `a[i]` | `Index`, `IndexMut` | [Bab 3](#bab-3-index-dengan-kunci-sendiri-) |
+| `a == b`, `a < b` | `PartialEq`, `PartialOrd` | selalunya `derive`; [Bab 4](#bab-4-susunan-separa-) |
+| `*a` | `Deref` | [penunjuk sahaja](smart_pointers.md#implement-deref) |
+
+`&&`, `||` dan `=` tidak boleh ditulis semula. Keutamaan juga tidak berubah: `a + b * c` sentiasa mendarab dahulu.
+
+## Bila Jangan
+
+Pembaca tidak akan membuka definisi `+`. Mereka menganggap ia murah, tidak gagal, dan tidak mengejutkan.
+
+- `pengguna + peranan` untuk memberi kebenaran? Tulis `pengguna.beri(peranan)`.
+- `wang_rm + wang_usd` yang panik apabila mata wang berbeza? [Jadikan mata wang itu jenis](currency_handling_rust.md#bab-4-mata-wang-ialah-jenis-), atau pulangkan `Result` daripada method biasa.
+- `Sen × Sen`? Tidak bermakna. Jangan tulis.
+
+Pustaka standard mengikut peraturan yang sama. `Instant - Instant` memberi `Duration`, dan `Instant + Instant` tidak compile. Untuk tarikh dan zon waktu sebenar, guna [chrono](datetime_timezone.md); `Masa` dalam bab ini hanyalah contoh.
+
 ---
 
-## Index, IndexMut, Deref
+# BAB 2: Operator dan Pemilikan 🤲
+
+Tandatangannya ialah `fn add(self, …)`. **`self`**, bukan `&self`. Untuk jenis `Copy` seperti `Tempoh`, anda tidak akan perasan. Untuk jenis yang memiliki memori, `a + b` **memakan** kedua-duanya ([Ralat 2](#ralat-2-e0382--operator-memakan-operand)).
+
+Untuk jenis begitu, tulis `Add` pada **rujukan** juga:
 
 ```rust
-use std::ops::{Index, IndexMut, Deref, DerefMut};
+use std::ops::Add;
 
-// Grid 2D yang boleh akses dengan grid[baris][lajur]
-struct Grid {
-    data:  Vec<Vec<f64>>,
-    baris: usize,
-    lajur: usize,
-}
+#[derive(Debug, PartialEq)]
+struct Senarai(Vec<u32>);
 
-impl Grid {
-    fn baru(baris: usize, lajur: usize, nilai: f64) -> Self {
-        Grid {
-            data:  vec![vec![nilai; lajur]; baris],
-            baris,
-            lajur,
-        }
+/// Memakan kedua-duanya: guna semula memori sebelah kiri.
+impl Add for Senarai {
+    type Output = Senarai;
+    fn add(mut self, lain: Senarai) -> Senarai {
+        self.0.extend(lain.0);
+        self
     }
 }
 
-impl Index<usize> for Grid {
-    type Output = Vec<f64>;
-    fn index(&self, i: usize) -> &Vec<f64> {
-        &self.data[i]
+/// Meminjam: hasilnya `Vec` baharu.
+impl Add for &Senarai {
+    type Output = Senarai;
+    fn add(self, lain: &Senarai) -> Senarai {
+        Senarai(self.0.iter().chain(&lain.0).copied().collect())
     }
-}
-
-impl IndexMut<usize> for Grid {
-    fn index_mut(&mut self, i: usize) -> &mut Vec<f64> {
-        &mut self.data[i]
-    }
-}
-
-// Newtype pattern dengan Deref
-// ⚠️ AMARAN: Deref di sini untuk DEMO sahaja. Dokumentasi std::ops::Deref dan
-// Rust API Guidelines (C-DEREF) menasihatkan Deref hanya untuk smart pointer,
-// bukan untuk meniru "pewarisan". DerefMut pula membolehkan pemanggil memintas
-// sebarang syarat (invariant) yang newtype anda sepatutnya jaga. Dalam kod
-// sebenar, delegasi method yang perlu secara eksplisit (lihat contoh Wang dalam
-// Makmal), atau sediakan `fn as_slice(&self) -> &[i32]`.
-struct NomborsVec(Vec<i32>);
-
-impl Deref for NomborsVec {
-    type Target = Vec<i32>;
-    fn deref(&self) -> &Vec<i32> { &self.0 }
-}
-
-impl DerefMut for NomborsVec {
-    fn deref_mut(&mut self) -> &mut Vec<i32> { &mut self.0 }
 }
 
 fn main() {
-    let mut grid = Grid::baru(3, 3, 0.0);
-    grid[0][0] = 1.0;
-    grid[1][1] = 5.0;
-    grid[2][2] = 9.0;
+    let pagi = Senarai(vec![1, 2]);
+    let petang = Senarai(vec![3]);
 
-    for baris in 0..3 {
-        println!("{:?}", &grid[baris]);
-    }
-
-    // NomborsVec guna semua Vec methods melalui Deref!
-    let mut v = NomborsVec(vec![1, 2, 3]);
-    v.push(4);           // Vec::push melalui DerefMut
-    println!("{}", v.len()); // Vec::len melalui Deref
-    println!("{:?}", *v);   // [1, 2, 3, 4]
+    let semua = &pagi + &petang; // pagi dan petang masih ada
+    println!("{pagi:?} {petang:?} {semua:?}");
+    println!("{}", pagi + petang == semua); // pagi dan petang habis di sini
 }
 ```
 
+```text
+Senarai([1, 2]) Senarai([3]) Senarai([1, 2, 3])
+true
+```
+
+| Operator | Mengambil |
+|---|---|
+| `a + b`, `a * b`, `-a` | `a` dan `b` sendiri |
+| `a += b` | `&mut a`, dan `b` |
+| `a == b`, `a < b` | `&a` dan `&b`: perbandingan tidak pernah memakan |
+| `a[i]` | `&a` atau `&mut a`, dan `i` |
+
+Sebab itulah `s1 + &s2` untuk `String` kelihatan pelik: pustaka standard memilih `impl Add<&str> for String`. Kiri dimakan dan memorinya digunakan semula; kanan hanya dibaca.
+
 ---
 
-## PartialEq, Eq, PartialOrd, Ord
+# BAB 3: Index dengan Kunci Sendiri 🗂️
+
+`jadual[1]`: 1 itu Isnin, atau Selasa? Biar enum yang menjawab:
+
+```rust
+use std::ops::{Index, IndexMut};
+
+#[derive(Debug, Clone, Copy)]
+enum Hari {
+    Isnin,
+    Selasa,
+    Rabu,
+}
+
+#[derive(Default)]
+struct Jadual {
+    jam: [u32; 3],
+}
+
+impl Index<Hari> for Jadual {
+    type Output = u32;
+    fn index(&self, hari: Hari) -> &u32 {
+        &self.jam[hari as usize]
+    }
+}
+
+impl IndexMut<Hari> for Jadual {
+    fn index_mut(&mut self, hari: Hari) -> &mut u32 {
+        &mut self.jam[hari as usize]
+    }
+}
+
+fn main() {
+    let mut jadual = Jadual::default();
+    jadual[Hari::Isnin] = 8;
+    jadual[Hari::Rabu] += 4;
+    for h in [Hari::Isnin, Hari::Selasa, Hari::Rabu] {
+        println!("{h:?}: {}", jadual[h]);
+    }
+}
+```
+
+```text
+Isnin: 8
+Selasa: 0
+Rabu: 4
+```
+
+`jadual[7]` kini tidak compile, dan tiada `Hari` yang di luar julat. Jadi `[]` ini tidak boleh panik.
+
+Dua had:
+
+- **`index` mesti memulangkan rujukan**, jadi nilainya mesti sudah **tersimpan** di dalam. Anda tidak boleh mengira nilai baharu dan memulangkannya. Untuk itu, tulis method biasa.
+- **`[]` tiada cara untuk berkata "tiada".** Jika kunci mungkin hilang, sediakan `get(…) -> Option<&T>`. `HashMap` membuat keputusan ini dengan tegas: ia mempunyai `Index` (panik jika tiada) tetapi **tiada** `IndexMut`, jadi `peta["a"] = 1` ialah ralat E0594. Guna `insert`.
+
+---
+
+# BAB 4: Susunan Separa ⚖️
+
+`#[derive(PartialOrd, Ord)]` membandingkan medan mengikut urutannya, dan itu selalunya betul. Peraturan menulis `Ord` dan `Hash` dengan tangan ada dalam [Derive](derive_guide.md#custom-ordering). Bab ini tentang soalan yang lain: **bagaimana jika dua nilai tidak boleh disusun langsung?**
+
+Itulah sebabnya `partial_cmp` memulangkan `Option`:
 
 ```rust
 use std::cmp::Ordering;
 
-#[derive(Debug, Clone)]
-struct Nilai {
-    nombor:  i32,
-    label:   String,
+/// Dari `mula` hingga sebelum `tamat`, dalam jam.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tempahan {
+    mula: u32,
+    tamat: u32,
 }
 
-// Implement PartialEq — samarata berdasarkan nombor sahaja
-impl PartialEq for Nilai {
-    fn eq(&self, lain: &Self) -> bool {
-        self.nombor == lain.nombor
-    }
-}
-
-impl Eq for Nilai {}  // Marker trait — tiada method
-
-// Implement PartialOrd
-impl PartialOrd for Nilai {
-    fn partial_cmp(&self, lain: &Self) -> Option<Ordering> {
-        Some(self.cmp(lain))
-    }
-}
-
-// Implement Ord — sort berdasarkan nombor
-impl Ord for Nilai {
-    fn cmp(&self, lain: &Self) -> Ordering {
-        self.nombor.cmp(&lain.nombor)
+impl PartialOrd for Tempahan {
+    fn partial_cmp(&self, lain: &Tempahan) -> Option<Ordering> {
+        if self == lain {
+            Some(Ordering::Equal)
+        } else if self.tamat <= lain.mula {
+            Some(Ordering::Less)
+        } else if lain.tamat <= self.mula {
+            Some(Ordering::Greater)
+        } else {
+            None // bertindih: bukan sebelum, bukan selepas
+        }
     }
 }
 
 fn main() {
-    let mut senarai = vec![
-        Nilai { nombor: 30, label: "tiga puluh".into() },
-        Nilai { nombor: 10, label: "sepuluh".into() },
-        Nilai { nombor: 20, label: "dua puluh".into() },
-    ];
+    let pagi = Tempahan { mula: 8, tamat: 12 };
+    let tengah = Tempahan { mula: 11, tamat: 13 };
+    let petang = Tempahan { mula: 14, tamat: 17 };
 
-    senarai.sort();  // guna Ord
-    for v in &senarai {
-        println!("{}: {}", v.nombor, v.label);
-    }
-
-    let a = Nilai { nombor: 5, label: "A".into() };
-    let b = Nilai { nombor: 5, label: "B".into() };
-    println!("a == b? {}", a == b); // true (sama nombor!)
-    println!("a < b?  {}", a < b);  // false
+    println!("pagi < petang   {}", pagi < petang);
+    println!("pagi < tengah   {}", pagi < tengah);
+    println!("pagi >= tengah  {}", pagi >= tengah);
+    println!("bertindih?      {}", pagi.partial_cmp(&tengah).is_none());
 }
 ```
 
----
+```text
+pagi < petang   true
+pagi < tengah   false
+pagi >= tengah  false
+bertindih?      true
+```
 
-# Bab 5: dyn Trait → Trait System 🎭
+`pagi < tengah` palsu, **dan** `pagi >= tengah` juga palsu. Jadi `!(a < b)` tidak bermaksud `a >= b`.
 
-Static vs dynamic dispatch, trait object dalam struct, dan syarat dyn compatibility:
-[Trait System › Bab 5–6](trait_system.md#bab-5-static-dispatch-vs-dynamic-dispatch-). (Peringatan:
-`dyn Trait` bukan satu-satunya cara menyimpan pelbagai jenis — `enum` selalunya lebih
-mudah dan lebih laju bila senarai jenis tetap.)
-
----
-
-# BAB 6: Supertraits & Inheritance 🏗️
-
-## Supertrait — Trait yang Bergantung pada Trait Lain
+Anda sudah pernah bertemu jenis begini: `f64`. `NaN` tidak boleh dibandingkan dengan apa-apa, termasuk dirinya:
 
 ```rust
-use std::fmt;
-
-// Display memerlukan fmt::Display
-// Debug memerlukan fmt::Debug
-// Huraikan memerlukan KEDUA-DUANYA
-trait Huraikan: fmt::Display + fmt::Debug {
-    fn hurai_penuh(&self) -> String {
-        format!("Display: {} | Debug: {:?}", self, self)
-    }
-}
-
-#[derive(Debug)]
-struct Item {
-    id:   u32,
-    nama: String,
-}
-
-impl fmt::Display for Item {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Item#{} ({})", self.id, self.nama)
-    }
-}
-
-// Mesti implement Display + Debug sebelum boleh implement Huraikan
-impl Huraikan for Item {
-    // hurai_penuh() ada default implementation
-}
-
-fn papar_huraian<T: Huraikan>(item: &T) {
-    println!("{}", item.hurai_penuh());
-}
-
 fn main() {
-    let item = Item { id: 1, nama: "Beras".into() };
-    papar_huraian(&item);
-    // Display: Item#1 (Beras) | Debug: Item { id: 1, nama: "Beras" }
+    let nan = f64::NAN;
+    println!("{} {} {:?}", nan < 1.0, nan >= 1.0, nan.partial_cmp(&1.0));
+
+    let mut suhu = vec![31.5, 28.0, 30.2];
+    // suhu.sort();  ← tidak compile: f64 bukan Ord
+    suhu.sort_by(f64::total_cmp);
+    println!("{suhu:?}");
 }
 ```
 
----
-
-## Fully Qualified Syntax — Selesai Kekeliruan
-
-```rust
-trait A {
-    fn kaedah(&self) -> String;
-}
-
-trait B {
-    fn kaedah(&self) -> String;
-}
-
-struct S;
-
-impl A for S {
-    fn kaedah(&self) -> String { "Dari A".into() }
-}
-
-impl B for S {
-    fn kaedah(&self) -> String { "Dari B".into() }
-}
-
-impl S {
-    fn kaedah(&self) -> String { "Dari S terus".into() }
-}
-
-fn main() {
-    let s = S;
-
-    // s.kaedah() TIDAK ambiguous: method inherent (dalam `impl S`) sentiasa
-    // menang, jadi ia mencetak "Dari S terus". Kekeliruan berlaku bila HANYA
-    // trait yang ada method sama nama (ralat E0034 — lihat Makmal).
-    println!("{}", s.kaedah());      // Dari S terus
-
-    // Fully qualified syntax
-    println!("{}", S::kaedah(&s));   // Dari S terus (method struct)
-    println!("{}", A::kaedah(&s));   // Dari A
-    println!("{}", B::kaedah(&s));   // Dari B
-
-    // Format lain:
-    println!("{}", <S as A>::kaedah(&s)); // Dari A
-    println!("{}", <S as B>::kaedah(&s)); // Dari B
-}
+```text
+false false None
+[28.0, 30.2, 31.5]
 ```
 
----
+| | `PartialOrd` | `Ord` |
+|---|---|---|
+| Janji | mungkin tidak boleh dibandingkan | **setiap** pasangan ada jawapan |
+| Method | `partial_cmp -> Option<Ordering>` | `cmp -> Ordering` |
+| Memberi | `<`, `<=`, `>`, `>=` | `.sort()`, `BTreeMap`, `.max()` |
+| Contoh | `f64`, selang masa, "subset" | nombor bulat, teks, `Tempoh` |
 
-## 🧠 Brain Teaser #3
+Jangan tulis `Ord` untuk `Tempahan`. Anda terpaksa mereka jawapan bagi yang bertindih, dan jawapan itu akan sampai ke tempat yang salah.
 
-Bagaimana keluarkan nilai `42` dari kod ini?
+## 🧠 Brain Teaser #1
 
-```rust
-trait Nilai {
-    fn nilai() -> i32;
-}
-
-struct A;
-struct B;
-
-impl Nilai for A {
-    fn nilai() -> i32 { 10 }
-}
-
-impl Nilai for B {
-    fn nilai() -> i32 { 32 }
-}
-
-fn main() {
-    // Dapatkan 42 (A::nilai() + B::nilai())
-    // Tanpa menulis nombor 42 terus!
-}
-```
+Rakan sekerja menulis `partial_cmp` untuk `Tempahan` sebagai `self.mula.partial_cmp(&lain.mula)`. `PartialEq` pula di-`derive`. Apa yang salah?
 
 <details>
 <summary>👀 Jawapan</summary>
 
-```rust,ignore
-fn main() {
-    let hasil = <A as Nilai>::nilai() + <B as Nilai>::nilai();
-    println!("{}", hasil); // 42
-
-    // Atau:
-    println!("{}", A::nilai() + B::nilai()); // 42
-}
-```
-
-`nilai` ialah associated function (bukan method — tiada `&self`). Guna `Type::kaedah()` atau `<Type as Trait>::kaedah()`.
+Dua perkara. Tempahan 8–12 dan 8–17 memberi `Some(Equal)`, tetapi `==` memberi `false`. Kedua-duanya mesti setuju. Dan 8–12 dikatakan "sebelum" 11–13, walaupun ia bertindih: bilik itu akan ditempah dua kali. Pengkompil tidak menangkap mana-mana satu. Anda akan membetulkannya dalam [makmal](#-makmal-jadual-syif-dengan-operator--supertrait).
 </details>
 
 ---
+# BAB 5: Supertraits 🏗️
 
-# Bab 7–8: Blanket Impl, impl Trait, RPITIT → Trait System 🌐
-
-Diterangkan sekali sahaja dalam [Trait System › Bab 4](trait_system.md#bab-4-blanket-implementations-)
-(blanket impl, termasuk `ToString`) dan [Bab 9](trait_system.md#bab-9-advanced-trait-patterns-)
-(`impl Trait` dalam trait / RPITIT, GAT). Sealed trait:
-[Orphan Rule](orphan_rule.md#sealed-trait--hadkan-siapa-boleh-implement).
-
----
-
-# BAB 9: Standard Library Traits Penting 📚
-
-## From, Into, TryFrom, TryInto
-
-```rust
-// TryFrom dan TryInto sudah dalam prelude sejak edition 2021: tiada `use` diperlukan.
-
-// From<T> — convert dari T, tidak boleh gagal
-#[derive(Debug)]
-struct Meter(f64);
-
-#[derive(Debug)]
-struct Kilometer(f64);
-
-impl From<Meter> for Kilometer {
-    fn from(m: Meter) -> Self {
-        Kilometer(m.0 / 1000.0)
-    }
-}
-
-// Bila implement From, Into adalah automatik!
-// impl Into<Kilometer> for Meter  ← tidak perlu implement manual
-
-// TryFrom<T> — convert yang mungkin gagal
-#[derive(Debug)]
-struct AngkaPositif(u32);
-
-impl TryFrom<i32> for AngkaPositif {
-    type Error = String;
-
-    fn try_from(nilai: i32) -> Result<Self, Self::Error> {
-        if nilai < 0 {
-            Err(format!("{} adalah negatif!", nilai))
-        } else {
-            Ok(AngkaPositif(nilai as u32))
-        }
-    }
-}
-
-fn main() {
-    // From
-    let jarak_m = Meter(1500.0);
-    let jarak_km = Kilometer::from(jarak_m);
-    println!("{:?}", jarak_km); // Kilometer(1.5)
-
-    // Into (automatik dari From)
-    let m2 = Meter(2000.0);
-    let km2: Kilometer = m2.into(); // guna Into yang auto-generated
-    println!("{:?}", km2); // Kilometer(2.0)
-
-    // TryFrom
-    println!("{:?}", AngkaPositif::try_from(42));  // Ok(AngkaPositif(42))
-    println!("{:?}", AngkaPositif::try_from(-5));  // Err("...")
-
-    // TryInto (auto dari TryFrom)
-    let hasil: Result<AngkaPositif, _> = 10i32.try_into();
-    println!("{:?}", hasil);  // Ok(AngkaPositif(10))
-}
-```
-
----
-
-## Clone, Copy, Drop
-
-```rust
-// Clone — buat salinan explicit
-#[derive(Debug, Clone)]
-struct DataBesar {
-    data: Vec<i32>,
-    nama: String,
-}
-
-// Copy — salinan implisit (salin bit). Hanya jika semua field Copy dan tiada Drop
-#[derive(Debug, Clone, Copy)]
-struct Titik { x: f32, y: f32 }
-
-// Drop — cleanup semasa destruksi
-struct Sambungan {
-    host: String,
-}
-
-impl Drop for Sambungan {
-    fn drop(&mut self) {
-        println!("Tutup sambungan ke {}", self.host);
-    }
-}
-
-fn main() {
-    // Clone — explicit copy
-    let d1 = DataBesar { data: vec![1,2,3], nama: "asal".into() };
-    let d2 = d1.clone(); // explicit clone
-    println!("{:?}", d1); // d1 masih valid!
-    println!("{:?}", d2);
-
-    // Copy — implicit copy
-    let t1 = Titik { x: 1.0, y: 2.0 };
-    let t2 = t1; // copy (bukan move) kerana Copy trait
-    println!("{:?}", t1); // t1 masih valid!
-    println!("{:?}", t2);
-
-    // Drop
-    {
-        let _s = Sambungan { host: "localhost".into() };
-        println!("Dalam scope");
-    } // ← drop() dipanggil di sini!
-    println!("Selepas scope");
-}
-```
-
----
-
-## Display & Debug
+`trait Syif: Display` bermaksud: **sesiapa yang mahu menjadi `Syif` mesti sudah `Display`**. Sebagai balasan, method lalai `Syif` boleh menggunakan `{self}`:
 
 ```rust
 use std::fmt;
 
-struct Matrik {
-    a: f64, b: f64,
-    c: f64, d: f64,
-}
+trait Syif: fmt::Display {
+    fn jam(&self) -> u32;
 
-// Debug — untuk programmer, guna {:?}
-impl fmt::Debug for Matrik {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Matrik")
-            .field("a", &self.a)
-            .field("b", &self.b)
-            .field("c", &self.c)
-            .field("d", &self.d)
-            .finish()
+    fn baris(&self) -> String {
+        format!("{self}: {} jam", self.jam()) // {self} datang daripada Display
     }
 }
 
-// Display — untuk pengguna, guna {}
-impl fmt::Display for Matrik {
+struct Pagi;
+
+impl fmt::Display for Pagi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "┌{:6.2} {:6.2}┐\n└{:6.2} {:6.2}┘",
-            self.a, self.b, self.c, self.d)
+        write!(f, "Syif pagi")
     }
+}
+
+impl Syif for Pagi {
+    fn jam(&self) -> u32 {
+        8
+    }
+}
+
+/// `T: Syif` sudah termasuk `Display`.
+fn papan<T: Syif>(s: &T) -> String {
+    format!("[{s}] {}", s.baris())
 }
 
 fn main() {
-    let m = Matrik { a: 1.0, b: 2.0, c: 3.0, d: 4.0 };
-
-    println!("Debug:   {:?}", m);
-    println!("Pretty:  {:#?}", m);
-    println!("Display:\n{}", m);
+    println!("{}", papan(&Pagi));
 }
 ```
-
----
-
-## Default, Hash, PartialEq
-
-```rust
-use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
-
-// Default — nilai lalai
-#[derive(Debug)]
-struct Konfigurasi {
-    host:     String,
-    port:     u16,
-    debug:    bool,
-    max_conn: u32,
-}
-
-impl Default for Konfigurasi {
-    fn default() -> Self {
-        Konfigurasi {
-            host:     "localhost".into(),
-            port:     8080,
-            debug:    false,
-            max_conn: 100,
-        }
-    }
-}
-
-// Custom Hash + PartialEq — kedua-duanya berdasarkan id SAHAJA.
-// Peraturan: jika a == b, maka hash(a) == hash(b). Carian HashMap perlukan
-// hash yang SAMA dan == yang benar. Kalau PartialEq di-derive (banding id DAN
-// nama), carian dengan nama berbeza akan pulangkan None walaupun hash sama.
-#[derive(Debug)]
-struct Pengguna {
-    id:   u32,
-    nama: String,
-}
-
-impl PartialEq for Pengguna {
-    fn eq(&self, lain: &Self) -> bool {
-        self.id == lain.id
-    }
-}
-impl Eq for Pengguna {}
-
-impl Hash for Pengguna {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state); // hanya hash id, ignore nama
-    }
-}
-
-fn main() {
-    // Default
-    let cfg = Konfigurasi::default();
-    println!("{:?}", cfg);
-
-    // Guna default dengan sebahagian override
-    let cfg2 = Konfigurasi {
-        port: 3000,
-        debug: true,
-        ..Konfigurasi::default()  // baki guna default
-    };
-    println!("Port: {}, Debug: {}", cfg2.port, cfg2.debug);
-
-    // Hash dalam HashMap
-    let mut direktori: HashMap<Pengguna, String> = HashMap::new();
-    let u = Pengguna { id: 1, nama: "Ali".into() };
-    direktori.insert(u, "ICT".into());
-
-    // Cari dengan struct lain yang sama id
-    let cari = Pengguna { id: 1, nama: "Ali Berbeza".into() };
-    println!("{:?}", direktori.get(&cari)); // Some("ICT") — hash sama DAN == (id sama)
-}
-```
-
----
-
-# 🏗️ Makmal: Jenis Wang dengan Operator & Supertrait
-
-> 🎯 **Objektif:** jadikan jenis `Wang` terasa seperti nombor biasa (`+`, `-`, `* kuantiti`,
-> `+=`, `.sum()`, `<`), tetapi **selamat**: anda tidak boleh `Wang * Wang` atau
-> mencampurkan wang dengan `i64` biasa secara tidak sengaja.
-
-**Kod permulaan.** Ia compile, tetapi akan *panic* sehingga lima `todo!()` diganti.
-
-```rust
-use std::fmt;
-use std::iter::Sum;
-use std::ops::{Add, AddAssign, Mul, Neg, Sub};
-
-/// Wang dalam sen (integer). Lihat bab Currency Handling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-struct Wang {
-    sen: i64,
-}
-
-impl Wang {
-    fn rm(ringgit: i64, sen: i64) -> Self {
-        Wang { sen: ringgit * 100 + sen }
-    }
-}
-
-// ─── Operator overloading ────────────────────────────────────────
-impl Add for Wang {
-    type Output = Wang;
-    fn add(self, lain: Wang) -> Wang {
-        todo!("Tugasan 1")
-    }
-}
-
-impl Sub for Wang {
-    type Output = Wang;
-    fn sub(self, lain: Wang) -> Wang {
-        Wang { sen: self.sen - lain.sen }
-    }
-}
-
-/// Wang × kuantiti (bukan Wang × Wang — itu tiada makna!)
-impl Mul<i64> for Wang {
-    type Output = Wang;
-    fn mul(self, kuantiti: i64) -> Wang {
-        todo!("Tugasan 1")
-    }
-}
-
-impl Neg for Wang {
-    type Output = Wang;
-    fn neg(self) -> Wang {
-        Wang { sen: -self.sen }
-    }
-}
-
-impl AddAssign for Wang {
-    fn add_assign(&mut self, lain: Wang) {
-        self.sen += lain.sen;
-    }
-}
-
-/// Membolehkan `iter().sum::<Wang>()`
-impl Sum for Wang {
-    fn sum<I: Iterator<Item = Wang>>(iter: I) -> Wang {
-        todo!("Tugasan 2")
-    }
-}
-
-impl fmt::Display for Wang {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!("Tugasan 3")
-    }
-}
-
-// ─── Supertrait: setiap Berharga mesti boleh di-Display ───────────
-trait Berharga: fmt::Display {
-    fn harga(&self) -> Wang;
-
-    // Default method boleh guna Display (dari supertrait) dan harga()
-    fn label(&self) -> String {
-        todo!("Tugasan 4")
-    }
-}
-
-struct Barang {
-    nama: &'static str,
-    harga: Wang,
-}
-
-impl fmt::Display for Barang {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.nama)
-    }
-}
-
-impl Berharga for Barang {
-    fn harga(&self) -> Wang {
-        self.harga
-    }
-}
-
-// ─── Dua trait, nama method sama → fully qualified syntax ────────
-trait Cukai {
-    fn kira(&self) -> Wang;
-}
-trait Penghantaran {
-    fn kira(&self) -> Wang;
-}
-
-impl Cukai for Barang {
-    fn kira(&self) -> Wang {
-        Wang { sen: self.harga.sen * 6 / 100 } // SST 6%
-    }
-}
-impl Penghantaran for Barang {
-    fn kira(&self) -> Wang {
-        Wang::rm(5, 0) // kadar rata
-    }
-}
-
-fn main() {
-    let beras = Barang { nama: "Beras 5kg", harga: Wang::rm(12, 90) };
-    let minyak = Barang { nama: "Minyak 1L", harga: Wang::rm(6, 50) };
-
-    println!("{}", beras.label());
-    println!("{}", minyak.label());
-
-    let troli = [beras.harga * 2, minyak.harga * 3];
-    let jumlah: Wang = troli.iter().copied().sum();
-    println!("Jumlah troli: {jumlah}");
-
-    let mut baki = Wang::rm(50, 0);
-    baki += -jumlah;
-    println!("Baki selepas bayar: {baki}");
-    println!("Hutang? {}", baki < Wang::default());
-
-    // beras.kira() → ralat: dua trait ada kira(). Nyatakan yang mana:
-    println!("Cukai beras: {}", Cukai::kira(&beras));
-    println!("Hantar beras: {}", <Barang as Penghantaran>::kira(&beras));
-
-    println!("Lebih mahal: {}", if beras.harga > minyak.harga { beras.nama } else { minyak.nama });
-    println!("Beza: {}", minyak.harga - beras.harga);
-}
-```
-
-**Tugasan:**
-
-1. `Add` dan `Mul<i64>`: kenapa ada `impl Mul<i64> for Wang` tetapi **tiada**
-   `impl Mul<Wang> for Wang`?
-2. `Sum`: lipat (`fold`) iterator bermula dari `Wang::default()`.
-3. `Display`: format `RM12.90`, dan `-RM6.40` untuk nilai negatif.
-4. Default method `label` dalam supertrait `Berharga: Display`: guna `self` (melalui
-   `Display`) dan `self.harga()`.
-5. Dalam `main`, tukar `Cukai::kira(&beras)` kepada `beras.kira()`. Ralat apa yang
-   muncul, dan kenapa `Penghantaran::kira` tidak menyelesaikan masalah yang sama untuk
-   cukai?
-6. **Soalan:** cukai beras ialah 77 sen, bukan 77.4. Dari mana pembundaran itu, dan apa
-   yang patut dibuat dalam sistem sebenar?
-
-**Tingkah laku dijangka** (output sebenar penyelesaian; sama setiap larian):
 
 ```text
-Beras 5kg — RM12.90
-Minyak 1L — RM6.50
-Jumlah troli: RM45.30
-Baki selepas bayar: RM4.70
-Hutang? false
-Cukai beras: RM0.77
-Hantar beras: RM5.00
-Lebih mahal: Beras 5kg
-Beza: -RM6.40
+[Syif pagi] Syif pagi: 8 jam
 ```
 
-<details>
-<summary>💡 Petunjuk</summary>
+## Bukan Pewarisan
 
-- `Wang { sen: self.sen + lain.sen }` dan `Wang { sen: self.sen * kuantiti }`.
-- `iter.fold(Wang::default(), |a, b| a + b)` — `+` di sini guna `Add` anda sendiri.
-- `let abs = self.sen.abs(); write!(f, "{tanda}RM{}.{:02}", abs / 100, abs % 100)`
-- `format!("{} — {}", self, self.harga())`
+Ia kelihatan seperti `extends`. Ia bukan.
+
+| `class B extends A` (PHP) | `trait B: A` |
+|---|---|
+| B mendapat kod dan data A | B **menuntut** A. Anda masih menulis `impl A` sendiri. |
+| B boleh menimpa method A | tidak boleh. `impl B` tidak menyentuh method A. |
+| nama yang sama bermaksud menimpa | nama yang sama bermaksud **bertembung**: E0034 |
+| satu induk | seberapa banyak: `trait B: A + C + Send` |
+
+Yang paling hampir dalam PHP ialah `interface B extends A`.
+
+Supertrait juga boleh menghalang `dyn`. `trait Salin: Clone` tidak boleh menjadi `dyn Salin`, kerana `Clone` memerlukan `Sized`: [E0038](trait_system.md#ralat-2-e0038--trait-tidak-dyn-compatible).
+
+## Upcasting: Daripada `dyn Syif` kepada `dyn Display`
+
+Sejak Rust 1.86, trait object boleh ditukar kepada supertrait-nya:
+
+```rust
+use std::fmt::{self, Display};
+
+trait Syif: Display {
+    fn jam(&self) -> u32;
+}
+
+struct Pagi;
+
+impl Display for Pagi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Syif pagi")
+    }
+}
+
+impl Syif for Pagi {
+    fn jam(&self) -> u32 {
+        8
+    }
+}
+
+/// Fungsi ini tidak tahu tentang Syif.
+fn bingkai(d: &dyn Display) -> String {
+    format!("| {d} |")
+}
+
+fn main() {
+    let semua: Vec<Box<dyn Syif>> = vec![Box::new(Pagi)];
+    for s in &semua {
+        println!("{} {}", bingkai(s.as_ref()), s.jam()); // &dyn Syif → &dyn Display
+    }
+}
+```
+
+```text
+| Syif pagi | 8
+```
+
+Ia berfungsi untuk `&`, `Box`, `Rc` dan `Arc`. Kod lama yang mempunyai method seperti `fn as_display(&self) -> &dyn Display` tidak lagi memerlukannya.
+
+## Kembali ke Jenis Asal dengan `Any`
+
+`std::any::Any` sebagai supertrait membolehkan anda bertanya "adakah ini sebenarnya `Pagi`?":
+
+```rust
+use std::any::Any;
+
+trait Syif: Any {
+    fn jam(&self) -> u32;
+}
+
+struct Pagi;
+
+impl Syif for Pagi {
+    fn jam(&self) -> u32 {
+        8
+    }
+}
+
+fn main() {
+    let kotak: Box<dyn Syif> = Box::new(Pagi);
+    let pinjam = &kotak;
+
+    let betul: &dyn Any = pinjam.as_ref(); // isi kotak
+    let silap: &dyn Any = pinjam; //           kotak itu sendiri!
+
+    println!("betul: {}", betul.is::<Pagi>());
+    println!("silap: {}", silap.is::<Pagi>());
+    println!("silap ialah kotak: {}", silap.is::<Box<dyn Syif>>());
+    println!("{} jam", kotak.jam());
+}
+```
+
+```text
+betul: true
+silap: false
+silap ialah kotak: true
+8 jam
+```
+
+> ⚠️ Kedua-dua baris itu compile. `Box<dyn Syif>` juga satu jenis `'static`, jadi ia sendiri ialah `Any`. Lupa `as_ref()`, dan `downcast_ref` menjawab `None` tanpa amaran.
+
+Jika anda kerap memerlukan `downcast_ref`, trait anda kekurangan satu method. Atau jawapannya ialah [enum](struct_enum.md).
+
+## Satu Nama untuk Banyak Bound
+
+Letih menulis `Fn(&str) -> bool + Send + Sync` di merata tempat? Supertrait dan satu blanket impl:
+
+```rust
+trait Semakan: Fn(&str) -> bool + Send + Sync {}
+impl<T: Fn(&str) -> bool + Send + Sync> Semakan for T {}
+
+fn semua_lulus(nilai: &str, semakan: &[Box<dyn Semakan>]) -> bool {
+    semakan.iter().all(|s| s(nilai))
+}
+
+fn main() {
+    let had = 5;
+    let semakan: Vec<Box<dyn Semakan>> = vec![
+        Box::new(|s| !s.is_empty()),
+        Box::new(move |s| s.len() <= had),
+    ];
+    println!("{} {}", semua_lulus("teh", &semakan), semua_lulus("kopi o ais", &semakan));
+}
+```
+
+```text
+true false
+```
+
+---
+
+# BAB 6: Nama yang Sama 🏷️
+
+Dua trait boleh memberi method yang sama nama kepada satu jenis. Itu dibenarkan. Yang tidak dibenarkan ialah **memanggilnya** tanpa menyatakan yang mana ([Ralat 5](#ralat-5-e0034--dua-method-satu-nama)).
+
+```rust
+trait Cetak {
+    fn kod(&self) -> String;
+}
+trait Audit {
+    fn kod(&self) -> String;
+}
+
+struct Resit(u32);
+
+impl Cetak for Resit {
+    fn kod(&self) -> String {
+        format!("R-{:04}", self.0)
+    }
+}
+impl Audit for Resit {
+    fn kod(&self) -> String {
+        format!("audit/{}", self.0)
+    }
+}
+
+fn main() {
+    let r = Resit(7);
+    println!("{}", Cetak::kod(&r)); //            nama trait: biasanya cukup
+    println!("{}", <Resit as Audit>::kod(&r)); // bentuk penuh
+}
+```
+
+```text
+R-0007
+audit/7
+```
+
+| Bentuk | Bila |
+|---|---|
+| `r.kod()` | hanya satu calon |
+| `Cetak::kod(&r)` | dua trait, dan ada `self` |
+| `<Resit as Cetak>::kod(&r)` | sentiasa berfungsi |
+| `<Resit as Trait>::cipta()` | fungsi tanpa `self` |
+
+Yang terakhir itu wajib apabila tiada `self`. `Trait::cipta()` sahaja tidak menyatakan jenis yang mana:
+
+```rust,compile_fail,E0790
+trait Awalan {
+    fn awalan() -> &'static str;
+}
+
+struct Resit;
+
+impl Awalan for Resit {
+    fn awalan() -> &'static str {
+        "R-"
+    }
+}
+
+fn main() {
+    println!("{}", Awalan::awalan());
+}
+```
+
+```text
+error[E0790]: cannot call associated function on trait without specifying the corresponding `impl` type
+  --> src\main.rs:14:20
+   |
+ 2 |     fn awalan() -> &'static str;
+   |     ---------------------------- `Awalan::awalan` defined here
+...
+14 |     println!("{}", Awalan::awalan());
+   |                    ^^^^^^^^^^^^^^^^ cannot call associated function of trait
+   |
+help: use the fully-qualified path to the only available implementation
+   |
+14 |     println!("{}", <Resit as Awalan>::awalan());
+   |                    +++++++++       +
+```
+
+## "Method Sendiri Sentiasa Menang"?
+
+Anda akan membaca ini di banyak tempat: method dalam `impl S` (*inherent*) sentiasa mengalahkan method trait. Ia **hampir** benar:
+
+```rust
+struct S;
+
+impl S {
+    fn a(&self) -> &'static str {
+        "sendiri"
+    }
+    fn b(&self) -> &'static str {
+        "sendiri"
+    }
+}
+
+trait T {
+    fn a(&self) -> &'static str;
+    fn b(self) -> &'static str; // perhatikan: self, bukan &self
+}
+
+impl T for S {
+    fn a(&self) -> &'static str {
+        "trait"
+    }
+    fn b(self) -> &'static str {
+        "trait"
+    }
+}
+
+fn generik<X: T>(x: &X) -> &'static str {
+    x.a()
+}
+
+fn main() {
+    let s = S;
+    println!("s.a()       {}", s.a());
+    println!("generik(&s) {}", generik(&s));
+    println!("s.b()       {}", s.b());
+    println!("S::b(&S)    {}", S::b(&S));
+}
+```
+
+```text
+s.a()       sendiri
+generik(&s) trait
+s.b()       trait
+S::b(&S)    sendiri
+```
+
+- **`s.a()`**: penerima sama, `&self`. Method sendiri menang.
+- **`generik(&s)`**: di dalam fungsi generik, pengkompil hanya tahu `X: T`. Method sendiri tidak kelihatan.
+- **`s.b()`**: trait menang! Pengkompil mencuba `self` sebelum `&self`, dan hanya trait yang mempunyai `b(self)`. Sebabnya dalam [Di Bawah Tabir](#-di-bawah-tabir-bagaimana-titik-mencari-method).
+
+Baris kedua ialah perangkap yang sebenar. Ia juga berlaku dalam **method lalai** sebuah trait: `self.tempoh()` di dalam trait memanggil `tempoh` milik trait itu, bukan yang anda tulis dalam `impl S`. Makmal mengandungi satu.
+
+**Peraturan mudah:** jangan beri method sendiri nama yang sama dengan method trait, melainkan kedua-duanya memberi jawapan yang sama.
+
+---
+
+# BAB 7: Trait `std` yang Mana? 📚
+
+Anda sudah melihat operatornya. Selebihnya diterangkan penuh di rumah masing-masing:
+
+| Trait | Membolehkan | Cara | Bab |
+|---|---|---|---|
+| `Debug` | `{:?}` | `derive`, hampir sentiasa | [Derive](derive_guide.md#debug--untuk-programmer) |
+| `Display` | `{}`, `.to_string()` | tangan | [Derive](derive_guide.md#display--untuk-pengguna) |
+| `Clone`, `Copy` | `.clone()`, salinan automatik | `derive` | [Derive](derive_guide.md#bahagian-2-clone--copy-) |
+| `PartialEq`, `Eq` | `==` | `derive` | [Derive](derive_guide.md#partialeq--eq--kesamaan) |
+| `Hash` | kunci `HashMap` | `derive`, **mesti setuju** dengan `==` | [Derive](derive_guide.md#custom-hash--bila-nak-hash-sebahagian-field) |
+| `PartialOrd`, `Ord` | `<`, `.sort()` | `derive`, atau tangan | [Derive](derive_guide.md#custom-ordering), [Bab 4](#bab-4-susunan-separa-) |
+| `Default` | `..Default::default()` | `derive`, atau tangan | [Derive](derive_guide.md#bahagian-5-default-) |
+| `From`, `TryFrom` | `.into()`, `?` | tangan | [Type Conversions](type_conversions.md) |
+| `FromStr` | `.parse()` | tangan | [Type Conversions](type_conversions.md#fromstr-anda-sendiri) |
+| `Iterator`, `FromIterator` | `for`, `.collect()` | tangan | [Closures & Iterators](closures_iterators.md) |
+| `Drop` | pembersihan automatik | tangan, jarang | [Drop & Lifecycle](drop_lifecycle.md) |
+| `Deref` | `*p`, auto-deref | tangan, penunjuk sahaja | [Smart Pointers](smart_pointers.md#implement-deref) |
+| `Send`, `Sync` | merentasi thread | automatik | [Trait System](trait_system.md#bab-7-auto-traits--send--sync-) |
+
+Untuk jenis baharu yang biasa, mulakan dengan `#[derive(Debug, Clone, PartialEq)]`, dan tambah apabila diperlukan.
+
+Mahu menulis `impl Add for Vec<u8>`? Kedua-duanya bukan milik anda: [Orphan Rule](orphan_rule.md).
+
+---
+
+# 🔬 Di Bawah Tabir: Bagaimana Titik Mencari Method
+
+Untuk `s.nama()`, pengkompil membuat senarai jenis penerima yang boleh dicuba, dan berhenti pada yang **pertama** sepadan:
+
+```text
+s : S
+
+ langkah   penerima    dicari dahulu         kemudian
+ ───────   ────────    ──────────────────    ─────────────────
+    1      S           impl S  { fn(self) }  trait { fn(self) }     ← s.b() berhenti di sini
+    2      &S          impl S  { fn(&self) } trait { fn(&self) }    ← s.a() berhenti di sini
+    3      &mut S      impl S  { fn(&mut) }  trait { fn(&mut) }
+
+ tiada? → nyahrujuk (*s) jika ada Deref, dan ulang dari langkah 1
+```
+
+"Method sendiri dahulu" hanya benar **dalam langkah yang sama**. Trait dengan `self` berada dalam langkah 1; method sendiri dengan `&self` berada dalam langkah 2.
+
+Trait hanya dikira jika ia **dalam skop**. Sebab itu menambah satu `use` boleh mengubah method yang dipanggil. Ia jarang berlaku, tetapi amat mengelirukan apabila berlaku.
+
+**Upcasting** pula murah. `&dyn Syif` ialah dua penunjuk: data dan [vtable](trait_system.md#-di-bawah-tabir-monomorphization-vtable-dan-fat-pointer). Penukaran kepada `&dyn Display` mengekalkan penunjuk data, dan menukar penunjuk vtable sahaja.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: E0368 — `+=` tidak datang bersama `+`
+
+```rust,compile_fail,E0368
+use std::ops::Add;
+
+#[derive(Debug, Clone, Copy)]
+struct Tempoh(i64);
+
+impl Add for Tempoh {
+    type Output = Tempoh;
+    fn add(self, lain: Tempoh) -> Tempoh {
+        Tempoh(self.0 + lain.0)
+    }
+}
+
+fn main() {
+    let mut jumlah = Tempoh(0);
+    jumlah += Tempoh(30);
+    println!("{jumlah:?}");
+}
+```
+
+```text
+error[E0368]: binary assignment operation `+=` cannot be applied to type `Tempoh`
+   --> src\main.rs:15:5
+    |
+ 15 |     jumlah += Tempoh(30);
+    |     ------^^^^^^^^^^^^^^
+    |     |
+    |     cannot use `+=` on type `Tempoh`
+    |
+note: an implementation of `AddAssign` might be missing for `Tempoh`
+   --> src\main.rs:4:1
+    |
+  4 | struct Tempoh(i64);
+    | ^^^^^^^^^^^^^ must implement `AddAssign`
+```
+
+`+=` ialah trait yang berasingan, supaya jenis seperti `String` boleh menambah di tempat tanpa membina yang baharu. Tulis `AddAssign`, atau tulis `jumlah = jumlah + …`:
+
+```rust
+use std::ops::AddAssign;
+
+#[derive(Debug, Clone, Copy)]
+struct Tempoh(i64);
+
+impl AddAssign for Tempoh {
+    fn add_assign(&mut self, lain: Tempoh) {
+        self.0 += lain.0;
+    }
+}
+
+fn main() {
+    let mut jumlah = Tempoh(0);
+    jumlah += Tempoh(30);
+    println!("{jumlah:?}");
+}
+```
+
+```text
+Tempoh(30)
+```
+
+## Ralat 2: E0382 — operator memakan operand
+
+```rust,compile_fail,E0382
+use std::ops::Add;
+
+#[derive(Debug)]
+struct Senarai(Vec<u32>);
+
+impl Add for Senarai {
+    type Output = Senarai;
+    fn add(mut self, lain: Senarai) -> Senarai {
+        self.0.extend(lain.0);
+        self
+    }
+}
+
+fn main() {
+    let pagi = Senarai(vec![1]);
+    let petang = Senarai(vec![2]);
+    let semua = pagi + petang;
+    println!("{pagi:?} {semua:?}");
+}
+```
+
+```text
+error[E0382]: borrow of moved value: `pagi`
+  --> src\main.rs:18:16
+   |
+15 |     let pagi = Senarai(vec![1]);
+   |         ---- move occurs because `pagi` has type `Senarai`, which does not implement the `Copy` trait
+16 |     let petang = Senarai(vec![2]);
+17 |     let semua = pagi + petang;
+   |                 ------------- `pagi` moved due to usage in operator
+18 |     println!("{pagi:?} {semua:?}");
+   |                ^^^^ value borrowed here after move
+   |
+note: if `Senarai` implemented `Clone`, you could clone the value
+  --> src\main.rs:4:1
+   |
+ 4 | struct Senarai(Vec<u32>);
+   | ^^^^^^^^^^^^^^ consider implementing `Clone` for this type
+...
+17 |     let semua = pagi + petang;
+   |                 ---- you could clone this value
+```
+
+"moved due to usage in operator": `pagi` ialah hujah `self`. Jika anda masih memerlukannya, tulis `impl Add for &Senarai` dan panggil `&pagi + &petang`, seperti dalam [Bab 2](#bab-2-operator-dan-pemilikan-).
+
+## Ralat 3: E0277 — `t * 2` berjaya, `2 * t` tidak
+
+```rust,compile_fail,E0277
+use std::ops::Mul;
+
+#[derive(Debug, Clone, Copy)]
+struct Tempoh(i64);
+
+impl Mul<i64> for Tempoh {
+    type Output = Tempoh;
+    fn mul(self, n: i64) -> Tempoh {
+        Tempoh(self.0 * n)
+    }
+}
+
+fn main() {
+    let t = Tempoh(30);
+    println!("{:?}", t * 2);
+    println!("{:?}", 2 * t);
+}
+```
+
+```text
+error[E0277]: cannot multiply `{integer}` by `Tempoh`
+  --> src\main.rs:16:24
+   |
+16 |     println!("{:?}", 2 * t);
+   |                        ^ no implementation for `{integer} * Tempoh`
+   |
+   = help: the trait `Mul<Tempoh>` is not implemented for `{integer}`
+```
+
+Rust tidak menganggap pendaraban boleh ditukar arah. Untuk matriks, ia memang tidak boleh. Tambah arah yang satu lagi, dan biar ia memanggil yang pertama:
+
+```rust
+use std::ops::Mul;
+
+#[derive(Debug, Clone, Copy)]
+struct Tempoh(i64);
+
+impl Mul<i64> for Tempoh {
+    type Output = Tempoh;
+    fn mul(self, n: i64) -> Tempoh {
+        Tempoh(self.0 * n)
+    }
+}
+
+impl Mul<Tempoh> for i64 {
+    type Output = Tempoh;
+    fn mul(self, t: Tempoh) -> Tempoh {
+        t * self
+    }
+}
+
+fn main() {
+    let t = Tempoh(30);
+    println!("{:?} {:?}", t * 2, 2 * t);
+}
+```
+
+```text
+Tempoh(60) Tempoh(60)
+```
+
+`impl … for i64` dibenarkan walaupun `i64` bukan milik anda, kerana `Mul<Tempoh>` mengandungi jenis anda: [Orphan Rule](orphan_rule.md#kes-yang-dibenarkan-vs-dilarang).
+
+## Ralat 4: E0277 — supertrait belum dipenuhi
+
+```rust,compile_fail,E0277
+use std::fmt;
+
+trait Syif: fmt::Display {
+    fn jam(&self) -> u32;
+}
+
+struct Pagi;
+
+impl Syif for Pagi {
+    fn jam(&self) -> u32 {
+        8
+    }
+}
+
+fn main() {
+    let s: Box<dyn Syif> = Box::new(Pagi);
+    println!("{}", s.jam());
+}
+```
+
+```text
+error[E0277]: `Pagi` doesn't implement `std::fmt::Display`
+ --> src\main.rs:9:15
+  |
+9 | impl Syif for Pagi {
+  |               ^^^^ unsatisfied trait bound
+  |
+help: the trait `std::fmt::Display` is not implemented for `Pagi`
+ --> src\main.rs:7:1
+  |
+7 | struct Pagi;
+  | ^^^^^^^^^^^
+note: required by a bound in `Syif`
+ --> src\main.rs:3:13
+  |
+3 | trait Syif: fmt::Display {
+  |             ^^^^^^^^^^^^ required by this bound in `Syif`
+```
+
+Baca dari bawah: `Syif` menuntut `Display` ("required by this bound"), dan `Pagi` belum memilikinya. Pembaikannya ialah satu `impl` lagi, bukan mengubah `impl Syif`:
+
+```rust
+use std::fmt;
+
+trait Syif: fmt::Display {
+    fn jam(&self) -> u32;
+}
+
+struct Pagi;
+
+impl fmt::Display for Pagi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Syif pagi")
+    }
+}
+
+impl Syif for Pagi {
+    fn jam(&self) -> u32 {
+        8
+    }
+}
+
+fn main() {
+    let s: Box<dyn Syif> = Box::new(Pagi);
+    println!("{s}: {}", s.jam());
+}
+```
+
+```text
+Syif pagi: 8
+```
+
+## Ralat 5: E0034 — dua method, satu nama
+
+```rust,compile_fail,E0034
+trait Cetak {
+    fn kod(&self) -> String;
+}
+trait Audit {
+    fn kod(&self) -> String;
+}
+
+struct Resit(u32);
+
+impl Cetak for Resit {
+    fn kod(&self) -> String {
+        format!("R-{:04}", self.0)
+    }
+}
+impl Audit for Resit {
+    fn kod(&self) -> String {
+        format!("audit/{}", self.0)
+    }
+}
+
+fn main() {
+    println!("{}", Resit(7).kod());
+}
+```
+
+```text
+error[E0034]: multiple applicable items in scope
+  --> src\main.rs:22:29
+   |
+22 |     println!("{}", Resit(7).kod());
+   |                             ^^^ multiple `kod` found
+   |
+note: candidate #1 is defined in an impl of the trait `Audit` for the type `Resit`
+  --> src\main.rs:16:5
+   |
+16 |     fn kod(&self) -> String {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+note: candidate #2 is defined in an impl of the trait `Cetak` for the type `Resit`
+  --> src\main.rs:11:5
+   |
+11 |     fn kod(&self) -> String {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+   |
+22 -     println!("{}", Resit(7).kod());
+22 +     println!("{}", Audit::kod(&Resit(7)));
+   |
+help: disambiguate the method for candidate #2
+   |
+22 -     println!("{}", Resit(7).kod());
+22 +     println!("{}", Cetak::kod(&Resit(7)));
+   |
+```
+
+Kali ini cadangannya tepat: pilih `Cetak::kod(&…)` atau `Audit::kod(&…)`. Kod yang dibetulkan ada dalam [Bab 6](#bab-6-nama-yang-sama-).
+
+Ralat ini boleh muncul **tanpa anda mengubah apa-apa**: crate yang anda guna menambah satu method pada trait-nya. Bentuk penuh `<Resit as Cetak>::kod(&r)` kebal terhadapnya.
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …menulis `impl Add for Masa` kerana "lebih lengkap" | `Masa + Masa` compile, dan memberi nombor karut | jangan tulis `impl` itu |
+| …hanya menulis `impl Sum for T` | `.iter().sum()` tidak compile | tambah `Sum<&'a T>` |
+| …memanggil pangkalan data dalam `add` | pembaca tidak akan menyangkanya | method biasa yang memulangkan `Result` |
+| …menulis `if !(a < b)` untuk `f64` | `NaN` masuk ke cabang "lebih besar" | `partial_cmp`, atau tolak `NaN` di pintu masuk |
+| …menukar `&Box<dyn T>` kepada `&dyn Any` | `downcast_ref` sentiasa `None` | `kotak.as_ref()` |
+| …menulis method dalam `impl S` untuk "menimpa" method lalai trait | trait masih memanggil versinya sendiri | tulis dalam `impl Trait for S` |
+| …`impl Deref` supaya struct "mewarisi" | method bocor, dan syarat boleh dipintas | [method biasa](smart_pointers.md#implement-deref) |
+
+---
+
+# 🏗️ Makmal: Jadual Syif dengan Operator & Supertrait
+
+Kod syif yang sudah menggunakan jenis dan operator. Ia compile. Tiada amaran. Dan **setiap** satu daripada enam bahagiannya memberi jawapan yang salah.
+
+Itu had kepada senario tadi: jenis menghalang operasi yang salah, tetapi isi `impl` masih tanggungjawab anda.
+
+## Kod Permulaan
+
+`cargo new syif`, kemudian `src/main.rs`:
+
+```rust
+use std::fmt;
+use std::ops::{AddAssign, Index, IndexMut, Mul, Sub};
+
+/// Minit sejak Isnin 00:00.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Masa(i64);
+
+/// Beza antara dua `Masa`, dalam minit. Boleh negatif.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+struct Tempoh(i64);
+
+/// Sen bagi setiap jam.
+#[derive(Debug, Clone, Copy)]
+struct Kadar(i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sen(i64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Julat {
+    mula: Masa,
+    tamat: Masa,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Hari { Isnin = 1, Selasa, Rabu, Khamis, Jumaat, Sabtu, Ahad }
+
+/// `jumlah[0]` ialah Isnin, `jumlah[6]` ialah Ahad.
+#[derive(Default)]
+struct Jadual {
+    jumlah: [Tempoh; 7],
+}
+
+impl AddAssign for Tempoh {
+    fn add_assign(&mut self, lain: Tempoh) {
+        self.0 += lain.0;
+    }
+}
+
+impl Sub for Masa {
+    type Output = Tempoh;
+    fn sub(self, lain: Masa) -> Tempoh {
+        Tempoh((self.0 - lain.0).abs())
+    }
+}
+
+impl fmt::Display for Tempoh {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}j {}m", self.0 / 60, self.0 % 60)
+    }
+}
+
+/// Dibundarkan ke sen terdekat, separuh ke atas. Tempoh mesti positif.
+impl Mul<Kadar> for Tempoh {
+    type Output = Sen;
+    fn mul(self, kadar: Kadar) -> Sen {
+        Sen(self.0 / 60 * kadar.0)
+    }
+}
+
+/// Sebelum: `Less`. Selepas: `Greater`. Bertindih: `None`.
+impl PartialOrd for Julat {
+    fn partial_cmp(&self, lain: &Julat) -> Option<std::cmp::Ordering> {
+        self.mula.partial_cmp(&lain.mula)
+    }
+}
+
+impl Index<Hari> for Jadual {
+    type Output = Tempoh;
+    fn index(&self, hari: Hari) -> &Tempoh {
+        &self.jumlah[hari as usize % 7]
+    }
+}
+
+impl IndexMut<Hari> for Jadual {
+    fn index_mut(&mut self, hari: Hari) -> &mut Tempoh {
+        &mut self.jumlah[hari as usize % 7]
+    }
+}
+
+trait Syif: fmt::Display {
+    fn julat(&self) -> Julat;
+
+    fn tempoh(&self) -> Tempoh {
+        self.julat().tamat - self.julat().mula
+    }
+
+    fn baris(&self) -> String {
+        format!("{self}: {}", self.tempoh())
+    }
+}
+
+struct Siang(Julat);
+
+struct Malam(Julat);
+
+impl fmt::Display for Siang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Siang")
+    }
+}
+
+impl fmt::Display for Malam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Malam")
+    }
+}
+
+impl Syif for Siang {
+    fn julat(&self) -> Julat {
+        self.0
+    }
+}
+
+impl Syif for Malam {
+    fn julat(&self) -> Julat {
+        self.0
+    }
+}
+
+impl Malam {
+    /// Syif malam ditolak satu jam rehat.
+    fn tempoh(&self) -> Tempoh {
+        Tempoh((self.0.tamat - self.0.mula).0 - 60)
+    }
+}
+
+fn jam(hari: Hari, j: i64, m: i64) -> Masa {
+    Masa((hari as i64 - 1) * 24 * 60 + j * 60 + m)
+}
+
+fn main() {
+    use Hari::*;
+    let julat = |h, a, b| Julat { mula: jam(h, a, 0), tamat: jam(h, b, 0) };
+    let mut lulus = 0;
+    let mut semak = |nama: &str, ok: bool, nampak: String| {
+        lulus += ok as u32;
+        println!("[{}] {nama}: {nampak}", if ok { 'x' } else { ' ' });
+    };
+
+    let awal = jam(Isnin, 7, 30) - jam(Isnin, 8, 0);
+    let malam = jam(Selasa, 6, 0) - jam(Isnin, 22, 0);
+    semak("Masa - Masa", awal == Tempoh(-30) && malam == Tempoh(480), format!("{awal:?}, {malam:?}"));
+
+    let teks = [510, -30, -90].map(|m| Tempoh(m).to_string());
+    semak("Display", teks == ["8j 30m", "-0j 30m", "-1j 30m"], format!("{teks:?}"));
+
+    let gaji = [(510, 1200), (59, 1000), (1, 1000), (1, 1010)].map(|(m, k)| (Tempoh(m) * Kadar(k)).0);
+    semak("Tempoh * Kadar", gaji == [10200, 983, 17, 17], format!("{gaji:?}"));
+
+    let pagi = julat(Rabu, 8, 12);
+    let banding = [julat(Rabu, 12, 17), julat(Rabu, 11, 13), julat(Rabu, 8, 17), julat(Selasa, 8, 12), pagi]
+        .map(|lain| pagi.partial_cmp(&lain).map_or(9, |o| o as i8));
+    semak("Julat", banding == [-1, 9, 9, 1, 0], format!("{banding:?} (9 = bertindih)"));
+
+    let mut jadual = Jadual::default();
+    for (i, h) in [Isnin, Selasa, Rabu, Khamis, Jumaat, Sabtu, Ahad].into_iter().enumerate() {
+        jadual[h] += Tempoh(i as i64);
+    }
+    let susun = jadual.jumlah.map(|t| t.0);
+    semak("Jadual[Hari]", susun == [0, 1, 2, 3, 4, 5, 6] && jadual[Ahad] == Tempoh(6), format!("{susun:?}"));
+
+    let siang = Siang(julat(Isnin, 8, 17));
+    let malam = Malam(Julat { mula: jam(Isnin, 22, 0), tamat: jam(Selasa, 6, 0) });
+    assert_eq!(malam.tempoh(), Tempoh(420)); // sentiasa betul
+    let syif: [&dyn Syif; 2] = [&siang, &malam];
+    let baris = syif.map(|s| s.baris());
+    semak("Syif::baris", baris == ["Siang: 9j 0m", "Malam: 7j 0m"], format!("{baris:?}"));
+
+    println!("{lulus}/6 lulus");
+}
+```
+
+```text
+[ ] Masa - Masa: Tempoh(30), Tempoh(480)
+[ ] Display: ["8j 30m", "0j -30m", "-1j -30m"]
+[ ] Tempoh * Kadar: [9600, 0, 0, 0]
+[ ] Julat: [-1, -1, 0, 1, 0] (9 = bertindih)
+[ ] Jadual[Hari]: [6, 0, 1, 2, 3, 4, 5]
+[ ] Syif::baris: ["Siang: 9j 0m", "Malam: 8j 0m"]
+0/6 lulus
+```
+
+## Tugasan
+
+Jangan ubah `main`, `trait Syif` atau struct. Baca komen `///`: ia ialah spesifikasinya.
+
+1. **`Masa - Masa`**: beza boleh negatif. Datang 30 minit awal bukan sama dengan lewat 30 minit.
+2. **`Display` untuk `Tempoh`**: `-30` ialah `-0j 30m`, dan `-90` ialah `-1j 30m`.
+3. **`Tempoh * Kadar`**: 8j 30m pada RM12.00 sejam ialah RM102.00. Bundar ke sen terdekat, sekali sahaja, di hujung.
+4. **`PartialOrd` untuk `Julat`**: bertindih ialah `None`. 8–12 dan 12–17 **tidak** bertindih.
+5. **`Jadual[Hari]`**: `jumlah[0]` mesti Isnin.
+6. **Syif malam**: `malam.tempoh()` betul (7 jam), tetapi `baris()` berkata 8. Kenapa?
+
+<details>
+<summary>💡 Petunjuk 1: tanda negatif</summary>
+
+`-30 / 60` ialah `0`, dan `0` tidak mempunyai tanda. Simpan tanda dahulu, kemudian guna `abs()`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: gaji</summary>
+
+`self.0 / 60 * kadar.0` membuang minit sebelum mendarab. Darab dahulu. Untuk nombor positif, separuh ke atas ialah `(n + 30) / 60`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: syif malam</summary>
+
+`baris` ditulis dalam `trait Syif`. Di situ, `self.tempoh()` ialah `Syif::tempoh`. Ia tidak tahu tentang `impl Malam`: [Bab 6](#method-sendiri-sentiasa-menang).
 </details>
 
 <details>
 <summary>✅ Penyelesaian</summary>
 
-```rust
-use std::fmt;
-use std::iter::Sum;
-use std::ops::{Add, AddAssign, Mul, Neg, Sub};
+Gantikan lima `impl` ini, dan **padam** `impl Malam`:
 
-/// Wang dalam sen (integer). Lihat bab Currency Handling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
-struct Wang {
-    sen: i64,
-}
-
-impl Wang {
-    fn rm(ringgit: i64, sen: i64) -> Self {
-        Wang { sen: ringgit * 100 + sen }
+```rust,ignore
+impl Sub for Masa {
+    type Output = Tempoh;
+    fn sub(self, lain: Masa) -> Tempoh {
+        Tempoh(self.0 - lain.0)
     }
 }
 
-// ─── Operator overloading ────────────────────────────────────────
-impl Add for Wang {
-    type Output = Wang;
-    fn add(self, lain: Wang) -> Wang {
-        Wang { sen: self.sen + lain.sen }
-    }
-}
-
-impl Sub for Wang {
-    type Output = Wang;
-    fn sub(self, lain: Wang) -> Wang {
-        Wang { sen: self.sen - lain.sen }
-    }
-}
-
-/// Wang × kuantiti (bukan Wang × Wang — itu tiada makna!)
-impl Mul<i64> for Wang {
-    type Output = Wang;
-    fn mul(self, kuantiti: i64) -> Wang {
-        Wang { sen: self.sen * kuantiti }
-    }
-}
-
-impl Neg for Wang {
-    type Output = Wang;
-    fn neg(self) -> Wang {
-        Wang { sen: -self.sen }
-    }
-}
-
-impl AddAssign for Wang {
-    fn add_assign(&mut self, lain: Wang) {
-        self.sen += lain.sen;
-    }
-}
-
-/// Membolehkan `iter().sum::<Wang>()`
-impl Sum for Wang {
-    fn sum<I: Iterator<Item = Wang>>(iter: I) -> Wang {
-        iter.fold(Wang::default(), |a, b| a + b)
-    }
-}
-
-impl fmt::Display for Wang {
+impl fmt::Display for Tempoh {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tanda = if self.sen < 0 { "-" } else { "" };
-        let abs = self.sen.abs();
-        write!(f, "{tanda}RM{}.{:02}", abs / 100, abs % 100)
+        let tanda = if self.0 < 0 { "-" } else { "" };
+        let minit = self.0.abs();
+        write!(f, "{tanda}{}j {}m", minit / 60, minit % 60)
     }
 }
 
-// ─── Supertrait: setiap Berharga mesti boleh di-Display ───────────
-trait Berharga: fmt::Display {
-    fn harga(&self) -> Wang;
-
-    // Default method boleh guna Display (dari supertrait) dan harga()
-    fn label(&self) -> String {
-        format!("{} — {}", self, self.harga())
+/// Dibundarkan ke sen terdekat, separuh ke atas. Tempoh mesti positif.
+impl Mul<Kadar> for Tempoh {
+    type Output = Sen;
+    fn mul(self, kadar: Kadar) -> Sen {
+        Sen((self.0 * kadar.0 + 30) / 60)
     }
 }
 
-struct Barang {
-    nama: &'static str,
-    harga: Wang,
-}
-
-impl fmt::Display for Barang {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.nama)
+/// Sebelum: `Less`. Selepas: `Greater`. Bertindih: `None`.
+impl PartialOrd for Julat {
+    fn partial_cmp(&self, lain: &Julat) -> Option<std::cmp::Ordering> {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        if self == lain {
+            Some(Equal)
+        } else if self.tamat <= lain.mula {
+            Some(Less)
+        } else if lain.tamat <= self.mula {
+            Some(Greater)
+        } else {
+            None
+        }
     }
 }
 
-impl Berharga for Barang {
-    fn harga(&self) -> Wang {
-        self.harga
+impl Index<Hari> for Jadual {
+    type Output = Tempoh;
+    fn index(&self, hari: Hari) -> &Tempoh {
+        &self.jumlah[hari as usize - 1]
     }
 }
 
-// ─── Dua trait, nama method sama → fully qualified syntax ────────
-trait Cukai {
-    fn kira(&self) -> Wang;
-}
-trait Penghantaran {
-    fn kira(&self) -> Wang;
-}
-
-impl Cukai for Barang {
-    fn kira(&self) -> Wang {
-        Wang { sen: self.harga.sen * 6 / 100 } // SST 6%
-    }
-}
-impl Penghantaran for Barang {
-    fn kira(&self) -> Wang {
-        Wang::rm(5, 0) // kadar rata
+impl IndexMut<Hari> for Jadual {
+    fn index_mut(&mut self, hari: Hari) -> &mut Tempoh {
+        &mut self.jumlah[hari as usize - 1]
     }
 }
 
-fn main() {
-    let beras = Barang { nama: "Beras 5kg", harga: Wang::rm(12, 90) };
-    let minyak = Barang { nama: "Minyak 1L", harga: Wang::rm(6, 50) };
+// … Syif, Siang dan Malam tidak berubah …
 
-    println!("{}", beras.label());
-    println!("{}", minyak.label());
+impl Syif for Malam {
+    fn julat(&self) -> Julat {
+        self.0
+    }
 
-    let troli = [beras.harga * 2, minyak.harga * 3];
-    let jumlah: Wang = troli.iter().copied().sum();
-    println!("Jumlah troli: {jumlah}");
-
-    let mut baki = Wang::rm(50, 0);
-    baki += -jumlah;
-    println!("Baki selepas bayar: {baki}");
-    println!("Hutang? {}", baki < Wang::default());
-
-    // beras.kira() → ralat: dua trait ada kira(). Nyatakan yang mana:
-    println!("Cukai beras: {}", Cukai::kira(&beras));
-    println!("Hantar beras: {}", <Barang as Penghantaran>::kira(&beras));
-
-    println!("Lebih mahal: {}", if beras.harga > minyak.harga { beras.nama } else { minyak.nama });
-    println!("Beza: {}", minyak.harga - beras.harga);
+    /// Syif malam ditolak satu jam rehat.
+    fn tempoh(&self) -> Tempoh {
+        Tempoh((self.0.tamat - self.0.mula).0 - 60)
+    }
 }
 ```
 
-**Jawapan:**
+```text
+[x] Masa - Masa: Tempoh(-30), Tempoh(480)
+[x] Display: ["8j 30m", "-0j 30m", "-1j 30m"]
+[x] Tempoh * Kadar: [10200, 983, 17, 17]
+[x] Julat: [-1, 9, 9, 1, 0] (9 = bertindih)
+[x] Jadual[Hari]: [0, 1, 2, 3, 4, 5, 6]
+[x] Syif::baris: ["Siang: 9j 0m", "Malam: 7j 0m"]
+6/6 lulus
+```
+</details>
 
-1. "RM12.90 × RM6.50" tiada makna dalam dunia sebenar. Dengan hanya melaksanakan
-   `Mul<i64>`, compiler menolak `Wang * Wang`: jenis menjaga logik perniagaan.
-5. Ralat sebenar (dipendekkan):
+Dan satu semakan yang tidak boleh ditulis dalam `main`, kerana ia tidak compile. Itulah tujuannya:
 
-   ```text
-   error[E0034]: multiple applicable items in scope
-      |
-   131 |     println!("Cukai beras: {}", beras.kira());
-       |                                       ^^^^ multiple `kira` found
-       |
-   note: candidate #1 is defined in an impl of the trait `Cukai` for the type `Barang`
-   note: candidate #2 is defined in an impl of the trait `Penghantaran` for the type `Barang`
-   help: disambiguate the method for candidate #1
-       |
-   131 +     println!("Cukai beras: {}", Cukai::kira(&beras));
-   ```
+```rust,compile_fail,E0369
+#[derive(Debug, Clone, Copy)]
+struct Masa(i64);
 
-   Dua trait dalam skop sama-sama ada `kira`, jadi `beras.kira()` tidak tahu yang mana.
-   `Cukai::kira(&beras)` atau `<Barang as Cukai>::kira(&beras)` menamakannya dengan jelas.
-6. Pembahagian integer (`1290 * 6 / 100`) membuang baki, jadi ia sentiasa membundar ke
-   bawah. Sistem sebenar perlu peraturan pembundaran yang jelas (contoh pembundaran 5 sen
-   Malaysia, atau bundar separuh ke atas): lihat
-   [Currency Handling](currency_handling_rust.md).
+fn main() {
+    println!("{:?}", Masa(480) + Masa(990));
+}
+```
+
+```text
+error[E0369]: cannot add `Masa` to `Masa`
+  --> src\main.rs:5:32
+   |
+ 5 |     println!("{:?}", Masa(480) + Masa(990));
+   |                      --------- ^ --------- Masa
+   |                      |
+   |                      Masa
+   |
+note: an implementation of `Add` might be missing for `Masa`
+  --> src\main.rs:2:1
+   |
+ 2 | struct Masa(i64);
+   | ^^^^^^^^^^^ must implement `Add`
+```
+
+## Apa yang Anda Patut Perasan
+
+- **Jenis menjaga pintu, bukan isi bilik.** `Masa + Masa` mustahil, tetapi `(a - b).abs()` tetap boleh ditulis di dalam `sub`.
+- **Pepijat Jadual tidak kelihatan jika anda hanya membaca apa yang anda tulis.** `% 7` memetakan setiap hari ke satu slot yang unik, jadi tulis dan baca melalui `[]` sentiasa sepadan. Hanya kod yang membaca array itu terus yang mendapat Ahad di tempat Isnin.
+- **Pepijat syif malam lulus `assert_eq!(malam.tempoh(), …)`.** Ujian itu memanggil method sendiri. Laporan memanggil method trait.
+- **`Tempoh * Kadar` tiada arah terbalik, tiada `Kadar * Kadar`, dan tiada `Sen * Tempoh`.** Tiada siapa memerlukannya.
+
+## 🏆 Cabaran
+
+1. Tambah `Add<Tempoh> for Masa` dan `Sub<Tempoh> for Masa`. Kemudian tulis `julat.anjak(t: Tempoh) -> Julat`.
+2. Tambah `Sum` supaya `jadual.jumlah.iter().sum::<Tempoh>()` berfungsi.
+3. Tulis `fn pertindihan(j: &[Julat]) -> Vec<(usize, usize)>` dengan `partial_cmp`. Berapa perbandingan untuk 100 syif? Bolehkah dikurangkan jika senarainya disusun mengikut `mula`?
+4. Jadikan `Syif: Any`, dan kira berapa `Malam` dalam `Vec<Box<dyn Syif>>`. Kemudian buang `Any` dan tambah satu method. Yang mana lebih anda suka?
+5. `Hari` bermula dengan `Isnin = 1`. Tulis `TryFrom<i64>` untuknya, dan `fn hari(self) -> Hari` untuk `Masa`.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Ramal output.**
+
+```rust,ignore
+trait Nilai {
+    fn nilai() -> i32;
+}
+struct A;
+struct B;
+impl Nilai for A { fn nilai() -> i32 { 10 } }
+impl Nilai for B { fn nilai() -> i32 { 32 } }
+
+println!("{}", A::nilai() + <B as Nilai>::nilai());
+```
+
+<details><summary>Jawapan</summary>
+
+`42`. `A::nilai()` dan `<A as Nilai>::nilai()` ialah perkara yang sama apabila hanya ada satu calon.
+</details>
+
+**2. Pilihan berganda.** Yang mana patut menjadi operator?
+
+- A) `troli + kupon`  B) `Titik - Titik = Vektor`  C) `fail + baris` yang menulis ke cakera  D) `pengguna == kata_laluan`
+
+<details><summary>Jawapan</summary>
+
+**B.** Maknanya jelas, ia murah, dan ia tidak boleh gagal.
+</details>
+
+**3. Cari bug.** `fn lebih_mahal(a: f64, b: f64) -> f64 { if a < b { b } else { a } }` dipanggil dengan `a = NAN`.
+
+<details><summary>Jawapan</summary>
+
+`NAN < b` palsu, jadi `NaN` dipulangkan sebagai "lebih mahal". Tolak `NaN` lebih awal, atau guna `a.max(b)` yang mengabaikannya. Untuk wang, jangan guna `f64` langsung.
+</details>
+
+**4. Terangkan.** `trait Laporan: Debug`. Kenapa `impl Laporan for X` gagal walaupun badannya kosong?
+
+<details><summary>Jawapan</summary>
+
+`Debug` ialah syarat, bukan hadiah. `X` mesti melaksanakannya dahulu, dengan `derive` atau dengan tangan.
+</details>
+
+**5. Betulkan.** `let jumlah: Tempoh = senarai.iter().sum();` gagal, tetapi `impl Sum for Tempoh` sudah ada.
+
+<details><summary>Jawapan</summary>
+
+`iter()` memberi `&Tempoh`. Tambah `impl<'a> Sum<&'a Tempoh> for Tempoh`, atau tulis `senarai.iter().copied().sum()`.
+</details>
+
+**6. Senario.** Selepas `cargo update`, kod yang tidak disentuh gagal dengan E0034. Apa yang berlaku, dan bagaimana menghalangnya berulang?
+
+<details><summary>Jawapan</summary>
+
+Satu trait dalam skop mendapat method baharu yang sama nama dengan trait lain. Nyatakan trait-nya pada panggilan itu: `Trait::method(&x)`.
 </details>
 
 ---
 
 # 📌 Intipati
 
-- Operator dalam Rust ialah trait dalam `std::ops`: `a + b` memanggil `Add::add(a, b)`.
-  Laksanakan hanya operasi yang **bermakna** untuk jenis anda.
-- `PartialEq`/`PartialOrd` untuk `==` dan `<`; `Eq`/`Ord` menambah jaminan susunan penuh
-  (perlu untuk `.sort()` dan `BTreeMap`). `f64` hanya `Partial*`.
-- `Hash` dan `PartialEq` mesti konsisten: `a == b` ⇒ `hash(a) == hash(b)`.
-- Supertrait (`trait Berharga: Display`) membolehkan default method menggunakan kebolehan
-  trait induk.
-- Method inherent menang atas method trait. Bila dua **trait** bertembung, guna
-  `Trait::method(&x)` atau `<Jenis as Trait>::method(&x)`.
-- `Deref` untuk smart pointer, bukan untuk meniru pewarisan.
+- Operator ialah trait. Yang anda **tidak** tulis sama penting dengan yang anda tulis.
+- `Output` dan jenis di kanan boleh berbeza: `Masa - Masa = Tempoh`.
+- `+` tidak memberi `+=`, `2 * t`, atau `sum()`. Setiap satu ialah `impl` sendiri.
+- `a + b` memakan. `a < b` meminjam.
+- `PartialOrd` boleh menjawab "tidak boleh dibandingkan". `!(a < b)` bukan `a >= b`.
+- Supertrait ialah syarat, bukan pewarisan. Sejak 1.86, `dyn B` boleh menjadi `dyn A`.
+- Method sendiri menang hanya apabila penerimanya sama. Dalam kod generik dan method lalai, trait yang menang.
 
 # 🔗 Sambung Pengetahuan
 
-| Bab | Kaitan |
+| Bab | Bila |
 |---|---|
-| [Trait System](trait_system.md) | Asas trait, dispatch, dyn compatibility |
-| [Type Conversions](type_conversions.md) | `From`, `Into`, `TryFrom`, `FromStr` dengan terperinci |
-| [Derive](derive_guide.md) | Trait yang boleh di-derive dan bila menulisnya sendiri |
-| [Currency Handling](currency_handling_rust.md) | Jenis wang yang lebih lengkap: mata wang, pembundaran |
-| [Orphan Rule](orphan_rule.md) | Bila anda tak boleh `impl Add` untuk jenis orang lain |
-| [Smart Pointers](smart_pointers.md) | Kegunaan `Deref` yang betul |
+| [Orphan Rule](orphan_rule.md) | **Seterusnya:** jenis atau trait itu bukan milik anda |
+| [Trait System](trait_system.md) | `dyn`, blanket impl, associated type |
+| [Derive](derive_guide.md) | `Ord`, `Hash` dan `Debug` tanpa menulisnya |
+| [Wang](currency_handling_rust.md) | operator pada jenis yang menjaga setiap sen |
+| [Tarikh & Zon Waktu](datetime_timezone.md) | `Masa` dan `Tempoh` yang sebenar |
+| [Design Patterns](design_patterns.md) | newtype, strategy, command |
 
 ---
 
-# 📋 Rujukan Pantas — Advanced Traits Cheat Sheet
-
-## Definisi & Implementasi
+# 📋 Rujukan Pantas: Advanced Traits
 
 ```rust,ignore
-// Define trait
-trait NamaTrait {
-    fn required(&self) -> String;                    // mesti implement
-    fn dengan_default(&self) -> i32 { 0 }            // optional override
-    fn guna_lain(&self) -> String { self.required() } // guna method lain
-}
-
-// Implement
-impl NamaTrait for MyStruct { fn required(&self) -> String { .. } }
-
-// Trait bounds
-fn f<T: TraitA + TraitB>(x: T) { .. }
-fn f<T>(x: T) where T: TraitA + TraitB { .. }
-fn f(x: &impl TraitA) { .. }         // input position
-fn f() -> impl TraitA { .. }         // output position
+impl Add for T            { type Output = T; fn add(self, r: T) -> T }
+impl Add<U> for T         { type Output = V; fn add(self, r: U) -> V }
+impl Add for &T           { type Output = T; fn add(self, r: &T) -> T }
+impl AddAssign for T      { fn add_assign(&mut self, r: T) }
+impl Neg for T            { type Output = T; fn neg(self) -> T }
+impl Index<K> for T       { type Output = V; fn index(&self, k: K) -> &V }
+impl IndexMut<K> for T    { fn index_mut(&mut self, k: K) -> &mut V }
+impl Sum for T            { fn sum<I: Iterator<Item = T>>(i: I) -> T }
+impl<'a> Sum<&'a T> for T { fn sum<I: Iterator<Item = &'a T>>(i: I) -> T }
+impl PartialOrd for T     { fn partial_cmp(&self, r: &T) -> Option<Ordering> }
 ```
 
-## Associated Types vs Generics
+| Saya mahu… | Tulis |
+|---|---|
+| trait yang memerlukan trait lain | `trait B: A + C { … }` |
+| satu nama untuk banyak bound | `trait N: A + B {}` dan `impl<T: A + B> N for T {}` |
+| `dyn B` kepada `dyn A` | `let a: &dyn A = b;` |
+| jenis asal daripada `Box<dyn B>` | `B: Any`, kemudian `(kotak.as_ref() as &dyn Any).downcast_ref::<T>()` |
+| memilih method antara dua trait | `A::f(&x)`, `<X as A>::f(&x)` |
+| menyusun `f64` | `v.sort_by(f64::total_cmp)` |
 
-```
-Associated type:   Satu implementation per type
-                   → Iterator (Item), Deref (Target)
-
-Generic param:     Banyak implementation per type
-                   → From<T>, Into<T>, PartialEq<Rhs>, Add<Rhs>
-                     (Add ada parameter generic Rhs, DAN associated type Output)
-```
-
-## Trait Objects
-
-```rust,ignore
-// Static dispatch (compile-time, laju)
-fn f<T: Trait>(x: &T)
-fn f(x: &impl Trait)
-
-// Dynamic dispatch (runtime, fleksibel)
-fn f(x: &dyn Trait)
-Box<dyn Trait>
-Vec<Box<dyn Trait>>
-
-// Dyn compatibility (dahulu "object safety"): senarai penuh dalam
-// Trait System › Brain Teaser #1. Ringkas:
-// ✔ method dengan receiver, pulangan bukan Self
-// ✗ pulangan Self, method generic, async fn / -> impl Trait
-//   (kecuali dengan `where Self: Sized`)
-```
-
-## Operator Overloading
-
-```rust,ignore
-std::ops::Add     → a + b
-std::ops::Sub     → a - b
-std::ops::Mul     → a * b
-std::ops::Div     → a / b
-std::ops::Rem     → a % b
-std::ops::Neg     → -a
-std::ops::Index   → a[i]
-std::ops::Deref   → *a
-// Fn/FnMut/FnOnce → a() — dilaksanakan oleh closure; TIDAK boleh
-//   dilaksanakan sendiri pada Rust stabil (perlukan feature fn_traits)
-```
-
-## Standard Traits Penting
-
-```
-Display     → {}        untuk output ke pengguna
-Debug       → {:?}      untuk debugging
-Clone       → .clone()  salinan eksplisit (tak semestinya "deep": Rc::clone
-                        hanya naikkan kiraan rujukan)
-Copy        → implicit  salinan bit (semua field Copy, tiada Drop)
-Default     → ::default() nilai lalai
-From/Into   → lossless  conversion
-TryFrom/TryInto → fallible conversion
-Hash        → dalam HashMap/HashSet
-PartialEq/Eq → == dan !=
-PartialOrd/Ord → <, >, <=, >=
-Iterator    → for loop, .map(), .filter()
-Deref       → * dan auto-deref
-Drop        → destructor
-Send        → boleh hantar merentasi thread
-Sync        → boleh share reference merentasi thread
-```
+| Ralat | Maksud |
+|---|---|
+| E0368 | tiada `…Assign` |
+| E0369 | tiada operator itu untuk jenis ini |
+| E0277 | arah atau jenis kanan belum ditulis, atau supertrait belum dipenuhi |
+| E0034 | dua trait, nama sama |
+| E0790 | fungsi trait tanpa `self`; nyatakan jenisnya |
+| E0594 | ada `Index`, tiada `IndexMut` |
 
 ---
 
-## 🏆 Cabaran Akhir
-
-Cuba bina salah satu:
-
-1. **Builder Pattern** — trait `Builder` dengan associated type `Product`
-2. **State Machine** — trait `State` dengan `transition()` return `Box<dyn State>`
-3. **Serializer** — trait `Serializable` yang boleh convert ke JSON/TOML/CSV
-4. **Command Pattern** — trait `Command` dengan `execute()` dan `undo()`
-5. **Visitor Pattern** — trait `Visitor` untuk traverse AST tanpa ubah struct
-
----
-
-*Advanced Traits in Rust — dari trait asas hingga blanket implementations dan plugin system. Selamat belajar!* 🦀
+*Jenis yang baik bukan yang boleh membuat segala-galanya. Ia yang menolak perkara yang tidak masuk akal.* 🦀

@@ -80,7 +80,7 @@ aplikasi web production:
 
 | Projek | Di mana | Konsep yang digabung |
 |---|---|---|
-| Jenis Wang (operator & supertrait) | [Advanced Traits › Makmal: Jenis Wang dengan Operator & Supertrait](advanced_traits.md#-makmal-jenis-wang-dengan-operator--supertrait) | `Add`, `Mul<i64>`, `Sum`, supertrait, E0034 |
+| Jadual Syif (operator & supertrait) | [Advanced Traits › Makmal: Jadual Syif dengan Operator & Supertrait](advanced_traits.md#-makmal-jadual-syif-dengan-operator--supertrait) | `Sub`, `Mul<Kadar>`, `PartialOrd`, `Index`, supertrait |
 | Pustaka Pembalut (Wrapper Library) | [Orphan Rule › Makmal: Pustaka Pembalut](orphan_rule.md#-makmal-pustaka-pembalut) | newtype, RFC 2451, extension trait, blanket impl |
 | Undo/Redo (Command Pattern) | [Design Patterns › Makmal: Undo/Redo dengan Command Pattern](design_patterns.md#-makmal-undoredo-dengan-command-pattern) | trait object, `Box<dyn>`, undo/redo |
 | Kaunter Tanpa Ulangan | [Macros Deklaratif › Makmal: Kaunter Tanpa Ulangan](macros_declarative.md#-makmal-kaunter-tanpa-ulangan) | `macro_rules!`, enum daripada satu senarai |
@@ -89,6 +89,7 @@ aplikasi web production:
 | Kaunter yang Lulus Semua Ujian | [Data Race Detection › Makmal: Kaunter yang Lulus Semua Ujian](data_race_detection.md#-makmal-kaunter-yang-lulus-semua-ujian) | race condition, `try_update`, `Mutex`, Loom |
 | Kaunter yang Makin Perlahan | [Atomic & Cache › Makmal: Kaunter yang Makin Perlahan](atomic_cache.md#-makmal-kaunter-yang-makin-perlahan) | atomic, false sharing, kelompok, `Release`/`Acquire` |
 | Pemproses Pesanan Serentak | [Async/Await Asas › Makmal: Pemproses Pesanan Serentak](async.md#-makmal-pemproses-pesanan-serentak) | `spawn`, `Arc`, `Semaphore`, `timeout` |
+| Enam Pepijat di `.await` | [Async Rust Lanjutan › Makmal: Enam Pepijat di .await](async_rust_guide.md#-makmal-enam-pepijat-di-await) | `buffered`, `select!`, `CancellationToken`, `JoinSet`, jam palsu |
 | Async Web Scraper (perlu internet) | [Async/Await Asas › Projek Sebenar: Async Web Scraper (perlu internet)](async.md#-projek-sebenar-async-web-scraper-perlu-internet) | Tokio, `reqwest`, cache, `join_all` |
 
 

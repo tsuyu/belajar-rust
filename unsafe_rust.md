@@ -790,7 +790,7 @@ Empat thread, setiap satu menambah 100,000. Satu larian debug kami memberi 126,9
 
 ## `GlobalAlloc`: Mengira Peruntukan Memori
 
-Allocator ini menghantar setiap permintaan kepada sistem, dan mengiranya dahulu. [Clone Bottleneck](clone_bottleneck_refactor.md) menggunakan corak yang sama:
+Allocator ini menghantar setiap permintaan kepada sistem, dan mengiranya dahulu. Kaunter `static` ini sesuai untuk `main` dengan satu thread. Untuk ujian, [Clone dalam Hot Path](clone_bottleneck_refactor.md#jadikan-ia-ujian) menggunakan `thread_local!`, kerana `cargo test` menjalankan ujian serentak:
 
 ```rust
 use std::alloc::{GlobalAlloc, Layout, System};

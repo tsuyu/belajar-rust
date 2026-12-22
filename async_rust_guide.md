@@ -1,304 +1,347 @@
-# ⚡ Async Rust — Panduan Lengkap
+# ⚡ Async Rust Lanjutan: Apa Berlaku di `.await`?
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 3 · Lanjutan** · ⏱️ ±4 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Async/Await Asas](async.md)
 >
 > 🎯 **Anda akan boleh:**
-> - terangkan trait Future, polling, waker dan state machine
-> - faham kenapa future perlu di-`Pin` dan bila guna `pin!` atau `Box::pin`
-> - elak blocking dalam async dan urus banyak task dengan `JoinSet`
-> - urus cancellation, graceful shutdown dan testing async
+> - terangkan `poll`, waker dan *state machine*, dan tulis executor kecil
+> - ukur saiz future, dan guna `pin!` atau `Box::pin` apabila perlu
+> - bezakan serentak dengan selari: `join!` lawan `spawn`
+> - kesan kod yang block, dan tahu had `spawn_blocking`
+> - urus banyak task dengan `JoinSet`, aktor dan channel berhad
+> - proses senarai panjang dengan `buffered` dan `buffer_unordered`
+> - tulis kod yang selamat apabila dibatalkan di mana-mana `.await`
+> - tutup pelayan dengan `CancellationToken`, `TaskTracker` dan had masa
+> - uji pembatalan dan masa dengan jam palsu
+> - baca dan betulkan 5 ralat async lanjutan
 >
 > ➡️ **Seterusnya:** [File Operations](file_operations.md) · 🔗 **Berkaitan:** [Async/Await Asas](async.md), [Axum Guide](axum_guide.md)
 <!-- meta:end -->
 
-> Dari mindset async hingga production systems.
-> Faham bukan sekadar syntax — faham *mengapa* dan *bagaimana*.
-
-> 🧭 **Pasangan bab:** sintaks dan alat harian (`async fn`, `.await`, setup Tokio, `spawn`,
-> `join!`, `try_join!`, `select!`, channel, Mutex, Semaphore) diterangkan sekali sahaja
-> dalam [Async/Await Asas](async.md). Bab ini rumah **canonical** untuk apa yang berlaku
-> di bawah tabir dan amalan lanjutan: trait `Future`, polling dan waker, state machine,
-> **`Pin`/`Unpin`**, executor, perangkap blocking, `JoinSet`, `'static + Send` dalam task,
-> pola actor, Stream, cancellation, testing async dan amalan production.
+> Bab ini rumah **canonical** bagi apa yang berlaku di belakang `.await`: `poll`, waker, *state machine*, `Pin`, runtime, blocking, `JoinSet`, stream, **pembatalan**, shutdown, dan ujian async.
+> Sintaks, `spawn`, `join!`, `select!`, channel, Mutex dan Semaphore → [Async/Await Asas](async.md). Baca bab itu dahulu.
+>
+> Output daripada rustc 1.100.1, edition 2024, tokio 1.55, Windows 11 64-bit. Program yang lengkap juga dijalankan pada Ubuntu.
 
 ---
 
-## Kandungan
+## 🎬 Senario: Wang Ditolak, Rekod Tiada
 
-| # | Topik |
-|---|-------|
-| 1 | [The Async Mindset](#1-the-async-mindset) |
-| 2 | [Futures Explained Clearly](#2-futures-explained-clearly) |
-| 3 | [async dan .await](#3-async-dan-await) |
-| 4 | [Executors dan Runtimes](#4-executors-dan-runtimes) |
-| 5 | [Task Spawning dan Orchestration](#5-task-spawning-dan-orchestration) |
-| 6 | [Blocking Pitfalls dan Performance Traps](#6-blocking-pitfalls-dan-performance-traps) |
-| 7 | [Shared State, Channels, dan Synchronization](#7-shared-state-channels-dan-synchronization) |
-| 8 | [Streams dan Async Data Flow](#8-streams-dan-async-data-flow) |
-| 9 | [Cancellation dan Graceful Shutdown](#9-cancellation-dan-graceful-shutdown) |
-| 10 | [Testing Async Rust](#10-testing-async-rust) |
-| 11 | [Production-Oriented Guidance](#11-production-oriented-guidance) |
+Setiap bulan, beberapa pelanggan mengadu: wang mereka ditolak, tetapi sistem kata mereka belum membayar. Log tiada ralat. Tiada panic. Kodnya kelihatan betul: debit, kemudian rekod.
+
+```rust
+use std::cell::RefCell;
+use tokio::time::{sleep, timeout, Duration};
+
+async fn bayar(log: &RefCell<Vec<String>>, n: u32, lambat: u64) {
+    log.borrow_mut().push(format!("debit {n}"));
+    sleep(Duration::from_millis(lambat)).await; // pangkalan data
+    log.borrow_mut().push(format!("rekod {n}"));
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let log = RefCell::new(Vec::new());
+    for (n, lambat) in [(1, 20), (2, 300), (3, 20)] {
+        let had = Duration::from_millis(100);
+        if timeout(had, bayar(&log, n, lambat)).await.is_err() {
+            println!("bayaran {n}: tamat masa");
+        }
+    }
+    println!("{:?}", log.borrow());
+}
+```
+
+```text
+bayaran 2: tamat masa
+["debit 1", "rekod 1", "debit 2", "debit 3", "rekod 3"]
+```
+
+`debit 2` ada. `rekod 2` tiada, dan tidak akan pernah ada.
+
+Apabila had masa tamat, `timeout` **membuang** future `bayar`. Fungsi itu berhenti di `.await`, dan baris seterusnya tidak wujud lagi. Bukan ralat, bukan panic, bukan `return`. Ia hanya hilang.
+
+Pelayan web tidak memerlukan `timeout` pun untuk ini. Kami menguji axum 0.8: apabila pelanggan menutup sambungan di tengah permintaan, handler itu dibuang di `.await` semasa.
+
+> **Tesis bab ini:** setiap `.await` ialah tempat fungsi anda boleh berhenti **selama-lamanya**. Untuk menulis kod yang selamat, anda perlu tahu siapa yang memegang future itu, dan bila ia dilepaskan.
+
+> 🐘 **Dari PHP:** PHP juga boleh berhenti di tengah skrip apabila pelanggan memutuskan sambungan (`ignore_user_abort`), tetapi biasanya hanya semasa ia cuba menghantar output. Dalam Rust async, ia boleh berlaku di mana-mana `.await`.
+
+> 💡 **Tentang `start_paused`.** Kebanyakan contoh di sini menggunakan jam palsu Tokio: apabila semua task menunggu, jam itu terus melompat ke hadapan. "300 ms" berlalu serta-merta, dan outputnya sama setiap kali. Ia memerlukan feature `test-util`, yang **tidak** termasuk dalam `full`. Ia untuk belajar dan ujian, bukan untuk production.
+
+## 🤔 Fikir Dulu
+
+1. Anda memanggil `kira()` (sebuah `async fn`) dan menyimpan hasilnya. Berapa baris di dalamnya yang sudah berjalan?
+2. `tokio::join!(a, b)`, dan kedua-duanya kerja CPU 200 ms. Pada PC dengan 8 teras, berapa lama?
+3. `timeout(1s, spawn_blocking(kerja_10_saat))`. Selepas satu saat, adakah kerja itu berhenti?
+
+<details>
+<summary>💡 Jawapan</summary>
+
+1. Sifar. [Bab 1](#bab-1-futures-dari-dalam-).
+2. Kira-kira 400 ms. `join!` menjalankan kedua-duanya pada **satu** thread. [Bab 3](#join-bukan-selari).
+3. Tidak. Anda hanya berhenti menunggunya. [Bab 4](#spawn_blocking-tidak-boleh-dibatalkan).
+</details>
+
+## 🗺️ Visual: Siapa Memegang Future?
+
+```text
+   async fn bayar()          memanggilnya hanya MEMBINA satu nilai
+          │
+          ▼
+     ┌─────────┐   poll    ┌──────────────┐
+     │ future  │ ◄──────── │   executor   │ ◄──── waker: "sudah sedia, tanya lagi"
+     │         │ ────────► │              │
+     └─────────┘  Pending  └──────────────┘
+          │       Ready(v)
+          │
+   Pemiliknya melepaskannya sebelum Ready?
+          │
+          ▼
+     drop: pemboleh ubah tempatan dibuang,
+           baris selepas .await TIDAK berjalan
+
+   Pemilik           Bila ia melepaskan
+   ───────────────   ─────────────────────────────────────
+   timeout           had masa tamat
+   select!           cabang lain menang
+   try_join!         cabang lain gagal
+   JoinSet           JoinSet dibuang
+   axum              pelanggan memutuskan sambungan
+   tokio::spawn      hampir tidak pernah (abort, atau runtime tutup)
+```
+
+## 📞 Analogi: Kerani dan Buku Nota
+
+| Pejabat | Rust |
+|---|---|
+| Buku nota dengan penanda muka surat | future: state machine |
+| Kerani membuka buku, bekerja, dan menutupnya apabila perlu menunggu | `poll` → `Pending` |
+| Loceng "dokumen sudah sampai" | waker |
+| Kerani yang tidur di meja sambil menunggu; barisan di belakangnya tidak bergerak | blocking |
+| Buku nota dibuang ke tong sampah di tengah-tengah kerja | `drop`: pembatalan |
+| Menyerahkan buku itu kepada jabatan lain | `tokio::spawn` |
+| "Kaunter tutup. Yang sudah dalam barisan, kami layan." | graceful shutdown |
 
 ---
 
-# 1. The Async Mindset
+## Peta Pembelajaran
 
-## Kenapa Async Wujud?
-
-```
-Masalah asas: I/O adalah LAMBAT berbanding CPU
-
-Masa operasi (anggaran):
-  CPU instruction      →  0.3 nanosaat
-  L1 cache access      →  1 nanosaat
-  RAM access           →  100 nanosaat
-  SSD read             →  100,000 nanosaat  (0.1ms)
-  Network (same DC)    →  500,000 nanosaat  (0.5ms)
-  Network (internet)   →  150,000,000 ns    (150ms)
-  Database query       →  1,000,000+ ns     (1ms+)
-
-Semasa tunggu network → CPU duduk kosong.
-Async = manfaatkan masa menunggu itu.
-```
-
-## Tiga Pilihan: Blocking, Thread, Async
-
-```rust
-// ── Cara 1: BLOCKING (synchronous) ───────────────────────────
-// Mudah ditulis, tapi thread tersekat semasa tunggu
-fn proses_blocking() {
-    let data = std::fs::read_to_string("fail.txt").unwrap(); // BLOCK!
-    println!("{}", data);
-    // Thread tidak boleh buat apa-apa semasa baca fail
-}
-
-// ── Cara 2: THREADS (OS threads) ─────────────────────────────
-// Setiap request dapat thread sendiri
-// Masalah: setiap thread merizab ruang stack (2 MB untuk thread Rust secara
-// default). Memori sebenar yang digunakan lebih kecil, tetapi 10,000 thread
-// bermakna kos context switch, penjadualan OS dan had bilangan thread.
-fn proses_dengan_thread() {
-    let handle = std::thread::spawn(|| {
-        let data = std::fs::read_to_string("fail.txt").unwrap();
-        println!("{}", data);
-    });
-    handle.join().unwrap();
-}
-
-// ── Cara 3: ASYNC ─────────────────────────────────────────────
-// Satu thread boleh handle ribuan request serentak
-// Semasa tunggu I/O, thread buat kerja lain
-async fn proses_async() {
-    let data = tokio::fs::read_to_string("fail.txt").await.unwrap();
-    println!("{}", data);
-    // Semasa `await`, thread bebas handle request lain!
-}
-```
-
-## Bila Guna Apa?
-
-```
-BLOCKING (std biasa):
-  ✔ Skrip CLI, tools mudah
-  ✔ CPU-bound work (computation intensif)
-  ✔ Bila simplicity lebih penting dari performance
-  ✔ Prototype awal
-  ✗ Jangan: server dengan banyak concurrent connections
-
-THREADS (std::thread):
-  ✔ CPU-bound parallelism (rayon, compute)
-  ✔ Kerja yang perlu isolation sebenar
-  ✔ Legacy code integration
-  ✗ Jangan: ribuan concurrent I/O operations
-
-ASYNC (tokio, smol):
-  ✔ I/O-bound workload (network, database, file)
-  ✔ Web servers, API servers
-  ✔ Ribuan concurrent connections
-  ✔ Microservices
-  ✗ Jangan: CPU-heavy work dalam async context
-  ✗ Jangan: kalau async complexity tidak berbaloi
-```
-
-## Model Mental Async
-
-```
-Synchronous:    [Task A ====blocking====] [Task B ====blocking====]
-                ─────────────────────────────────────────────────→ masa
-
-Thread per req: Thread 1: [Task A =====] (idle selama I/O)
-                Thread 2: [Task B =====] (idle selama I/O)
-                Thread 3: [Task C =====] (idle selama I/O)
-                ─────────────────────────────────────────────────→ masa
-
-Async:          Thread 1:  [A-work][B-work][C-work][A-work][A-done]
-                             ↑         ↑         ↑
-                           A tunggu  B tunggu  C tunggu I/O
-                ─────────────────────────────────────────────────→ masa
-                Satu thread, banyak task, tiada idle!
-```
+| Bab | Soalan |
+|---|---|
+| 1 | Apa yang sebenarnya memanggil future? |
+| 2 | Apa yang disimpan antara dua `.await`, dan kenapa `Pin`? |
+| 3 | Apa yang dilakukan oleh runtime? |
+| 4 | Apa yang berlaku jika saya tidak pernah `.await`? |
+| 5 | Bagaimana mengurus seribu task? |
+| 6 | Bagaimana memproses aliran data, beberapa sekali gus? |
+| 7 | Bagaimana kod saya selamat apabila dibatalkan? |
+| 8 | Bagaimana menutup pelayan tanpa kehilangan kerja? |
+| 9 | Bagaimana menguji semua ini tanpa menunggu? |
 
 ---
 
-# 2. Futures Explained Clearly
+# BAB 1: Futures dari Dalam 🔬
 
-## Apa itu Future?
+Future ialah apa-apa yang boleh ditanya "sudah siap?":
 
-```rust
-// Future = "janji nilai yang akan ada pada masa hadapan"
-// Ia LAZY — tidak buat apa-apa sampai di-poll
+```rust,ignore
+pub trait Future {
+    type Output;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output>;
+}
 
-// Trait Future (dari std):
-// pub trait Future {
-//     type Output;
-//     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output>;
-// }
-
-// Poll ada dua nilai:
-// enum Poll<T> {
-//     Ready(T),    // selesai, ada nilai
-//     Pending,     // belum selesai, cuba lagi kemudian
-// }
+pub enum Poll<T> {
+    Ready(T),
+    Pending, // belum; saya akan memanggil waker apabila patut ditanya lagi
+}
 ```
 
-## Future adalah LAZY
-
-Sudah dibincang dalam [Async/Await Asas › Future Tidak Buat Apa-Apa Tanpa .await](async.md#future-tidak-buat-apa-apa-tanpa-await).
-Dari sudut trait di atas: memanggil `async fn` hanya mencipta struct. Tiada kod badan
-fungsi berjalan sehingga *seseorang* (executor, melalui `.await`, `spawn` atau
-`block_on`) memanggil `poll()`.
-
-## Bagaimana Polling Berfungsi?
+`.await` di dalam `async fn` lain hanyalah meneruskan soalan itu ke dalam. Seseorang di **luar** mesti bertanya dahulu. Orang itu ialah *executor*, dan ia lebih kecil daripada yang anda sangka. Ini satu, tanpa Tokio:
 
 ```rust
-// Visualisasi proses polling:
-//
-// Executor:  "Future A, adakah kau selesai?"
-// Future A:  Poll::Pending  ← "Belum, tunggu network"
-//
-// Executor:  "Future B, adakah kau selesai?"
-// Future B:  Poll::Pending  ← "Belum, tunggu database"
-//
-// [Network response tiba untuk A]
-// Waker:     "Executor! Future A dah boleh dilayan!"
-//
-// Executor:  "Future A, adakah kau selesai?"
-// Future A:  Poll::Ready("data")  ← "Ya! Ini hasilnya"
-
-// Waker adalah kunci — ia memberitahu executor bila nak poll semula
-// Tanpa waker yang betul, Future akan "hilang" dalam queue
-
 use std::future::Future;
-use std::pin::Pin;
-use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::pin::{pin, Pin};
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 
-// Contoh Future mudah dari scratch.
-// (Demo sahaja: ia spawn satu thread setiap kali Pending. Timer sebenar
-//  dalam Tokio didaftarkan dengan driver masa, bukan thread baru.)
-struct TungguDua {
-    mula: Instant,
-}
+/// Waker kita: bangunkan thread yang sedang tidur.
+struct Loceng(Thread);
 
-impl TungguDua {
-    fn new() -> Self {
-        TungguDua { mula: Instant::now() }
+impl Wake for Loceng {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
     }
 }
 
-impl Future for TungguDua {
-    type Output = ();
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.mula.elapsed() >= Duration::from_secs(2) {
-            Poll::Ready(())
-        } else {
-            // Jadualkan wake selepas 2 saat
-            let waker = cx.waker().clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_secs(2));
-                waker.wake();
-            });
-            Poll::Pending
+/// Executor paling kecil: satu future, satu thread.
+fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = pin!(f);
+    let waker = Waker::from(Arc::new(Loceng(thread::current())));
+    let mut cx = Context::from_waker(&waker);
+    loop {
+        match f.as_mut().poll(&mut cx) {
+            Poll::Ready(v) => return v,
+            Poll::Pending => {
+                println!("executor: Pending, tidur");
+                thread::park(); // sehingga loceng berbunyi
+            }
         }
     }
 }
+
+/// Memberi laluan sekali: Pending pada kali pertama, Ready pada kali kedua.
+struct Berehat(bool);
+
+impl Future for Berehat {
+    type Output = ();
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            return Poll::Ready(());
+        }
+        self.0 = true;
+        cx.waker().wake_by_ref(); // tanpa baris ini: tidur selama-lamanya
+        Poll::Pending
+    }
+}
+
+async fn kira() -> u32 {
+    println!("  kira: mula");
+    Berehat(false).await;
+    println!("  kira: tengah");
+    Berehat(false).await;
+    println!("  kira: tamat");
+    42
+}
+
+fn main() {
+    let f = kira();
+    println!("future sudah dibuat"); // "mula" belum dicetak
+    println!("jawapan {}", block_on(f));
+}
 ```
+
+```text
+future sudah dibuat
+  kira: mula
+executor: Pending, tidur
+  kira: tengah
+executor: Pending, tidur
+  kira: tamat
+jawapan 42
+```
+
+Tiga perkara yang boleh dilihat di sini:
+
+1. **Memanggil `kira()` tidak menjalankan apa-apa.** Ia hanya membina nilai.
+2. **Badan `kira` berjalan sekeping demi sekeping**, setiap kali `poll` dipanggil. Di antaranya, thread itu bebas.
+3. **`Pending` ialah janji.** Sesiapa yang memulangkannya mesti mengaturkan supaya waker dipanggil. Jika terlupa, tiada ralat: program itu tidur, dan tidak bangun.
+
+Anda jarang menulis `poll` sendiri. Tetapi apabila sesuatu "tersangkut" dalam production, soalannya sentiasa sama: **siapa yang patut membunyikan loceng?**
+
+---
+
+# BAB 2: Apa yang Disimpan 🧳
 
 ## State Machine di Bawah Tabir
 
-```rust,ignore
-// Semasa compile, async fn ditukar kepada state machine!
+Pengkompil menukar setiap `async fn` menjadi satu enum. Setiap `.await` ialah satu keadaan, dan keadaan itu menyimpan semua pemboleh ubah yang masih hidup:
 
-async fn contoh() {
-    let a = langkah_satu().await;   // titik suspend #1
-    let b = langkah_dua(a).await;   // titik suspend #2
-    println!("{}", b);
-}
-
-// Compiler hasilkan sesuatu seperti ini:
-enum ContohStateMachine {
-    Mula,
-    TungguLangkahSatu { future: LangkahSatuFuture },
-    TungguLangkahDua  { a: String, future: LangkahDuaFuture },
-    Selesai,
-}
-
-// Setiap kali .await → simpan state semasa
-// Setiap kali poll → teruskan dari state tersimpan
+```text
+async fn contoh() {                    enum Contoh {
+    let a = satu().await;      ──►         TungguSatu { f: Satu },
+    let b = dua(&a).await;                 TungguDua  { a: String, f: Dua },
+    println!("{a}{b}");                    Tamat,
+}                                      }
 ```
+
+Jadi future mempunyai **saiz**, dan saiznya boleh mengejutkan:
+
+```rust
+use std::hint::black_box;
+use tokio::time::{sleep, Duration};
+
+async fn kosong() {}
+
+/// Buffer hidup merentasi .await
+async fn besar() {
+    let buf = [1u8; 4096];
+    sleep(Duration::ZERO).await;
+    black_box(&buf);
+}
+
+/// Buffer hilang sebelum .await
+async fn kecil() {
+    {
+        let buf = [1u8; 4096];
+        black_box(&buf);
+    }
+    sleep(Duration::ZERO).await;
+}
+
+/// Isinya di heap
+async fn kotak() {
+    Box::pin(besar()).await;
+}
+
+fn main() {
+    println!("kosong  {}", size_of_val(&kosong()));
+    println!("besar   lebih 4096? {}", size_of_val(&besar()) > 4096);
+    println!("kecil   {}", size_of_val(&kecil()));
+    println!("kotak   {}", size_of_val(&kotak()));
+}
+```
+
+```text
+kosong  1
+besar   lebih 4096? true
+kecil   120
+kotak   16
+```
+
+(Nombor ini bergantung pada versi rustc dan tokio.)
+
+Future yang memanggil future lain **mengandungi**nya, jadi saiz itu merebak ke atas. Jika anda mendapat *stack overflow* yang pelik dalam kod async, atau setiap sambungan memakan memori yang banyak, cari buffer besar yang hidup merentasi `.await`. Guna `Vec`, blok `{ }`, atau `Box::pin`.
 
 ## Pin dan Unpin — Kenapa Future Perlu Dipin
 
-Perhatikan tandatangan `poll` di atas: `self: Pin<&mut Self>`, bukan `&mut self`.
-Sebabnya ada pada state machine itu sendiri.
+Lihat semula tandatangannya: `self: Pin<&mut Self>`, bukan `&mut self`. Sebabnya ialah kod biasa seperti ini:
 
 ```text
 async fn baca() {
     let buf = [0u8; 1024];
-    let r = &buf;          // r menunjuk ke buf, dan KEDUA-DUANYA disimpan
-    io_lain().await;       // dalam state future kerana hidup merentas .await
+    let r = &buf;            // r menunjuk ke buf
+    io_lain().await;         // kedua-duanya disimpan dalam future
     guna(r);
 }
 
-State future selepas poll pertama:
-┌──────────────── future @ alamat 0x1000 ─────────────────┐
-│ buf: [0; 1024]      @ 0x1008                             │
-│ r:   0x1008  ───────┘  (menunjuk ke dalam dirinya sendiri)│
-└──────────────────────────────────────────────────────────┘
+┌──────────── future @ 0x1000 ────────────┐
+│  buf  @ 0x1008                          │
+│  r  = 0x1008 ──► menunjuk ke DALAM diri │
+└─────────────────────────────────────────┘
 
-Kalau future ini DIPINDAH (move) ke alamat 0x5000, `r` masih
-menyimpan 0x1008 → dangling pointer!
+Pindahkan future itu ke 0x5000, dan r masih 0x1008: menunjuk ke tempat yang salah.
 ```
 
-Future yang dijana oleh `async` boleh jadi **merujuk diri sendiri** (*self-referential*).
-Selepas ia mula di-poll, ia tidak boleh dipindah lagi.
+Future yang dijana oleh `async` boleh menunjuk ke dalam dirinya sendiri. Jadi, selepas `poll` yang pertama, ia tidak boleh dipindahkan lagi.
 
-- **`Pin<P>`** ialah janji pada jenis: "nilai yang ditunjuk oleh pointer `P` tidak akan
-  dipindah lagi". Selepas di-pin, kod biasa tak dapat `&mut T` (yang membolehkan
-  `std::mem::swap`) melainkan jenis itu `Unpin`.
-- **`Unpin`** ialah auto trait yang bermaksud "selamat dipindah walaupun di-pin". Hampir
-  semua jenis biasa (`i32`, `String`, `Vec<T>`, `Box<T>`) ialah `Unpin`, jadi `Pin` tiada
-  kesan pada mereka.
-- Future yang dijana compiler, dan sesetengah future pustaka seperti `tokio::time::Sleep`,
-  **bukan** `Unpin`. Sebab itu ralat dalam
-  [Async/Await Asas › Ralat 5](async.md#ralat-5-e0277--phantompinned-cannot-be-unpinned-dalam-select)
-  menyebut `PhantomPinned`: itulah penanda "jenis ini tidak `Unpin`".
+- **`Pin<P>`** ialah janji itu, sebagai jenis: "nilai di sebalik `P` tidak akan dipindahkan".
+- **`Unpin`** bermaksud "saya tidak kisah dipindahkan". Hampir semua jenis biasa ialah `Unpin`: `i32`, `String`, `Vec`, `Box`.
+- Blok `async` dan `tokio::time::Sleep` **bukan** `Unpin`. Itulah maksud ralat [`PhantomPinned cannot be unpinned`](async.md#ralat-5-e0277--phantompinned-cannot-be-unpinned-dalam-select).
 
-**Bila anda akan berjumpa `Pin` dalam kod biasa:**
+Anda hanya memerlukan dua alat:
 
 | Situasi | Alat |
 |---|---|
-| Poll future yang sama berulang kali melalui `&mut` (contoh dalam `select!` dalam loop) | `std::pin::pin!(fut)` atau `tokio::pin!(fut)` — pin di stack |
-| Simpan future berlainan jenis dalam satu koleksi, atau pulangkan `dyn Future` | `Box::pin(fut)` → `Pin<Box<dyn Future<Output = T> + Send>>` |
-| Tulis `impl Future` sendiri | `self: Pin<&mut Self>`; guna `Box::pin` atau crate `pin-project` untuk akses field |
+| menunggu future yang **sama** beberapa kali melalui `&mut` (biasanya `select!` dalam gelung) | `let mut f = std::pin::pin!(f);` |
+| menyimpan atau memulangkan future yang berlainan jenis | `Box::pin(f)` → `Pin<Box<dyn Future<Output = T> + Send>>` |
 
 ```rust
 use std::future::Future;
-use std::pin::Pin;
+use std::pin::{pin, Pin};
 use tokio::time::{sleep, Duration};
 
 async fn harga_a() -> u32 {
@@ -310,1244 +353,1642 @@ async fn harga_b() -> u32 {
     400
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread", start_paused = true)]
 async fn main() {
-    // 1. pin! — pin di STACK, untuk future yang di-poll melalui &mut
-    let mut tamat = std::pin::pin!(sleep(Duration::from_millis(50)));
-    tokio::select! {
-        _ = &mut tamat => println!("tamat dulu"),
-        _ = sleep(Duration::from_millis(500)) => println!("tak sepatutnya"),
+    // pin!: satu had masa untuk SELURUH gelung, bukan had baharu setiap pusingan
+    let mut had = pin!(sleep(Duration::from_millis(100)));
+    let mut pusingan = 0;
+    loop {
+        tokio::select! {
+            _ = &mut had => break,
+            _ = sleep(Duration::from_millis(30)) => pusingan += 1,
+        }
     }
+    println!("{pusingan} pusingan sebelum had");
 
-    // 2. Box::pin — future BERLAINAN jenis dalam satu Vec
-    let kerja: Vec<Pin<Box<dyn Future<Output = u32> + Send>>> = vec![
-        Box::pin(harga_a()),
-        Box::pin(harga_b()),
-        Box::pin(async { 100 }),
-    ];
+    // Box::pin: tiga jenis future dalam satu Vec
+    let kerja: Vec<Pin<Box<dyn Future<Output = u32> + Send>>> =
+        vec![Box::pin(harga_a()), Box::pin(harga_b()), Box::pin(async { 100 })];
     let jumlah: u32 = futures::future::join_all(kerja).await.into_iter().sum();
-    println!("jumlah: {jumlah}");
+    println!("jumlah {jumlah}");
 }
 ```
-
-Output sebenar:
 
 ```text
-tamat dulu
-jumlah: 750
+3 pusingan sebelum had
+jumlah 750
 ```
 
-> 💡 **Peraturan praktikal:** `pin!` bila future hanya hidup dalam fungsi semasa (tiada
-> alokasi); `Box::pin` bila perlu menyimpan atau memulangkannya. Kebanyakan kod aplikasi
-> tidak perlu lebih daripada dua alat ini. `std::pin::pin!` stabil sejak Rust 1.68.
+## 🧠 Brain Teaser #1
+
+Kenapa `Vec<async block>` gagal compile walaupun kedua-dua blok berbunyi `async { 1 }`?
+
+<details>
+<summary>👀 Jawapan</summary>
+
+Setiap blok `async` ialah enum tanpa nama yang tersendiri, sama seperti closure. Dua blok yang sama tulisannya masih dua jenis. [Ralat 4](#ralat-4-e0308--dua-blok-async-dua-jenis).
+</details>
 
 ---
 
-# 3. async dan .await
+# BAB 3: Executors dan Runtimes ⚙️
 
-## Apa yang Sebenarnya Berlaku?
+`block_on` kita boleh menjalankan satu future. Runtime sebenar melakukan empat perkara:
 
-```rust
-use tokio::time::{sleep, Duration};
+| Bahagian | Tugas |
+|---|---|
+| **Executor** | banyak task dalam satu barisan, pada beberapa thread |
+| **Driver I/O** | bertanya OS (epoll, kqueue, IOCP) soket mana yang sudah sedia, dan memanggil waker |
+| **Driver masa** | `sleep`, `timeout`, `interval` |
+| **Kolam blocking** | thread berasingan untuk `spawn_blocking` (lalai: sehingga 512) |
 
-// `async fn` = fungsi yang return impl Future
-// Badan fungsi tidak berjalan terus — ia cipta state machine
-
-async fn satu() -> u32 { 1 }
-
-// Equivalent kepada:
-// fn satu() -> impl Future<Output = u32> {
-//     async { 1 }
-// }
-
-// `.await` = "poll future ini sampai Ready, dan beri nilai output"
-// TETAPI: semasa Pending, yield balik ke executor
-
-async fn guna_await() {
-    // Semasa `sleep(...).await`:
-    //   1. Poll Future sleep
-    //   2. Dapat Pending → yield ke executor
-    //   3. Executor buat kerja lain
-    //   4. Timer habis → Waker dipanggil
-    //   5. Executor poll semula → Ready
-    //   6. Teruskan selepas await
-    sleep(Duration::from_millis(100)).await;
-    println!("Selepas await!");
-}
-```
-
-## await hanya boleh dalam async fn
-
-Ralat sebenar dan pembetulannya: [Async/Await Asas › Ralat 2 (E0728)](async.md#ralat-2-e0728--await-dalam-fungsi-biasa).
-Poin di sini: blok `async` boleh ditulis dalam fungsi biasa, tetapi ia hanya *mencipta*
-future; sesuatu masih perlu menjalankannya.
-
-```rust,ignore
-// ❌ TIDAK BOLEH dalam fungsi biasa
-// fn bukan_async() {
-//     let val = some_future().await; // ERROR E0728
-// }
-
-// ✔ MESTI dalam async fn atau async block
-async fn boleh_await() {
-    let val = some_future().await; // OK
-}
-
-fn dalam_sync() {
-    // Guna async block kalau perlu
-    let _future = async {
-        let val = some_future().await; // OK dalam async block
-        val
-    };
-    // Tapi masih perlu executor untuk jalankan!
-}
-```
-
-## async Block dan Return Types
-
-Sintaks `async { }`, `async move { }` dan jenis pulangan `async fn` diterangkan dalam
-[Async/Await Asas › async Block](async.md#async-block). Yang penting dari sudut dalaman:
-
-- `async fn f() -> T` ialah gula sintaks untuk `fn f() -> impl Future<Output = T>`.
-- Setiap blok `async` ialah **jenis tanpa nama yang unik**. Dua blok `async { 1 }` yang
-  serupa tetap jenis berbeza. Sebab itu `Vec` future berlainan memerlukan
-  `Box::pin` + `dyn Future` (lihat [Pin dan Unpin](#pin-dan-unpin--kenapa-future-perlu-dipin)).
-
----
-
-# 4. Executors dan Runtimes
-
-## Apa itu Runtime?
-
-```
-Runtime = Jentera yang jalankan futures
-
-Komponen utama:
-  1. Executor   — poll futures, uruskan task queue
-  2. Reactor    — monitor I/O events (epoll/kqueue/IOCP)
-  3. Timer      — urus sleep, timeout, deadline
-  4. Thread pool — worker threads (untuk async I/O + blocking tasks)
-
-Rust tiada runtime built-in!
-Perlu pilih: Tokio (paling luas digunakan), smol, dll.
-(async-std kini deprecated; penyelenggaranya mengesyorkan smol.)
-```
-
-## Tokio — Apa Yang `#[tokio::main]` Sebenarnya Buat
-
-Setup asas (`Cargo.toml`, `#[tokio::main]`, `flavor = "current_thread"`): lihat
-[Async/Await Asas › Setup Tokio](async.md#setup-tokio). Di sebalik makro itu:
-
-```rust,ignore
-// #[tokio::main]
-// async fn main() { kod_anda().await }
-//
-// mengembang (lebih kurang) kepada:
-fn main() {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()          // driver I/O + timer
-        .build()
-        .unwrap()
-        .block_on(async {
-            kod_anda().await
-        })
-}
-```
-
-Bina runtime sendiri bila perlu kawalan lebih:
+Rust sendiri tidak membawa runtime. Tokio ialah pilihan biasa. `#[tokio::main]` hanyalah jalan pintas untuk ini:
 
 ```rust
 fn main() {
     let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)                    // 4 worker threads
-        .max_blocking_threads(128)            // thread pool untuk spawn_blocking
-        .thread_name("worker")                // nama thread (berguna dalam profiler)
-        .on_thread_start(|| println!("Thread dimulakan"))
-        .enable_io()                          // I/O driver
-        .enable_time()                        // timer driver
+        .worker_threads(2) //  lalai: bilangan teras CPU
+        .thread_name("kantin")
+        .enable_all() //       driver I/O dan masa
         .build()
-        .unwrap();
+        .expect("gagal membina runtime");
 
-    rt.block_on(run());
-}
-
-async fn run() {
-    println!("Berjalan dengan konfigurasi custom!");
+    let nama = rt.block_on(async {
+        tokio::spawn(async { std::thread::current().name().map(String::from) }).await.unwrap()
+    });
+    println!("task berjalan pada thread {nama:?}");
 }
 ```
 
-## Bagaimana Executor Bekerja?
-
+```text
+task berjalan pada thread Some("kantin")
 ```
-Executor loop (ringkasan):
 
-loop {
-    1. Semak task queue — ada task yang ready?
-       → Ya: poll task
-         → Task return Ready → selesai
-         → Task return Pending → simpan semula, tunggu Waker
-       → Tidak: idle
+| | `multi_thread` (lalai) | `current_thread` |
+|---|---|---|
+| Thread | satu bagi setiap teras | satu |
+| Task yang di-`spawn` | mesti `Send` | mesti `Send` juga (`spawn_local` tidak) |
+| Satu task yang block | menahan satu worker | menahan **semuanya** |
+| Sesuai untuk | pelayan | alat kecil, ujian |
 
-    2. Semak I/O events (epoll/kqueue)
-       → Network data tiba? → wake task berkenaan
-       → Timer habis?       → wake task berkenaan
+## `join!` Bukan Selari
 
-    3. Ulangi
+`join!` dan `select!` menjalankan semua cabangnya di dalam **satu** task. Satu task berada pada satu thread pada satu masa. Untuk I/O, itu cukup. Untuk CPU, tidak. Dua kerja CPU, build *release*:
+
+| Kod | Masa |
+|---|---|
+| satu kerja | 193 ms |
+| `tokio::join!(kerja, kerja)` | 390 ms |
+| dua `tokio::spawn` | 194 ms |
+
+| | `join!`, `select!` | `tokio::spawn` |
+|---|---|---|
+| Boleh meminjam pemboleh ubah tempatan | ya | tidak: `'static` |
+| Berjalan pada teras lain | tidak | ya |
+| Pemanggil dibuang | cabangnya dibuang | task **terus berjalan** |
+
+Baris terakhir ialah kunci kepada [Bab 7](#bab-7-cancellation--dibatalkan-di-mana-mana-await-).
+
+## Dua Panic Runtime
+
+Kedua-duanya **compile**, dan gagal semasa berjalan.
+
+```rust,ignore
+fn main() {
+    futures::executor::block_on(async {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    });
 }
-
-PENTING:
-  - Executor berjalan pada thread
-  - Multi-thread runtime: banyak executor thread
-  - Task boleh "steal" antara thread (work stealing)
 ```
+
+```text
+there is no reactor running, must be called from the context of a Tokio 1.x runtime
+```
+
+`sleep` milik Tokio memerlukan driver masa Tokio. Jangan campurkan executor. Ia juga berlaku apabila anda memanggil `tokio::spawn` dari thread biasa: serahkan `Handle::current()` kepada thread itu.
+
+```rust,ignore
+#[tokio::main]
+async fn main() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {});
+}
+```
+
+```text
+Cannot start a runtime from within a runtime. This happens because a function (like `block_on`) attempted to block the current thread while the thread is being used to drive asynchronous tasks. If you are in an async function, use `.await` on the future instead of blocking on it.
+```
+
+Biasanya ini datang daripada pustaka *sync* yang membina runtime sendiri di dalamnya (contohnya `reqwest::blocking`), dipanggil dari dalam handler. Guna versi async-nya, atau `spawn_blocking`.
 
 ---
 
-# 5. Task Spawning dan Orchestration
+# BAB 4: Blocking Pitfalls 🧱
 
-## Ulang Kaji: spawn, join!, try_join!, select!
+Executor hanya boleh menukar task di `.await`. Kod yang tidak pernah sampai ke `.await` tidak pernah memberi laluan.
 
-Diterangkan penuh dalam [Async/Await Asas › Bab 3–4](async.md#bab-3-async-functions--tasks-).
-Bezanya dari sudut executor:
+Di sini satu task lain cuba berdenyut setiap 10 ms, semasa kita "menunggu" 300 ms dengan tiga cara:
 
-| Alat | Berapa task? | Boleh selari di teras lain? | Bila future di-drop |
-|---|---|---|---|
-| `join!` / `try_join!` | Semua dalam **task semasa** | Tidak (serentak, bukan selari) | Semua cabang dibatalkan |
-| `select!` | Semua dalam task semasa | Tidak | Cabang yang kalah dibatalkan |
-| `spawn` | Satu **task baru** setiap panggilan | Ya, pada runtime multi-thread | `JoinHandle` di-drop → task **terus** berjalan |
+```rust
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Duration;
+
+const LAMA: Duration = Duration::from_millis(300);
+
+/// Berapa kali task lain sempat berjalan semasa `kerja`?
+async fn denyutan(kerja: impl Future<Output = ()>) -> u32 {
+    let n = Arc::new(AtomicU32::new(0));
+    let n2 = Arc::clone(&n);
+    let jantung = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            n2.fetch_add(1, Relaxed);
+        }
+    });
+    kerja.await;
+    jantung.abort();
+    n.load(Relaxed)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let a = denyutan(async { std::thread::sleep(LAMA) }).await;
+    let b = denyutan(async { tokio::time::sleep(LAMA).await }).await;
+    let c = denyutan(async {
+        tokio::task::spawn_blocking(|| std::thread::sleep(LAMA)).await.unwrap();
+    })
+    .await;
+
+    println!("thread::sleep    {a}");
+    println!("tokio sleep      lebih 5? {}", b > 5);
+    println!("spawn_blocking   lebih 5? {}", c > 5);
+}
+```
+
+```text
+thread::sleep    0
+tokio sleep      lebih 5? true
+spawn_blocking   lebih 5? true
+```
+
+**Sifar.** Selama 300 ms, tiada task lain berjalan pada thread itu. Dalam pelayan, itu bermakna setiap permintaan lain, setiap `timeout`, dan pemeriksaan kesihatan.
+
+Pada runtime multi-thread, satu task yang block menahan satu worker sahaja. Itu lebih berbahaya, bukan kurang: ia lulus ujian dengan seorang pengguna, dan membeku apabila bilangan permintaan serentak sampai ke bilangan teras.
+
+| Anda ada | Guna |
+|---|---|
+| `std::thread::sleep` | `tokio::time::sleep` |
+| `std::fs`, pustaka DB sync, `bcrypt`/`argon2` | `spawn_blocking` |
+| banyak operasi fail kecil | **satu** `spawn_blocking` untuk semuanya ([kenapa](file_operations.md)) |
+| CPU berat yang boleh dipecah | Rayon di dalam `spawn_blocking` |
+| gelung CPU yang panjang dalam task | `tokio::task::yield_now().await` sekali-sekala |
+| `std::sync::Mutex` | dibenarkan, jika kunci dilepaskan **sebelum** `.await` ([Ralat 4](async.md#ralat-4-future-cannot-be-sent-between-threads-safely)) |
+
+Peraturan praktikal daripada Alice Ryhl, penyelenggara Tokio: tidak lebih 10 hingga 100 **mikro**saat antara dua `.await`.
+
+## `spawn_blocking` Tidak Boleh Dibatalkan
+
+```rust
+use std::time::{Duration, Instant};
+use tokio::time::timeout;
+
+fn main() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mula = Instant::now();
+
+    rt.block_on(async {
+        let kerja = tokio::task::spawn_blocking(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            println!("kerja blocking siap juga");
+        });
+        let hasil = timeout(Duration::from_millis(50), kerja).await;
+        println!("tamat masa? {}", hasil.is_err());
+    });
+    println!("block_on tamat sebelum 300 ms? {}", mula.elapsed().as_millis() < 300);
+
+    drop(rt); // menunggu kerja blocking yang sudah bermula
+    println!("runtime ditutup selepas 400 ms? {}", mula.elapsed().as_millis() >= 400);
+}
+```
+
+```text
+tamat masa? true
+block_on tamat sebelum 300 ms? true
+kerja blocking siap juga
+runtime ditutup selepas 400 ms? true
+```
+
+`timeout` membuang `JoinHandle`. Thread itu tidak mempunyai `.await`, jadi tiada tempat untuk menghentikannya. Dua akibat:
+
+- **Had masa tidak membebaskan sumber.** Seratus permintaan yang "tamat masa" masih memegang seratus thread.
+- **Program anda enggan tutup** sehingga kerja itu siap. `Runtime::shutdown_timeout` memberi hadnya.
+
+Untuk kerja yang panjang, hantar satu `AtomicBool` atau `CancellationToken` ke dalam closure itu dan semak `is_cancelled()` setiap beberapa pusingan.
+
+---
+
+# BAB 5: Banyak Task 👥
 
 ## Spawn Banyak Task & Kumpul Hasil
 
+`JoinSet` memegang sekumpulan task, dan memberi hasil mengikut urutan **siap**:
+
 ```rust
 use tokio::task::JoinSet;
+use tokio::time::{sleep, Duration};
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread", start_paused = true)]
 async fn main() {
     let mut set = JoinSet::new();
-
-    // Spawn 10 task serentak
-    for i in 0..10 {
+    for id in [3u64, 1, 2] {
         set.spawn(async move {
-            tokio::time::sleep(tokio::time::Duration::from_millis(i * 10)).await;
-            i * i // return kuasa dua
+            sleep(Duration::from_millis(id * 10)).await;
+            if id == 2 {
+                return Err(format!("task {id} gagal"));
+            }
+            Ok(id * 100)
         });
     }
 
-    // Kumpul hasil mengikut urutan selesai (bukan urutan spawn)
-    let mut hasil = Vec::new();
-    while let Some(res) = set.join_next().await {
-        hasil.push(res.unwrap());
+    while let Some(hasil) = set.join_next().await {
+        match hasil {
+            Ok(Ok(n)) => println!("siap {n}"),
+            Ok(Err(e)) => println!("ralat: {e}"),
+            Err(e) if e.is_panic() => println!("task panik"),
+            Err(_) => println!("task dibatalkan"),
+        }
     }
-
-    println!("Semua selesai: {:?}", hasil);
 }
 ```
 
-## Ownership dalam Async Tasks
-
-```rust
-use std::sync::Arc;
-use tokio::sync::Mutex;
-
-// Task yang di-spawn perlu 'static + Send
-// 'static = tidak ada borrowed reference yang expired
-// Send = selamat hantar ke thread lain
-
-async fn contoh_ownership() {
-    let data = String::from("hello");
-
-    // ❌ TIDAK boleh borrow ke dalam spawn
-    // tokio::spawn(async {
-    //     println!("{}", data); // ERROR: borrowed data may outlive task
-    // });
-
-    // ✔ MOVE ke dalam task
-    tokio::spawn(async move {
-        println!("{}", data); // OK: data dipindah masuk
-    });
-
-    // ✔ Guna Arc untuk share antara task
-    let shared = Arc::new(Mutex::new(vec![1, 2, 3]));
-    let klon = Arc::clone(&shared);
-
-    tokio::spawn(async move {
-        klon.lock().await.push(4);
-    }).await.unwrap();
-
-    println!("{:?}", shared.lock().await);
-}
+```text
+siap 100
+ralat: task 2 gagal
+siap 300
 ```
 
----
+Ada **dua** lapisan `Result`: yang luar daripada Tokio (panik atau dibatalkan), yang dalam daripada kod anda.
 
-# 6. Blocking Pitfalls dan Performance Traps
+> ⚠️ `while let Some(Ok(n)) = set.join_next().await` kelihatan kemas. Ia berhenti pada kegagalan **pertama**, kemudian `set` dibuang dan task yang tinggal dibatalkan. Tiada mesej.
 
-## Bahaya Blocking dalam Async Context
+## Task Yatim
+
+Siapa yang membuang task apabila pemegangnya hilang?
 
 ```rust
-use tokio::time::Duration;
+use tokio::task::JoinSet;
+use tokio::time::{sleep, Duration};
 
-// ❌ MASALAH: blocking call dalam async task
-// Ini "freeze" seluruh thread executor!
-async fn blocking_buruk() {
-    // std::fs berjalan secara synchronous — BLOCK thread!
-    let data = std::fs::read_to_string("fail.txt").unwrap();
-
-    // std::thread::sleep juga block!
-    std::thread::sleep(Duration::from_secs(5)); // JANGAN!
-
-    // Computation berat pun block
-    let hasil = (0..1_000_000_000u64).sum::<u64>(); // JANGAN dalam async!
+async fn kerja(nama: &str) {
+    sleep(Duration::from_millis(5)).await;
+    println!("{nama} siap");
 }
 
-// Analogi:
-// Executor = pelayan restoran
-// Task = meja yang perlu dilayan
-// Blocking call = pelayan terpaksa masak sendiri (bukan hantar ke dapur)
-//                 Semua meja lain tersekat!
-```
-
-## Penyelesaian: spawn_blocking
-
-```rust
-use std::time::Duration;
-
-#[tokio::main]
+#[tokio::main(flavor = "current_thread", start_paused = true)]
 async fn main() {
-    // ✔ Hantar blocking work ke thread pool yang berbeza
-    let data = tokio::task::spawn_blocking(|| {
-        // Ini berjalan dalam thread pool khas (bukan executor thread)
-        std::fs::read_to_string("fail.txt").unwrap()
-    }).await.unwrap();
+    let h = tokio::spawn(kerja("spawn"));
+    drop(h); // task terus berjalan, tanpa pemerhati
 
-    println!("{}", data);
+    let mut set = JoinSet::new();
+    set.spawn(kerja("JoinSet"));
+    drop(set); // semua task di dalamnya dibatalkan
 
-    // ✔ Guna async versi library
-    let data2 = tokio::fs::read_to_string("fail.txt").await.unwrap();
-    // tokio::fs = async wrapper untuk file I/O
-
-    // ✔ Sleep guna tokio, bukan std::thread
-    tokio::time::sleep(Duration::from_secs(1)).await; // OK!
-    // std::thread::sleep(...) // JANGAN!
+    sleep(Duration::from_millis(50)).await;
+    println!("tamat");
 }
 ```
 
-## Computation Berat
-
-```rust
-// CPU-bound work akan block executor thread!
-// Penyelesaian: spawn_blocking atau rayon
-
-#[tokio::main]
-async fn main() {
-    // ❌ BURUK: CPU bound dalam async task
-    let hasil = compute_berat().await;
-
-    // ✔ BAIK: pindah ke blocking thread pool
-    let hasil = tokio::task::spawn_blocking(|| {
-        (0..1_000_000u64).map(|n| n * n).sum::<u64>()
-    }).await.unwrap();
-
-    println!("{}", hasil);
-
-    // ✔ JUGA BAIK: guna rayon untuk CPU parallelism
-    let hasil = tokio::task::spawn_blocking(|| {
-        use rayon::prelude::*;
-        (0u64..1_000_000).into_par_iter().map(|n| n * n).sum::<u64>()
-    }).await.unwrap();
-
-    println!("{}", hasil);
-}
-
-async fn compute_berat() -> u64 {
-    // ❌ JANGAN: ini block executor!
-    (0..1_000_000u64).map(|n| n * n).sum()
-}
+```text
+spawn siap
+tamat
 ```
 
-## Perangkap Biasa
+| | `JoinHandle` dibuang | `JoinSet` dibuang |
+|---|---|---|
+| Task | terus berjalan | dibatalkan di `.await` seterusnya |
+| Panic di dalamnya | dicetak ke stderr, dan tiada siapa yang tahu | – |
+| Guna untuk | kerja yang **mesti** siap | kerja yang tidak berguna tanpa pemanggilnya |
 
-```rust
-use tokio::time::Duration;
+Kedua-duanya memerlukan future yang `Send + 'static`: pindahkan data masuk dengan `move`, atau kongsi dengan `Arc`. Ralat yang akan anda jumpa: [E0373](async.md#ralat-3-e0373--task-meminjam-data-tempatan) dan [bukan `Send`](async.md#ralat-4-future-cannot-be-sent-between-threads-safely).
 
-// ❌ PERANGKAP 1: Mutex std dalam async
-use std::sync::Mutex;
+## Aktor: Satu Task, Satu Pemilik
 
-async fn mutex_std_buruk() {
-    let m = Mutex::new(0);
-    let guard = m.lock().unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await; // BAHAYA!
-    // MutexGuard merentasi await point:
-    //  - future ini jadi tidak `Send`, jadi tokio::spawn akan menolaknya
-    //    (lihat Async/Await Asas › Ralat 4);
-    //  - task lain yang mahu lock ini akan BLOCK thread executor semasa
-    //    menunggu; pada runtime satu-thread itu deadlock.
-    drop(guard);
-}
-
-// ✔ Guna tokio::sync::Mutex untuk async context
-use tokio::sync::Mutex as AsyncMutex;
-
-async fn mutex_async_betul() {
-    let m = AsyncMutex::new(0);
-    {
-        let mut guard = m.lock().await;
-        *guard += 1;
-    } // guard di-drop sebelum sleep
-    tokio::time::sleep(Duration::from_secs(1)).await; // OK
-}
-
-// ⚠️ PERANGKAP 2: spawn untuk kerja yang tiada I/O langsung
-// Task Tokio murah (tutorial Tokio: "a single allocation and 64 bytes
-// of memory"), jadi spawn 1000 task bukan masalah. Tetapi untuk kerja yang
-// sangat kecil dan tiada .await, spawn tidak memberi faedah, dan
-// JoinHandle yang dibuang bermakna hasilnya hilang.
-async fn spawn_tanpa_faedah() {
-    for i in 0..1000 {
-        tokio::spawn(async move { i + 1 }); // hasil dibuang, tiada I/O
-    }
-}
-
-// ✔ Untuk banyak future kecil dalam SATU task (serentak, bukan selari):
-//   FuturesUnordered. Perlu selari di banyak teras? Kekalkan spawn
-//   (atau JoinSet) dan kumpul hasilnya.
-use futures::stream::{FuturesUnordered, StreamExt};
-
-async fn lebih_cekap() {
-    let mut futures = FuturesUnordered::new();
-    for i in 0..1000 {
-        futures.push(async move { i + 1 });
-    }
-    while let Some(_) = futures.next().await {}
-}
-```
-
----
-
-# 7. Shared State, Channels, dan Synchronization
-
-## Prinsip: Prefer Message Passing
-
-```
-"Do not communicate by sharing memory;
- instead, share memory by communicating."
-
-Bila guna Channel:
-  ✔ Hantar kerja antara task
-  ✔ Event notification
-  ✔ Producer-consumer pattern
-  ✔ Bila ownership perlu berpindah
-
-Bila guna Shared State (Mutex/RwLock):
-  ✔ Data yang dibaca/ditulis dari mana-mana sahaja
-  ✔ Cache atau registry
-  ✔ State yang perlu atomic update
-```
-
-## Ulang Kaji: Channel dan Lock
-
-Contoh setiap satu ada dalam [Async/Await Asas › Bab 5–6](async.md#bab-5-channels--komunikasi-antara-tasks-).
-Ringkasan untuk memilih:
-
-| Perlu… | Guna |
-|---|---|
-| Banyak penghantar → satu penerima (queue kerja) | `mpsc` |
-| Satu jawapan sekali sahaja (request → response) | `oneshot` |
-| Setiap mesej kepada **semua** pelanggan | `broadcast` |
-| Pelanggan hanya peduli nilai **terkini** | `watch` |
-| Kongsi state, lock pendek tanpa `.await` | `std::sync::Mutex` dalam `Arc` |
-| Kongsi state, perlu `.await` semasa pegang lock | `tokio::sync::Mutex` / `RwLock` |
-| Hadkan bilangan kerja serentak | `Semaphore` |
-
-Pola di bawah menggabungkan `mpsc` dan `oneshot` untuk mengelak lock langsung.
-
-## Pattern: Actor dengan Channel
+Daripada berkongsi `Arc<Mutex<…>>`, beri data itu kepada **satu** task, dan hantar mesej kepadanya. Jawapan pulang melalui `oneshot`:
 
 ```rust
 use tokio::sync::{mpsc, oneshot};
 
-// Actor pattern: state dilindungi dalam satu task
-// Komunikasi melalui message (channel)
-
-enum PesananAktor {
-    Tambah { nilai: i32 },
-    Dapatkan { balasan: oneshot::Sender<i32> },
-    Henti,
+enum Pesan {
+    Tambah(i32),
+    Baki(oneshot::Sender<i32>),
 }
 
-async fn jalankan_aktor(mut rx: mpsc::Receiver<PesananAktor>) {
-    let mut state = 0i32;
-    while let Some(pesanan) = rx.recv().await {
-        match pesanan {
-            PesananAktor::Tambah { nilai } => {
-                state += nilai;
+async fn akaun(mut rx: mpsc::Receiver<Pesan>) {
+    let mut baki = 0; // tiada Mutex: hanya task ini yang menyentuhnya
+    while let Some(p) = rx.recv().await {
+        match p {
+            Pesan::Tambah(n) => baki += n,
+            Pesan::Baki(balas) => {
+                let _ = balas.send(baki); // penanya mungkin sudah pergi
             }
-            PesananAktor::Dapatkan { balasan } => {
-                let _ = balasan.send(state);
-            }
-            PesananAktor::Henti => break,
         }
     }
+    println!("akaun ditutup dengan baki {baki}");
 }
 
 #[tokio::main]
 async fn main() {
-    let (tx, rx) = mpsc::channel(32);
-    tokio::spawn(jalankan_aktor(rx));
+    let (tx, rx) = mpsc::channel(8);
+    let aktor = tokio::spawn(akaun(rx));
 
-    tx.send(PesananAktor::Tambah { nilai: 10 }).await.unwrap();
-    tx.send(PesananAktor::Tambah { nilai: 5 }).await.unwrap();
+    tx.send(Pesan::Tambah(10)).await.unwrap();
+    tx.send(Pesan::Tambah(5)).await.unwrap();
+    let (balas, jawapan) = oneshot::channel();
+    tx.send(Pesan::Baki(balas)).await.unwrap();
+    println!("baki {}", jawapan.await.unwrap());
 
-    let (btx, brx) = oneshot::channel();
-    tx.send(PesananAktor::Dapatkan { balasan: btx }).await.unwrap();
-    println!("State: {}", brx.await.unwrap()); // 15
-
-    tx.send(PesananAktor::Henti).await.unwrap();
+    drop(tx); // tiada penghantar lagi: recv() memberi None, dan aktor tamat
+    aktor.await.unwrap();
 }
 ```
 
----
-
-# 8. Streams dan Async Data Flow
-
-## Apa itu Stream?
-
-```rust
-// Future = satu nilai pada masa hadapan
-// Stream = banyak nilai pada masa hadapan (async iterator)
-
-// trait Stream {
-//     type Item;
-//     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>)
-//         -> Poll<Option<Self::Item>>;
-// }
-
-// Anggap: Iterator::next() → Option<T>
-//         Stream::poll_next() → Poll<Option<T>>
+```text
+baki 15
+akaun ditutup dengan baki 15
 ```
 
-## Guna Stream
-
-```rust
-use tokio_stream::{self as stream, StreamExt};
-use tokio::time::{interval, Duration};
-
-#[tokio::main]
-async fn main() {
-    // ── Stream dari iterator biasa ─────────────────────────────
-    let mut s = stream::iter(vec![1, 2, 3, 4, 5]);
-    while let Some(val) = s.next().await {
-        println!("{}", val);
-    }
-
-    // ── Stream dengan adapter (macam Iterator) ─────────────────
-    let jumlah: i32 = stream::iter(1..=10)
-        .filter(|x| x % 2 == 0)
-        .map(|x| x * x)
-        .fold(0, |acc, x| acc + x)
-        .await;
-    // Nak proses banyak FUTURE serentak dalam stream (contoh: 4 request
-    // HTTP sekali gus)? Itu buffer_unordered(4) daripada crate `futures`
-    // (futures::StreamExt), bukan tokio_stream. Jangan import kedua-dua
-    // trait StreamExt dalam skop yang sama: nama method bertembung.
-
-    println!("Jumlah: {}", jumlah);
-
-    // ── Stream dari channel ────────────────────────────────────
-    let (tx, rx) = tokio::sync::mpsc::channel(10);
-
-    tokio::spawn(async move {
-        for i in 0..5 {
-            tx.send(i).await.unwrap();
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    });
-
-    let mut rx_stream = tokio_stream::wrappers::ReceiverStream::new(rx);
-    while let Some(val) = rx_stream.next().await {
-        println!("Stream: {}", val);
-    }
-
-    // ── Interval stream ────────────────────────────────────────
-    let mut ticker = interval(Duration::from_millis(500));
-    for _ in 0..3 {
-        ticker.tick().await;
-        println!("Tick!");
-    }
-}
-```
-
-## Proses Stream Serentak
-
-```rust
-use futures::stream::{self, StreamExt};
-
-#[tokio::main]
-async fn main() {
-    let url_list = vec!["url1", "url2", "url3", "url4", "url5"];
-
-    // buffer_unordered = proses N serentak, hasilkan ikut turutan siap
-    let hasil: Vec<_> = stream::iter(url_list)
-        .map(|url| async move {
-            // Simulate HTTP request
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-            format!("Data dari {}", url)
-        })
-        .buffer_unordered(3) // max 3 serentak
-        .collect()
-        .await;
-
-    println!("{:?}", hasil);
-
-    // buffered = sama tapi kekalkan urutan input
-    let hasil_tertib: Vec<_> = stream::iter(vec![1, 2, 3])
-        .map(|n| async move { n * 2 })
-        .buffered(2)
-        .collect()
-        .await;
-
-    println!("{:?}", hasil_tertib); // [2, 4, 6] — dalam urutan
-}
-```
-
----
-
-# 9. Cancellation dan Graceful Shutdown
-
-## Cancellation dalam Async Rust
-
-```rust
-use tokio::time::{sleep, Duration};
-
-// Apabila Future di-drop → ia di-cancel!
-// Ini adalah "cancellation by drop"
-
-async fn task_yang_boleh_cancel() {
-    println!("Mula");
-    sleep(Duration::from_secs(10)).await; // boleh di-cancel di sini
-    println!("Selesai"); // mungkin tidak dicapai!
-}
-
-#[tokio::main]
-async fn main() {
-    // select! cancel future yang kalah
-    tokio::select! {
-        _ = task_yang_boleh_cancel() => println!("Task selesai"),
-        _ = sleep(Duration::from_secs(1)) => println!("Timeout — task di-cancel!"),
-    }
-    // task_yang_boleh_cancel di-drop apabila timeout menang
-}
-```
-
-## CancellationToken — Cancel Eksplisit
-
-```toml
-tokio-util = "0.7"
-```
-
-```rust
-use tokio_util::sync::CancellationToken;
-use tokio::time::{sleep, Duration};
-
-#[tokio::main]
-async fn main() {
-    let token = CancellationToken::new();
-
-    // Spawn beberapa task yang akan cancel bila diminta
-    for i in 0..3 {
-        let t = token.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = t.cancelled() => {
-                    println!("Task {} di-cancel", i);
-                }
-                _ = buat_kerja(i) => {
-                    println!("Task {} selesai", i);
-                }
-            }
-        });
-    }
-
-    sleep(Duration::from_millis(500)).await;
-
-    // Cancel semua task
-    println!("Menghantar signal cancel...");
-    token.cancel();
-
-    sleep(Duration::from_millis(100)).await;
-    println!("Selesai");
-}
-
-async fn buat_kerja(id: usize) {
-    sleep(Duration::from_secs(10)).await;
-    println!("Kerja {} selesai (tidak akan capai ini)", id);
-}
-```
-
-## Graceful Shutdown — Signal OS
-
-> Untuk pelayan Axum (`with_graceful_shutdown`, stop timeout pengurus servis, apa yang klien
-> lihat bila proses dibunuh): [Deployment › Graceful Shutdown](deployment.md#graceful-shutdown).
-
-```rust
-use tokio::signal;
-use tokio::sync::broadcast;
-
-#[tokio::main]
-async fn main() {
-    let (shutdown_tx, _) = broadcast::channel::<()>(1);
-
-    // Spawn worker tasks (simpan handle supaya boleh tunggu mereka berhenti)
-    let mut handles = Vec::new();
-    for i in 0..3 {
-        let mut rx = shutdown_tx.subscribe();
-        handles.push(tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = rx.recv() => {
-                        println!("Worker {} menerima shutdown signal", i);
-                        // Buat cleanup di sini
-                        break;
-                    }
-                    _ = buat_kerja_berterusan(i) => {}
-                }
-            }
-            println!("Worker {} berhenti dengan bersih", i);
-        }));
-    }
-
-    // Tunggu signal dari OS (Ctrl+C atau SIGTERM)
-    tokio::select! {
-        _ = signal::ctrl_c() => {
-            println!("\nCtrl+C diterima!");
-        }
-        _ = signal_sigterm() => {
-            println!("SIGTERM diterima!");
-        }
-    }
-
-    println!("Menghantar shutdown signal kepada semua worker...");
-    let _ = shutdown_tx.send(());
-
-    // Tunggu SETIAP worker habis cleanup. (Jangan "sleep 5 saat dan harap":
-    // terlalu singkat = cleanup terpotong, terlalu lama = shutdown lambat.)
-    // Production: bungkus dengan tokio::time::timeout sebagai had atas.
-    for h in handles {
-        let _ = h.await;
-    }
-    println!("Shutdown selesai.");
-}
-
-async fn buat_kerja_berterusan(id: usize) {
-    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-}
-
-#[cfg(unix)]
-async fn signal_sigterm() {
-    use tokio::signal::unix::{signal, SignalKind};
-    let mut stream = signal(SignalKind::terminate()).unwrap();
-    stream.recv().await;
-}
-
-#[cfg(not(unix))]
-async fn signal_sigterm() {
-    // Windows tiada SIGTERM — tunggu selamanya
-    std::future::pending::<()>().await;
-}
-```
-
-## Cleanup yang Selamat Semasa Cancel
-
-```rust
-use tokio::time::{sleep, Duration};
-
-// AWAS: Bila Future di-cancel, kod selepas .await MUNGKIN tidak berjalan
-// Guna Drop trait untuk pastikan cleanup berlaku
-
-struct Sambungan {
-    id: u32,
-}
-
-impl Sambungan {
-    async fn buat(id: u32) -> Self {
-        println!("Membuka sambungan {}", id);
-        sleep(Duration::from_millis(10)).await;
-        Sambungan { id }
-    }
-
-    async fn guna(&self) {
-        println!("Menggunakan sambungan {}", self.id);
-        sleep(Duration::from_secs(5)).await; // boleh di-cancel di sini
-        println!("Selesai guna sambungan {}", self.id); // mungkin tidak dicapai
-    }
-}
-
-// Drop dipanggil bila nilai di-drop — termasuk bila future di-cancel.
-// (Pengecualian: nilai yang dibocorkan dengan mem::forget, atau proses yang
-//  ditamatkan secara paksa.)
-impl Drop for Sambungan {
-    fn drop(&mut self) {
-        println!("Sambungan {} ditutup (Drop dipanggil)", self.id);
-        // Cleanup synchronous boleh dibuat di sini
-        // TAPI: tidak boleh .await dalam Drop!
-    }
-}
-
-#[tokio::main]
-async fn main() {
-    let sambungan = Sambungan::buat(1).await;
-
-    tokio::select! {
-        _ = sambungan.guna() => println!("Selesai"),
-        _ = sleep(Duration::from_millis(500)) => println!("Timeout"),
-    }
-    // sambungan di-drop di hujung main → Drop berjalan, walaupun guna() di-cancel
-}
-```
-
----
-
-# 10. Testing Async Rust
-
-## Test Asas
-
-```rust
-// Tambah #[tokio::test] untuk async test
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::time::{sleep, Duration};
-
-    #[tokio::test]
-    async fn test_mudah() {
-        let hasil = fungsi_async().await;
-        assert_eq!(hasil, 42);
-    }
-
-    #[tokio::test]
-    async fn test_dengan_timeout() {
-        // Test gagal kalau lebih 1 saat
-        let hasil = tokio::time::timeout(
-            Duration::from_secs(1),
-            fungsi_yang_sepatutnya_pantas()
-        ).await;
-
-        assert!(hasil.is_ok(), "Test timeout!");
-    }
-
-    // Runtime current_thread untuk test yang tidak perlu multi-thread
-    #[tokio::test(flavor = "current_thread")]
-    async fn test_single_thread() {
-        assert_eq!(1 + 1, 2);
-    }
-
-    // Multi-thread dengan bilangan thread tertentu
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_multi_thread() {
-        let handle1 = tokio::spawn(async { 1 });
-        let handle2 = tokio::spawn(async { 2 });
-        let (a, b) = tokio::join!(handle1, handle2);
-        assert_eq!(a.unwrap() + b.unwrap(), 3);
-    }
-}
-
-async fn fungsi_async() -> i32 { 42 }
-async fn fungsi_yang_sepatutnya_pantas() -> i32 { 1 }
-```
-
-## Mock dan Dependency Injection
-
-> 💡 Sejak **Rust 1.75**, `async fn` boleh ditulis terus dalam trait **tanpa** crate `async_trait`.
-> Tetapi trait itu belum boleh digunakan sebagai `dyn Trait` (contoh `Box<dyn HttpClient>` di bawah).
-> Untuk `dyn`, crate `async_trait` masih diperlukan. Kalau guna generic (`Servis<C: HttpClient>`), tak perlu.
-
-```rust
-use async_trait::async_trait;
-
-// Guna trait untuk dependency injection dalam async
-// #[async_trait] diperlukan di sini kerana kita guna Box<dyn HttpClient>
-#[async_trait]
-pub trait HttpClient: Send + Sync {
-    async fn get(&self, url: &str) -> Result<String, String>;
-}
-
-pub struct Servis {
-    client: Box<dyn HttpClient>,
-}
-
-impl Servis {
-    pub fn baru(client: Box<dyn HttpClient>) -> Self {
-        Servis { client }
-    }
-
-    pub async fn dapatkan_data(&self, id: u32) -> Result<String, String> {
-        let url = format!("https://api.example.com/data/{}", id);
-        self.client.get(&url).await
-    }
-}
-
-// Mock untuk testing
-struct MockClient {
-    respons: String,
-}
-
-#[async_trait]
-impl HttpClient for MockClient {
-    async fn get(&self, _url: &str) -> Result<String, String> {
-        Ok(self.respons.clone())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_servis_dengan_mock() {
-        let mock = MockClient { respons: r#"{"id":1,"nama":"Ali"}"#.into() };
-        let servis = Servis::baru(Box::new(mock));
-
-        let hasil = servis.dapatkan_data(1).await.unwrap();
-        assert!(hasil.contains("Ali"));
-    }
-}
-```
-
-## Test Masa (Time Manipulation)
-
-> ⚠️ `pause()` dan `advance()` perlukan feature **`test-util`**, yang **tidak** termasuk
-> dalam `full`. Tambah dalam `Cargo.toml`:
-> `[dev-dependencies] tokio = { version = "1", features = ["full", "test-util"] }`.
-
-```rust
-#[cfg(test)]
-mod tests {
-    use tokio::time::{pause, advance, Duration, Instant};
-
-    #[tokio::test]
-    async fn test_dengan_masa_palsu() {
-        // pause() hentikan masa sebenar
-        tokio::time::pause();
-
-        let mula = Instant::now();
-
-        // advance() gerakkan masa ke hadapan tanpa tunggu sebenar
-        tokio::time::advance(Duration::from_secs(60)).await;
-
-        let berlalu = mula.elapsed();
-        assert!(berlalu >= Duration::from_secs(60));
-        // Test berlaku SEGERA walaupun "60 saat" berlalu!
-    }
-
-    #[tokio::test]
-    async fn test_cache_expire() {
-        tokio::time::pause();
-
-        let cache = Cache::baru(Duration::from_secs(30));
-        cache.simpan("kunci", "nilai");
-
-        assert!(cache.dapatkan("kunci").is_some());
-
-        // Simulasi masa berlalu 31 saat
-        tokio::time::advance(Duration::from_secs(31)).await;
-
-        assert!(cache.dapatkan("kunci").is_none()); // expired!
-    }
-}
-```
-
-## Hindari Test yang Fragile
-
-```rust
-// ❌ FRAGILE: bergantung pada timing sebenar
-#[tokio::test]
-async fn test_fragile() {
-    tokio::spawn(async {
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        // update global state
-    });
-
-    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await; // harap cukup masa
-    // Bergantung pada timing! Boleh gagal dalam CI yang lambat
-}
-
-// ✔ KUKUH: guna synchronization
-#[tokio::test]
-async fn test_kukuh() {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-
-    tokio::spawn(async move {
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        tx.send(()).unwrap(); // signal bila selesai
-    });
-
-    rx.await.unwrap(); // tunggu signal, bukan timing
-    // Test ini sentiasa betul tanpa mengira kelajuan sistem!
-}
-```
-
----
-
-# 11. Production-Oriented Guidance
-
-## Structured Logging dalam Async
-
-```toml
-[dependencies]
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-```
-
-```rust
-use tracing::{info, warn, error, instrument, Span};
-use uuid::Uuid;
-
-// #[instrument] tambah span untuk setiap fungsi
-#[instrument(fields(request_id = %Uuid::new_v4()))]
-async fn tangani_request(pengguna_id: u32) -> Result<String, String> {
-    info!("Mula proses request untuk pengguna {}", pengguna_id);
-
-    let data = ambil_data(pengguna_id).await?;
-
-    info!("Berjaya ambil data");
-    Ok(data)
-}
-
-#[instrument(skip(id), fields(id = id))]
-async fn ambil_data(id: u32) -> Result<String, String> {
-    // Span otomatik merekod masa
-    tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
-    Ok(format!("Data untuk {}", id))
-}
-
-fn setup_tracing() {
-    tracing_subscriber::fmt()
-        .with_env_filter("info")  // RUST_LOG=debug untuk debug
-        .json()                    // JSON untuk production
-        .init();
-}
-```
-
-## Metrics dan Observability
-
-```rust
-// Guna tokio-metrics untuk memantau task
-// Cargo.toml: tokio-metrics = "0.4"
-use tokio_metrics::TaskMonitor;
-
-async fn dengan_metrics() {
-    let monitor = TaskMonitor::new();
-
-    // Instrument task
-    let handle = tokio::spawn(monitor.instrument(async {
-        // kerja task
-    }));
-
-    handle.await.unwrap();
-
-    // Baca metrics
-    let metrics = monitor.cumulative();
-    println!("Mean poll duration: {:?}", metrics.mean_poll_duration());
-    println!("Slow polls: {}", metrics.total_slow_poll_count);
-}
-```
-
-## Configuration Best Practices
-
-```rust
-// Konfigurasi runtime untuk production
-
-fn bina_runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread()
-        // Bilangan thread = bilangan teras CPU. Ini sudah default Tokio;
-        // ditulis di sini supaya jelas. std sudah ada fungsinya (tiada crate num_cpus).
-        .worker_threads(std::thread::available_parallelism().map_or(1, |n| n.get()))
-        // Thread pool untuk blocking tasks
-        .max_blocking_threads(512)
-        // Nama thread untuk debugging
-        .thread_name("tokio-worker")
-        // Hook untuk monitoring
-        .on_thread_start(|| {
-            tracing::debug!("Worker thread dimulakan");
-        })
-        .on_thread_stop(|| {
-            tracing::debug!("Worker thread dihentikan");
-        })
-        .enable_all()
-        .build()
-        .expect("Gagal bina Tokio runtime")
-}
-```
-
-## Pengendalian Panic
-
-```rust
-// Panic dalam spawn task tidak propagate secara automatik!
-// Perlu tangkap sendiri
-
-#[tokio::main]
-async fn main() {
-    let handle = tokio::spawn(async {
-        panic!("Task panic!"); // ini TIDAK crash program terus
-    });
-
-    // Tangkap panic dari task
-    match handle.await {
-        Ok(nilai)  => println!("Task selesai: {:?}", nilai),
-        Err(e) if e.is_panic() => {
-            eprintln!("Task panic: {:?}", e);
-            // Log, alert, restart task jika perlu
-        }
-        Err(e) => eprintln!("Task error: {:?}", e),
-    }
-}
-```
+Aktor mempunyai satu kelebihan yang jarang disebut: apabila **penanya** dibatalkan, aktor tidak. Datanya tidak pernah ditinggalkan separuh berubah.
 
 ## Had Keserentakan dan Backpressure
 
-Dua masalah berbeza yang selalu dikelirukan:
+Tiga masalah yang selalu dikelirukan:
 
 | Masalah | Soalan | Alat |
 |---|---|---|
-| **Had keserentakan** | "Berapa banyak kerja boleh berjalan *serentak*?" (contoh: maks 10 sambungan DB) | `Semaphore` — contoh dan makmal dalam [Async/Await Asas › Semaphore](async.md#semaphore--hadkan-concurrency) |
-| **Had kadar** (*rate limit*) | "Berapa banyak permintaan *sesaat*?" | Token bucket — lihat [Web Security › Rate Limiting](web_security.md#bahagian-8-rate-limiting--brute-force-) |
-| **Backpressure** | "Apa jadi bila pengeluar lebih laju daripada pengguna?" | Channel **berhad** (`mpsc::channel(n)`): `send().await` menunggu bila penuh, jadi pengeluar diperlahankan secara semula jadi |
+| **Had keserentakan** | berapa banyak *serentak*? | [`Semaphore`](async.md#semaphore--hadkan-concurrency), `buffered(n)` |
+| **Had kadar** | berapa banyak *sesaat*? | [token bucket](web_security.md#bahagian-8-rate-limiting--brute-force-) |
+| **Backpressure** | bagaimana jika pengeluar lebih laju daripada pengguna? | channel **berhad** |
 
-Elak `mpsc::unbounded_channel` untuk data dari luar (contohnya permintaan rangkaian):
-kalau pengguna lambat, memori akan terus membesar tanpa had.
+Channel berhad menyelesaikan yang ketiga dengan sendirinya: apabila penuh, `send().await` menunggu.
 
-## Panduan Ringkas Production
+```rust
+use tokio::sync::mpsc;
+use tokio::time::{sleep, Duration, Instant};
 
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let (tx, mut rx) = mpsc::channel(2);
+    let mula = Instant::now();
+
+    let pengeluar = tokio::spawn(async move {
+        for i in 1..=5 {
+            tx.send(i).await.unwrap();
+            println!("{:>3} ms: hantar {i}", mula.elapsed().as_millis());
+        }
+    });
+
+    while rx.recv().await.is_some() {
+        sleep(Duration::from_millis(100)).await; // pengguna yang lambat
+    }
+    pengeluar.await.unwrap();
+}
 ```
-1. LOGGING
-   ✔ Guna tracing, bukan println!
-   ✔ Structured logging (JSON) untuk production
-   ✔ Masukkan trace_id/request_id dalam setiap log
-   ✔ Asingkan log level (ERROR untuk alert, INFO untuk audit)
 
-2. ERROR HANDLING
-   ✔ Jangan unwrap() dalam production code
-   ✔ Tangkap panic dari spawn task
-   ✔ Tambah context ke setiap error (anyhow::Context)
-   ✔ Distinguish recoverable vs unrecoverable errors
-
-3. PERFORMANCE
-   ✔ Profile dulu, optimize kemudian
-   ✔ Elak blocking dalam async context
-   ✔ Guna spawn_blocking untuk CPU work
-   ✔ Pantau slow poll: peraturan praktikal Alice Ryhl (penyelenggara Tokio,
-     "Async: What is blocking?") ialah tidak lebih 10–100 µs antara setiap
-     .await, bergantung pada jenis aplikasi
-   ✔ Buffer channel yang sesuai (jangan terlalu besar/kecil)
-
-4. RELIABILITY
-   ✔ Implement graceful shutdown
-   ✔ Guna timeout untuk semua I/O
-   ✔ Retry dengan exponential backoff
-   ✔ Circuit breaker untuk dependencies
-
-5. TESTING
-   ✔ Test async code dengan #[tokio::test]
-   ✔ Guna tokio::time::pause() untuk time-based tests
-   ✔ Mock external dependencies
-   ✔ Test cancellation paths
-
-6. DEBUGGING
-   ✔ tokio-console untuk lihat task secara langsung: tambah crate
-     console-subscriber, bina dengan RUSTFLAGS="--cfg tokio_unstable",
-     kemudian jalankan arahan `tokio-console`
-   ✔ Log task lifecycle events
+```text
+  0 ms: hantar 1
+  0 ms: hantar 2
+  0 ms: hantar 3
+100 ms: hantar 4
+200 ms: hantar 5
 ```
+
+Tiga yang pertama terus masuk, walaupun kapasitinya 2: pengguna sudah mengambil satu, dan dua lagi menunggu dalam channel. Selepas itu, pengeluar mengikut rentak pengguna.
+
+`unbounded_channel` tidak pernah menunggu. Ia menyimpan. Jika data datang dari luar, seseorang boleh memenuhkan memori anda.
+
+---
+
+# BAB 6: Streams dan Async Data Flow 🌊
+
+`Iterator` memberi banyak nilai **sekarang**. `Stream` memberi banyak nilai **dari semasa ke semasa**: `s.next().await` memulangkan `Option<T>`.
+
+Kegunaan terbesarnya ialah memproses senarai yang panjang, **beberapa sekali gus**:
+
+```rust
+use futures::stream::{self, StreamExt};
+use tokio::time::{sleep, Duration, Instant};
+
+async fn ambil(id: u64) -> u64 {
+    sleep(Duration::from_millis(if id == 1 { 100 } else { 20 })).await;
+    id
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let mula = Instant::now();
+    let a: Vec<u64> = stream::iter(1..=6).map(ambil).buffered(3).collect().await;
+    println!("buffered           {a:?} {} ms", mula.elapsed().as_millis());
+
+    let mula = Instant::now();
+    let b: Vec<u64> = stream::iter(1..=6).map(ambil).buffer_unordered(3).collect().await;
+    println!("buffer_unordered   {b:?} {} ms", mula.elapsed().as_millis());
+}
+```
+
+```text
+buffered           [1, 2, 3, 4, 5, 6] 120 ms
+buffer_unordered   [2, 3, 4, 5, 6, 1] 100 ms
+```
+
+Kedua-duanya tidak pernah menjalankan lebih daripada 3 serentak.
+
+- **`buffered`** mengekalkan urutan input. Hasil yang siap awal menunggu gilirannya, dan masih memegang satu slot. Di sini, id 1 menahan yang lain.
+- **`buffer_unordered`** memberi hasil sebaik sahaja siap.
+
+`map(ambil)` tidak memulakan apa-apa: ia hanya membina future. Semuanya berjalan di dalam **satu** task, jadi ia untuk I/O, bukan CPU.
+
+| Sumber | Menjadi stream |
+|---|---|
+| koleksi | `stream::iter(v)` |
+| `mpsc::Receiver` | `tokio_stream::wrappers::ReceiverStream::new(rx)`, atau `while let Some(x) = rx.recv().await` sahaja |
+| jam | `IntervalStream`, atau `interval.tick().await` sahaja |
+| baris dari pangkalan data | `sqlx::query(…).fetch(&pool)` |
+
+> ⚠️ `futures` dan `tokio_stream` kedua-duanya mempunyai trait `StreamExt`. Import satu sahaja dalam satu fail, atau [`next` akan bertembung](advanced_traits.md#ralat-5-e0034--dua-method-satu-nama).
+
+---
+# BAB 7: Cancellation — Dibatalkan di Mana-mana `.await` ✂️
+
+Membatalkan future dalam Rust bermaksud **membuangnya**. Tiada isyarat, tiada exception. Jadi soalan yang patut ditanya untuk setiap `.await` ialah:
+
+> Jika fungsi ini berhenti di sini dan tidak pernah disambung, adakah dunia masih betul?
+
+## Yang Masih Berjalan: `Drop`
+
+Pemboleh ubah tempatan tetap dibuang, jadi `Drop` berjalan:
+
+```rust
+use tokio::time::{sleep, timeout, Duration};
+
+struct Kunci(&'static str);
+
+impl Drop for Kunci {
+    fn drop(&mut self) {
+        println!("kunci {} dilepaskan", self.0);
+    }
+}
+
+async fn kemas_kini() {
+    let _kunci = Kunci("stok");
+    println!("mula");
+    sleep(Duration::from_secs(10)).await;
+    println!("siap"); // tidak dicetak
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let hasil = timeout(Duration::from_secs(1), kemas_kini()).await;
+    println!("tamat masa? {}", hasil.is_err());
+}
+```
+
+```text
+mula
+kunci stok dilepaskan
+tamat masa? true
+```
+
+Sebab itulah `MutexGuard`, sambungan dalam *pool* dan transaksi `sqlx` selamat: masing-masing membersihkan diri melalui `Drop`. Transaksi yang tidak sempat `commit` akan di-*rollback*.
+
+Hadnya: `drop` ialah fungsi biasa. **Anda tidak boleh `.await` di dalamnya.** Pembersihan yang memerlukan rangkaian mesti dibuat dalam task lain.
+
+## Tiga Jawapan untuk Senario
+
+| Cara | Bila |
+|---|---|
+| **Satu transaksi.** Debit dan rekod berjaya bersama, atau tidak langsung. | kedua-duanya dalam pangkalan data yang sama. Sentiasa pilihan pertama. |
+| **`tokio::spawn` bahagian yang kritikal.** Membuang `JoinHandle` tidak membuang task. | dua sistem yang berlainan |
+| **Idempotency key.** Pemanggil boleh mencuba semula dengan selamat. | sentiasa, untuk wang |
+
+```rust
+use std::sync::{Arc, Mutex};
+use tokio::time::{sleep, timeout, Duration};
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+async fn bayar(log: Log, n: u32, lambat: u64) {
+    let kerja = tokio::spawn(async move {
+        log.lock().unwrap().push(format!("debit {n}"));
+        sleep(Duration::from_millis(lambat)).await;
+        log.lock().unwrap().push(format!("rekod {n}"));
+    });
+    kerja.await.expect("task bayaran panik");
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let log = Log::default();
+    let hasil = timeout(Duration::from_millis(100), bayar(log.clone(), 2, 300)).await;
+    println!("tamat masa? {}  {:?}", hasil.is_err(), log.lock().unwrap());
+
+    sleep(Duration::from_secs(1)).await;
+    println!("sesaat kemudian  {:?}", log.lock().unwrap());
+}
+```
+
+```text
+tamat masa? true  ["debit 2"]
+sesaat kemudian  ["debit 2", "rekod 2"]
+```
+
+> ⚠️ **Ini bukan penyelesaian penuh.** Pemanggil masih melihat "tamat masa" untuk bayaran yang kemudiannya **berjaya**. Jika ia mencuba semula, pelanggan ditolak dua kali: sebab itu idempotency key. Dan `spawn` tidak menyelamatkan apa-apa jika proses itu sendiri mati: sebab itu transaksi, dan [penutupan yang teratur](#bab-8-cancellation-dan-graceful-shutdown-).
+
+## `select!` dalam Gelung
+
+Setiap pusingan, `select!` membuang cabang yang kalah. Itu memberi dua pepijat yang klasik.
+
+**Pepijat 1: jam yang sentiasa bermula semula.**
+
+```rust
+use tokio::sync::mpsc;
+use tokio::time::{interval, sleep, Duration};
+
+fn pengirim() -> mpsc::Receiver<u32> {
+    let (tx, rx) = mpsc::channel(8);
+    tokio::spawn(async move {
+        for i in 0..10 {
+            sleep(Duration::from_millis(50)).await;
+            let _ = tx.send(i).await;
+        }
+    });
+    rx
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let (mut rx, mut denyut) = (pengirim(), 0);
+    loop {
+        tokio::select! {
+            m = rx.recv() => if m.is_none() { break },
+            _ = sleep(Duration::from_millis(120)) => denyut += 1, // Sleep BAHARU setiap pusingan
+        }
+    }
+    println!("sleep dalam gelung: {denyut} denyut");
+
+    let (mut rx, mut denyut) = (pengirim(), 0);
+    let mut jam = interval(Duration::from_millis(120)); // hidup di luar gelung
+    jam.tick().await; // detik pertama serta-merta
+    loop {
+        tokio::select! {
+            m = rx.recv() => if m.is_none() { break },
+            _ = jam.tick() => denyut += 1,
+        }
+    }
+    println!("interval di luar:   {denyut} denyut");
+}
+```
+
+```text
+sleep dalam gelung: 0 denyut
+interval di luar:   4 denyut
+```
+
+Mesej tiba setiap 50 ms, jadi `sleep(120 ms)` dibuang sebelum sempat tamat, setiap kali. Dalam ujian dengan trafik rendah, ia berfungsi. Dalam production yang sibuk, denyutnya berhenti.
+
+**Pepijat 2: data separuh siap yang hilang.** Jika cabang yang kalah sudah mengumpul sesuatu di dalam dirinya, benda itu dibuang bersama-samanya. Anda akan membetulkan satu dalam makmal.
+
+Istilahnya ialah **cancellation safe**: membuang future itu dan memulakannya semula tidak kehilangan apa-apa. Daripada dokumentasi `tokio::select!`:
+
+| Selamat | Tidak selamat |
+|---|---|
+| `mpsc::Receiver::recv` | `read_exact`, `read_to_end`, `read_to_string` |
+| `broadcast` `recv`, `watch` `changed` | `write_all` |
+| `TcpListener::accept` | `Mutex::lock`, `Semaphore::acquire`, `Notify::notified`: hilang **giliran**, bukan data |
+| `read`, `write`, `StreamExt::next` | fungsi anda sendiri dengan keadaan tempatan dan lebih daripada satu `.await` |
+
+Peraturannya: simpan keadaan di **luar** `select!`, dan letakkan hanya operasi yang selamat di dalamnya.
+
+Dua butiran lagi:
+
+- **Badan selepas `=>` tidak dibatalkan** oleh cabang lain. Pada masa itu perlumbaan sudah tamat. Anda boleh `.await` di situ.
+- `select!` memilih secara **rawak** jika beberapa cabang sedia serentak. `biased;` di baris pertama menjadikannya dari atas ke bawah.
+
+## `try_join!` Juga Membatalkan
+
+```rust
+use tokio::time::{sleep, Duration};
+
+async fn cepat_gagal() -> Result<u32, &'static str> {
+    sleep(Duration::from_millis(5)).await;
+    Err("stok habis")
+}
+
+async fn lambat() -> Result<u32, &'static str> {
+    sleep(Duration::from_millis(50)).await;
+    println!("emel dihantar"); // tidak dicetak
+    Ok(1)
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    println!("{:?}", tokio::try_join!(cepat_gagal(), lambat()));
+}
+```
+
+```text
+Err("stok habis")
+```
+
+Jika kedua-duanya mesti sampai ke penghujung, guna `join!` dan periksa setiap `Result` selepas itu.
+
+---
+
+# BAB 8: Cancellation dan Graceful Shutdown 🚪
+
+Membunuh proses ialah pembatalan yang paling besar. Penutupan yang teratur mempunyai empat langkah:
+
+```text
+1. terima isyarat      Ctrl+C, SIGTERM
+2. tutup pintu         jangan terima kerja baharu
+3. habiskan baris      tunggu yang sudah bermula
+4. had masa            jika terlalu lama, berhenti juga
+```
+
+`CancellationToken` memberitahu semua orang. `TaskTracker` tahu bila semuanya selesai:
+
+```rust
+use tokio::time::{sleep, timeout, Duration};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let henti = CancellationToken::new();
+    let task = TaskTracker::new();
+
+    for i in 1..=3u64 {
+        let henti = henti.clone();
+        task.spawn(async move {
+            henti.cancelled().await; // di sini: kerja biasa dalam select!
+            sleep(Duration::from_millis(i * 100)).await; // mengemas
+            println!("pekerja {i} selesai");
+        });
+    }
+
+    sleep(Duration::from_millis(10)).await; // … pelayan berjalan …
+    henti.cancel();
+    task.close(); // tiada task baharu; wait() boleh tamat
+
+    match timeout(Duration::from_millis(250), task.wait()).await {
+        Ok(()) => println!("semua selesai"),
+        Err(_) => println!("had masa, {} task ditinggalkan", task.len()),
+    }
+}
+```
+
+```text
+pekerja 1 selesai
+pekerja 2 selesai
+had masa, 1 task ditinggalkan
+```
+
+Tanpa had masa, satu pekerja yang tersangkut menahan seluruh pelayan, dan pengurus servis akan membunuhnya juga, tanpa mencatat apa-apa.
+
+## Graceful Shutdown — Signal OS
+
+```rust,ignore
+async fn isyarat_tutup() {
+    let ctrl_c = async { tokio::signal::ctrl_c().await.expect("tidak dapat mendengar Ctrl+C") };
+
+    #[cfg(unix)]
+    let sigterm = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        signal(SignalKind::terminate()).expect("tidak dapat mendengar SIGTERM").recv().await;
+    };
+    #[cfg(not(unix))]
+    let sigterm = std::future::pending::<()>(); // Windows tiada SIGTERM
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = sigterm => {}
+    }
+}
+```
+
+Gunakannya sebelum `henti.cancel()`. **SIGTERM** ialah yang dihantar oleh systemd dan Docker; mendengar Ctrl+C sahaja berfungsi di PC anda dan tidak di pelayan.
+
+axum mempunyai pintu yang sama: `axum::serve(…).with_graceful_shutdown(isyarat_tutup())`. Had masa pengurus servis, dan apa yang dilihat oleh pelanggan: [Deployment › Graceful Shutdown](deployment.md#graceful-shutdown).
+
+---
+
+# BAB 9: Testing Async Rust 🧪
+
+Asasnya (`#[tokio::test]`, `start_paused`, task yang tidak ditunggu) ada dalam [Unit Testing › Async Tests](unit_testing.md#bahagian-6-async-tests-). Di sini, tiga perkara khusus.
+
+## Uji Pembatalan
+
+Kebanyakan ujian hanya memeriksa laluan yang siap. Untuk kod yang penting, uji laluan yang **dipotong**. Dengan jam palsu, anda boleh memotong di setiap titik:
+
+```rust
+use std::sync::{Arc, Mutex};
+use tokio::time::{sleep, timeout, Duration};
+
+type Log = Arc<Mutex<Vec<&'static str>>>;
+
+async fn bayar(log: Log) {
+    log.lock().unwrap().push("debit");
+    sleep(Duration::from_millis(30)).await;
+    log.lock().unwrap().push("rekod");
+    sleep(Duration::from_millis(30)).await;
+    log.lock().unwrap().push("emel");
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    for had in [10, 40, 70] {
+        let log = Log::default();
+        let _ = timeout(Duration::from_millis(had), bayar(log.clone())).await;
+        let log = log.lock().unwrap();
+        let seimbang = log.contains(&"debit") == log.contains(&"rekod");
+        println!("dipotong pada {had} ms: {log:?} seimbang? {seimbang}");
+    }
+}
+```
+
+```text
+dipotong pada 10 ms: ["debit"] seimbang? false
+dipotong pada 40 ms: ["debit", "rekod"] seimbang? true
+dipotong pada 70 ms: ["debit", "rekod", "emel"] seimbang? true
+```
+
+Dalam ujian sebenar, baris terakhir ialah `assert!(seimbang)`.
+
+## Tunggu Isyarat, Bukan Masa
+
+```rust
+#[cfg(test)]
+mod tests {
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn tunggu_isyarat() {
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(async move {
+            // … kerja sebenar …
+            tx.send(42).unwrap();
+        });
+        assert_eq!(rx.await.unwrap(), 42); // bukan sleep(200 ms) dan harap
+    }
+
+    /// Lalai #[tokio::test] ialah satu thread. Untuk mencari race, minta lebih.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn beberapa_thread() {
+        let h: Vec<_> = (0..4).map(|i| tokio::spawn(async move { i })).collect();
+        let mut jumlah = 0;
+        for h in h {
+            jumlah += h.await.unwrap();
+        }
+        assert_eq!(jumlah, 6);
+    }
+}
+```
+
+## Ganti Rangkaian dengan Trait
+
+`async fn` boleh ditulis terus dalam trait sejak Rust 1.75. Dengan generik, tiada crate tambahan diperlukan:
+
+```rust
+trait Harga {
+    fn ambil(&self, id: u32) -> impl Future<Output = Result<u32, String>> + Send;
+}
+
+/// Kod sebenar: generik, jadi ia tidak tahu dengan siapa ia bercakap.
+async fn jumlah(h: &impl Harga, id: &[u32]) -> Result<u32, String> {
+    let mut n = 0;
+    for &i in id {
+        n += h.ambil(i).await?;
+    }
+    Ok(n)
+}
+
+struct Palsu;
+
+impl Harga for Palsu {
+    async fn ambil(&self, id: u32) -> Result<u32, String> {
+        if id == 9 { Err("tiada item 9".into()) } else { Ok(id * 100) }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    println!("{:?}", jumlah(&Palsu, &[1, 2]).await);
+    println!("{:?}", jumlah(&Palsu, &[1, 9]).await);
+}
+```
+
+```text
+Ok(300)
+Err("tiada item 9")
+```
+
+Bentuk `-> impl Future<…> + Send` dalam trait (bukan `async fn`) membolehkan fungsi generik di-`spawn`. `impl`-nya masih boleh ditulis sebagai `async fn`. Untuk `Box<dyn Harga>`, lihat [Ralat 5](#ralat-5-e0038--async-fn-dalam-dyn-trait).
+
+---
+
+# 🔬 Di Bawah Tabir: Dari Soket ke `.await` Anda
+
+```text
+soket.read(&mut buf).await
+   │
+   ├─ poll 1: cuba baca → OS kata "belum ada" → simpan waker, Pending
+   │          thread mengambil task lain
+   │
+   │          … paket tiba …
+   │
+   ├─ OS (epoll/kqueue/IOCP) memberitahu driver I/O
+   ├─ driver memanggil waker → task masuk semula ke barisan
+   │
+   └─ poll 2: cuba baca → ada data → Ready(n)
+              mungkin pada thread yang LAIN
+```
+
+Tiga akibat:
+
+- **Task yang menunggu tidak memegang thread.** Ia hanyalah beberapa ratus bait di heap.
+- **Task boleh bertukar thread di setiap `.await`** pada runtime multi-thread. Itulah sebabnya future yang di-`spawn` mesti `Send`.
+- **Adil hanya jika semua orang memberi laluan.** Tokio tidak boleh merampas thread daripada kod anda. OS boleh; executor tidak. (Tokio memaksa operasinya sendiri memberi laluan sekali-sekala, tetapi gelung CPU anda tidak termasuk.)
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+Lima ralat async yang paling biasa (`.await` dalam fungsi biasa, `Send`, `'static`, `Unpin`) ada dalam [Async/Await Asas](async.md#-dari-salah-ke-betul-5-ralat-async-biasa). Ini lima yang seterusnya.
+
+## Ralat 1: E0277 — bukan future
+
+```rust,compile_fail,E0277
+fn simpan(n: u32) -> u32 {
+    n * 2
+}
+
+#[tokio::main]
+async fn main() {
+    let n = simpan(1).await;
+    println!("{n}");
+}
+```
+
+```text
+error[E0277]: `u32` is not a future
+ --> src\main.rs:7:23
+  |
+7 |     let n = simpan(1).await;
+  |             --------- ^^^^^ `u32` is not a future
+  |             |
+  |             this call returns `u32`
+  |
+  = help: the trait `Future` is not implemented for `u32`
+  = note: u32 must be a future or must implement `IntoFuture` to be awaited
+  = note: required for `u32` to implement `IntoFuture`
+help: remove the `.await`
+  |
+7 -     let n = simpan(1).await;
+7 +     let n = simpan(1);
+  |
+help: alternatively, consider making `fn simpan` asynchronous
+  |
+1 | async fn simpan(n: u32) -> u32 {
+  | +++++
+```
+
+`simpan` ialah fungsi biasa. Biasanya cadangan **pertama** betul: buang `.await`. Jangan jadikan fungsi itu `async` hanya supaya `.await` compile; tanpa I/O di dalamnya, `async` tidak memberi apa-apa.
+
+## Ralat 2: E0733 — rekursi dalam `async fn`
+
+```rust,compile_fail,E0733
+async fn jumlah(n: u32) -> u32 {
+    if n == 0 { 0 } else { n + jumlah(n - 1).await }
+}
+
+#[tokio::main]
+async fn main() {
+    println!("{}", jumlah(4).await);
+}
+```
+
+```text
+error[E0733]: recursion in an async fn requires boxing
+ --> src\main.rs:1:1
+  |
+1 | async fn jumlah(n: u32) -> u32 {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+2 |     if n == 0 { 0 } else { n + jumlah(n - 1).await }
+  |                                ------------------- recursive call here
+  |
+  = note: a recursive `async fn` call must introduce indirection such as `Box::pin` to avoid an infinitely sized future
+```
+
+Future mengandungi future yang ditunggunya ([Bab 2](#state-machine-di-bawah-tabir)). Yang ini mengandungi dirinya, jadi saiznya tiada penghujung: masalah yang sama seperti [jenis rekursif](smart_pointers.md#ralat-1-e0072--jenis-rekursif-tanpa-indirection), dan jawapan yang sama:
+
+```rust
+async fn jumlah(n: u32) -> u32 {
+    if n == 0 { 0 } else { n + Box::pin(jumlah(n - 1)).await }
+}
+
+#[tokio::main]
+async fn main() {
+    println!("{}", jumlah(4).await);
+}
+```
+
+```text
+10
+```
+
+## Ralat 3: E0282 — `?` dalam blok `async`
+
+```rust,compile_fail,E0282
+#[tokio::main]
+async fn main() {
+    let kerja = async {
+        let n: u32 = "5".parse()?;
+        Ok(n)
+    };
+    println!("{:?}", kerja.await);
+}
+```
+
+```text
+error[E0282]: type annotations needed
+ --> src\main.rs:5:9
+  |
+5 |         Ok(n)
+  |         ^^ cannot infer type of the type parameter `E` declared on the enum `Result`
+  |
+help: consider specifying the generic arguments
+  |
+5 |         Ok::<u32, E>(n)
+  |           ++++++++++
+```
+
+Blok `async` tiada tempat untuk menulis `-> Result<…>`, jadi pengkompil tidak tahu jenis ralatnya. Nyatakan pada `Ok`, atau jadikan ia `async fn`:
+
+```rust
+use std::num::ParseIntError;
+
+#[tokio::main]
+async fn main() {
+    let kerja = async {
+        let n: u32 = "5".parse()?;
+        Ok::<u32, ParseIntError>(n)
+    };
+    println!("{:?}", kerja.await);
+}
+```
+
+```text
+Ok(5)
+```
+
+## Ralat 4: E0308 — dua blok `async`, dua jenis
+
+```rust,compile_fail,E0308
+#[tokio::main]
+async fn main() {
+    let kerja = vec![async { 1 }, async { 2 }];
+    for k in kerja {
+        println!("{}", k.await);
+    }
+}
+```
+
+```text
+error[E0308]: mismatched types
+ --> src\main.rs:3:35
+  |
+3 |     let kerja = vec![async { 1 }, async { 2 }];
+  |                      -----        ^^^^^^^^^^^ expected `async` block, found a different `async` block
+  |                      |
+  |                      the expected `async` block
+  |
+  = note: expected `async` block `{async block@src\main.rs:3:22: 3:27}`
+             found `async` block `{async block@src\main.rs:3:35: 3:40}`
+  = note: no two async blocks, even if identical, have the same type
+  = help: consider pinning your async block and casting it to a trait object
+```
+
+Jika badannya sama dan hanya datanya berbeza, guna satu closure atau satu `async fn`: setiap panggilan memberi jenis yang sama. Jika badannya benar-benar berbeza, `Box::pin` seperti dalam [Bab 2](#pin-dan-unpin--kenapa-future-perlu-dipin).
+
+```rust
+#[tokio::main]
+async fn main() {
+    let kerja: Vec<_> = [1, 2].into_iter().map(|n| async move { n }).collect();
+    for k in kerja {
+        println!("{}", k.await);
+    }
+}
+```
+
+```text
+1
+2
+```
+
+## Ralat 5: E0038 — `async fn` dalam `dyn Trait`
+
+```rust,compile_fail,E0038
+trait Harga {
+    async fn ambil(&self, id: u32) -> u32;
+}
+
+struct Tetap(u32);
+
+impl Harga for Tetap {
+    async fn ambil(&self, id: u32) -> u32 {
+        self.0 * id
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let sumber: Vec<Box<dyn Harga>> = vec![Box::new(Tetap(2))];
+    println!("{}", sumber[0].ambil(3).await);
+}
+```
+
+```text
+error[E0038]: the trait `Harga` is not dyn compatible
+  --> src\main.rs:15:29
+   |
+15 |     let sumber: Vec<Box<dyn Harga>> = vec![Box::new(Tetap(2))];
+   |                             ^^^^^ `Harga` is not dyn compatible
+   |
+note: for a trait to be dyn compatible it needs to allow building a vtable
+      for more information, visit <https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility>
+  --> src\main.rs:2:14
+   |
+ 1 | trait Harga {
+   |       ----- this trait is not dyn compatible...
+ 2 |     async fn ambil(&self, id: u32) -> u32;
+   |              ^^^^^ ...because method `ambil` is `async`
+   = help: consider moving `ambil` to another trait
+   = help: only type `Tetap` implements `Harga`; consider using it directly instead.
+```
+
+Setiap `impl` memulangkan future yang berlainan jenis dan saiz, dan `dyn` tidak boleh menyembunyikannya. Pulangkan future yang sudah di-*box*:
+
+```rust
+use futures::future::{BoxFuture, FutureExt};
+
+trait Harga: Send + Sync {
+    fn ambil(&self, id: u32) -> BoxFuture<'_, u32>;
+}
+
+struct Tetap(u32);
+
+impl Harga for Tetap {
+    fn ambil(&self, id: u32) -> BoxFuture<'_, u32> {
+        async move { self.0 * id }.boxed()
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let sumber: Vec<Box<dyn Harga>> = vec![Box::new(Tetap(2))];
+    println!("{}", sumber[0].ambil(3).await);
+}
+```
+
+```text
+6
+```
+
+Crate `async-trait` menulis bentuk yang sama untuk anda, dengan satu atribut. Harganya satu alokasi setiap panggilan, yang tidak bermakna di sebelah permintaan rangkaian. Tidak memerlukan `dyn`? Generik, seperti dalam [Bab 9](#ganti-rangkaian-dengan-trait).
+
+---
+
+# ❓ Apa Jadi Kalau…?
+
+| Kalau anda… | Apa berlaku | Lebih baik |
+|---|---|---|
+| …`timeout` pada fungsi yang menulis dua kali | tulisan kedua mungkin hilang | satu transaksi, atau `spawn` |
+| …`sleep` di dalam `select!` di dalam `loop` | jam bermula semula setiap pusingan | `interval`, atau `pin!` di luar |
+| …membuang `JoinHandle` | task terus berjalan, dan panicnya tidak dikendalikan | `JoinSet` atau `TaskTracker` |
+| …`thread::sleep` dalam handler | satu worker beku | `tokio::time::sleep` |
+| …`timeout` pada `spawn_blocking` | kerja itu terus berjalan | bendera yang disemak di dalam |
+| …memegang `std::sync::MutexGuard` merentasi `.await` | tidak boleh di-`spawn`, atau deadlock | lepaskan dahulu |
+| …`unbounded_channel` untuk data luar | memori naik sehingga proses mati | `channel(n)` |
+| …`#[tokio::main]` tanpa `with_graceful_shutdown` | permintaan yang sedang berjalan dipotong | [Bab 8](#bab-8-cancellation-dan-graceful-shutdown-) |
+
+---
+
+# 🏗️ Makmal: Enam Pepijat di `.await`
+
+> ⏱️ Kira-kira sejam. Semuanya berjalan tanpa rangkaian.
+
+Enam fungsi async. Semuanya compile, dan semuanya kelihatan munasabah. Setiap satu kehilangan sesuatu: masa, wang, denyut, data, kerja, atau hasil.
+
+## Kod Permulaan
+
+`cargo new kerani`, kemudian `Cargo.toml`:
+
+```toml
+[dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+tokio-util = "0.7"
+futures = "0.3"     # untuk Tugasan 1
+```
+
+`src/main.rs`:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::{interval, sleep, timeout, Duration, Instant};
+use tokio_util::sync::CancellationToken;
+
+type Log = Arc<Mutex<Vec<String>>>;
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn catat(log: &Log, teks: String) {
+    log.lock().unwrap().push(teks);
+}
+
+static AKTIF: AtomicU32 = AtomicU32::new(0);
+static PUNCAK: AtomicU32 = AtomicU32::new(0);
+
+/// Pelayan harga. Ia menolak lebih daripada 3 permintaan serentak.
+async fn harga(id: u32) -> u32 {
+    PUNCAK.fetch_max(AKTIF.fetch_add(1, Relaxed) + 1, Relaxed);
+    sleep(ms(if id % 3 == 1 { 60 } else { 40 })).await;
+    AKTIF.fetch_sub(1, Relaxed);
+    id * 100
+}
+
+/// Harga setiap id, mengikut susunan `id`. Paling banyak 3 serentak.
+async fn semua_harga(id: Vec<u32>) -> Vec<u32> {
+    let mut hasil = Vec::new();
+    for i in id {
+        hasil.push(harga(i).await);
+    }
+    hasil
+}
+
+/// Setiap debit mesti ada rekodnya, walaupun pemanggil berhenti menunggu.
+async fn bayar(log: Log, n: u32, lambat: u64) {
+    catat(&log, format!("debit {n}"));
+    sleep(ms(lambat)).await; // pangkalan data
+    catat(&log, format!("rekod {n}"));
+}
+
+/// Terima semua mesej, dan berdenyut setiap 120 ms. Pulangkan (mesej, denyut).
+async fn dengar(mut rx: mpsc::Receiver<u32>) -> (u32, u32) {
+    let (mut mesej, mut denyut) = (0, 0);
+    loop {
+        tokio::select! {
+            m = rx.recv() => match m {
+                Some(_) => mesej += 1,
+                None => return (mesej, denyut),
+            },
+            _ = sleep(ms(120)) => denyut += 1,
+        }
+    }
+}
+
+async fn tiga(rx: &mut mpsc::Receiver<u32>) -> Vec<u32> {
+    let mut kumpulan = Vec::new();
+    while kumpulan.len() < 3 {
+        match rx.recv().await {
+            Some(n) => kumpulan.push(n),
+            None => break,
+        }
+    }
+    kumpulan
+}
+
+/// Simpan dalam kumpulan tiga, atau apa yang ada setiap 100 ms.
+/// Tiada nombor boleh hilang.
+async fn simpan_berkumpulan(mut rx: mpsc::Receiver<u32>) -> Vec<Vec<u32>> {
+    let mut simpanan = Vec::new();
+    let mut jam = interval(ms(100));
+    jam.tick().await; // detik pertama serta-merta
+    loop {
+        tokio::select! {
+            k = tiga(&mut rx) => {
+                let habis = k.len() < 3;
+                simpanan.push(k);
+                if habis {
+                    return simpanan;
+                }
+            }
+            _ = jam.tick() => {} // belum cukup tiga: cuba lagi
+        }
+    }
+}
+
+/// Proses kerja sehingga diminta berhenti. Kerja yang sudah diterima mesti siap.
+async fn pekerja(mut rx: mpsc::Receiver<u32>, henti: CancellationToken) -> u32 {
+    let mut siap = 0;
+    loop {
+        tokio::select! {
+            biased; // semak dari atas ke bawah, bukan rawak
+            _ = henti.cancelled() => return siap,
+            k = rx.recv() => match k {
+                Some(_) => {
+                    sleep(ms(10)).await;
+                    siap += 1;
+                }
+                None => return siap,
+            },
+        }
+    }
+}
+
+/// Hasil semua task yang berjaya, dan bilangan yang panik.
+async fn kutip(mut set: JoinSet<u32>) -> (Vec<u32>, u32) {
+    let mut hasil = Vec::new();
+    while let Some(Ok(n)) = set.join_next().await {
+        hasil.push(n);
+    }
+    (hasil, 0)
+}
+
+#[tokio::main(flavor = "current_thread", start_paused = true)]
+async fn main() {
+    let mut lulus = 0;
+    let mut semak = |nama: &str, ok: bool, nampak: String| {
+        lulus += ok as u32;
+        println!("[{}] {nama}: {nampak}", if ok { 'x' } else { ' ' });
+    };
+
+    let mula = Instant::now();
+    let h = semua_harga((1..=9).collect()).await;
+    let (masa, puncak) = (mula.elapsed().as_millis(), PUNCAK.load(Relaxed));
+    let tertib = h == (1..=9).map(|i| i * 100).collect::<Vec<_>>();
+    semak("harga", tertib && puncak <= 3 && masa <= 200, format!("{masa} ms, puncak {puncak}, tertib {tertib}"));
+
+    let log = Log::default();
+    for (n, lambat) in [(1, 20), (2, 300), (3, 20)] {
+        let _ = timeout(ms(100), bayar(log.clone(), n, lambat)).await;
+    }
+    let kira = |awal: &str| log.lock().unwrap().iter().filter(|s| s.starts_with(awal)).count();
+    let awal = kira("rekod"); // bayaran 2 belum siap
+    sleep(ms(1000)).await;
+    let (debit, rekod) = (kira("debit"), kira("rekod"));
+    semak("bayaran", debit == 3 && awal == 2 && rekod == 3, format!("{debit} debit, {awal} rekod, kemudian {rekod}"));
+
+    let (tx, rx) = mpsc::channel(8);
+    tokio::spawn(async move {
+        for i in 0..10 {
+            sleep(ms(50)).await;
+            let _ = tx.send(i).await;
+        }
+    });
+    let (mesej, denyut) = dengar(rx).await;
+    semak("denyut", mesej == 10 && denyut == 4, format!("{mesej} mesej, {denyut} denyut"));
+
+    let (tx, rx) = mpsc::channel(8);
+    tokio::spawn(async move {
+        for i in 1..=8 {
+            sleep(ms(if i <= 5 { 15 } else { 60 })).await;
+            let _ = tx.send(i).await;
+        }
+    });
+    let k = simpan_berkumpulan(rx).await;
+    semak("kumpulan", k == [vec![1, 2, 3], vec![4, 5], vec![6, 7], vec![8]], format!("{k:?}"));
+
+    let (tx, rx) = mpsc::channel(32);
+    let henti = CancellationToken::new();
+    let kerja = tokio::spawn(pekerja(rx, henti.clone()));
+    for i in 0..10 {
+        tx.send(i).await.unwrap();
+    }
+    sleep(ms(35)).await;
+    henti.cancel();
+    sleep(ms(500)).await;
+    let ditolak = tx.send(99).await.is_err();
+    drop(tx);
+    let siap = kerja.await.unwrap();
+    semak("tutup", siap == 10 && ditolak, format!("{siap}/10 siap, kerja baharu ditolak: {ditolak}"));
+
+    std::panic::set_hook(Box::new(|_| {})); // jangan cetak panik yang disengajakan
+    let mut set = JoinSet::new();
+    for i in 1..=5 {
+        set.spawn(async move {
+            sleep(ms(i as u64 * 10)).await;
+            assert!(i != 3, "task 3 rosak");
+            i
+        });
+    }
+    let (hasil, panik) = kutip(set).await;
+    semak("kutip", hasil == [1, 2, 4, 5] && panik == 1, format!("{hasil:?}, {panik} panik"));
+
+    println!("{lulus}/6 lulus");
+}
+```
+
+```text
+[ ] harga: 420 ms, puncak 1, tertib true
+[ ] bayaran: 3 debit, 2 rekod, kemudian 2
+[ ] denyut: 10 mesej, 0 denyut
+[ ] kumpulan: [[1, 2, 3], [8]]
+[ ] tutup: 4/10 siap, kerja baharu ditolak: true
+[ ] kutip: [1, 2], 0 panik
+0/6 lulus
+```
+
+Jam palsu menjadikan output ini sama setiap kali, dan seluruh program tamat serta-merta.
+
+## Tugasan
+
+Jangan ubah `main` atau `harga`.
+
+1. **`semua_harga`**: 9 permintaan dalam 200 ms atau kurang, tidak lebih 3 serentak, dan hasilnya mengikut susunan `id`.
+2. **`bayar`**: setiap debit mesti ada rekodnya akhirnya. Rekod tidak boleh ditulis sebelum pangkalan data menjawab.
+3. **`dengar`**: denyut setiap 120 ms, walaupun mesej tiba setiap 50 ms.
+4. **`simpan_berkumpulan`**: 4, 5, 6 dan 7 hilang. Ke mana?
+5. **`pekerja`**: apabila diminta berhenti, tolak kerja baharu, tetapi siapkan yang sudah ada dalam baris.
+6. **`kutip`**: satu task panik. Empat yang lain tidak bersalah.
+
+<details>
+<summary>💡 Petunjuk 1: <code>semua_harga</code></summary>
+
+`stream::iter(id).map(harga)`, kemudian `buffered` atau `buffer_unordered`? Yang mana mengekalkan susunan?
+</details>
+
+<details>
+<summary>💡 Petunjuk 2: <code>simpan_berkumpulan</code></summary>
+
+`tiga` menyimpan nombor dalam `Vec` **tempatannya**. Apabila jam berdetik, `select!` membuang `tiga`. Pindahkan `Vec` itu keluar, dan letakkan hanya `rx.recv()` di dalam `select!`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3: <code>pekerja</code></summary>
+
+`rx.close()` menutup pintu untuk penghantar, tetapi `recv()` masih memberi mesej yang sudah berada di dalam. `None` bermaksud barisan sudah kosong. Selepas `cancelled()` berlaku sekali, ia sentiasa sedia: tambah syarat `if !rx.is_closed()` pada cabang itu.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Tambah `use futures::stream::{self, StreamExt};` di atas, gantikan enam fungsi ini, dan padam `tiga`:
+
+```rust,ignore
+/// Harga setiap id, mengikut susunan `id`. Paling banyak 3 serentak.
+async fn semua_harga(id: Vec<u32>) -> Vec<u32> {
+    stream::iter(id).map(harga).buffered(3).collect().await
+}
+
+/// Setiap debit mesti ada rekodnya, walaupun pemanggil berhenti menunggu.
+async fn bayar(log: Log, n: u32, lambat: u64) {
+    let kerja = tokio::spawn(async move {
+        catat(&log, format!("debit {n}"));
+        sleep(ms(lambat)).await; // pangkalan data
+        catat(&log, format!("rekod {n}"));
+    });
+    kerja.await.expect("task bayaran panik"); // dibatalkan? task itu tetap berjalan
+}
+
+/// Terima semua mesej, dan berdenyut setiap 120 ms. Pulangkan (mesej, denyut).
+async fn dengar(mut rx: mpsc::Receiver<u32>) -> (u32, u32) {
+    let (mut mesej, mut denyut) = (0, 0);
+    let mut jam = interval(ms(120)); // di LUAR gelung
+    jam.tick().await; // detik pertama serta-merta
+    loop {
+        tokio::select! {
+            m = rx.recv() => match m {
+                Some(_) => mesej += 1,
+                None => return (mesej, denyut),
+            },
+            _ = jam.tick() => denyut += 1,
+        }
+    }
+}
+
+/// Simpan dalam kumpulan tiga, atau apa yang ada setiap 100 ms.
+/// Tiada nombor boleh hilang.
+async fn simpan_berkumpulan(mut rx: mpsc::Receiver<u32>) -> Vec<Vec<u32>> {
+    let mut simpanan = Vec::new();
+    let mut kumpulan = Vec::new(); // hidup di luar select!
+    let mut jam = interval(ms(100));
+    jam.tick().await; // detik pertama serta-merta
+    loop {
+        let habis = tokio::select! {
+            k = rx.recv() => match k {
+                Some(n) => {
+                    kumpulan.push(n);
+                    if kumpulan.len() < 3 {
+                        continue;
+                    }
+                    false
+                }
+                None => true,
+            },
+            _ = jam.tick() => false,
+        };
+        if !kumpulan.is_empty() {
+            simpanan.push(std::mem::take(&mut kumpulan));
+        }
+        if habis {
+            return simpanan;
+        }
+    }
+}
+
+/// Proses kerja sehingga diminta berhenti. Kerja yang sudah diterima mesti siap.
+async fn pekerja(mut rx: mpsc::Receiver<u32>, henti: CancellationToken) -> u32 {
+    let mut siap = 0;
+    loop {
+        tokio::select! {
+            biased; // semak dari atas ke bawah, bukan rawak
+            _ = henti.cancelled(), if !rx.is_closed() => rx.close(), // tutup pintu, habiskan baris
+            k = rx.recv() => match k {
+                Some(_) => {
+                    sleep(ms(10)).await;
+                    siap += 1;
+                }
+                None => return siap,
+            },
+        }
+    }
+}
+
+/// Hasil semua task yang berjaya, dan bilangan yang panik.
+async fn kutip(mut set: JoinSet<u32>) -> (Vec<u32>, u32) {
+    let (mut hasil, mut panik) = (Vec::new(), 0);
+    while let Some(r) = set.join_next().await {
+        match r {
+            Ok(n) => hasil.push(n),
+            Err(e) if e.is_panic() => panik += 1,
+            Err(_) => {} // dibatalkan
+        }
+    }
+    (hasil, panik)
+}
+```
+
+```text
+[x] harga: 180 ms, puncak 3, tertib true
+[x] bayaran: 3 debit, 2 rekod, kemudian 3
+[x] denyut: 10 mesej, 4 denyut
+[x] kumpulan: [[1, 2, 3], [4, 5], [6, 7], [8]]
+[x] tutup: 10/10 siap, kerja baharu ditolak: true
+[x] kutip: [1, 2, 4, 5], 1 panik
+6/6 lulus
+```
+</details>
+
+## Apa yang Anda Patut Perasan
+
+- **Kebanyakannya tidak akan kelihatan dalam ujian biasa.** Ia hanya muncul apabila ada yang lambat, sibuk, atau gagal.
+- **Dalam `pekerja`, `sleep` di dalam badan `=>` selamat.** Badan itu tidak lagi berlumba. Hanya future di sebelah **kiri** `=>` yang boleh dibuang.
+- **`bayar` memerlukan `log: Log`, bukan `&Log`.** `spawn` menuntut `'static`. Harga untuk hidup lebih lama daripada pemanggil ialah memiliki data sendiri.
+- **Tiada `Mutex` async di mana-mana.** `std::sync::Mutex` mencukupi, kerana ia dilepaskan sebelum setiap `.await`.
+- **Penyelesaian 2 masih boleh gagal jika proses mati.** Ujian ini tidak membuktikan sebaliknya.
+
+## 🏆 Cabaran
+
+1. Tukar `bayar` supaya task-nya didaftarkan dalam `TaskTracker`, dan tunggu tracker itu sebelum `main` tamat.
+2. Tambah had masa keseluruhan kepada `semua_harga`: pulangkan apa yang sempat siap dalam 100 ms, dan senarai `id` yang tidak sempat.
+3. Tulis `cuba_semula(n, || async { … })` yang menerima closure async, dengan jeda 100, 200, 400 ms. Uji dengan jam palsu. (Bandingkan dengan [Retry dengan Backoff](async.md#retry-dengan-backoff).)
+4. Tambah `sleep` pada `block_on` dalam Bab 1: satu thread yang tidur dan memanggil waker. Kemudian, jalankan **dua** future serentak dengannya.
+5. Tukar `flavor` makmal ini kepada `multi_thread`. Apa kata pengkompil atau Tokio tentang `start_paused`? Kenapa?
 
 ---
 
 # ✅ Semak Kefahaman
 
-**1.** Kenapa `poll` menerima `self: Pin<&mut Self>` dan bukan `&mut self`?
+**1. Ramal output.**
+
+```rust,ignore
+async fn a() { println!("a"); }
+
+let f = a();
+println!("b");
+f.await;
+drop(a());
+```
 
 <details><summary>Jawapan</summary>
 
-Future yang dijana `async` mungkin menyimpan reference ke dalam dirinya sendiri merentas
-`.await`. `Pin` menjamin future itu tidak dipindah selepas mula di-poll, jadi reference
-dalaman kekal sah.
+`b`, kemudian `a`. Future yang kedua dibuang tanpa pernah ditanya, jadi ia tidak mencetak apa-apa.
 </details>
 
-**2.** `tokio::join!(a, b)` atau `tokio::spawn(a); tokio::spawn(b)`: yang mana boleh
-menggunakan dua teras CPU serentak?
+**2. Pilihan berganda.** Pelanggan menutup pelayar di tengah permintaan. Apa yang masih berjalan?
+
+- A) baris selepas `.await` dalam handler  B) `Drop` bagi pemboleh ubah tempatan  C) task yang sudah di-`spawn`  D) B dan C
 
 <details><summary>Jawapan</summary>
 
-`spawn` (pada runtime multi-thread). `join!` menjalankan kedua-duanya dalam task yang
-sama: serentak, tetapi tidak selari.
+**D.**
 </details>
 
-**3.** Anda drop `JoinHandle` tanpa `.await`. Adakah task itu dibatalkan?
+**3. Cari bug.**
+
+```rust,ignore
+loop {
+    tokio::select! {
+        _ = soket.read_exact(&mut kepala) => proses(&kepala),
+        _ = jam.tick() => hantar_ping().await,
+    }
+}
+```
 
 <details><summary>Jawapan</summary>
 
-Tidak. Task Tokio terus berjalan sehingga siap; hanya hasilnya yang hilang. Untuk
-membatalkan, guna `JoinHandle::abort()`, `JoinSet` (abort semua bila di-drop) atau
-`CancellationToken`.
+`read_exact` tidak *cancellation safe*. Jika jam berdetik selepas separuh kepala dibaca, separuh itu hilang, dan bacaan seterusnya bermula di tengah mesej. Baca dengan `read_buf` ke dalam buffer di luar gelung, atau beri pembacaan itu task sendiri.
 </details>
+
+**4. Terangkan.** Kenapa `drop` pada `JoinHandle` tidak membatalkan task, tetapi `drop` pada future membatalkannya?
+
+<details><summary>Jawapan</summary>
+
+Future yang belum di-`spawn` dimiliki oleh anda; membuangnya membuang state machine itu. Selepas `spawn`, runtime ialah pemiliknya. `JoinHandle` hanyalah resit untuk menunggu hasilnya. `h.abort()` memintanya dibatalkan.
+</details>
+
+**5. Betulkan.** `let hash = argon2_hash(&kata_laluan);` di dalam handler axum mengambil 100 ms.
+
+<details><summary>Jawapan</summary>
+
+`tokio::task::spawn_blocking(move || argon2_hash(&kata_laluan)).await`. Itu kerja CPU: ia menahan satu worker selama 100 ms, dan beberapa log masuk serentak boleh membekukan pelayan.
+</details>
+
+**6. Senario.** Pelayan kadang-kadang berhenti menjawab selama beberapa saat, kemudian pulih. CPU rendah. Tiada ralat. Di mana anda mula?
+
+<details><summary>Jawapan</summary>
+
+Cari kod yang block: pustaka sync, `std::fs`, `thread::sleep`, atau `std::sync::Mutex` yang ditunggu oleh semua worker. CPU yang rendah bermaksud thread itu **menunggu**, bukan bekerja. `tokio-console` menunjukkan task yang lama tidak memberi laluan.
+</details>
+
+---
 
 # 📌 Intipati
 
-- Future ialah state machine yang di-`poll` oleh executor; `Pending` + waker = "panggil
-  saya semula bila sedia".
-- Future yang dijana `async` mungkin merujuk diri sendiri, sebab itu ia perlu di-**pin**
-  sebelum di-poll melalui `&mut`. `pin!` untuk stack, `Box::pin` untuk simpan/pulang.
-- Kod yang **block** (I/O std, `thread::sleep`, kerja CPU) menghentikan thread executor:
-  `spawn_blocking`, versi async, atau Rayon.
-- Task yang di-spawn mesti `'static + Send`; `JoinSet` untuk mengurus banyak task.
-- Future yang di-drop dibatalkan di titik `.await` terakhirnya: reka kod supaya
-  pembatalan di mana-mana `.await` selamat.
+- Future ialah nilai. Ia tidak berjalan sehingga ditanya, dan ia hilang apabila dibuang.
+- Setiap `.await` ialah tempat fungsi anda boleh berhenti selama-lamanya. Susun kod supaya itu selamat.
+- Kerja yang mesti siap: satu transaksi. Jika tidak boleh, `spawn`, dan idempotency key.
+- `select!` dalam gelung: keadaan dan jam di **luar**, operasi *cancellation safe* di dalam.
+- Kod tanpa `.await` menahan thread. `spawn_blocking` memindahkannya, tetapi tidak boleh membatalkannya.
+- `join!` ialah serentak, bukan selari.
+- Channel berhad memberi *backpressure* percuma.
+- Tutup dengan teratur: isyarat, pintu, baris, had masa.
+- Uji laluan yang dipotong. Jam palsu menjadikannya murah.
 
 # 🔗 Sambung Pengetahuan
 
-| Bab | Kaitan |
+| Bab | Bila |
 |---|---|
-| [Async/Await Asas](async.md) | Sintaks, alat harian, makmal dan ralat biasa |
-| [Smart Pointers](smart_pointers.md) | `Box`, `Arc` yang digunakan bersama `Pin` dan task |
-| [Data Race Detection › Send & Sync](data_race_detection.md#bab-1-garanti-compiler--send--sync-) | Asas `Send`/`Sync` untuk task |
-| [Unit Testing › Async Tests](unit_testing.md#bahagian-6-async-tests-) | `#[tokio::test]` |
-| [Audit Trail & Logging](audit_trail_logging.md) | `tracing` dan `#[instrument]` dalam kod async |
-| [Axum Guide](axum_guide.md) | Graceful shutdown dan state dalam pelayan HTTP |
+| [File Operations](file_operations.md) | **Seterusnya:** fail, dan bila `tokio::fs` berbaloi |
+| [Async/Await Asas](async.md) | sintaks, channel, Mutex, Semaphore |
+| [Axum Guide](axum_guide.md) | handler, state dan had masa dalam pelayan |
+| [Deployment](deployment.md#graceful-shutdown) | shutdown di bawah systemd dan Windows |
+| [Network Programming](network_programming.md) | had masa dan cuba semula |
+| [Audit Trail & Logging](audit_trail_logging.md) | `tracing` dan `#[instrument]` |
+| [Multithreading](multithreading.md) | apabila kerjanya CPU, bukan I/O |
 
 ---
 
-# 📋 Rujukan Pantas
+# 📋 Rujukan Pantas: Async Lanjutan
 
-### Pilih Synchronization Primitive
+| Saya mahu… | Guna |
+|---|---|
+| beberapa I/O serentak, dan tunggu semua | `join!`, `join_all` |
+| senarai panjang, paling banyak `n` serentak | `stream::iter(v).map(f).buffered(n)` |
+| hasil sebaik sahaja siap | `buffer_unordered(n)`, `JoinSet` |
+| CPU pada teras lain | `spawn_blocking`, Rayon |
+| kerja yang terus hidup tanpa pemanggil | `tokio::spawn` |
+| kerja yang mati bersama pemanggil | `JoinSet`, atau tanpa `spawn` |
+| had masa | `timeout(d, f)` |
+| had masa untuk seluruh gelung | `let mut had = pin!(sleep(d));` dan `&mut had` |
+| kerja berkala | `interval(d)` di luar gelung |
+| memberitahu semua task supaya berhenti | `CancellationToken` |
+| menunggu semua task selesai | `TaskTracker` |
+| `dyn` dengan method async | `BoxFuture`, `async-trait` |
 
-```
-Bila data hanya perlu dibaca → Arc<T>
-Bila data perlu ditulis, async context → Arc<tokio::sync::Mutex<T>>
-Bila data perlu ditulis, sync context → Arc<std::sync::Mutex<T>>
-Bila banyak reader, sikit writer → Arc<tokio::sync::RwLock<T>>
-Hantar nilai satu kali → oneshot::channel
-Hantar banyak nilai (1 producer) → mpsc::channel
-Hantar banyak nilai (N producer) → mpsc::channel + tx.clone()
-Broadcast ke semua → broadcast::channel
-Nilai terkini sahaja → watch::channel
-```
-
-### Cargo.toml untuk Async Rust
+| Tindakan | Future / task itu |
+|---|---|
+| `drop(future)` | dibuang serta-merta |
+| `timeout` tamat, kalah dalam `select!` | dibuang |
+| `drop(JoinHandle)` | terus berjalan |
+| `handle.abort()`, `drop(JoinSet)` | dibatalkan di `.await` seterusnya |
+| `spawn_blocking` yang sudah bermula | tidak boleh dihentikan |
+| runtime ditutup | task async dibuang; kerja blocking ditunggu |
 
 ```toml
 [dependencies]
-tokio        = { version = "1", features = ["full"] }
-tokio-stream = "0.1"
-tokio-util   = "0.7"
-futures      = "0.3"
-async-trait  = "0.1"
-tracing      = "0.1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+futures = "0.3"
 
 [dev-dependencies]
-tokio        = { version = "1", features = ["full", "test-util"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["full", "test-util"] }
 ```
 
 ---
 
-*Async Rust: kompleks di permukaan, kukuh di dalam.*
-*Faham model mental — selebihnya adalah detail.* 🦀
+*Kod biasa bertanya "apa yang berlaku seterusnya?" Kod async bertanya "bagaimana jika tiada seterusnya?"* 🦀

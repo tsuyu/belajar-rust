@@ -21,7 +21,7 @@
 
 > 🧭 **Pasangan bab:** apa yang berlaku *di bawah tabir* (trait `Future`, polling, waker,
 > state machine, `Pin`, executor), perangkap blocking, `JoinSet`, Stream, cancellation,
-> testing dan amalan production ada dalam [Async Rust Lanjutan](async_rust_guide.md).
+> penutupan yang teratur dan testing ada dalam [Async Rust Lanjutan](async_rust_guide.md).
 > Belum biasa dengan thread? Baca [Multithreading](multithreading.md) dulu.
 
 ---
@@ -57,7 +57,7 @@ mengumpul hasilnya. Makmal di hujung bab ialah sistem pesanan ini.
    pada teras CPU berbeza pada saat yang sama. Async memberi serentak; thread memberi
    selari.
 3. Seluruh thread executor tersekat, jadi task lain pada thread itu turut terhenti. Lihat
-   [Cari bug](#-semak-kefahaman) dan [Async Rust Lanjutan › Blocking](async_rust_guide.md#6-blocking-pitfalls-dan-performance-traps).
+   [Cari bug](#-semak-kefahaman) dan [Async Rust Lanjutan › Blocking](async_rust_guide.md#bab-4-blocking-pitfalls-).
 </details>
 
 ---
@@ -1377,8 +1377,8 @@ cara future di-poll dan di-drop:
 
 | Topik | Ringkasan | Penerangan penuh |
 |---|---|---|
-| **Cancellation** | Future yang di-drop berhenti di titik `.await` terakhirnya. `select!` dan `timeout` membatalkan cabang yang kalah dengan cara ini. Untuk membatalkan task secara eksplisit, guna `CancellationToken` (crate `tokio-util`) | [Cancellation dan Graceful Shutdown](async_rust_guide.md#9-cancellation-dan-graceful-shutdown) |
-| **Stream** | "Iterator async": banyak nilai dari masa ke masa (`while let Some(x) = s.next().await`) | [Streams dan Async Data Flow](async_rust_guide.md#8-streams-dan-async-data-flow) |
+| **Cancellation** | Future yang di-drop berhenti di titik `.await` terakhirnya. `select!` dan `timeout` membatalkan cabang yang kalah dengan cara ini. Untuk membatalkan task secara eksplisit, guna `CancellationToken` (crate `tokio-util`) | [Cancellation dan Graceful Shutdown](async_rust_guide.md#bab-7-cancellation--dibatalkan-di-mana-mana-await-) |
+| **Stream** | "Iterator async": banyak nilai dari masa ke masa (`while let Some(x) = s.next().await`) | [Streams dan Async Data Flow](async_rust_guide.md#bab-6-streams-dan-async-data-flow-) |
 
 ---
 
@@ -1400,7 +1400,7 @@ cara future di-poll dan di-drop:
   executor: pindahkan ke `spawn_blocking` atau Rayon.
 
 Penerangan penuh (trait `Future`, waker, state machine, `Pin`, executor):
-[Async Rust Lanjutan › Futures Explained](async_rust_guide.md#2-futures-explained-clearly).
+[Async Rust Lanjutan › Futures Explained](async_rust_guide.md#bab-1-futures-dari-dalam-).
 
 ---
 

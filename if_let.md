@@ -915,7 +915,7 @@ id 0: tiada data
 ```
 
 Amaran di atas lebih penting dalam async: guard yang masih hidup merentasi `.await` menahan task lain
-([Async Guide](async_rust_guide.md)).
+([Async/Await Asas › Mutex](async.md#bab-6-mutex--shared-state-)).
 
 ## 🧠 Brain Teaser #5 (Advanced)
 
