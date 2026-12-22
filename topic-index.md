@@ -81,8 +81,14 @@ menerangkan semula dari awal.
 | ID besar dalam JSON (2⁵³) | [Nombor Besar & Overflow › BAB 4: Nombor yang Keluar dari Rust](large_numbers.md#bab-4-nombor-yang-keluar-dari-rust-) | [Serde (JSON/TOML)](serde.md) |
 | `BigUint` (tiada had) | [Nombor Besar & Overflow › BAB 7: BigUint: Tiada Had](large_numbers.md#bab-7-biguint-tiada-had-) | — |
 | Ketepatan float | [Nombor Besar & Overflow › BAB 5: Float: Hampir, Bukan Tepat](large_numbers.md#bab-5-float-hampir-bukan-tepat-) | [Currency Handling](currency_handling_rust.md) |
-| Kenapa tiada null | [Null vs Rust](null_vs_rust.md) | — |
-| `Option<T>` & method-methodnya | [Option & Result › A4: Method-method Option Penting](option_result.md#a4-method-method-option-penting) | [Null vs Rust › BAB 27: Option<T>  Rujukan ke Bab Canonical](null_vs_rust.md#bab-27-optiont--rujukan-ke-bab-canonical-) |
+| Kenapa tiada null | [Null vs Rust › BAB 1: Satu Null, Banyak Maksud](null_vs_rust.md#bab-1-satu-null-banyak-maksud-) | — |
+| `??`, `?:`, `?->`, `isset` dalam Rust | [Null vs Rust › BAB 3: Terjemah ??, ?:, ?-> dan isset](null_vs_rust.md#bab-3-terjemah-----dan-isset-) | [Cheat Sheet (PHP → Rust)](cheat-sheet.md) |
+| `None` dalam bandingan, susunan dan purata | [Null vs Rust › BAB 4: None dalam Bandingan dan Kiraan](null_vs_rust.md#bab-4-none-dalam-bandingan-dan-kiraan-) | — |
+| Semak di sempadan (`Option` di luar, `T` di dalam) | [Null vs Rust › BAB 5: Semak Sekali, di Sempadan](null_vs_rust.md#bab-5-semak-sekali-di-sempadan-) | — |
+| Medan tiada lawan `null` dalam JSON (PATCH) | [Null vs Rust › JSON: Tiada, atau null?](null_vs_rust.md#json-tiada-atau-null) | [Serde (JSON/TOML)](serde.md) |
+| `NULL` dalam SQL | [Null vs Rust › SQL: NULL Bukan Nilai](null_vs_rust.md#sql-null-bukan-nilai) | [CRUD](crud.md) |
+| Anti-pattern `Option` | [Null vs Rust › BAB 8: Anti-pattern](null_vs_rust.md#bab-8-anti-pattern-) | — |
+| `Option<T>` & method-methodnya | [Option & Result › A4: Method-method Option Penting](option_result.md#a4-method-method-option-penting) | — |
 | Saiz `Option<&T>` & `#[must_use]` | [Option & Result › Di Bawah Tabir](option_result.md#-di-bawah-tabir) | — |
 | `Result<T, E>` | [Option & Result › Option & Result dalam Rust  Nota Lengkap & Dikembangkan](option_result.md#-option--result-dalam-rust--nota-lengkap--dikembangkan) | — |
 | Operator `?` | [Option & Result › B4: Operator ?  Cara Idiomatik](option_result.md#b4-operator---cara-idiomatik) | [Error Handling › From Trait untuk Error Conversion](error_handling.md#from-trait-untuk-error-conversion), [Option & Result › Ralat 5: E0277  ? tidak dapat menukar jenis ralat](option_result.md#ralat-5-e0277---tidak-dapat-menukar-jenis-ralat) |

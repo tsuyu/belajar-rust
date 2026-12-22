@@ -59,7 +59,7 @@ aplikasi web production:
 | Stok Kedai (satu kebenaran) | [Collections: Peta Besar › Makmal: Stok Kedai](collection.md#-makmal-stok-kedai) | `BTreeMap`, `BTreeSet` sebagai indeks, dua collection yang selaras |
 | Giliran Resit | [Queue › Makmal: Giliran Resit](queue_operations.md#-makmal-giliran-resit) | `VecDeque`, had, cuba semula, kerja mati |
 | Kuota Storan | [Nombor Besar & Overflow › Makmal: Kuota Storan](large_numbers.md#-makmal-kuota-storan) | `checked`, `saturating`, `wrapping`, `try_fold` |
-| PHP vs Rust: null | [Null vs Rust › BAB 10: Mini Project  PHP vs Rust](null_vs_rust.md#bab-10-mini-project--php-vs-rust-) | Option |
+| Kad Ahli | [Null vs Rust › Makmal: Kad Ahli](null_vs_rust.md#-makmal-kad-ahli) | `Option`, `is_some_and`, `filter_map`, `Result<Option<T>, E>` |
 | Sistem Markah (Option & Result) | [Option & Result › Makmal: Sistem Markah Pelajar](option_result.md#-makmal-sistem-markah-pelajar) | Option, Result, `?`, `ok_or_else` |
 | File Config Reader | [Error Handling › Makmal: Mini Project  File Config Reader](error_handling.md#-makmal-mini-project--file-config-reader) | jenis ralat, `thiserror`, `?` |
 | Rak Inventori Generik | [Generics › Makmal: Rak Inventori Generik](generics.md#-makmal-rak-inventori-generik) | generic, trait bound, `impl Trait`, method bersyarat |
