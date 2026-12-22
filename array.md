@@ -700,7 +700,7 @@ Perhatikan: dengan `[i32; 2]`, baris yang sama **compile**, dan menyalin. Ralat 
 |---|---|
 | …`let a = std::array::from_fn(\|i\| i * i);` tanpa jenis? | `E0284`: berapa panjang? Tulis `let a: [usize; 6] = …`. |
 | …saya mahu `push` ke dalam array? | Tiada. Guna `Vec`, atau `Vec::with_capacity(n)` jika hadnya diketahui. |
-| …saya mahu yang terkini sahaja, contohnya 10 bacaan? | `VecDeque` dengan `pop_front`: [Queue Operations](queue_operations.md). |
+| …saya mahu yang terkini sahaja, contohnya 10 bacaan? | `VecDeque` dengan `pop_front`: [Queue › Tetingkap Bergerak](queue_operations.md#bab-4-tetingkap-bergerak-). |
 | …saya bandingkan `[1, 2]` dengan `[1, 2, 3]` guna `==`? | Tidak compile: jenis berbeza. Bandingkan sebagai slice: `a[..] == b[..]`. |
 | …indexnya datang daripada pengguna? | `a.get(i)`; untuk grid, `g.get(b)?.get(l)`. |
 | …jadual saya beratus baris dan dicari mengikut kunci? | [HashMap](hashmap.md), atau array yang tersusun dengan `binary_search`. |

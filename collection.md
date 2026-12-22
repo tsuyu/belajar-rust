@@ -710,7 +710,7 @@ help: consider giving `unik` an explicit type
 | …`HashMap` terasa perlahan? | Ukur dahulu, dalam release. Kemudian lihat [HashMap › Performance](hashmap.md). |
 | …data saya hanya 20 item? | `Vec` dan satu gelung. Betul-betul. |
 | …beberapa thread menggunakannya serentak? | Semua collection di sini memerlukan `Mutex` atau `RwLock`: [Multithreading](multithreading.md). |
-| …saya perlu cache dengan had saiz (LRU)? | Guna crate `lru`. Membinanya dengan `HashMap` + `LinkedList` tidak berkesan tanpa cursor. |
+| …saya perlu cache dengan had saiz (LRU)? | Guna crate `lru`. Membinanya dengan `HashMap` + `LinkedList` tidak berkesan tanpa cursor; [makmal Linked List](linkedlists.md#-makmal-cache-lru) membinanya dengan `HashMap` + `Vec`. |
 
 ---
 

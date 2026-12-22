@@ -62,12 +62,20 @@ menerangkan semula dari awal.
 | `HashSet` & operasi set | [HashSet › BAB 2: Operasi Set](hashsets.md#bab-2-operasi-set-) | [Collections: Peta Besar › BAB 5: Set: Ada, atau Tiada?](collection.md#bab-5-set-ada-atau-tiada-) |
 | Semak izin: mana-mana atau semua | [HashSet › BAB 3: Mana-mana, atau Semua?](hashsets.md#bab-3-mana-mana-atau-semua-) | [Web Security › Role-Based Access Control](web_security.md#role-based-access-control) |
 | `BTreeMap` / `BTreeSet` | [Collections: Peta Besar › BAB 4: BTreeMap: Peta yang Tersusun](collection.md#bab-4-btreemap-peta-yang-tersusun-) | — |
-| `VecDeque` & queue | [Queue](queue_operations.md) | [Collections: Peta Besar › BAB 2: Senarai: Vec dan VecDeque](collection.md#bab-2-senarai-vec-dan-vecdeque-) |
-| `BinaryHeap` & priority queue | [BinaryHeap › BAB 1: Yang di Atas Sahaja](binaryheap.md#bab-1-yang-di-atas-sahaja-) | [Queue › BAHAGIAN 5: BinaryHeap  Priority Queue](queue_operations.md#bahagian-5-binaryheap--priority-queue-) |
+| `VecDeque` & queue | [Queue › BAB 1: Dua Hujung](queue_operations.md#bab-1-dua-hujung-) | [Collections: Peta Besar › BAB 2: Senarai: Vec dan VecDeque](collection.md#bab-2-senarai-vec-dan-vecdeque-) |
+| Giliran berhad (backpressure) | [Queue › BAB 3: Apabila Penuh](queue_operations.md#bab-3-apabila-penuh-) | [Async Rust Lanjutan › Had Keserentakan dan Backpressure](async_rust_guide.md#had-keserentakan-dan-backpressure) |
+| N yang terkini, tetingkap bergerak | [Queue › BAB 4: Tetingkap Bergerak](queue_operations.md#bab-4-tetingkap-bergerak-) | — |
+| BFS (langkah paling sedikit) | [Queue › BAB 5: BFS: Laluan Paling Sedikit Langkah](queue_operations.md#bab-5-bfs-laluan-paling-sedikit-langkah-) | [BinaryHeap › BAB 6: Laluan Terpendek](binaryheap.md#bab-6-laluan-terpendek-) |
+| Cuba semula, *dead letter* | [Queue › BAB 7: Kerja yang Gagal](queue_operations.md#bab-7-kerja-yang-gagal-) | [Async/Await Asas › Retry dengan Backoff](async.md#retry-dengan-backoff) |
+| `BinaryHeap` & priority queue | [BinaryHeap › BAB 1: Yang di Atas Sahaja](binaryheap.md#bab-1-yang-di-atas-sahaja-) | — |
 | Keutamaan sendiri: `Ord`, `Reverse`, seri | [BinaryHeap › BAB 3: Keutamaan Anda Sendiri](binaryheap.md#bab-3-keutamaan-anda-sendiri-) | [Derive](derive_guide.md) |
 | Top-K (sepuluh terbaik) | [BinaryHeap › BAB 5: Sepuluh Terbaik daripada Sejuta](binaryheap.md#bab-5-sepuluh-terbaik-daripada-sejuta-) | — |
 | Laluan terpendek (Dijkstra) | [BinaryHeap › BAB 6: Laluan Terpendek](binaryheap.md#bab-6-laluan-terpendek-) | — |
-| Linked list | [Linked List](linkedlists.md) | — |
+| Linked list: `Option<Box<Nod>>`, `take()` | [Linked List › BAB 1: Satu Nod, Satu Pemilik](linkedlists.md#bab-1-satu-nod-satu-pemilik-) | [Smart Pointers](smart_pointers.md) |
+| Stack habis semasa `Drop` | [Linked List › BAB 3: Buang dengan Gelung](linkedlists.md#bab-3-buang-dengan-gelung-) | — |
+| Nod dalam `Vec` (pautan index) | [Linked List › Vec dan Index](linkedlists.md#vec-dan-index) | — |
+| `LinkedList` atau `VecDeque`? | [Linked List › BAB 6: Bila Ia Berbaloi](linkedlists.md#bab-6-bila-ia-berbaloi-) | [Collections: Peta Besar › BAB 7: Kos: Teori dan Ukuran](collection.md#bab-7-kos-teori-dan-ukuran-) |
+| Cache LRU | [Linked List › Makmal: Cache LRU](linkedlists.md#-makmal-cache-lru) | — |
 | Integer overflow (checked/saturating/wrapping) | [Nombor Besar & Overflow › BAHAGIAN 2: Integer Overflow  Apa Berlaku?](large_numbers.md#bahagian-2-integer-overflow--apa-berlaku-) | [Asas Bahasa › Overflow: Bila Nombor Melebihi Had](asas_bahasa.md#overflow-bila-nombor-melebihi-had) |
 | Ketepatan float | [Nombor Besar & Overflow › BAHAGIAN 8: Float Precision Issues](large_numbers.md#bahagian-8-float-precision-issues-) | [Currency Handling](currency_handling_rust.md) |
 | Kenapa tiada null | [Null vs Rust](null_vs_rust.md) | — |
@@ -121,7 +129,7 @@ menerangkan semula dari awal.
 | FFI (panggil C) | [Unsafe Rust › BAB 6: FFI  Foreign Function Interface](unsafe_rust.md#bab-6-ffi--foreign-function-interface-) | — |
 | Thread, `spawn`, `join` | [Multithreading](multithreading.md) | — |
 | `Arc<Mutex<T>>` & `RwLock` | [Multithreading › BAB 5: Mutex  Thread-Safe Mutability](multithreading.md#bab-5-mutex--thread-safe-mutability-) | [Interior Mutability › BAB 5: Mutex<T>  Thread-safe Mutability](interior_mutability.md#bab-5-mutext--thread-safe-mutability-) |
-| Channel (`std::sync::mpsc`) | [Multithreading › BAB 7: Channels  Komunikasi Antara Thread](multithreading.md#bab-7-channels--komunikasi-antara-thread-) | [Queue › BAHAGIAN 3: mpsc Channel  Thread-safe Queue](queue_operations.md#bahagian-3-mpsc-channel--thread-safe-queue-) |
+| Channel (`std::sync::mpsc`) | [Multithreading › BAB 7: Channels  Komunikasi Antara Thread](multithreading.md#bab-7-channels--komunikasi-antara-thread-) | [Queue › BAB 6: Antara Thread](queue_operations.md#bab-6-antara-thread-) |
 | Rayon (data parallelism) | [Multithreading › BAB 9: Thread Pool & Rayon](multithreading.md#bab-9-thread-pool--rayon-) | — |
 | `Send` & `Sync` | [Data Race Detection › BAB 1: Garanti Compiler  Send & Sync](data_race_detection.md#bab-1-garanti-compiler--send--sync-) | [Trait System › BAB 7: Auto Traits  Send & Sync](trait_system.md#bab-7-auto-traits--send--sync-) |
 | Atomic & memory ordering | [Atomic & Cache › A3: Memory Ordering  Yang Paling Mengelirukan](atomic_cache.md#a3-memory-ordering--yang-paling-mengelirukan-) | — |

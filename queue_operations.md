@@ -1,1351 +1,1126 @@
-# 🗂️ Queue Operations dalam Rust — Panduan Lengkap
+# 🚶 Queue: Giliran yang Tahu Berkata Tidak
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
+> 🧭 **Tahap 2 · Pertengahan** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Vector](vector.md)
 >
 > 🎯 **Anda akan boleh:**
-> - guna `VecDeque`, channel dan `BinaryHeap` sebagai queue
-> - bina worker pool dan rate limiter mudah
+> - guna `VecDeque` sebagai giliran, dan faham kenapa ia tiada `sort` atau slice
+> - pilih had, dan apa yang dibuat apabila giliran penuh: tolak, buang, atau tunggu
+> - simpan N yang terkini, dan hadkan kadar dengan tetingkap bergerak
+> - cari laluan dengan langkah paling sedikit (BFS)
+> - hantar kerja antara thread dengan `sync_channel`, dan tamatkannya dengan betul
+> - cuba semula kerja yang gagal tanpa menahan yang lain, dan tanpa kehilangannya
+> - baca dan betulkan 5 ralat giliran yang biasa
 >
-> ➡️ **Seterusnya:** [Nombor Besar & Overflow](large_numbers.md) · 🔗 **Berkaitan:** [Multithreading](multithreading.md), [Async/Await Asas](async.md)
+> ➡️ **Seterusnya:** [Nombor Besar & Overflow](large_numbers.md) · 🔗 **Berkaitan:** [BinaryHeap](binaryheap.md), [Multithreading](multithreading.md), [Async/Await Asas](async.md), [Redis Integration](redis_integration.md)
 <!-- meta:end -->
 
-> VecDeque, mpsc channels, BinaryHeap, dan real-world job queues.
-> Dari FIFO asas hingga priority queue dan async work queues.
-> Gaya Head First — visual, hands-on, ada Brain Teaser!
+> Bab ini rumah **canonical** bagi giliran: `VecDeque<T>`, had dan apa yang dibuat apabila penuh, tetingkap bergerak, BFS, serta cuba semula dan kerja mati.
+> Yang paling **penting** dahulu → [BinaryHeap](binaryheap.md). Channel dan kumpulan pekerja secara mendalam → [Multithreading](multithreading.md). Channel Tokio → [Async](async.md).
+>
+> Semua output daripada rustc 1.100.1, edition 2024, Windows. Laluan fail dalam mesej ralat dibuang, dan beberapa mesej hanya menunjukkan baris yang penting.
 
 ---
 
-## Kenapa Queue?
+## 🎬 Senario: Sistem yang Tidak Pernah Berkata Tidak
 
+Kedai dalam talian. Tiga pesanan masuk setiap minit, dan dapur menyiapkan dua. Selebihnya beratur:
+
+```rust
+use std::collections::VecDeque;
+
+fn main() {
+    let mut giliran = VecDeque::new();
+    for minit in 1..=600 {
+        for _ in 0..3 {
+            giliran.push_back(minit); // simpan minit ia masuk
+        }
+        let mut lama = 0;
+        for _ in 0..2 {
+            if let Some(masuk) = giliran.pop_front() {
+                lama = minit - masuk;
+            }
+        }
+        if minit % 200 == 0 {
+            println!("minit {minit}: {} menunggu, yang baru siap menunggu {lama} minit", giliran.len());
+        }
+    }
+}
 ```
-Queue = barisan giliran
-  FIFO: First In, First Out
 
-Guna kes:
-  ✔ Task scheduling — proses kerja mengikut urutan
-  ✔ Message passing — komunikasi antara thread
-  ✔ Rate limiting — kawal kadar pemprosesan
-  ✔ BFS (Breadth-First Search) — algoritma graf
-  ✔ Print spooling — hantar tugas ke printer
-  ✔ Event driven system — process events secara beratur
-
-Jenis Queue dalam Rust:
-  VecDeque<T>           → FIFO standard (single-thread)
-  mpsc::channel         → Multi-producer, single-consumer
-  sync::channel         → Bounded mpsc
-  crossbeam-channel     → Flexible multi-producer, multi-consumer
-  BinaryHeap<T>         → Priority queue (max-heap)
-  tokio::mpsc           → Async queue
+```text
+minit 200: 200 menunggu, yang baru siap menunggu 66 minit
+minit 400: 400 menunggu, yang baru siap menunggu 133 minit
+minit 600: 600 menunggu, yang baru siap menunggu 200 minit
 ```
+
+Tiada panic. Tiada ralat. Dapur bekerja tanpa henti, dan setiap pesanan akhirnya siap. Tetapi pesanan yang siap pada minit 400 sudah menunggu lebih dua jam, dan setiap pesanan selepasnya menunggu lebih lama lagi.
+
+Giliran itu tidak menyelesaikan masalah. Ia **menyembunyikannya**. Apabila kerja masuk lebih laju daripada kerja keluar, giliran yang lebih besar hanya bermaksud berita buruk yang lebih lambat. Bab ini tentang giliran yang tahu bila untuk berkata tidak.
+
+## 🤔 Fikir Dulu
+
+1. `VecDeque::with_capacity(10)`. Apa berlaku apabila item ke-11 masuk?
+2. Satu kerja gagal. Anda letak semula di **depan** supaya ia dicuba segera. Apa yang mungkin berlaku kepada kerja lain?
+3. Pekerja mengambil kerja, kemudian program mati. Di mana kerja itu sekarang?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. Ia masuk. [Bab 3](#bab-3-apabila-penuh-).
+2. Tiada apa-apa, selama-lamanya. [Bab 7](#bab-7-kerja-yang-gagal-).
+3. Bergantung pada sama ada sesiapa mencatatnya. [Makmal](#-makmal-giliran-resit).
+</details>
+
+## 🗺️ Visual: Masuk Belakang, Keluar Depan
+
+```text
+              pop_front                         push_back
+   layan  ◀──  [ Ali ][ Mei ][ Raj ][ Siti ]  ◀──  Zara
+               depan                belakang
+
+   3 masuk seminit, 2 keluar seminit  →  +1 seminit, setiap minit
+```
+
+## 🧾 Analogi: Gerai Nasi Lemak
+
+Gerai yang baik menggantung papan "habis" apabila barisannya sudah sepanjang yang mampu dilayan. Pelanggan yang ditolak pada pukul 8 boleh pergi ke tempat lain. Pelanggan yang beratur sehingga pukul 10 dan **kemudian** diberitahu habis, tidak akan datang lagi.
 
 ---
 
 ## Peta Pembelajaran
 
-```
-Bahagian 1  → VecDeque — Queue Asas
-Bahagian 2  → Operasi Queue Lengkap
-Bahagian 3  → mpsc Channel — Thread-safe Queue
-Bahagian 4  → Bounded Channel
-Bahagian 5  → BinaryHeap — Priority Queue
-Bahagian 6  → Circular Buffer
-Bahagian 7  → Async Queue dengan Tokio
-Bahagian 8  → Worker Pool Pattern
-Bahagian 9  → Real-world: Rate Limiter Queue
-Bahagian 10 → Mini Project: KADA Job Queue
+```text
+Bab 1  → VecDeque: dua hujung
+Bab 2  → Bulatan di dalam Vec
+Bab 3  → Apabila penuh (jawapan Senario)
+Bab 4  → Tetingkap bergerak
+Bab 5  → BFS: laluan paling sedikit langkah
+Bab 6  → Antara thread
+Bab 7  → Kerja yang gagal
+🧪     → Dari Salah ke Betul: 5 Ralat
+🏗️     → Makmal: Giliran Resit
 ```
 
 ---
 
-# BAHAGIAN 1: VecDeque — Queue Asas 📋
-
-## Setup & Konsep
+# BAB 1: Dua Hujung ↔️
 
 ```rust
 use std::collections::VecDeque;
 
 fn main() {
-    // VecDeque = "Vector Double-Ended Queue"
-    // Boleh tambah/buang dari KEDUA-DUA hujung dengan cekap
-    // Dalaman: ring buffer yang boleh berkembang
+    let mut q = VecDeque::from(["Ali", "Mei", "Raj"]);
+    q.push_back("Siti");
 
-    // ── Buat VecDeque ─────────────────────────────────────────
-    let mut barisan: VecDeque<String> = VecDeque::new();
+    println!("{:?} {:?}", q.front(), q.back()); // lihat, tanpa mengambil
+    println!("{:?}", q.pop_front()); // siapa dahulu dia dapat
 
-    // Dengan kapasiti awal (optional, untuk performance)
-    let mut barisan2: VecDeque<i32> = VecDeque::with_capacity(10);
+    q.push_front("Ambulans"); // hujung depan juga murah
+    println!("{q:?}");
+    println!("{} {:?}", q[1], q.get(9)); // index dikira dari depan
 
-    // Dari Vec
-    let mut barisan3: VecDeque<i32> = vec![1, 2, 3].into();
-
-    // ── Visualisasi ───────────────────────────────────────────
-    // DEPAN                              BELAKANG
-    //   ↓                                  ↓
-    // [ Ali ] [ Siti ] [ Amin ] [ Zara ]
-    //   ↑ push_front / pop_front    push_back / pop_back ↑
-
-    // ── Operasi FIFO (Queue) ──────────────────────────────────
-    let mut giliran: VecDeque<&str> = VecDeque::new();
-
-    // Masuk barisan (dari belakang)
-    giliran.push_back("Ali");
-    giliran.push_back("Siti");
-    giliran.push_back("Amin");
-
-    println!("Barisan: {:?}", giliran); // ["Ali", "Siti", "Amin"]
-
-    // Keluar barisan (dari depan) — FIFO!
-    let pertama = giliran.pop_front(); // Some("Ali")
-    println!("Dilayan: {:?}", pertama);
-    println!("Tinggal: {:?}", giliran); // ["Siti", "Amin"]
-
-    // ── Operasi LIFO (Stack) ──────────────────────────────────
-    let mut timbunan: VecDeque<i32> = VecDeque::new();
-    timbunan.push_back(1); // push ke atas
-    timbunan.push_back(2);
-    timbunan.push_back(3);
-
-    let atas = timbunan.pop_back(); // Some(3) — LIFO!
-
-    // ── Semak ─────────────────────────────────────────────────
-    println!("Kosong: {}", giliran.is_empty());
-    println!("Saiz:   {}", giliran.len());
-    println!("Depan:  {:?}", giliran.front()); // peek, tidak buang
-    println!("Belakang: {:?}", giliran.back());
+    while let Some(nama) = q.pop_front() {
+        print!("{nama} ");
+    }
+    println!("| {:?}", q.pop_front()); // kosong: None, bukan panic
 }
 ```
 
----
-
-## 🧠 Brain Teaser #1
-
-Apakah output dan kenapa `VecDeque` lebih baik dari `Vec` untuk queue?
-
-```rust
-use std::collections::VecDeque;
-use std::time::Instant;
-
-fn main() {
-    let n = 100_000;
-
-    // Cara A: Vec sebagai queue
-    let mula = Instant::now();
-    let mut vec_queue: Vec<i32> = Vec::new();
-    for i in 0..n { vec_queue.push(i); }
-    for _ in 0..n { vec_queue.remove(0); } // pop dari depan!
-    println!("Vec:     {:?}", mula.elapsed());
-
-    // Cara B: VecDeque sebagai queue
-    let mula = Instant::now();
-    let mut deque: VecDeque<i32> = VecDeque::new();
-    for i in 0..n { deque.push_back(i); }
-    for _ in 0..n { deque.pop_front(); }
-    println!("VecDeque: {:?}", mula.elapsed());
-}
+```text
+Some("Ali") Some("Siti")
+Some("Ali")
+["Ambulans", "Mei", "Raj", "Siti"]
+Mei None
+Ambulans Mei Raj Siti | None
 ```
 
-<details>
-<summary>👀 Jawapan</summary>
+| Giliran (FIFO) | Stack (LIFO) |
+|---|---|
+| masuk `push_back`, keluar `pop_front` | masuk `push_back`, keluar `pop_back` |
+| guna `VecDeque` | `Vec` sudah cukup: `push`, `pop` |
 
-```
-Vec:      ~50-100ms (bergantung pada komputer)
-VecDeque: ~1-2ms
+`Vec` sebagai giliran juga **berfungsi**, dengan `remove(0)`. Ia hanya menjadi sangat perlahan apabila giliran panjang: [Collections](collection.md#bab-7-kos-teori-dan-ukuran-) ada ukurannya.
 
-Kenapa Vec lambat untuk queue?
-  vec.remove(0) = SHIFT semua elemen ke kiri!
-  100,000 remove(0) = O(n²) operasi!
-  Untuk setiap pop: [S,i,t,i,A,m,i,n] → shift semua kiri satu langkah
-
-Kenapa VecDeque laju?
-  Menggunakan RING BUFFER dalaman
-  pop_front() = gerak pointer depan sahaja = O(1)!
-  Tiada data yang perlu dialihkan
-
-  Ring buffer visualization:
-  Kapasiti: [_, _, A, B, C, D, _, _]
-                    ↑ depan      ↑ belakang
-  pop_front() = gerak depan ke kanan: [_, _, _, B, C, D, _, _]
-  push_back() = gerak belakang ke kanan: [_, _, _, B, C, D, E, _]
-
-Ringkasan:
-  Vec untuk pop/push di BELAKANG = OK (O(1) amortized)
-  Vec untuk pop/push di DEPAN = LAMBAT (O(n))
-  VecDeque untuk kedua-dua hujung = LAJU (O(1) amortized)
-```
-</details>
+Kebanyakan method `Vec` ada di sini juga: `retain`, `drain`, `extend`, `truncate`, `contains`, `iter`. Satu yang tiada ialah `sort`, dan sebabnya ada dalam bab seterusnya.
 
 ---
 
-# BAHAGIAN 2: Operasi Queue Lengkap 🔧
+# BAB 2: Bulatan di Dalam Vec ⭕
 
-## Semua Method VecDeque
+Bagaimana `pop_front` boleh murah? Tiada item yang berganjak. Hanya tanda "depan" yang bergerak. Dan apabila belakang sampai ke hujung ruang, ia **berpusing** ke permulaan:
 
 ```rust
 use std::collections::VecDeque;
 
 fn main() {
-    let mut q: VecDeque<i32> = VecDeque::new();
-    q.push_back(1);
-    q.push_back(2);
-    q.push_back(3);
-    q.push_front(0); // tambah di depan
+    let mut q = VecDeque::with_capacity(4);
+    q.extend([1, 2, 3, 4]);
+    q.pop_front();
+    q.pop_front();
+    q.push_back(5);
 
-    // q = [0, 1, 2, 3]
+    println!("{q:?}");
+    println!("{:?}", q.as_slices()); // susunan sebenar dalam ingatan
 
-    // ── Baca ─────────────────────────────────────────────────
-    println!("front:  {:?}", q.front());      // Some(0) — tidak buang
-    println!("back:   {:?}", q.back());       // Some(3) — tidak buang
-    println!("[1]:    {:?}", q.get(1));       // Some(1) — akses by index
-    println!("[99]:   {:?}", q.get(99));      // None — selamat!
-    // println!("{}", q[0]);                  // direct index — PANIC kalau OOB
-
-    // ── Buang ────────────────────────────────────────────────
-    let depan = q.pop_front(); // Some(0) — buang depan
-    let belakang = q.pop_back(); // Some(3) — buang belakang
-    // q = [1, 2]
-
-    // ── Semak ────────────────────────────────────────────────
-    println!("len:      {}", q.len());
-    println!("empty:    {}", q.is_empty());
-    println!("capacity: {}", q.capacity());
-    println!("contains: {}", q.contains(&2));
-
-    // ── Modifikasi ───────────────────────────────────────────
-    q.retain(|&x| x > 0);      // buang yang tidak lulus syarat
-    q.clear();                   // kosongkan semua
-
-    // ── Rotate ───────────────────────────────────────────────
-    let mut r: VecDeque<i32> = vec![1, 2, 3, 4, 5].into();
-    r.rotate_left(2);  // [3, 4, 5, 1, 2] — rotate kiri 2 posisi
-    println!("{:?}", r);
-
-    r.rotate_right(1); // [2, 3, 4, 5, 1] — rotate kanan 1 posisi
-    println!("{:?}", r);
-
-    // ── Insert & Remove di tengah ────────────────────────────
-    let mut m: VecDeque<i32> = vec![1, 2, 4, 5].into();
-    m.insert(2, 3); // insert 3 pada index 2: [1, 2, 3, 4, 5]
-    m.remove(0);    // buang index 0: [2, 3, 4, 5]
-
-    // ── Convert ke Vec ────────────────────────────────────────
-    let v: Vec<i32> = m.into_iter().collect();
-    println!("{:?}", v);
-
-    // ── Iterate ──────────────────────────────────────────────
-    let q2: VecDeque<i32> = vec![10, 20, 30].into();
-    for &val in &q2 { print!("{} ", val); }  // pinjam
-    println!();
-
-    for val in q2.into_iter() { print!("{} ", val); } // consume
-    println!();
-
-    // ── Drain ────────────────────────────────────────────────
-    let mut d: VecDeque<i32> = vec![1, 2, 3, 4, 5].into();
-    let dibuang: Vec<i32> = d.drain(1..3).collect(); // buang index 1,2
-    println!("Dibuang: {:?}", dibuang); // [2, 3]
-    println!("Tinggal: {:?}", d);       // [1, 4, 5]
+    q.make_contiguous().sort_by(|a, b| b.cmp(a));
+    println!("{q:?}");
+    println!("{:?}", q.as_slices());
 }
 ```
 
+```text
+[3, 4, 5]
+([3, 4], [5])
+[5, 4, 3]
+([5, 4, 3], [])
+```
+
+```text
+selepas 1, 2 keluar, dan 5 masuk:
+
+   [ 5 | . | 3 | 4 ]
+         ▲   ▲
+         │   └─ depan
+         └─ tempat kosong untuk yang seterusnya
+```
+
+Anda nampak `3, 4, 5`. Ingatan menyimpannya sebagai **dua kepingan**. Itulah sebabnya tiada `sort` dan tiada `&q[0..2]`: kedua-duanya memerlukan satu kepingan yang bersambung.
+
+`make_contiguous()` menyusun semula ruang itu, dan memberi anda `&mut [T]` yang biasa. Ia O(n), jadi panggil sekali, bukan setiap pusingan. Untuk membaca sebahagian sahaja, `q.range(1..3)` tidak memindahkan apa-apa.
+
 ---
 
-## BFS dengan VecDeque
+# BAB 3: Apabila Penuh 🛑
+
+⚠️ **`with_capacity(n)` bukan had.** Ia hanya menempah ruang. Item seterusnya tetap masuk, dan ruangnya membesar. Jika anda mahu had, anda mesti menyemaknya sendiri, dengan nombor yang **anda** simpan.
+
+Kemudian, jawab satu soalan perniagaan: apabila penuh, siapa yang rugi?
+
+| Dasar | Siapa yang rugi | Sesuai untuk |
+|---|---|---|
+| **tolak** yang baru | pelanggan baru, serta-merta | pesanan, permintaan web (HTTP 503 atau 429) |
+| **buang** yang paling lama | data lama | bacaan sensor, "10 yang terkini" |
+| **tunggu** | penghantar; ia menjadi perlahan | saluran kerja dalaman, antara thread (Bab 6) |
+| tiada had | semua orang, kemudian | giliran yang **pasti** kecil sahaja |
+
+Dapur dalam Senario, kali ini dengan had 10 dan dasar **tolak**:
 
 ```rust
-use std::collections::{VecDeque, HashSet};
+use std::collections::VecDeque;
 
-// BFS (Breadth-First Search) — contoh klasik Queue
-fn bfs(graf: &Vec<Vec<usize>>, mula: usize, sasaran: usize) -> Option<Vec<usize>> {
-    let mut barisan: VecDeque<Vec<usize>> = VecDeque::new();
-    let mut dilawati: HashSet<usize> = HashSet::new();
+struct Dapur {
+    had: usize,
+    giliran: VecDeque<u32>,
+}
 
-    barisan.push_back(vec![mula]);
-    dilawati.insert(mula);
-
-    while let Some(laluan) = barisan.pop_front() {
-        let nod = *laluan.last().unwrap();
-
-        if nod == sasaran {
-            return Some(laluan); // Jumpa!
+impl Dapur {
+    /// Err(minit) jika penuh: pemanggil menerima semula pesanannya.
+    fn terima(&mut self, minit: u32) -> Result<(), u32> {
+        if self.giliran.len() >= self.had {
+            return Err(minit);
         }
+        self.giliran.push_back(minit);
+        Ok(())
+    }
+}
 
-        for &jiran in &graf[nod] {
-            if !dilawati.contains(&jiran) {
-                dilawati.insert(jiran);
-                let mut laluan_baru = laluan.clone();
-                laluan_baru.push(jiran);
-                barisan.push_back(laluan_baru);
+fn main() {
+    let mut dapur = Dapur { had: 10, giliran: VecDeque::new() };
+    let (mut siap, mut ditolak, mut paling_lama) = (0, 0, 0);
+
+    for minit in 1..=600 {
+        for _ in 0..3 {
+            if dapur.terima(minit).is_err() {
+                ditolak += 1;
+            }
+        }
+        for _ in 0..2 {
+            if let Some(masuk) = dapur.giliran.pop_front() {
+                siap += 1;
+                paling_lama = paling_lama.max(minit - masuk);
             }
         }
     }
+    println!("siap {siap}, ditolak {ditolak}, menunggu paling lama {paling_lama} minit");
+}
+```
 
-    None // Tidak jumpa
+```text
+siap 1200, ditolak 592, menunggu paling lama 4 minit
+```
+
+Dapur menyiapkan 1,200 pesanan, **sama** seperti tanpa had. Tiada kapasiti yang hilang. Bezanya, setiap pesanan yang diterima siap dalam beberapa minit, dan yang ditolak tahu segera.
+
+**Berapa hadnya?** Mula dengan masa menunggu yang boleh diterima, bukan dengan memori: kelajuan × masa. Dua seminit, dan pelanggan sabar 5 minit: had 10.
+
+💡 `Result` di sini lebih baik daripada `bool`. Compiler memberi amaran jika anda mengabaikan `Result`, dan pesanan yang ditolak secara senyap ialah pesanan yang hilang.
+
+---
+
+# BAB 4: Tetingkap Bergerak 🪟
+
+Dasar "buang yang paling lama" memberi anda **N yang terkini**:
+
+```rust
+use std::collections::VecDeque;
+
+struct Terkini {
+    had: usize,
+    bacaan: VecDeque<i32>,
+}
+
+impl Terkini {
+    fn tambah(&mut self, x: i32) {
+        self.bacaan.push_back(x);
+        if self.bacaan.len() > self.had {
+            self.bacaan.pop_front();
+        }
+    }
+
+    fn purata(&self) -> Option<f64> {
+        if self.bacaan.is_empty() {
+            return None;
+        }
+        Some(self.bacaan.iter().sum::<i32>() as f64 / self.bacaan.len() as f64)
+    }
 }
 
 fn main() {
-    // Graf: 0→1, 0→2, 1→3, 2→3, 3→4
-    let graf = vec![
-        vec![1, 2],    // 0 → 1, 2
-        vec![3],        // 1 → 3
-        vec![3],        // 2 → 3
-        vec![4],        // 3 → 4
-        vec![],         // 4 (tiada jiran)
-    ];
-
-    match bfs(&graf, 0, 4) {
-        Some(laluan) => println!("Laluan: {:?}", laluan), // [0, 1, 3, 4] atau [0, 2, 3, 4]
-        None         => println!("Tiada laluan!"),
+    let mut suhu = Terkini { had: 3, bacaan: VecDeque::new() };
+    println!("{:?}", suhu.purata());
+    for x in [30, 32, 34, 60] {
+        suhu.tambah(x);
+        println!("{:?} {:?}", suhu.bacaan, suhu.purata());
     }
 }
 ```
 
----
+```text
+None
+[30] Some(30.0)
+[30, 32] Some(31.0)
+[30, 32, 34] Some(32.0)
+[32, 34, 60] Some(42.0)
+```
 
-# BAHAGIAN 3: mpsc Channel — Thread-safe Queue 📡
+Masukkan dahulu, kemudian buang. Jika terbalik, dengan `==`, had 0 tidak pernah dikesan dan tetingkap itu membesar tanpa henti.
 
-## std::sync::mpsc
+Tetingkap itu juga boleh diukur dengan **masa**. "Paling banyak 3 cubaan setiap 10 saat": simpan masa setiap cubaan, dan buang yang sudah tamat tempoh dari depan.
 
 ```rust
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::collections::VecDeque;
+
+struct Tetingkap {
+    had: usize,
+    tempoh: u64,
+    masa: VecDeque<u64>,
+}
+
+impl Tetingkap {
+    /// `sekarang` dalam saat, dan tidak pernah berundur.
+    fn benarkan(&mut self, sekarang: u64) -> bool {
+        while self.masa.front().is_some_and(|&m| sekarang - m >= self.tempoh) {
+            self.masa.pop_front();
+        }
+        if self.masa.len() >= self.had {
+            return false;
+        }
+        self.masa.push_back(sekarang);
+        true
+    }
+}
 
 fn main() {
-    // mpsc = multi-producer, single-consumer
-    // tx = transmitter (pengirim) — boleh clone!
-    // rx = receiver (penerima) — hanya satu
-
-    let (tx, rx) = mpsc::channel::<String>();
-
-    // ── Satu producer, satu consumer ─────────────────────────
-    let tx1 = tx.clone();
-    thread::spawn(move || {
-        for i in 0..5 {
-            let mesej = format!("Mesej #{}", i);
-            tx1.send(mesej).unwrap();
-            thread::sleep(Duration::from_millis(50));
-        }
-        // tx1 di-drop di sini → channel ditutup!
-    });
-
-    // Tutup tx original (kalau tidak, rx.recv() tidak akan selesai)
-    drop(tx);
-
-    // ── Terima mesej ─────────────────────────────────────────
-    // Cara 1: recv() — BLOCK sampai ada mesej atau semua tx drop
-    while let Ok(mesej) = rx.recv() {
-        println!("Terima: {}", mesej);
-    }
-    println!("Channel ditutup, selesai!");
-
-    // ── Multiple producers ────────────────────────────────────
-    let (tx2, rx2) = mpsc::channel::<(usize, String)>();
-
-    for i in 0..3 {
-        let tx_klon = tx2.clone();
-        thread::spawn(move || {
-            let data = format!("Data dari thread {}", i);
-            tx_klon.send((i, data)).unwrap();
-        });
-    }
-
-    // Drop original transmitter
-    drop(tx2);
-
-    // Terima dari semua thread
-    let mut hasil = Vec::new();
-    while let Ok(item) = rx2.recv() {
-        hasil.push(item);
-    }
-    hasil.sort_by_key(|(i, _)| *i); // sort ikut thread id
-    for (i, data) in hasil {
-        println!("Thread {}: {}", i, data);
+    let mut t = Tetingkap { had: 3, tempoh: 10, masa: VecDeque::new() };
+    for saat in [0, 8, 9, 9, 10, 11, 18] {
+        println!("saat {saat:>2}: {}", t.benarkan(saat));
     }
 }
 ```
 
----
-
-## try_recv vs recv vs iter
-
-```rust
-use std::sync::mpsc;
-use std::thread;
-
-fn main() {
-    let (tx, rx) = mpsc::channel::<i32>();
-
-    thread::spawn(move || {
-        for i in 0..5 {
-            tx.send(i).unwrap();
-            thread::sleep(std::time::Duration::from_millis(100));
-        }
-    });
-
-    // ── recv() — BLOCKING ─────────────────────────────────────
-    // Block thread semasa sampai mesej ada
-    let nilai = rx.recv().unwrap(); // tunggu mesej pertama
-    println!("recv: {}", nilai);
-
-    // ── try_recv() — NON-BLOCKING ─────────────────────────────
-    // Return Err kalau tiada mesej (tidak block)
-    thread::sleep(std::time::Duration::from_millis(200));
-    loop {
-        match rx.try_recv() {
-            Ok(v)                                  => println!("try_recv: {}", v),
-            Err(mpsc::TryRecvError::Empty)         => { println!("Kosong, tunggu..."); break; }
-            Err(mpsc::TryRecvError::Disconnected)  => { println!("Disconnected!"); break; }
-        }
-    }
-
-    // ── recv_timeout() — TIMEOUT ──────────────────────────────
-    match rx.recv_timeout(std::time::Duration::from_millis(500)) {
-        Ok(v)                                   => println!("Timeout recv: {}", v),
-        Err(mpsc::RecvTimeoutError::Timeout)    => println!("Timeout!"),
-        Err(mpsc::RecvTimeoutError::Disconnected) => println!("Disconnected!"),
-    }
-
-    // ── iter() — Iterator ─────────────────────────────────────
-    // Iterate sampai semua tx di-drop
-    // (berfungsi macam while let Ok(v) = rx.recv())
-    for v in rx.iter() {
-        println!("iter: {}", v);
-    }
-
-    println!("Channel habis!");
-}
+```text
+saat  0: true
+saat  8: true
+saat  9: true
+saat  9: false
+saat 10: true
+saat 11: false
+saat 18: true
 ```
 
+Masa masuk mengikut susunan, jadi yang paling lama **sentiasa** di depan. Itulah sebabnya kita hanya perlu melihat hujungnya.
+
+`benarkan` menerima `sekarang` sebagai parameter, bukan membaca jam sendiri. Ujian anda tidak perlu `sleep`. Dalam program sebenar, kira ia daripada `Instant::elapsed()`, yang tidak pernah berundur; jam dinding boleh.
+
+Untuk mengehadkan pengguna di server web, guna crate yang sudah diuji: [Web Security](web_security.md#bahagian-8-rate-limiting--brute-force-).
+
 ---
 
-# BAHAGIAN 4: Bounded Channel (Sync) 🚦
+# BAB 5: BFS: Laluan Paling Sedikit Langkah 🌊
 
-## Kawal Bilangan Mesej Dalam Queue
+Baling batu ke dalam kolam. Gelombangnya sampai ke semua tempat yang jaraknya 1, kemudian 2, kemudian 3. Itulah *breadth-first search*, dan gilirannya yang menjaga susunan itu:
 
 ```rust
-use std::sync::mpsc;
-use std::thread;
+use std::collections::VecDeque;
 
-fn main() {
-    // sync_channel(n) = bounded channel dengan kapasiti n
-    // Pengirim BLOCK bila queue penuh!
-    // Berguna untuk backpressure!
+/// Laluan dengan langkah paling sedikit. jiran[a] = tempat yang boleh dituju dari a.
+fn laluan(jiran: &[Vec<usize>], mula: usize, tamat: usize) -> Option<Vec<usize>> {
+    let mut dari = vec![None; jiran.len()]; // kita sampai ke sini daripada mana?
+    dari[mula] = Some(mula);
+    let mut giliran = VecDeque::from([mula]);
 
-    let (tx, rx) = mpsc::sync_channel::<i32>(3); // max 3 mesej dalam queue
-
-    let producer = thread::spawn(move || {
-        for i in 0..7 {
-            println!("Hantar #{}", i);
-            tx.send(i).unwrap(); // BLOCK kalau queue penuh (>3)
-            println!("Dihantar #{}", i);
+    while let Some(di_sini) = giliran.pop_front() {
+        if di_sini == tamat {
+            let mut v = vec![tamat];
+            let mut kini = tamat;
+            while kini != mula {
+                kini = dari[kini]?;
+                v.push(kini);
+            }
+            v.reverse();
+            return Some(v);
         }
-    });
-
-    // Consumer lambat — simulasi processing
-    thread::sleep(std::time::Duration::from_millis(500));
-    while let Ok(v) = rx.try_recv() {
-        println!("Proses: {}", v);
-        thread::sleep(std::time::Duration::from_millis(100));
-    }
-
-    producer.join().unwrap();
-
-    // ── Sync channel untuk rate limiting ──────────────────────
-    // Producer yang laju diperlambatkan oleh consumer yang lambat
-    // Ini adalah BACKPRESSURE!
-
-    let (tx2, rx2) = mpsc::sync_channel::<String>(5);
-
-    // Fast producer
-    let prod = thread::spawn(move || {
-        for i in 0..20 {
-            let data = format!("Kerja #{}", i);
-            match tx2.try_send(data) {
-                Ok(_)                        => println!("  ✔ Dimasukkan #{}", i),
-                Err(mpsc::TrySendError::Full(_))   => println!("  ✗ Queue penuh! #{} diabaikan", i),
-                Err(mpsc::TrySendError::Disconnected(_)) => break,
+        for &j in &jiran[di_sini] {
+            if dari[j].is_none() {
+                dari[j] = Some(di_sini); // tanda semasa MASUK giliran
+                giliran.push_back(j);
             }
         }
-    });
-
-    // Slow consumer
-    for v in rx2.iter().take(20) {
-        println!("Memproses: {}", v);
-        thread::sleep(std::time::Duration::from_millis(50));
     }
-
-    prod.join().unwrap();
-}
-```
-
----
-
-# BAHAGIAN 5: BinaryHeap — Priority Queue 🏆
-
-## Queue dengan Keutamaan
-
-```rust
-use std::collections::BinaryHeap;
-use std::cmp::Reverse;
-
-fn main() {
-    // BinaryHeap = MAX-HEAP secara default
-    // Elemen TERBESAR keluar dulu!
-
-    let mut timbunan: BinaryHeap<i32> = BinaryHeap::new();
-    timbunan.push(3);
-    timbunan.push(1);
-    timbunan.push(4);
-    timbunan.push(1);
-    timbunan.push(5);
-
-    // Pop keluar dari terbesar ke terkecil
-    while let Some(val) = timbunan.pop() {
-        print!("{} ", val); // 5 4 3 1 1
-    }
-    println!();
-
-    // ── Min-heap menggunakan Reverse ──────────────────────────
-    let mut min_heap: BinaryHeap<Reverse<i32>> = BinaryHeap::new();
-    min_heap.push(Reverse(3));
-    min_heap.push(Reverse(1));
-    min_heap.push(Reverse(4));
-
-    while let Some(Reverse(val)) = min_heap.pop() {
-        print!("{} ", val); // 1 3 4
-    }
-    println!();
-
-    // ── Custom Ord untuk struct ────────────────────────────────
-    #[derive(Debug, Eq, PartialEq)]
-    struct Tugasan {
-        keutamaan: u32,  // LEBIH BESAR = lebih utama
-        nama:      String,
-    }
-
-    impl Ord for Tugasan {
-        fn cmp(&self, lain: &Self) -> std::cmp::Ordering {
-            self.keutamaan.cmp(&lain.keutamaan) // max-heap by keutamaan
-                .then(self.nama.cmp(&lain.nama)) // tie-break by nama
-        }
-    }
-
-    impl PartialOrd for Tugasan {
-        fn partial_cmp(&self, lain: &Self) -> Option<std::cmp::Ordering> {
-            Some(self.cmp(lain))
-        }
-    }
-
-    let mut antrian: BinaryHeap<Tugasan> = BinaryHeap::new();
-    antrian.push(Tugasan { keutamaan: 3, nama: "Laporan".into() });
-    antrian.push(Tugasan { keutamaan: 1, nama: "Emel".into() });
-    antrian.push(Tugasan { keutamaan: 5, nama: "Mesyuarat".into() });
-    antrian.push(Tugasan { keutamaan: 2, nama: "Data entry".into() });
-
-    println!("\nTugasan mengikut keutamaan:");
-    while let Some(t) = antrian.pop() {
-        println!("  [{}] {}", t.keutamaan, t.nama);
-    }
-    // [5] Mesyuarat
-    // [3] Laporan
-    // [2] Data entry
-    // [1] Emel
-}
-```
-
----
-
-## Priority Queue dengan Masa Tamat
-
-```rust
-use std::collections::BinaryHeap;
-use std::cmp::Reverse;
-use std::time::{Duration, Instant};
-
-#[derive(Debug, Eq, PartialEq)]
-struct TugasanBerMasa {
-    tamat_pada: Reverse<Instant>, // Reverse = yang PALING AWAL tamat keluar dulu
-    keutamaan:  u32,
-    kerja:      String,
-}
-
-impl Ord for TugasanBerMasa {
-    fn cmp(&self, lain: &Self) -> std::cmp::Ordering {
-        self.tamat_pada.cmp(&lain.tamat_pada)
-            .then(self.keutamaan.cmp(&lain.keutamaan))
-    }
-}
-
-impl PartialOrd for TugasanBerMasa {
-    fn partial_cmp(&self, lain: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(lain))
-    }
+    None
 }
 
 fn main() {
-    let mut antrian: BinaryHeap<TugasanBerMasa> = BinaryHeap::new();
-    let sekarang = Instant::now();
+    // 0 → 1 → 2 → 3 → 4, dengan jalan pintas 0 → 5 → 4. Tiada jalan ke 6.
+    let jiran = vec![vec![5, 1], vec![2], vec![3], vec![4], vec![], vec![4], vec![0]];
+    println!("{:?}", laluan(&jiran, 0, 4));
+    println!("{:?}", laluan(&jiran, 0, 0));
+    println!("{:?}", laluan(&jiran, 0, 6));
+}
+```
 
-    antrian.push(TugasanBerMasa {
-        tamat_pada: Reverse(sekarang + Duration::from_secs(30)),
-        keutamaan:  5,
-        kerja:      "Urgent report".into(),
-    });
-    antrian.push(TugasanBerMasa {
-        tamat_pada: Reverse(sekarang + Duration::from_secs(10)),
-        keutamaan:  3,
-        kerja:      "Quick email".into(),
-    });
-    antrian.push(TugasanBerMasa {
-        tamat_pada: Reverse(sekarang + Duration::from_secs(60)),
-        keutamaan:  1,
-        kerja:      "Low priority task".into(),
-    });
+```text
+Some([0, 5, 4])
+Some([0])
+None
+```
 
-    // Yang paling awal tamat keluar dulu
-    while let Some(t) = antrian.pop() {
-        println!("Proses: {} (keutamaan: {})", t.kerja, t.keutamaan);
+- **Tanda semasa masuk, bukan semasa keluar.** Jika tidak, tempat yang sama boleh beratur berkali-kali sebelum gilirannya sampai.
+- **Simpan "daripada mana", bukan seluruh laluan.** Satu nombor bagi setiap tempat, dan laluan dibina sekali sahaja, di hujung.
+- **Tukar `pop_front` kepada `pop_back`** dan ia menjadi DFS. Cuba: anda mendapat `[0, 1, 2, 3, 4]`. Itu *satu* laluan, tetapi bukan yang terpendek.
+
+Setiap langkah di sini sama kosnya. Jika jalan ada jarak yang berlainan, anda perlukan Dijkstra: [BinaryHeap](binaryheap.md#bab-6-laluan-terpendek-).
+
+---
+
+# BAB 6: Antara Thread 🧵
+
+`VecDeque` milik satu tempat. Untuk menghantar kerja dari satu thread ke thread lain, std ada giliran yang siap: **channel**. `tx` menghantar, `rx` menerima.
+
+`mpsc::channel()` tiada had. Itulah Senario sekali lagi. `mpsc::sync_channel(n)` ada had `n`, dan anda memilih dasarnya pada setiap penghantaran:
+
+```rust
+use std::sync::mpsc;
+
+fn main() {
+    let (tx, rx) = mpsc::sync_channel(2);
+    println!("{:?}", tx.try_send("A"));
+    println!("{:?}", tx.try_send("B"));
+    println!("{:?}", tx.try_send("C")); // penuh: tolak
+
+    println!("{:?}", rx.recv());
+    println!("{:?}", tx.try_send("C")); // ada ruang semula
+
+    drop(tx); // tiada lagi penghantar
+    println!("{:?} {:?} {:?}", rx.recv(), rx.recv(), rx.recv());
+}
+```
+
+```text
+Ok(())
+Ok(())
+Err(TrySendError::Full(..))
+Ok("A")
+Ok(())
+Ok("B") Ok("C") Err(RecvError)
+```
+
+Baris terakhir penting: selepas `tx` tiada, penerima masih mendapat **semua** yang sudah beratur, dan barulah `Err`. Itulah cara biasa untuk berkata "tiada lagi kerja".
+
+`send` pula ialah dasar **tunggu**. Penghantar yang laju diperlahankan supaya sepadan dengan penerima. Ini dipanggil *backpressure*. (`thread::spawn` memulakan kerja yang berjalan serentak dengan `main`; `join()` menunggunya tamat dan memberi hasilnya.)
+
+```rust
+use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::sync_channel::<u32>(2);
+    let pekerja = thread::spawn(move || rx.iter().sum::<u32>());
+
+    for n in 1..=100 {
+        tx.send(n).unwrap(); // menunggu jika 2 sudah beratur
+    }
+    drop(tx); // tanpa ini, pekerja menunggu selama-lamanya
+    println!("{}", pekerja.join().unwrap());
+}
+```
+
+```text
+5050
+```
+
+| Terima | Jika kosong |
+|---|---|
+| `rx.recv()` | tunggu; `Err` apabila semua `tx` sudah tiada |
+| `rx.try_recv()` | terus kembali: `Empty` atau `Disconnected` |
+| `rx.recv_timeout(d)` | tunggu paling lama `d` |
+| `for x in rx` | berhenti apabila semua `tx` sudah tiada |
+
+⚠️ Dua cara untuk tersekat, dan kedua-duanya compile:
+
+- **Satu `tx` terlupa.** `for x in rx` berhenti hanya apabila **setiap** `tx`, termasuk yang asal, sudah dibuang. Klon untuk setiap pekerja, kemudian `drop(tx)`.
+- **`send` ke giliran penuh dalam thread yang sama** dengan penerimanya. Penerima tidak akan pernah sampai ke barisnya.
+
+`Ok` daripada `send` bermaksud "sudah beratur", bukan "sudah diproses". Penerima boleh mati seminit kemudian.
+
+**Dalam kod async,** `recv()` std menyekat seluruh thread, bersama task lain di atasnya. Guna `tokio::sync::mpsc`, dengan `.await`: [Async](async.md#bab-5-channels--komunikasi-antara-tasks-). Thread biasa masih boleh menyertainya, melalui `blocking_send` dan `blocking_recv`.
+
+**Beberapa pekerja, satu giliran?** `Receiver` tidak boleh diklon. [Multithreading](multithreading.md#channel-untuk-work-distribution) menunjukkan cara mengongsinya.
+
+---
+
+# BAB 7: Kerja yang Gagal 🔁
+
+E-mel tidak dihantar, server lain tidak menjawab. Kerja yang gagal perlukan tempat untuk pergi:
+
+```text
+            ambil               siap
+ menunggu ─────────▶ sedang ─────────▶ selesai
+    ▲                  │
+    │   masih ada      │ gagal, atau pekerja terputus
+    └──── cubaan ◀─────┤
+                       │ cubaan habis
+                       └────────────▶ mati  (untuk dilihat manusia)
+```
+
+Empat keputusan, dan setiap satu mudah tersilap:
+
+1. **Cuba semula di belakang, bukan di depan.** Kerja yang rosak di depan menahan semua orang.
+2. **Had cubaan.** Alamat e-mel yang salah tetap salah pada kali ke-1,000. Selepas had, pindahkan ke senarai "mati" (*dead letter*), jangan buang. Di situlah anda menemui bug.
+3. **Jangan lupakan yang sedang dibuat.** Jika `ambil` hanya `pop_front`, pekerja yang mati membawa kerja itu bersamanya. Simpan dalam `sedang` sehingga dilaporkan.
+4. **Kerja mungkin dibuat dua kali.** Pekerja menghantar e-mel, kemudian mati **sebelum** melapor. Giliran tidak tahu, dan memberikannya kepada orang lain. Jadi kerja itu sendiri mesti selamat diulang (*idempotent*): semak "resit 17 sudah dihantar?" sebelum menghantar.
+
+Kegagalan sementara biasanya perlukan **jarak masa** antara cubaan. Simpan `Reverse((masa_cuba_semula, id))` dalam [BinaryHeap](binaryheap.md): yang paling awal keluar dahulu.
+
+⚠️ **Giliran dalam ingatan hilang apabila program dimulakan semula.** Untuk kerja yang tidak boleh hilang, giliran mesti tinggal di luar program: jadual database, atau [Redis](redis_integration.md).
+
+## Dari PHP
+
+| PHP / Laravel | Dalam bab ini |
+|---|---|
+| `array_shift($q)` | `pop_front()`; `array_shift` juga menomborkan semula kunci |
+| `SplQueue` | `VecDeque` |
+| `$tries` pada job | `maks` |
+| jadual `failed_jobs`, `queue:retry` | `mati` |
+| `retry_after` | cabaran 2 dalam makmal |
+| `queue:work` sebagai proses berasingan | thread atau task **di dalam** program anda, jadi ia mati bersama program |
+
+---
+
+# 🔬 Di Bawah Tabir
+
+- **`VecDeque` ialah satu blok ingatan** dengan dua nombor: di mana depannya, dan berapa panjangnya. Item ke-`i` berada di `(depan + i)`, ditolak dengan saiz ruang jika terlepas hujung. Sebab itu `q[i]` masih O(1).
+- **Apabila penuh, ia membesar** seperti `Vec`: blok baru, dan item dipindahkan. Kos itu dibahagi antara banyak `push`, jadi secara purata ia kecil.
+- **Ia tidak mengecut sendiri.** Giliran yang pernah mencecah sejuta masih memegang ruang untuk sejuta. `shrink_to_fit()` melepaskannya.
+- **`Vec::from(q)`** menggunakan semula blok yang sama. Jika isinya berpusing, ia diluruskan dahulu.
+
+---
+
+# 🧪 Dari Salah ke Betul: 5 Ralat
+
+## Ralat 1: mengambil sambil berjalan
+
+```rust,compile_fail,E0502
+use std::collections::VecDeque;
+
+fn main() {
+    let mut q = VecDeque::from([1, 2, 3]);
+    for kerja in &q {
+        println!("{kerja}");
+        q.pop_front();
     }
 }
 ```
 
+```text
+error[E0502]: cannot borrow `q` as mutable because it is also borrowed as immutable
+5 |       for kerja in &q {
+  |       |            immutable borrow occurs here
+  |  _____|            immutable borrow later used here
+7 | |         q.pop_front();
+  | |         ^^^^^^^^^^^^^ mutable borrow occurs here
+  = help: consider using an index-based loop instead, or collecting modifications into a separate collection
+```
+
+**Kenapa:** gelung itu meminjam giliran, dan `pop_front` mengubahnya. **Betulkan:** `while let Some(kerja) = q.pop_front()`.
+
+⚠️ **Jangan ikut cadangan index di sini.** `for i in 0..q.len()` dengan `q[i]` dan `pop_front()` compile, mencetak 1 dan 3, kemudian panic dengan `out of bounds access`. Setiap `pop_front` menggerakkan semua nombor index.
+
+## Ralat 2: slice daripada `VecDeque`
+
+```rust,compile_fail,E0308
+use std::collections::VecDeque;
+
+fn main() {
+    let q = VecDeque::from([3, 1, 2]);
+    println!("{:?}", &q[0..2]);
+}
+```
+
+```text
+error[E0308]: mismatched types
+5 |     println!("{:?}", &q[0..2]);
+  |                         ^^^^ expected `usize`, found `Range<{integer}>`
+```
+
+**Kenapa:** item itu mungkin berada dalam dua kepingan ([Bab 2](#bab-2-bulatan-di-dalam-vec-)), jadi tiada satu slice untuk diberikan. **Betulkan:** `q.range(0..2)` untuk membaca, atau `&q.make_contiguous()[0..2]`.
+
+## Ralat 3: `sort`
+
+```rust,compile_fail,E0599
+use std::collections::VecDeque;
+
+fn main() {
+    let mut q = VecDeque::from([3, 1, 2]);
+    q.sort();
+    println!("{q:?}");
+}
+```
+
+```text
+error[E0599]: no method named `sort` found for struct `VecDeque<T, A>` in the current scope
+5 |     q.sort();
+  |       ^^^^ method not found in `VecDeque<{integer}>`
+```
+
+**Kenapa:** sebab yang sama. **Betulkan:** `q.make_contiguous().sort()`. Jika anda menyusun giliran **setiap kali** item masuk, anda sebenarnya mahukan [BinaryHeap](binaryheap.md).
+
+## Ralat 4: menggunakan kerja selepas menghantarnya
+
+```rust,compile_fail,E0382
+use std::sync::mpsc;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    let kerja = String::from("resit 17");
+    tx.send(kerja).unwrap();
+    println!("dihantar: {kerja}");
+    println!("{}", rx.recv().unwrap());
+}
+```
+
+```text
+error[E0382]: borrow of moved value: `kerja`
+5 |     let kerja = String::from("resit 17");
+  |         ----- move occurs because `kerja` has type `String`, which does not implement the `Copy` trait
+6 |     tx.send(kerja).unwrap();
+  |             ----- value moved here
+7 |     println!("dihantar: {kerja}");
+  |                          ^^^^^ value borrowed here after move
+```
+
+**Kenapa:** kerja itu kini milik penerima. Inilah yang menjadikan channel selamat: dua thread tidak boleh memegang data yang sama. **Betulkan:** cetak **sebelum** menghantar, atau simpan `id` sahaja. `clone()` betul, tetapi jarang perlu.
+
+## Ralat 5: dua penerima
+
+```rust,compile_fail,E0599
+use std::sync::mpsc;
+
+fn main() {
+    let (tx, rx) = mpsc::channel::<u32>();
+    let rx2 = rx.clone();
+    tx.send(1).unwrap();
+    println!("{:?} {:?}", rx.recv(), rx2.recv());
+}
+```
+
+```text
+error[E0599]: no method named `clone` found for struct `std::sync::mpsc::Receiver<T>` in the current scope
+5 |     let rx2 = rx.clone();
+  |                  ^^^^^ method not found in `std::sync::mpsc::Receiver<u32>`
+```
+
+**Kenapa:** mpsc = *multi-producer, **single**-consumer*. `tx` boleh diklon, `rx` tidak. **Betulkan:** satu channel bagi setiap pekerja, atau kongsi `rx` melalui `Arc<Mutex<_>>`: [Multithreading](multithreading.md#channel-untuk-work-distribution).
+
 ---
 
-# BAHAGIAN 6: Circular Buffer 🔄
+# ❓ Apa Jadi Kalau…?
 
-## Ring Buffer Manual
+| Kalau… | Jawapan |
+|---|---|
+| …saya kongsi `rx` dengan `Arc` sahaja? | `E0277`: `Receiver` tidak `Sync`. Perlu `Mutex` juga. |
+| …`sync_channel(0)`? | Tiada ruang menunggu. `send` menunggu sehingga penerima **sedang** mengambil. |
+| …semua penerima sudah tiada? | `send` memulangkan `Err`, dan kerja itu ada di dalamnya: `e.0`. |
+| …kerja **panic** di dalam pekerja? | Thread itu mati, dan yang lain terus. Satu demi satu, sehingga tiada pekerja. Kes yang dijangka patut memulangkan `Result`, bukan panic. |
+| …saya mahu yang penting dahulu? | Bukan giliran biasa: [BinaryHeap](binaryheap.md). |
+| …`q.remove(i)` di tengah? | Ada, memulangkan `Option`, dan O(n). Untuk satu item sekali-sekala, tidak mengapa. |
+
+---
+
+# 🏗️ Makmal: Giliran Resit
+
+Kedai menghantar resit melalui e-mel. Pagi tadi pekerja yang menghantar terputus, dan pelanggan nombor 20 tidak pernah menerima resitnya. Tiada ralat dalam log. Resit 18 pula, yang alamatnya salah, dicuba berulang kali sementara resit 19 menunggu di belakangnya.
+
+`Giliran` ini mengikut gambar rajah dalam [Bab 7](#bab-7-kerja-yang-gagal-).
+
+## Kod Permulaan
+
+`cargo new resit`, kemudian ganti `src/main.rs`:
 
 ```rust
-struct RingBuffer<T> {
-    data:     Vec<Option<T>>,
-    depan:    usize,
-    belakang: usize,
-    saiz:     usize,
-    kapasiti: usize,
+use std::collections::VecDeque;
+
+#[derive(Debug)]
+struct Kerja {
+    id: u32,
+    cuba: u32, // berapa kali sudah diambil
 }
 
-impl<T: std::fmt::Debug + Clone> RingBuffer<T> {
-    fn baru(kapasiti: usize) -> Self {
-        RingBuffer {
-            data:     vec![None; kapasiti + 1],
-            depan:    0,
-            belakang: 0,
-            saiz:     0,
-            kapasiti,
-        }
+#[derive(Debug, PartialEq)]
+enum Tolak {
+    Penuh,
+    SudahAda,
+}
+
+/// Kerja bergerak: menunggu → sedang → siap, atau kembali menunggu, atau mati.
+struct Giliran {
+    had: usize, // kerja yang belum selesai: menunggu + sedang
+    maks: u32,  // cubaan paling banyak bagi satu kerja
+    menunggu: VecDeque<Kerja>,
+    sedang: Vec<Kerja>,
+    mati: Vec<Kerja>, // sudah cukup dicuba; perlu dilihat oleh manusia
+}
+
+impl Giliran {
+    fn baru(had: usize, maks: u32) -> Giliran {
+        Giliran { had, maks, menunggu: VecDeque::new(), sedang: Vec::new(), mati: Vec::new() }
     }
 
-    fn penuh(&self) -> bool { self.saiz == self.kapasiti }
-    fn kosong(&self) -> bool { self.saiz == 0 }
-
-    fn masuk(&mut self, nilai: T) -> Result<(), &'static str> {
-        if self.penuh() { return Err("Buffer penuh!"); }
-        self.data[self.belakang] = Some(nilai);
-        self.belakang = (self.belakang + 1) % (self.kapasiti + 1);
-        self.saiz += 1;
+    /// Terima kerja baru, atau tolak dengan sebab.
+    fn masuk(&mut self, id: u32) -> Result<(), Tolak> {
+        if self.menunggu.iter().any(|k| k.id == id) {
+            return Err(Tolak::SudahAda);
+        }
+        if self.menunggu.len() >= self.had {
+            return Err(Tolak::Penuh);
+        }
+        self.menunggu.push_back(Kerja { id, cuba: 0 });
         Ok(())
     }
 
-    fn keluar(&mut self) -> Option<T> {
-        if self.kosong() { return None; }
-        let nilai = self.data[self.depan].take();
-        self.depan = (self.depan + 1) % (self.kapasiti + 1);
-        self.saiz -= 1;
-        nilai
+    /// Pekerja mengambil kerja seterusnya. Ia kekal dalam `sedang` sehingga dilaporkan.
+    fn ambil(&mut self) -> Option<u32> {
+        let mut kerja = self.menunggu.pop_front()?;
+        kerja.cuba += 1;
+        let id = kerja.id;
+        self.sedang.push(kerja);
+        Some(id)
     }
 
-    fn tengok_depan(&self) -> Option<&T> {
-        if self.kosong() { None } else { self.data[self.depan].as_ref() }
+    /// Pekerja melapor: berjaya. false jika kerja itu tidak sedang dibuat.
+    fn siap(&mut self, id: u32) -> bool {
+        self.keluarkan(id).is_some()
     }
+
+    /// Pekerja melapor: gagal. Cuba lagi kemudian, atau hantar ke `mati`.
+    fn gagal(&mut self, id: u32) -> bool {
+        let Some(kerja) = self.keluarkan(id) else {
+            return false;
+        };
+        if kerja.cuba > self.maks {
+            self.mati.push(kerja);
+        } else {
+            self.menunggu.push_front(kerja);
+        }
+        true
+    }
+
+    /// Semua pekerja terputus tanpa melapor. Selamatkan kerja yang mereka pegang.
+    fn pulih(&mut self) {
+        self.sedang.clear();
+    }
+
+    fn keluarkan(&mut self, id: u32) -> Option<Kerja> {
+        let i = self.sedang.iter().position(|k| k.id == id)?;
+        Some(self.sedang.remove(i))
+    }
+
+    /// Nombor yang menunggu, dari depan.
+    fn senarai(&self) -> Vec<u32> {
+        self.menunggu.iter().map(|k| k.id).collect()
+    }
+}
+
+/// Pura-pura menghantar e-mel. Alamat resit 18 salah.
+fn hantar(id: u32) -> bool {
+    id != 18
 }
 
 fn main() {
-    let mut rb: RingBuffer<i32> = RingBuffer::baru(3);
+    let mut g = Giliran::baru(4, 3);
+    for id in [17, 18, 19] {
+        println!("masuk {id}: {:?}", g.masuk(id));
+    }
+    while let Some(id) = g.ambil() {
+        if hantar(id) {
+            g.siap(id);
+            println!("resit {id}: dihantar");
+        } else {
+            g.gagal(id);
+            println!("resit {id}: gagal");
+        }
+    }
+    println!("perlu dilihat: {:?}", g.mati);
 
-    rb.masuk(1).unwrap();
-    rb.masuk(2).unwrap();
-    rb.masuk(3).unwrap();
-    assert!(rb.masuk(4).is_err()); // penuh!
+    for id in [20, 21] {
+        println!("masuk {id}: {:?}", g.masuk(id));
+    }
+    println!("ambil {:?}, kemudian semua pekerja terputus", g.ambil());
+    g.pulih();
+    println!("menunggu: {:?}", g.senarai());
+}
 
-    println!("Depan: {:?}", rb.tengok_depan()); // Some(1)
-    println!("{:?}", rb.keluar()); // Some(1)
-    println!("{:?}", rb.keluar()); // Some(2)
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    rb.masuk(4).unwrap(); // sekarang ada ruang
-    println!("{:?}", rb.keluar()); // Some(3)
-    println!("{:?}", rb.keluar()); // Some(4)
-    println!("{:?}", rb.keluar()); // None
+    fn dengan(had: usize, maks: u32, id: &[u32]) -> Giliran {
+        let mut g = Giliran::baru(had, maks);
+        for &i in id {
+            assert_eq!(g.masuk(i), Ok(()));
+        }
+        g
+    }
+
+    #[test]
+    fn siapa_dahulu_dia_dapat() {
+        let mut g = dengan(5, 3, &[1, 2, 3]);
+        assert_eq!(g.masuk(2), Err(Tolak::SudahAda));
+        assert_eq!((g.ambil(), g.ambil(), g.ambil(), g.ambil()), (Some(1), Some(2), Some(3), None));
+    }
+
+    #[test]
+    fn siap_memberi_ruang() {
+        let mut g = dengan(1, 3, &[1]);
+        assert_eq!(g.masuk(2), Err(Tolak::Penuh));
+        g.ambil();
+        assert!(g.siap(1));
+        assert_eq!(g.masuk(2), Ok(()));
+        assert_eq!(g.masuk(1), Err(Tolak::Penuh));
+    }
+
+    #[test]
+    fn laporan_untuk_kerja_yang_tidak_diambil() {
+        let mut g = dengan(5, 3, &[1]);
+        assert!(!g.siap(1));
+        assert!(!g.gagal(9));
+        assert_eq!(g.senarai(), [1]);
+    }
+
+    #[test]
+    fn yang_sedang_dibuat_masih_ada() {
+        let mut g = dengan(5, 3, &[1]);
+        g.ambil();
+        assert_eq!(g.masuk(1), Err(Tolak::SudahAda));
+        g.siap(1);
+        assert_eq!(g.masuk(1), Ok(()));
+    }
+
+    #[test]
+    fn had_mengira_yang_sedang_dibuat() {
+        let mut g = dengan(2, 3, &[1, 2]);
+        g.ambil();
+        assert_eq!(g.masuk(3), Err(Tolak::Penuh));
+    }
+
+    #[test]
+    fn yang_gagal_tidak_menahan_orang_lain() {
+        let mut g = dengan(5, 3, &[1, 2]);
+        g.ambil();
+        assert!(g.gagal(1));
+        assert_eq!(g.senarai(), [2, 1]);
+    }
+
+    #[test]
+    fn berhenti_selepas_cubaan_maksimum() {
+        let mut g = dengan(5, 3, &[1]);
+        let mut cubaan = 0;
+        while let Some(id) = g.ambil() {
+            cubaan += 1;
+            assert!(cubaan <= 10, "kerja ini tidak pernah berhenti");
+            g.gagal(id);
+        }
+        assert_eq!(cubaan, 3);
+        assert_eq!(g.mati.len(), 1);
+    }
+
+    #[test]
+    fn semua_pekerja_terputus() {
+        let mut g = dengan(5, 2, &[1, 2, 3]);
+        g.ambil();
+        g.ambil();
+        g.pulih();
+        assert_eq!(g.senarai(), [1, 2, 3]); // kembali ke tempat asal
+        g.ambil();
+        g.pulih(); // kerja 1 diambil kali kedua, dan terputus lagi
+        assert_eq!(g.senarai(), [2, 3]);
+        assert_eq!(g.mati[0].id, 1);
+    }
 }
 ```
 
----
+`cargo test` sekarang: 3 lulus, 5 gagal.
 
-# BAHAGIAN 7: Async Queue dengan Tokio ⚡
+Jalankan `cargo run` juga. Baris terakhir sepatutnya ada 20.
 
-## tokio::sync::mpsc
+## Tugasan
 
-```toml
-[dependencies]
-tokio = { version = "1", features = ["full"] }
+1. **`masuk`**, pendua: kerja yang **sedang dibuat** juga masih ada. Ia tidak boleh masuk sekali lagi.
+2. **`masuk`**, had: `had` mengira kerja yang belum selesai, iaitu yang menunggu **dan** yang sedang dibuat.
+3. **`gagal`**, tempat: kerja yang gagal tidak boleh menahan orang lain.
+4. **`gagal`**, had cubaan: `maks` 3 bermaksud dicuba 3 kali, bukan 4.
+5. **`pulih`**: semua yang sedang dibuat kembali ke **depan**, mengikut susunan asal. Yang cubaannya sudah habis pergi ke `mati`.
+
+**Output yang dijangka:**
+
+```text
+masuk 17: Ok(())
+masuk 18: Ok(())
+masuk 19: Ok(())
+resit 17: dihantar
+resit 18: gagal
+resit 19: dihantar
+resit 18: gagal
+resit 18: gagal
+perlu dilihat: [Kerja { id: 18, cuba: 3 }]
+masuk 20: Ok(())
+masuk 21: Ok(())
+ambil Some(20), kemudian semua pekerja terputus
+menunggu: [20, 21]
 ```
-
-```rust
-use tokio::sync::mpsc;
-use tokio::time::{sleep, Duration};
-
-#[tokio::main]
-async fn main() {
-    // ── Unbounded channel (tidak ada had) ─────────────────────
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-
-    // Producer tasks
-    for i in 0..3 {
-        let tx_klon = tx.clone();
-        tokio::spawn(async move {
-            for j in 0..3 {
-                let mesej = format!("Task {}-{}", i, j);
-                tx_klon.send(mesej).unwrap();
-                sleep(Duration::from_millis(10)).await;
-            }
-        });
-    }
-
-    drop(tx); // tutup semua sender asli
-
-    // Consumer
-    while let Some(mesej) = rx.recv().await {
-        println!("Terima: {}", mesej);
-    }
-
-    // ── Bounded channel (ada had) ─────────────────────────────
-    let (tx2, mut rx2) = mpsc::channel::<i32>(5); // max 5 dalam queue
-
-    tokio::spawn(async move {
-        for i in 0..10 {
-            // .send() adalah async — akan .await bila penuh
-            tx2.send(i).await.unwrap();
-            println!("Hantar: {}", i);
-        }
-    });
-
-    for _ in 0..10 {
-        if let Some(v) = rx2.recv().await {
-            println!("Proses: {}", v);
-            sleep(Duration::from_millis(20)).await; // lambat sikit
-        }
-    }
-
-    // ── Broadcast — satu pengirim, banyak penerima ────────────
-    let (tx3, _) = tokio::sync::broadcast::channel::<String>(16);
-
-    for i in 0..3 {
-        let mut rx_i = tx3.subscribe();
-        tokio::spawn(async move {
-            while let Ok(mesej) = rx_i.recv().await {
-                println!("Penerima {}: {}", i, mesej);
-            }
-        });
-    }
-
-    tx3.send("Hello semua!".into()).unwrap();
-    tx3.send("Mesej broadcast".into()).unwrap();
-
-    sleep(Duration::from_millis(100)).await;
-}
-```
-
----
-
-## 🧠 Brain Teaser #2
-
-Apakah perbezaan antara `mpsc::channel` (std) dan `tokio::sync::mpsc::channel`?
 
 <details>
-<summary>👀 Jawapan</summary>
+<summary>💡 Petunjuk 1 — pendua</summary>
 
+`.iter().chain(&self.sedang)` berjalan melalui kedua-dua senarai.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — had</summary>
+
+Dua `len()`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 dan 4 — gagal</summary>
+
+Satu perkataan, dan satu aksara. Jangan panggil `masuk` untuk memasukkannya semula: `cuba` akan kembali kepada 0, dan kerja itu tidak akan pernah berhenti.
+</details>
+
+<details>
+<summary>💡 Petunjuk 5 — pulih</summary>
+
+`push_front` satu demi satu **membalikkan** susunan. Jadi, mula dari belakang `sedang`. `pop()` memberi anda yang terakhir.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Fungsi lain dan `main` tidak berubah.
+
+```rust,ignore
+// dalam impl Giliran:
+    /// Terima kerja baru, atau tolak dengan sebab.
+    fn masuk(&mut self, id: u32) -> Result<(), Tolak> {
+        if self.menunggu.iter().chain(&self.sedang).any(|k| k.id == id) {
+            return Err(Tolak::SudahAda);
+        }
+        if self.menunggu.len() + self.sedang.len() >= self.had {
+            return Err(Tolak::Penuh);
+        }
+        self.menunggu.push_back(Kerja { id, cuba: 0 });
+        Ok(())
+    }
+
+    /// Pekerja melapor: gagal. Cuba lagi kemudian, atau hantar ke `mati`.
+    fn gagal(&mut self, id: u32) -> bool {
+        let Some(kerja) = self.keluarkan(id) else {
+            return false;
+        };
+        if kerja.cuba >= self.maks {
+            self.mati.push(kerja);
+        } else {
+            self.menunggu.push_back(kerja);
+        }
+        true
+    }
+
+    /// Semua pekerja terputus tanpa melapor. Selamatkan kerja yang mereka pegang.
+    fn pulih(&mut self) {
+        // Dari belakang, supaya yang paling awal diambil berakhir di depan sekali
+        while let Some(kerja) = self.sedang.pop() {
+            if kerja.cuba >= self.maks {
+                self.mati.push(kerja);
+            } else {
+                self.menunggu.push_front(kerja);
+            }
+        }
+    }
 ```
-std::sync::mpsc:
-  ✔ Synchronous — boleh guna dalam non-async code
-  ✔ recv() BLOCK thread semasa (tidak boleh .await)
-  ✔ try_recv() non-blocking (return Err kalau kosong)
-  ✗ Tidak boleh guna dalam async context (block executor thread!)
-  ✗ Tidak ada timeout built-in (perlu crossbeam atau thread spawn)
 
-tokio::sync::mpsc:
-  ✔ Asynchronous — .await tidak block thread, yield ke executor
-  ✔ recv().await — cekap, tidak block executor thread
-  ✔ try_recv() juga ada (non-blocking)
-  ✔ timeout dengan tokio::time::timeout
-  ✔ send().await boleh tunggu kalau queue penuh (backpressure)
-  ✗ Hanya boleh guna dalam async context (dengan tokio runtime)
+`cargo test` → `8 passed`.
 
-Bila guna mana:
-  Synchronous code       → std::sync::mpsc
-  Async code (Tokio)     → tokio::sync::mpsc
-  Multiple receivers     → tokio::sync::broadcast
-  Oneshot (sekali)       → tokio::sync::oneshot
+**Kenapa begini:**
 
-Analogi:
-  std::mpsc    = telefon biasa (sambungan langsung, kena tunggu)
-  tokio::mpsc  = WhatsApp (hantar dan buat kerja lain, dapat notifikasi bila reply)
+- **Had mengira yang sedang dibuat,** supaya kerja yang gagal sentiasa ada tempat untuk kembali. Jika had hanya mengira yang menunggu, kerja baru mengisi tempat itu, dan `gagal` terpaksa melebihi had atau membuang kerja.
+- **`pulih` juga menyemak `maks`.** Ada kerja yang **mematikan** pekerjanya setiap kali. Tanpa semakan ini, ia dipulihkan, mematikan pekerja, dipulihkan lagi, tanpa henti.
+- **`cuba` naik semasa `ambil`,** bukan semasa `gagal`. Pekerja yang mati tidak sempat melapor apa-apa.
+- **Nombor dalam `mati` boleh masuk semula.** Seseorang membetulkan alamat itu, dan `masuk(18)` memulakannya dengan `cuba: 0`.
+- **`siap` boleh memulangkan `false`.** Pekerja yang disangka terputus mungkin hanya lambat. Laporannya tiba selepas kerja itu dipulihkan, dan orang lain akan membuatnya semula. Resit mungkin dihantar **dua kali**, jadi penghantaran itu sendiri mesti selamat diulang. Jika orang lain **sudah** mengambilnya semula, laporan yang lewat itu pula dikira sebagai laporan orang itu, dan `siap` memulangkan `true`. Menghantar nombor `cuba` bersama laporan membezakan kedua-duanya.
+- **Ia masih dalam ingatan.** `pulih` menyelamatkan kerja apabila **pekerja** mati, bukan apabila **program** mati. Untuk itu, simpan senarai yang sama dalam database atau [Redis](redis_integration.md).
+</details>
+
+## 🏆 Cabaran
+
+1. **Cuba kemudian.** Kerja yang gagal menunggu 1, 2, kemudian 4 minit. `ambil(sekarang: u64)` memindahkan yang sudah tiba masanya ke `menunggu`. Guna `BinaryHeap<Reverse<(u64, u32)>>`.
+2. **Satu pekerja sahaja yang mati.** `pulih` mengambil semuanya, termasuk milik pekerja yang masih hidup. Simpan bila setiap kerja diambil, dan tulis `pulih_yang_lama(sekarang, tempoh)`.
+3. **Adil.** Seorang pelanggan memasukkan 1,000 kerja, dan orang lain menunggu di belakangnya. Simpan satu `VecDeque` bagi setiap pelanggan, dan layan bergilir-gilir.
+4. **Token bucket.** 5 sesaat, baldi 10. `benarkan(sekarang_ms: u64)`. Uji begini: setiap 390 ms, panggil `benarkan` sehingga ia menolak. Selepas baldi awal habis, kadarnya mesti kira-kira 5 sesaat. Hati-hati dengan baki pecahan apabila anda membundarkan ke bawah.
+
+---
+
+# ✅ Semak Kefahaman
+
+**1. Pilihan berganda.** Sensor menghantar 100 bacaan sesaat, dan skrin melukis 10 kali sesaat. Skrin hanya perlu yang terkini. Dasar apabila penuh?
+
+- A) tolak yang baru  B) buang yang paling lama  C) tunggu  D) tiada had
+
+<details><summary>Jawapan</summary>
+
+**B.** Bacaan lama tidak bernilai lagi. A menyimpan data yang basi dan menolak yang segar. C memperlahankan sensor. D ialah Senario.
+</details>
+
+**2. Ramal output.**
+
+```rust
+use std::collections::VecDeque;
+
+fn main() {
+    let mut q = VecDeque::from([1, 2, 3]);
+    q.push_front(0);
+    if let Some(x) = q.pop_front() {
+        q.push_back(x);
+    }
+    q.pop_back();
+    println!("{q:?} {}", q[0]);
+}
 ```
+
+<details><summary>Jawapan</summary>
+
+`[1, 2, 3] 1`. 0 masuk di depan, dipindahkan ke belakang, kemudian dibuang dari belakang.
+</details>
+
+**3. Cari bug.** Had 100, menurut penulisnya.
+
+```rust,ignore
+let mut q = VecDeque::with_capacity(100);
+// …
+if q.len() < q.capacity() {
+    q.push_back(kerja);
+}
+```
+
+<details><summary>Jawapan</summary>
+
+`capacity()` ialah ruang yang **ada**, bukan had yang anda pilih. Dokumentasi hanya menjanjikan "sekurang-kurangnya" 100, dan jika bahagian lain program menggunakan `extend` atau `reserve`, nombor itu membesar dan "had" anda turut membesar. Simpan `had` sebagai medan sendiri.
+</details>
+
+**4. Betulkan.** Program ini mencetak semua hasil, dan tidak pernah tamat.
+
+```rust,ignore
+let (tx, rx) = mpsc::channel();
+for id in 0..3 {
+    let tx = tx.clone();
+    thread::spawn(move || tx.send(id * 10).unwrap());
+}
+for hasil in rx {
+    println!("{hasil}");
+}
+```
+
+<details><summary>Jawapan</summary>
+
+Tiga klon dibuang apabila thread tamat, tetapi `tx` yang **asal** masih hidup dalam `main`. `for` menunggu kerja yang mungkin datang daripadanya. Tambah `drop(tx);` sebelum gelung kedua.
+</details>
+
+**5. Terangkan.** Pengurus berkata: "Giliran sentiasa penuh, jadi naikkan had daripada 1,000 kepada 100,000." Kenapa itu mungkin tidak membantu?
+
+<details><summary>Jawapan</summary>
+
+Jika kerja masuk lebih laju daripada kerja keluar **secara purata**, mana-mana had akan penuh. Had yang lebih besar hanya menjadikan setiap kerja menunggu lebih lama. Giliran menyerap **lonjakan** sementara. Untuk beban yang tetap, tambah pekerja, percepatkan kerja, atau kurangkan yang masuk.
+</details>
+
+**6. Senario.** Giliran anda menghantar kerja gagal ke belakang, dan `maks` ialah 5. Panggilan ke bank gagal kerana rangkaian terputus **selepas** wang dipotong. Apa yang berlaku?
+
+<details><summary>Jawapan</summary>
+
+Pelanggan mungkin dicaj sehingga 5 kali. "Gagal" di sini bermaksud "saya tidak tahu". Hantar kunci unik bagi setiap bayaran (*idempotency key*) supaya bank mengenali ulangan, atau tanya status bayaran itu sebelum mencuba semula.
 </details>
 
 ---
 
-# BAHAGIAN 8: Worker Pool Pattern 👷
+# 📌 Intipati
 
-## Thread Pool dengan Queue
+- Giliran: `VecDeque`, `push_back`, `pop_front`. Stack: `Vec`.
+- Giliran tanpa had menyembunyikan masalah. Pilih had daripada masa menunggu, dan pilih siapa yang rugi: tolak, buang, atau tunggu.
+- `with_capacity` bukan had.
+- Isinya mungkin dua kepingan. `make_contiguous()` sebelum `sort` atau slice.
+- Antara thread: `sync_channel(n)`, dan `drop(tx)`.
+- Cuba semula di **belakang**, dengan had, dan simpan yang mati. Kerja mesti selamat diulang.
 
-```rust
-use std::sync::{Arc, Mutex};
-use std::sync::mpsc;
-use std::thread;
+# 🔗 Sambung Pengetahuan
 
-type Kerja = Box<dyn FnOnce() + Send + 'static>;
-
-struct KoleksiThread {
-    pekerja:  Vec<thread::JoinHandle<()>>,
-    pengirim: mpsc::Sender<Option<Kerja>>,
-}
-
-impl KoleksiThread {
-    fn baru(bilangan: usize) -> Self {
-        let (tx, rx) = mpsc::channel::<Option<Kerja>>();
-        let rx = Arc::new(Mutex::new(rx));
-        let mut pekerja = Vec::new();
-
-        for id in 0..bilangan {
-            let rx_klon = Arc::clone(&rx);
-            let handle = thread::spawn(move || {
-                loop {
-                    let kerja = rx_klon.lock().unwrap().recv().unwrap();
-                    match kerja {
-                        Some(f) => {
-                            println!("Worker {} memproses kerja", id);
-                            f();
-                        }
-                        None => {
-                            println!("Worker {} berhenti", id);
-                            break;
-                        }
-                    }
-                }
-            });
-            pekerja.push(handle);
-        }
-
-        KoleksiThread { pekerja, pengirim: tx }
-    }
-
-    fn hantar<F>(&self, f: F)
-    where F: FnOnce() + Send + 'static {
-        self.pengirim.send(Some(Box::new(f))).unwrap();
-    }
-}
-
-impl Drop for KoleksiThread {
-    fn drop(&mut self) {
-        // Hantar signal berhenti kepada setiap worker
-        for _ in &self.pekerja {
-            self.pengirim.send(None).unwrap();
-        }
-        // Tunggu semua worker selesai
-        for worker in self.pekerja.drain(..) {
-            worker.join().unwrap();
-        }
-    }
-}
-
-fn main() {
-    let pool = KoleksiThread::baru(4);
-
-    for i in 0..8 {
-        pool.hantar(move || {
-            println!("Kerja {} diproses oleh thread {:?}", i, thread::current().id());
-            thread::sleep(std::time::Duration::from_millis(50));
-        });
-    }
-
-    // pool di-drop di sini → Drop dipanggil → tunggu semua kerja selesai
-    println!("Semua kerja dihantar!");
-}
-```
+| Bab | Bila |
+|---|---|
+| [Nombor Besar & Overflow](large_numbers.md) | **Seterusnya:** apabila nombor tidak muat |
+| [BinaryHeap](binaryheap.md) | Yang paling penting dahulu, dan cuba semula mengikut masa |
+| [Multithreading](multithreading.md) | Channel, kumpulan pekerja, `Arc<Mutex<_>>` |
+| [Async](async.md) | Channel Tokio, dan mengehadkan kerja serentak |
+| [Redis](redis_integration.md) | Data yang hidup lebih lama daripada program |
 
 ---
 
-# BAHAGIAN 9: Real-world — Rate Limiter Queue 🚦
+# 📋 Rujukan Pantas: Queue
 
-## Token Bucket dengan Queue
-
-```rust
-use std::collections::VecDeque;
-use std::time::{Duration, Instant};
-use std::sync::{Arc, Mutex};
-use std::thread;
-
-struct TokenBucket {
-    token:       u32,          // token semasa
-    kapasiti:    u32,          // token maksimum
-    kadar:       f64,          // token per saat
-    masa_terakhir: Instant,
-}
-
-impl TokenBucket {
-    fn baru(kapasiti: u32, kadar_per_saat: f64) -> Self {
-        TokenBucket {
-            token: kapasiti,
-            kapasiti,
-            kadar: kadar_per_saat,
-            masa_terakhir: Instant::now(),
-        }
-    }
-
-    fn minta_token(&mut self) -> bool {
-        // Tambah token berdasarkan masa berlalu
-        let berlalu = self.masa_terakhir.elapsed().as_secs_f64();
-        let token_baru = (berlalu * self.kadar).floor() as u32;
-
-        if token_baru > 0 {
-            self.token = (self.token + token_baru).min(self.kapasiti);
-            self.masa_terakhir = Instant::now();
-        }
-
-        if self.token > 0 {
-            self.token -= 1;
-            true
-        } else {
-            false
-        }
-    }
-}
-
-struct AntrianKadar<T> {
-    barisan:  VecDeque<T>,
-    had:      Arc<Mutex<TokenBucket>>,
-}
-
-impl<T: std::fmt::Debug> AntrianKadar<T> {
-    fn baru(kapasiti_antrian: usize, kadar_per_saat: f64, burst: u32) -> Self {
-        AntrianKadar {
-            barisan: VecDeque::with_capacity(kapasiti_antrian),
-            had:     Arc::new(Mutex::new(TokenBucket::baru(burst, kadar_per_saat))),
-        }
-    }
-
-    fn masukkan(&mut self, item: T) -> bool {
-        if self.barisan.len() < self.barisan.capacity() {
-            self.barisan.push_back(item);
-            true
-        } else {
-            eprintln!("Antrian penuh! {:?} diabaikan", item);
-            false
-        }
-    }
-
-    fn proses_satu(&mut self) -> Option<T> {
-        if self.had.lock().unwrap().minta_token() {
-            self.barisan.pop_front()
-        } else {
-            None // kadar had dilampaui
-        }
-    }
-}
-
-fn main() {
-    // 5 requests per saat, burst sehingga 10
-    let mut antrian = AntrianKadar::baru(100, 5.0, 10);
-
-    // Masukkan banyak request
-    for i in 0..15 {
-        antrian.masukkan(format!("Request #{}", i));
-    }
-
-    println!("Antrian: {} item", antrian.barisan.len());
-
-    // Proses dengan kadar had
-    let mut diproses = 0;
-    loop {
-        match antrian.proses_satu() {
-            Some(item) => {
-                println!("✔ Diproses: {}", item);
-                diproses += 1;
-                thread::sleep(Duration::from_millis(100));
-            }
-            None if antrian.barisan.is_empty() => {
-                println!("Semua selesai! {} diproses", diproses);
-                break;
-            }
-            None => {
-                println!("Had kadar - tunggu...");
-                thread::sleep(Duration::from_millis(200));
-            }
-        }
-    }
-}
-```
+| Mahu | Tulis | Hasil |
+|---|---|---|
+| masuk belakang | `q.push_back(x)` | |
+| keluar depan | `q.pop_front()` | `Option<T>` |
+| lihat hujung | `q.front()`, `q.back()` | `Option<&T>` |
+| item ke-i | `q.get(i)`; `q[i]` panic jika tiada | `Option<&T>` |
+| proses semua | `while let Some(x) = q.pop_front()` | |
+| sebahagian | `q.range(1..3)` | iterator |
+| susun | `q.make_contiguous().sort()` | |
+| N terkini | `q.push_back(x); if q.len() > n { q.pop_front(); }` | |
+| jadi `Vec` | `Vec::from(q)` | `Vec<T>` |
+| channel berhad | `mpsc::sync_channel(n)` | `(SyncSender, Receiver)` |
+| hantar, tunggu ruang | `tx.send(x)` | `Err` jika penerima tiada |
+| hantar, jangan tunggu | `tx.try_send(x)` | `Full` atau `Disconnected` |
 
 ---
 
-# BAHAGIAN 10: Mini Project — KADA Job Queue 🏗️
-
-```toml
-[dependencies]
-tokio    = { version = "1", features = ["full"] }
-serde    = { version = "1", features = ["derive"] }
-uuid     = { version = "1", features = ["v4"] }
-chrono   = "0.4"
-```
-
-```rust
-use tokio::sync::mpsc;
-use std::sync::Arc;
-use tokio::sync::RwLock;
-use std::collections::HashMap;
-use uuid::Uuid;
-use chrono::Utc;
-use serde::{Serialize, Deserialize};
-
-// ─── Jenis Kerja ───────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-enum JenisKerja {
-    HantarEmel     { kepada: String, subjek: String },
-    JanaPDF        { laporan_id: u32, format: String },
-    SegerakData    { sumber: String, destinasi: String },
-    HantarNotifikasi { pekerja_id: u32, mesej: String },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-enum StatusKerja {
-    Menunggu,
-    Memproses,
-    Selesai,
-    Gagal { sebab: String },
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct Kerja {
-    id:          String,
-    jenis:       JenisKerja,
-    keutamaan:   u8,          // 1-10 (10 = paling utama)
-    dicipta_pada: String,
-    status:      StatusKerja,
-    cuba_ke:     u8,
-    max_cuba:    u8,
-}
-
-impl Kerja {
-    fn baru(jenis: JenisKerja, keutamaan: u8) -> Self {
-        Kerja {
-            id:           Uuid::new_v4().to_string(),
-            jenis,
-            keutamaan,
-            dicipta_pada: Utc::now().to_rfc3339(),
-            status:       StatusKerja::Menunggu,
-            cuba_ke:      0,
-            max_cuba:     3,
-        }
-    }
-}
-
-// ─── Queue Engine ──────────────────────────────────────────────
-
-#[derive(Clone)]
-struct QueueEngine {
-    pengirim:     mpsc::Sender<Kerja>,
-    rekod:        Arc<RwLock<HashMap<String, Kerja>>>,
-}
-
-impl QueueEngine {
-    fn baru(bilangan_pekerja: usize) -> (Self, tokio::task::JoinHandle<()>) {
-        let (tx, rx) = mpsc::channel::<Kerja>(100);
-        let rekod    = Arc::new(RwLock::new(HashMap::new()));
-        let rekod_klon = Arc::clone(&rekod);
-
-        let engine = QueueEngine {
-            pengirim: tx,
-            rekod:    Arc::clone(&rekod),
-        };
-
-        // Mulakan worker pool
-        let handle = tokio::spawn(async move {
-            proses_antrian(rx, rekod_klon, bilangan_pekerja).await;
-        });
-
-        (engine, handle)
-    }
-
-    async fn hantar(&self, kerja: Kerja) -> Result<String, String> {
-        let id = kerja.id.clone();
-
-        // Simpan dalam rekod
-        self.rekod.write().await.insert(id.clone(), kerja.clone());
-
-        // Hantar ke antrian
-        self.pengirim.send(kerja).await
-            .map_err(|e| format!("Gagal hantar ke antrian: {}", e))?;
-
-        Ok(id)
-    }
-
-    async fn status(&self, id: &str) -> Option<StatusKerja> {
-        self.rekod.read().await
-            .get(id)
-            .map(|k| k.status.clone())
-    }
-
-    async fn senarai(&self) -> Vec<Kerja> {
-        self.rekod.read().await.values().cloned().collect()
-    }
-}
-
-// ─── Worker Pool ───────────────────────────────────────────────
-
-async fn proses_antrian(
-    mut rx:   mpsc::Receiver<Kerja>,
-    rekod:    Arc<RwLock<HashMap<String, Kerja>>>,
-    pekerja:  usize,
-) {
-    // Semaphore untuk had bilangan kerja serentak
-    let semaphore = Arc::new(tokio::sync::Semaphore::new(pekerja));
-
-    while let Some(mut kerja) = rx.recv().await {
-        let sem = Arc::clone(&semaphore);
-        let rekod_klon = Arc::clone(&rekod);
-
-        tokio::spawn(async move {
-            let _permit = sem.acquire().await.unwrap(); // had concurrent tasks
-
-            // Update status → Memproses
-            rekod_klon.write().await
-                .entry(kerja.id.clone())
-                .and_modify(|k| k.status = StatusKerja::Memproses);
-
-            println!("[{}] Mula proses: {:?}", kerja.id, kerja.jenis);
-
-            // Proses kerja
-            let hasil = laksana_kerja(&kerja.jenis).await;
-
-            // Update status akhir
-            let status_akhir = match hasil {
-                Ok(_) => {
-                    println!("[{}] ✔ Selesai", kerja.id);
-                    StatusKerja::Selesai
-                }
-                Err(e) => {
-                    kerja.cuba_ke += 1;
-                    if kerja.cuba_ke < kerja.max_cuba {
-                        println!("[{}] ✗ Gagal (cuba {}/{}): {}", kerja.id, kerja.cuba_ke, kerja.max_cuba, e);
-                        StatusKerja::Menunggu // akan dicuba semula
-                    } else {
-                        println!("[{}] ✗ GAGAL MUKTAMAD: {}", kerja.id, e);
-                        StatusKerja::Gagal { sebab: e }
-                    }
-                }
-            };
-
-            rekod_klon.write().await
-                .entry(kerja.id.clone())
-                .and_modify(|k| {
-                    k.status  = status_akhir;
-                    k.cuba_ke = kerja.cuba_ke;
-                });
-        });
-    }
-}
-
-async fn laksana_kerja(jenis: &JenisKerja) -> Result<(), String> {
-    match jenis {
-        JenisKerja::HantarEmel { kepada, subjek } => {
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-            println!("  → Emel dihantar ke {}: {}", kepada, subjek);
-            Ok(())
-        }
-        JenisKerja::JanaPDF { laporan_id, format } => {
-            tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-            println!("  → PDF laporan {} dijanakan ({})", laporan_id, format);
-            Ok(())
-        }
-        JenisKerja::SegerakData { sumber, destinasi } => {
-            tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
-            // Simulasi kegagalan rawak
-            if rand_bool() {
-                return Err("Sambungan gagal semasa segerak".into());
-            }
-            println!("  → Data disegerak dari {} ke {}", sumber, destinasi);
-            Ok(())
-        }
-        JenisKerja::HantarNotifikasi { pekerja_id, mesej } => {
-            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-            println!("  → Notifikasi ke pekerja {}: {}", pekerja_id, mesej);
-            Ok(())
-        }
-    }
-}
-
-fn rand_bool() -> bool {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos() % 3 == 0
-}
-
-// ─── Demo ──────────────────────────────────────────────────────
-
-#[tokio::main]
-async fn main() {
-    println!("{}", "═".repeat(55));
-    println!("{:^55}", "KADA Job Queue System");
-    println!("{}\n", "═".repeat(55));
-
-    // Mulakan queue dengan 3 worker serentak
-    let (queue, _handle) = QueueEngine::baru(3);
-
-    // Hantar pelbagai jenis kerja
-    let mut ids = Vec::new();
-
-    ids.push(queue.hantar(Kerja::baru(
-        JenisKerja::HantarEmel {
-            kepada: "ali@example.com".into(),
-            subjek: "Laporan Gaji Januari".into(),
-        }, 5
-    )).await.unwrap());
-
-    ids.push(queue.hantar(Kerja::baru(
-        JenisKerja::JanaPDF { laporan_id: 101, format: "A4".into() }, 8
-    )).await.unwrap());
-
-    ids.push(queue.hantar(Kerja::baru(
-        JenisKerja::SegerakData {
-            sumber:     "sistem_lama".into(),
-            destinasi:  "sistem_baru".into(),
-        }, 3
-    )).await.unwrap());
-
-    ids.push(queue.hantar(Kerja::baru(
-        JenisKerja::HantarNotifikasi { pekerja_id: 1001, mesej: "Gaji telah dikreditkan".into() }, 9
-    )).await.unwrap());
-
-    ids.push(queue.hantar(Kerja::baru(
-        JenisKerja::HantarEmel {
-            kepada: "ketua@example.com".into(),
-            subjek: "Ringkasan Bulanan".into(),
-        }, 6
-    )).await.unwrap());
-
-    println!("{} kerja dihantar ke antrian\n", ids.len());
-
-    // Tunggu kerja selesai
-    tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
-
-    // Laporan status
-    println!("\n{}", "─".repeat(55));
-    println!("{:^55}", "Status Akhir");
-    println!("{}", "─".repeat(55));
-
-    let semua = queue.senarai().await;
-    let mut selesai = 0;
-    let mut gagal = 0;
-    let mut proses = 0;
-
-    for kerja in &semua {
-        let ikon = match &kerja.status {
-            StatusKerja::Selesai    => { selesai += 1; "✔" }
-            StatusKerja::Gagal {..} => { gagal += 1;  "✗" }
-            StatusKerja::Memproses  => { proses += 1; "⟳" }
-            StatusKerja::Menunggu   => "⌛",
-        };
-        println!("{} {:8} Keutamaan:{} Cuba:{}/{}",
-            ikon, &kerja.id[..8],
-            kerja.keutamaan, kerja.cuba_ke, kerja.max_cuba);
-    }
-
-    println!("\nRingkasan: {} selesai, {} gagal, {} masih proses",
-        selesai, gagal, proses);
-    println!("{}", "═".repeat(55));
-}
-```
-
----
-
-# 📋 Rujukan Pantas — Queue Cheat Sheet
-
-## Pilih Queue Yang Betul
-
-```
-Keperluan                          Guna
-──────────────────────────────────────────────────────
-FIFO, single-thread               VecDeque<T>
-FIFO, multi-thread (mpsc)         std::sync::mpsc
-FIFO, async mpsc                  tokio::sync::mpsc
-Bounded queue (backpressure)      mpsc::sync_channel(n)
-Broadcast (1 → banyak)            tokio::sync::broadcast
-Oneshot (hantar sekali)           tokio::sync::oneshot
-Priority (yang utama dulu)        BinaryHeap<T>
-Min-heap                          BinaryHeap<Reverse<T>>
-Fixed-size circular               VecDeque dengan kapasiti
-BFS / traversal                   VecDeque<T>
-```
-
-## Operasi VecDeque
-
-```rust
-// FIFO
-q.push_back(item)    // enqueue
-q.pop_front()        // dequeue → Option<T>
-q.front()            // peek → Option<&T>
-
-// LIFO (stack)
-q.push_back(item)    // push
-q.pop_back()         // pop → Option<T>
-
-// Semak
-q.len()              // bilangan item
-q.is_empty()         // kosong?
-q.contains(&item)    // ada?
-q.get(i)             // by index → Option<&T>
-
-// Modifikasi
-q.retain(|x| ...)    // filter in-place
-q.clear()            // kosongkan
-q.rotate_left(n)     // rotate
-```
-
-## Operasi Channel
-
-```rust
-// Buat
-let (tx, rx) = mpsc::channel();           // unbounded
-let (tx, rx) = mpsc::sync_channel(5);     // bounded=5
-let (tx, rx) = mpsc::unbounded_channel(); // tokio async
-
-// Hantar
-tx.send(item).unwrap()                    // sync, panic kalau gagal
-tx.try_send(item)?                        // sync non-blocking
-tx.send(item).await?                      // async
-
-// Terima
-rx.recv().unwrap()                        // sync, block
-rx.try_recv()                             // sync, non-block
-rx.recv().await                           // async
-for item in rx.iter() { ... }            // iterate sampai habis
-```
-
----
-
-## 🏆 Cabaran Akhir
-
-Cuba implement salah satu:
-
-1. **Printer Queue** — simulate printer dengan antrian dokumen, priority untuk "urgent"
-2. **Message Broker** — topic-based pub/sub system dengan multiple subscribers
-3. **Dedup Queue** — queue yang buang duplikat sebelum masuk queue
-4. **Delayed Queue** — item hanya boleh diproses selepas delay tertentu
-5. **Dead Letter Queue** — item yang gagal berulang kali dihantar ke DLQ untuk semakan
-
----
-
-*Queue = kawalan aliran data yang tersusun.*
-*VecDeque untuk single-thread, mpsc untuk multi-thread, tokio untuk async.* 🦀
+*Giliran yang baik bukan yang paling panjang. Ia yang berani menggantung papan "habis".* 🦀
