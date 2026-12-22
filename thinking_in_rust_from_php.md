@@ -1,1178 +1,1329 @@
 # 🧠 Thinking in Rust sebagai PHP Developer
 
 <!-- meta:start (dijana oleh tools/chapter_meta.py; edit data di sana, bukan blok ini) -->
-> 🧭 **Mula di sini** · ⏱️ ±2.5 jam (anggaran, termasuk latihan)
+> 🧭 **Mula di sini** · ⏱️ ±3.5 jam (anggaran, termasuk latihan)
 >
 > 📋 **Prasyarat:** [Head First Rust (Lawatan Pantas)](head-first.md)
 >
 > 🎯 **Anda akan boleh:**
-> - kenal pasti tabiat PHP yang tidak sesuai dalam Rust
-> - petakan konsep PHP (array, null, exception, class) ke setara Rust
+> - kenal pasti tabiat PHP yang compile dalam Rust tetapi masih salah
+> - baca tandatangan fungsi: siapa memiliki, apa yang boleh tiada, apa yang boleh gagal
+> - pilih antara `Vec`, `HashMap`, `struct` dan `enum` bagi satu array PHP
+> - elak fungsi yang nampak setara tetapi berlainan maksud
+> - terangkan beza proses Rust yang hidup lama dengan satu request PHP
 >
 > ➡️ **Seterusnya:** [Debugging & Baca Error Compiler](debugging_guide.md) · 🔗 **Berkaitan:** [Cheat Sheet (PHP → Rust)](cheat-sheet.md), [Null vs Rust](null_vs_rust.md)
 <!-- meta:end -->
 
-> "Masalah bukan belajar Rust. Masalah adalah UNLEARING PHP."
-> Panduan untuk tukar mental model dari PHP ke Rust —
-> bukan terjemahan, tapi cara fikir yang berbeza.
+> Bab ini rumah **canonical** bagi satu perkara: **tabiat fikiran** PHP yang perlu ditukar, dan kenapa. Ia bukan kamus.
+> "Fungsi PHP ini, apa setaranya?" → [Cheat Sheet (PHP → Rust)](cheat-sheet.md). `?->` dan `??` → [Null vs Rust](null_vs_rust.md).
+>
+> Setiap contoh PHP di sini **dijalankan** dengan PHP 8.3.22 (`display_errors=1`, `error_reporting=-1`), dan setiap contoh Rust dengan rustc 1.100.1,
+> edition 2024. PHP 5 dan 7 berbeza dalam beberapa perkara, terutamanya bahagi dengan sifar dan perbandingan `==`. Nama fail dalam mesej PHP dipendekkan.
+>
+> 🧭 Bab ini lawatan, bukan ujian. Pemilikan, trait dan `Result` masing-masing ada bab penuh kemudian. Tujuan di sini ialah supaya anda **tidak terkejut**.
 
 ---
 
-## Realiti yang Perlu Diterima Dulu
+## 🎬 Senario: Jumlah yang Senyap
 
-```
-PHP Developer membawa MENTAL MODEL ini ke Rust:
-  ✓ "Variable adalah bekas — letak nilai, pakai bila perlu"
-  ✓ "Function terima apa sahaja, return apa sahaja"
-  ✓ "Error? Try-catch. Atau senyap kalau tidak penting"
-  ✓ "null bermaksud 'tiada nilai' — check kalau penting"
-  ✓ "Array boleh simpan apa sahaja"
-  ✓ "Type? Berguna untuk IDE, bukan wajib"
-
-Model ini TIDAK BERFUNGSI dalam Rust.
-Bukan kerana Rust betul dan PHP salah —
-kerana TUJUAN kedua-duanya berbeza.
-
-PHP:  Cepat buat, cepat hantar, server restart bila crash
-Rust: Tidak crash, tidak leak, tidak race — dari asas
-```
-
----
-
-## Peta Perjalanan
-
-```
-Fasa 1 — Terjemahan Terus (Biasanya Salah)
-Fasa 2 — Faham KENAPA Rust buat begini
-Fasa 3 — Fikir dalam Rust (bukan terjemah dari PHP)
-
-Kandungan:
-  Bab 1  → Variable dan Assignment
-  Bab 2  → Types — Dari Longgar ke Ketat
-  Bab 3  → Array PHP → Rust
-  Bab 4  → null → Option<T>
-  Bab 5  → Exception → Result<T, E>
-  Bab 6  → Class → Struct + Impl + Trait
-  Bab 7  → Reference PHP → Borrow Rust
-  Bab 8  → Fungsi PHP → Fungsi Rust
-  Bab 9  → Closures dan Callbacks
-  Bab 10 → Mental Model Akhir
-```
-
----
-
-# BAB 1: Variable dan Assignment 📦
-
-## PHP — "Bekas yang Boleh Tukar Isi"
+Tiga harga (dalam sen) datang daripada fail yang dieksport oleh Excel. Satu daripadanya ada koma.
 
 ```php
-// PHP: variable = label untuk nilai
-$x = 5;
-$x = "hello";     // OK! Boleh tukar type
-$x = [1, 2, 3];   // OK! Boleh tukar lagi
-$x = null;         // OK! Kosongkan
-
-// PHP: assign = COPY nilai (untuk primitif)
-$a = 5;
-$b = $a;   // b adalah salinan
-$b = 10;
-echo $a;   // 5 — a tidak terjejas
-
-// PHP: assign object = SHARE reference
-$obj1 = new Pekerja("Ali");
-$obj2 = $obj1;     // SAMA object!
-$obj2->nama = "Siti";
-echo $obj1->nama;  // "Siti" — kedua-dua terjejas!
+<?php
+$harga = ["250", "1,200", "90"];
+$jumlah = 0;
+foreach ($harga as $h) {
+    $jumlah += (int) $h;
+}
+echo "Jumlah: $jumlah sen\n";
 ```
 
-## Rust — "Nama untuk Nilai Dengan Peraturan"
+```text
+Jumlah: 341 sen
+```
+
+Jawapan yang betul ialah 1540. `(int) "1,200"` memberi `1`: PHP membaca sehingga aksara pertama yang bukan digit, dan berhenti. Tiada amaran, walaupun
+semua amaran dihidupkan.
+
+Anda sedang belajar Rust, jadi anda menterjemahkannya. `(int)` menjadi `parse()`. Tetapi `parse()` memulangkan `Result`, dan itu menyusahkan, jadi:
 
 ```rust
-// Rust: variable = nama untuk nilai, dengan OWNERSHIP
-let x = 5;
-// let x = "hello"; // ERROR! x sudah i32
-// x = 10;          // ERROR! x tidak mutable
+fn main() {
+    let harga = ["250", "1,200", "90"];
+    let mut jumlah = 0;
+    for h in harga {
+        jumlah += h.parse().unwrap_or(0);
+    }
+    println!("Jumlah: {jumlah} sen");
+}
+```
 
-// Untuk ubah:
-let mut y = 5;
-y = 10;  // OK
-// y = "hello"; // ERROR! Tidak boleh tukar type
+```text
+Jumlah: 340 sen
+```
 
-// Shadowing (bukan assignment):
-let x = 5;
-let x = "hello";  // OK! Ini variable BARU bernama x
-let x = x.len();  // OK! x BARU lagi
-println!("{}", x); // 5 (panjang "hello")
+Ia compile. Tiada amaran. Dan ia **juga salah**, dengan cara yang sama: senyap. Bahasanya bertukar; tabiatnya tidak. `unwrap_or(0)` bermaksud "kalau rosak,
+buat-buat ia sifar".
 
-// ── Mental model shift ────────────────────────────────────────
-// PHP: variable adalah label, nilai boleh berubah bebas
-// Rust: variable adalah NAMA untuk satu nilai,
-//       nilai ikut peraturan ketat
+Rust sudah cuba memberitahu anda. `Result` ialah soalan: *"apa yang patut berlaku jika ini bukan nombor?"* Jawab soalan itu:
 
-// PHP boleh:  $a = 5; $a = "hello"; $a = null;
-// Rust tidak: let a = 5; a = "hello"; a = None;
+```rust
+fn main() {
+    let harga = ["250", "1,200", "90"];
+    let mut jumlah = 0;
+    for h in harga {
+        match h.parse::<i64>() {
+            Ok(n) => jumlah += n,
+            Err(e) => println!("{h:?} ditolak: {e}"),
+        }
+    }
+    println!("Jumlah: {jumlah} sen (tidak lengkap jika ada yang ditolak)");
+}
+```
 
-// Rust boleh: let a = 5; let a = "hello"; let a = 0; (shadowing)
-//             tapi ini VARIABLE BARU setiap kali!
+```text
+"1,200" ditolak: invalid digit found in string
+Jumlah: 340 sen (tidak lengkap jika ada yang ditolak)
+```
+
+(Adil kepada PHP: `filter_var("1,200", FILTER_VALIDATE_INT)` memulangkan `false`. Cara yang betul **ada**. Bezanya ialah cara mana yang lebih pendek ditaip.)
+
+**Masalahnya bukan sintaks Rust. Masalahnya menulis PHP dengan sintaks Rust.**
+
+## 🤔 Fikir Dulu
+
+Jawab dengan naluri PHP anda, kemudian semak.
+
+1. Anda memberi satu array kepada fungsi. Selepas itu, adakah anda masih memilikinya?
+2. Sebuah fungsi boleh gagal. Bagaimana pemanggilnya tahu, **tanpa** membaca dokumentasi?
+3. Anda menyimpan kiraan dalam `static`. Berapa nilainya pada request kedua?
+4. `"0"`: kosong, atau tidak?
+
+<details>
+<summary>💡 Petunjuk</summary>
+
+1. PHP: ya. Rust: terpulang kepada tandatangan fungsi. [Bab 2](#bab-2-siapa-memiliki-nilai-ini-).
+2. PHP: ia tidak tahu. Rust: jenis pulangannya. [Bab 6](#bab-6-exception--resultt-e-).
+3. PHP biasa: bermula semula. Rust: bersambung. [Bab 9](#bab-9-satu-request-lawan-satu-proses-).
+4. `empty("0")` ialah `true`. `"0".is_empty()` ialah `false`. [Bab 10](#bab-10-nampak-sama-tetapi-tidak-).
+</details>
+
+## 🗺️ Visual: Bila Kesilapan Ditemui
+
+```text
+              menaip        compile         ujian        production
+                │              │              │               │
+ PHP            │              ✗ (tiada)      │  ◄── jenis salah, null, kunci
+                │                             │      tiada, case tertinggal
+                │                             │
+ Rust           │  ◄── jenis salah, null,     │  ◄── logik salah, input rosak,
+                │      case tertinggal,       │      index luar had, bahagi sifar
+                │      dua pemilik            │
+                ▼                             ▼
+            murah dibaiki                mahal dibaiki
+```
+
+Rust tidak menghapuskan bug. Ia mengalihkan **satu kelas** bug ke kiri. Yang di kanan masih ada, dan masih memerlukan ujian.
+
+## 🧾 Analogi: Kaunter dan Borang
+
+Pejabat PHP menerima borang yang tidak lengkap. Kerani meneka: ruang kosong dianggap sifar, tulisan yang tidak jelas dibaca separuh. Barisan bergerak laju, dan
+kesilapan ditemui di hujung bulan.
+
+Pejabat Rust menolak borang itu di kaunter, dan menunjukkan ruang yang salah. Barisan lebih perlahan pada minggu pertama. Tetapi apa yang sampai ke meja
+belakang sentiasa lengkap, jadi tiada siapa di belakang perlu menyemak semula.
+
+---
+
+## Peta Pembelajaran
+
+```text
+Bab 1  → Pemboleh ubah
+Bab 2  → Siapa memiliki nilai ini?
+Bab 3  → Jenis: janji yang ditepati
+Bab 4  → Satu array → empat jenis
+Bab 5  → null → Option
+Bab 6  → Exception → Result
+Bab 7  → Class → struct + impl + trait
+Bab 8  → Fungsi dan closure
+Bab 9  → Satu request lawan satu proses
+Bab 10 → Nampak sama, tetapi tidak
+🧪     → Dari Salah ke Betul: 6 Ralat
+🏗️     → Makmal: Borang Pesanan
 ```
 
 ---
 
-## PHP Reference vs Rust Borrow
+# BAB 1: Pemboleh Ubah 📦
 
 ```php
-// PHP reference: &$var = alias kepada nilai yang sama
-function tambah(&$nilai) {
-    $nilai += 10;  // ubah nilai asal!
-}
-
+<?php
 $x = 5;
-tambah($x);
-echo $x; // 15
+$x = "hello";   // dibenarkan
+$x = null;      // dibenarkan
+var_dump($x);
 ```
+
+```text
+NULL
+```
+
+Dalam PHP, **nilai** ada jenis, tetapi **nama** tidak. Dalam Rust, nama itu juga ada jenis, dan jenis itu tetap. Dua perkara berbeza daripada PHP:
 
 ```rust
-// Rust borrow: &mut val = pinjaman yang dikawal
-fn tambah(nilai: &mut i32) {
-    *nilai += 10;  // dereference untuk ubah
+fn main() {
+    let harga = 250; // tidak boleh berubah
+    let mut stok = 10; // boleh berubah, tetapi sentiasa nombor
+    stok -= 1;
+
+    let nama = "kopi"; // teks
+    let nama = nama.len(); // pemboleh ubah BARU, nama sama, jenis nombor
+    println!("{harga} {stok} {nama}");
 }
-
-let mut x = 5;
-tambah(&mut x);
-println!("{}", x); // 15
-
-// Perbezaan KRITIKAL:
-// PHP: boleh ada banyak reference mutable serentak
-// Rust: HANYA SATU mutable reference pada satu masa
-//       ATAU banyak immutable reference
-//       TIDAK KEDUA-DUANYA serentak
-
-// PHP:
-// $a = &$x;
-// $b = &$x;  // OK — dua alias mutable serentak
-// $a = 5; $b = 10; // konflik senyap!
-
-// Rust:
-// let a = &mut x;
-// let b = &mut x;  // ERROR! cannot borrow mutably twice
 ```
 
+```text
+250 9 4
+```
+
+- **Tidak berubah ialah lalai.** Tulis `mut` hanya jika perlu. Pembaca kod anda kemudian tahu apa yang perlu diawasi.
+- **Shadowing** (`let` kali kedua) mencipta pemboleh ubah baru. Ia kelihatan seperti PHP, tetapi yang lama tidak diubah; ia ditutup.
+
+**Tukar fikiran:** "bekas yang boleh diisi apa-apa" → "nama bagi satu nilai, dengan jenis yang dijanjikan". Lagi: [Asas Bahasa](asas_bahasa.md).
+
 ---
+
+# BAB 2: Siapa Memiliki Nilai Ini? 🔑
+
+Ini perubahan yang paling besar. PHP ada **dua** peraturan, dan anda sudah biasa sehingga tidak perasan:
+
+```php
+<?php
+class Pekerja { public function __construct(public string $nama) {} }
+
+$a = [1, 2];
+$b = $a;            // array: SALINAN
+$b[] = 3;
+echo count($a), "\n";
+
+$p = new Pekerja("Ali");
+$q = $p;            // object: pemegang yang SAMA
+$q->nama = "Siti";
+echo $p->nama, "\n";
+```
+
+```text
+2
+Siti
+```
+
+Array disalin, object dikongsi. Siapa yang membersihkannya? PHP, kemudian, dengan mengira rujukan. Rust menggantikan kedua-dua peraturan itu dengan satu
+soalan yang anda jawab **dalam tandatangan fungsi**:
+
+| Anda tulis | Maksud | Selepas panggilan, pemanggil |
+|---|---|---|
+| `f(v)` | **beri** | tidak lagi memilikinya |
+| `f(&v)` | **pinjamkan** untuk dibaca | masih memilikinya |
+| `f(&mut v)` | **pinjamkan** untuk diubah | masih memilikinya, mungkin berubah |
+| `f(v.clone())` | beri **salinan** | masih memilikinya |
+
+(Nombor, `bool` dan `char` disalin sahaja, seperti dalam PHP.)
 
 ## 🧠 Brain Teaser #1
 
-PHP developer menulis ini dalam Rust. Apa masalahnya?
+Naluri PHP: "saya beri `$senarai` kepada fungsi, dan saya masih ada `$senarai`." Apa yang berlaku di sini?
 
-```rust,compile_fail
-fn main() {
-    let senarai = vec![1, 2, 3, 4, 5];
-    let jumlah = kira_jumlah(senarai);
-    println!("Senarai: {:?}", senarai); // cuba print selepas pass ke fungsi
-    println!("Jumlah: {}", jumlah);
+```rust,compile_fail,E0382
+fn jumlah(v: Vec<i32>) -> i32 {
+    v.iter().sum()
 }
 
-fn kira_jumlah(v: Vec<i32>) -> i32 {
-    v.iter().sum()
+fn main() {
+    let senarai = vec![1, 2, 3];
+    let j = jumlah(senarai);
+    println!("{senarai:?} {j}");
 }
 ```
 
 <details>
 <summary>👀 Jawapan</summary>
 
-```
-ERROR: borrow of moved value: `senarai`
+Tidak compile. `Vec<i32>` dalam tandatangan bermaksud fungsi itu **mengambil** senarai. Selepas panggilan, `main` tidak memilikinya lagi. Fungsi ini hanya membaca,
+jadi ia patut meminjam:
 
-Masalah: kira_jumlah(senarai) — senarai DIPINDAH ke fungsi!
-         Selepas itu, senarai tidak wujud lagi dalam main().
-
-PHP Mental Model (SALAH):
-  "Saya pass $senarai ke fungsi, tapi $senarai masih ada"
-  → Dalam PHP, array di-COPY apabila dipass ke fungsi (kecuali &)
-  → Jadi PHP developer fikir senarai masih ada
-
-Rust Reality:
-  Vec<i32> adalah MOVE type — ownership berpindah ke kira_jumlah
-  Selepas return, senarai tidak wujud
-
-Penyelesaian 1: Guna borrow (&)
-fn kira_jumlah(v: &[i32]) -> i32 {  // pinjam, bukan ambil
+```rust
+fn jumlah(v: &[i32]) -> i32 {
     v.iter().sum()
-}
-// Panggil: kira_jumlah(&senarai)
-// senarai masih valid selepas itu!
-
-Penyelesaian 2: Clone (kalau betul-betul perlu ownership)
-let jumlah = kira_jumlah(senarai.clone());
-// Mahal tapi senarai masih ada
-
-Penyelesaian 3: Return balik (kalau fungsi perlu ownership)
-fn kira_jumlah(v: Vec<i32>) -> (Vec<i32>, i32) {
-    let jumlah = v.iter().sum();
-    (v, jumlah)  // kembalikan ownership
-}
-let (senarai, jumlah) = kira_jumlah(senarai);
-```
-</details>
-
----
-
-# BAB 2: Types — Dari Longgar ke Ketat 🔒
-
-## PHP — "Type adalah Cadangan"
-
-```php
-// PHP: type adalah loosely enforced
-function bahagi($a, $b) {
-    return $a / $b;
-}
-
-echo bahagi(10, 2);     // 5
-echo bahagi(10, 0);     // Warning + INF — tidak crash!
-echo bahagi("10", "2"); // OK! PHP convert string ke number
-echo bahagi([1,2], 2);  // Warning, return null
-
-// PHP type declaration (boleh):
-function bahagi_ketat(int $a, int $b): float {
-    return $a / $b;
-}
-// Tapi masih: bahagi_ketat(10, 0) → Warning, tidak crash
-```
-
-## Rust — "Type adalah Kontrak"
-
-```rust,ignore
-// Rust: type adalah kontrak yang WAJIB dipatuhi
-fn bahagi(a: f64, b: f64) -> f64 {
-    a / b
-    // Ini tidak crash untuk 0.0 — return f64::INFINITY
-}
-
-// Tapi untuk integer:
-fn bahagi_int(a: i32, b: i32) -> i32 {
-    a / b  // PANIC jika b == 0! (integer division by zero)
-}
-
-// Cara Rust yang betul:
-fn bahagi_selamat(a: i32, b: i32) -> Option<i32> {
-    if b == 0 { None } else { Some(a / b) }
 }
 
 fn main() {
-    // bahagi_selamat("10", "2"); // COMPILE ERROR — type salah!
+    let senarai = vec![1, 2, 3];
+    let j = jumlah(&senarai);
+    println!("{senarai:?} {j}");
+}
+```
 
-    match bahagi_selamat(10, 0) {
-        Some(n) => println!("{}", n),
-        None    => println!("Tidak boleh bahagi dengan sifar"),
+```text
+[1, 2, 3] 6
+```
+
+Reaksi PHP yang biasa ialah menambah `.clone()` sehingga ia compile. Ia berjaya, tetapi anda membayar salinan untuk mengelak satu aksara `&`.
+</details>
+
+## `&` Bukan `&`
+
+PHP juga ada `&`, dan ia **bukan** benda yang sama. Rujukan PHP ialah nama kedua yang kekal hidup selepas gelung:
+
+```php
+<?php
+$harga = [10, 20, 30];
+foreach ($harga as &$h) {
+    $h *= 2;
+}
+foreach ($harga as $h) {
+    // tidak berbuat apa-apa!
+}
+echo implode(" ", $harga), "\n";
+```
+
+```text
+20 40 40
+```
+
+Bukan `20 40 60`. `$h` masih menunjuk ke elemen terakhir, dan gelung kedua menulis ke dalamnya. Dalam Rust, pinjaman tamat bersama gelung:
+
+```rust
+fn main() {
+    let mut harga = vec![10, 20, 30];
+    for h in &mut harga {
+        *h *= 2;
+    }
+    for h in &harga {
+        let _ = h;
+    }
+    println!("{harga:?}");
+}
+```
+
+```text
+[20, 40, 60]
+```
+
+Peraturannya: pada satu masa, **banyak pembaca** (`&`) atau **satu penulis** (`&mut`), tidak kedua-duanya. Penerangan penuh: [Ownership](ownership.md).
+
+---
+
+# BAB 3: Jenis — Janji yang Ditepati 🔒
+
+Jenis PHP bukan "cadangan". Jika anda mengisytiharkannya, PHP menguatkuasakannya, tetapi **semasa berjalan**, dan dengan penukaran automatik:
+
+```php
+<?php
+function kira(int $a, int $b): int { return $a + $b; }
+
+echo kira("7", 5), "\n";    // "7" ditukar menjadi 7
+echo kira(null, 5), "\n";
+```
+
+```text
+12
+Fatal error: Uncaught TypeError: kira(): Argument #1 ($a) must be of type int, null given
+```
+
+Dengan `declare(strict_types=1)`, `"7"` juga ditolak. Rust seperti `strict_types` yang sentiasa hidup, disemak **sebelum** program berjalan, dan tanpa pengecualian:
+
+```rust
+fn main() {
+    let sen: i64 = 1250;
+    let kadar: f64 = 0.5;
+    // sen * kadar             // tidak compile: i64 dengan f64
+    let separuh = sen as f64 * kadar;
+
+    println!("{separuh}");
+    println!("{} {}", 7 / 2, 7.0 / 2.0);
+    println!("{:?} {}", 10_i32.checked_div(0), 1.0 / 0.0);
+}
+```
+
+```text
+625
+3 3.5
+None inf
+```
+
+| | PHP 8 | Rust |
+|---|---|---|
+| `7 / 2` | `3.5` | `3` (integer dengan integer) |
+| `a / b`, `b` ialah 0 | `DivisionByZeroError` | integer: **panic** (`10 / 0` yang ditulis terus: tidak compile); `checked_div` memberi `None` |
+| `1.0 / 0.0` | `DivisionByZeroError` | `inf` |
+| nombor terlalu besar | bertukar menjadi `float` | panic dalam debug, **berbalik** dalam release |
+
+Baris terakhir penting bagi wang: [Cargo › Senario](cargo.md). Penukaran jenis: [Type Conversions](type_conversions.md).
+
+---
+
+# BAB 4: Satu Array → Empat Jenis 🗃️
+
+`array` PHP ialah senarai, kamus, rekod dan beg campuran sekali gus. Rust bertanya yang mana satu yang anda maksudkan:
+
+| Dalam PHP anda tulis | Anda sebenarnya bermaksud | Rust |
+|---|---|---|
+| `[250, 90, 180]` | senarai benda yang sama | `Vec<i64>` |
+| `["kopi" => 250, "teh" => 180]` | carian mengikut kunci | `HashMap<String, i64>` |
+| `["nama" => "Ali", "umur" => 25]` | **rekod** dengan medan tetap | `struct` |
+| `[1, "hello", true]` | salah satu daripada beberapa bentuk | `enum` |
+
+Baris ketiga ialah yang paling kerap tersilap. Tabiat PHP membawa kepada `HashMap<String, String>` untuk segala-galanya. Gunakan `struct`:
+
+```rust
+#[derive(Debug)]
+struct Pekerja {
+    nama: String,
+    umur: u32,
+}
+
+#[derive(Debug)]
+enum Bayaran {
+    Tunai,
+    Kad { empat_akhir: String },
+}
+
+fn main() {
+    let p = Pekerja { nama: "Ali".to_string(), umur: 25 };
+    println!("{} {}", p.nama, p.umur); // p.nmaa tidak akan compile
+
+    for b in [Bayaran::Tunai, Bayaran::Kad { empat_akhir: "4242".to_string() }] {
+        match b {
+            Bayaran::Tunai => println!("tunai"),
+            Bayaran::Kad { empat_akhir } => println!("kad …{empat_akhir}"),
+        }
+    }
+}
+```
+
+```text
+Ali 25
+tunai
+kad …4242
+```
+
+`$p["nmaa"]` dalam PHP: satu amaran, kemudian `null`. `p.nmaa` dalam Rust: tidak compile.
+
+(PHP 8.1 ke atas ada `enum` juga, dan `match`. Bezanya: kes yang tertinggal dalam `match` PHP ialah `UnhandledMatchError` semasa berjalan; dalam Rust ia ralat compile.)
+
+**Akses:** `$a["tiada"]` memberi amaran dan `null`, dan program diteruskan. `map["tiada"]` dan `v[10]` dalam Rust **panic**. Apabila sesuatu mungkin tiada, guna
+`.get(…)`, yang memulangkan `Option`. Lagi: [Vec](vector.md), [HashMap](hashmap.md), [Struct & Enum](struct_enum.md).
+
+---
+
+# BAB 5: null → Option 🚫
+
+```php
+<?php
+class Pekerja { public function __construct(public string $nama) {} }
+function cari(int $id): ?Pekerja { return $id === 1 ? new Pekerja("Ali") : null; }
+
+echo cari(9)->nama;
+echo "sampai sini\n";
+```
+
+```text
+Warning: Attempt to read property "nama" on null
+sampai sini
+```
+
+Tandatangan PHP itu jujur (`?Pekerja`), tetapi tiada apa yang **memaksa** pemanggil membacanya. Dalam Rust, `Option<Pekerja>` ialah jenis yang **berlainan** daripada
+`Pekerja`:
+
+```rust,compile_fail,E0609
+struct Pekerja {
+    nama: String,
+}
+
+fn cari(id: u32) -> Option<Pekerja> {
+    if id == 1 { Some(Pekerja { nama: "Ali".to_string() }) } else { None }
+}
+
+fn main() {
+    println!("{}", cari(9).nama);
+}
+```
+
+```text
+error[E0609]: no field `nama` on type `Option<Pekerja>`
+help: one of the expressions' fields has a field of the same name
+```
+
+⚠️ Compiler menawarkan `.unwrap()`. Itu menukar ralat compile kepada **panic**. Buka kotak itu dengan sengaja:
+
+```rust
+struct Pekerja {
+    nama: String,
+}
+
+fn cari(id: u32) -> Option<Pekerja> {
+    if id == 1 { Some(Pekerja { nama: "Ali".to_string() }) } else { None }
+}
+
+fn main() {
+    for id in [1, 9] {
+        match cari(id) {
+            Some(p) => println!("{id}: {}", p.nama),
+            None => println!("{id}: tiada"),
+        }
+    }
+}
+```
+
+```text
+1: Ali
+9: tiada
+```
+
+**Tukar fikiran:** "ingat untuk menyemak null" → "jenis itu tidak membenarkan saya lupa". Dan lebih penting: `Pekerja` **tanpa** `Option` dijamin ada. Terjemahan `??` dan
+`?->`: [Null vs Rust](null_vs_rust.md).
+
+---
+
+# BAB 6: Exception → Result\<T, E\> 🚨
+
+```php
+<?php
+function bacaHad(string $teks): int {
+    $n = filter_var($teks, FILTER_VALIDATE_INT);
+    if ($n === false) {
+        throw new InvalidArgumentException("had tidak sah: $teks");
+    }
+    return $n;
+}
+
+try {
+    echo bacaHad("banyak"), "\n";
+} catch (InvalidArgumentException $e) {
+    echo "Ralat: ", $e->getMessage(), "\n";
+}
+```
+
+```text
+Ralat: had tidak sah: banyak
+```
+
+Baca tandatangannya sahaja: `bacaHad(string $teks): int`. Ia tidak menyebut kegagalan. Rust meletakkannya dalam jenis pulangan:
+
+```rust
+fn baca_had(teks: &str) -> Result<i64, String> {
+    match teks.parse() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(format!("had tidak sah: {teks}")),
     }
 }
 
-// ── Type conversion dalam PHP vs Rust ────────────────────────
+fn jumlah(a: &str, b: &str) -> Result<i64, String> {
+    Ok(baca_had(a)? + baca_had(b)?) // ? = jika Err, pulangkan Err itu sekarang
+}
 
-// PHP: auto-convert (banyak magic)
-// "5" + 3 = 8
-// "5abc" + 3 = 8 (ambil prefix nombor)
-// [] + [] = []
-// [] + {} = ["0" => null]  ← ini benar!
-
-// Rust: TIADA auto-convert, semua explicit
-let n: i32 = 5;
-let f: f64 = 3.14;
-// let r = n + f; // ERROR! i32 + f64 tidak boleh
-
-let r = n as f64 + f; // explicit cast
-let r = f64::from(n) + f; // atau guna From trait
-
-// String ke nombor:
-let s = "42";
-let n: i32 = s.parse().unwrap(); // explicit parse
-// let n: i32 = s; // ERROR!
+fn main() {
+    println!("{:?}", jumlah("5", "7"));
+    println!("{:?}", jumlah("5", "banyak"));
+}
 ```
+
+```text
+Ok(12)
+Err("had tidak sah: banyak")
+```
+
+| PHP | Rust | Beza |
+|---|---|---|
+| `throw` | `return Err(…)` | nilai biasa, bukan lompatan |
+| exception naik sendiri | `?` | naik **hanya** jika anda menulis `?`; pembaca nampak setiap tempat |
+| `catch` | `match` | |
+| `finally` | tidak perlu | fail dan sambungan ditutup sendiri apabila pemiliknya tamat |
+| terlupa `catch` | terlupa membuka `Result` | PHP: gagal semasa berjalan. Rust: nilainya **tidak boleh digunakan** |
+
+Contoh baris terakhir:
+
+```rust,compile_fail,E0599
+use std::fs;
+
+fn main() {
+    let kandungan = fs::read_to_string("tiada.txt");
+    println!("{}", kandungan.len());
+}
+```
+
+```text
+error[E0599]: no method named `len` found for enum `Result<T, E>` in the current scope
+```
+
+⚠️ Satu kes di mana Rust **lebih senyap**: jika anda tidak menggunakan nilainya langsung. `fs::write(…);` yang gagal hanya memberi *warning* semasa compile
+(`unused Result that must be used`), dan program diteruskan. Exception PHP yang tidak ditangkap menghentikan skrip. Jangan abaikan warning itu.
+
+**Panic bukan exception.** `panic!` ialah untuk "ini tidak sepatutnya berlaku", bukan untuk input pengguna yang rosak. Jangan cuba menangkapnya seperti `catch`.
+Merancang ralat: [Error Handling](error_handling.md).
+
+(Perangkap PHP yang berkaitan: `catch (Exception $e)` **tidak** menangkap `DivisionByZeroError` atau `TypeError`; kedua-duanya ialah `Error`.)
 
 ---
 
-# BAB 3: Array PHP → Rust 🗃️
+# BAB 7: Class → struct + impl + trait 🏗️
 
-## PHP Array — Swiss Army Knife
-
-```php
-// PHP array boleh jadi SEMUA:
-$list    = [1, 2, 3];                // list biasa
-$hashmap = ["nama" => "Ali", "umur" => 25]; // associative
-$mixed   = [1, "hello", true, null, [1,2]]; // campur semua!
-$sparse  = [0 => "pertama", 5 => "keenam"]; // indeks bukan berturut
-
-// PHP array sangat powerful tapi tiada type safety!
-$a = ["nama" => "Ali"];
-$a["umur"] = 25;
-$a["umur"] = "dua puluh lima"; // OK! Tukar type dalam array
-$a[999] = "random key"; // OK!
-
-// Akses:
-echo $a["nama"];    // "Ali"
-echo $a["tiada"];   // Warning: Undefined index — kemudian NULL
-echo $a["tiada"]["lagi"]; // PHP: NULL — tidak crash!
-                          // Rust: compile error!
-```
-
-## Rust — Setiap Keperluan Ada Jenis Sendiri
-
-```rust
-use std::collections::HashMap;
-
-// PHP $list = [1,2,3]  →  Rust Vec<T>
-let list: Vec<i32> = vec![1, 2, 3];
-
-// PHP $hash = ["a" => 1]  →  Rust HashMap<K, V>
-let mut map: HashMap<&str, i32> = HashMap::new();
-map.insert("nama_len", 3);
-map.insert("umur", 25);
-
-// Tidak boleh campur type dalam Vec!
-// let campur = vec![1, "hello", true]; // COMPILE ERROR!
-
-// Kalau nak campur → guna enum
-#[derive(Debug)]
-enum Nilai {
-    Teks(String),
-    Nombor(i64),
-    Logik(bool),
-    Kosong,
-}
-
-let campur: Vec<Nilai> = vec![
-    Nilai::Nombor(1),
-    Nilai::Teks("hello".into()),
-    Nilai::Logik(true),
-    Nilai::Kosong,
-];
-
-// ── Akses Array yang Selamat ──────────────────────────────────
-
-// PHP: $a["tiada"] → NULL (warning, tidak crash)
-// Rust: map["tiada"] → PANIC!
-
-// Cara selamat dalam Rust:
-let nama = map.get("nama");    // Option<&i32>
-match nama {
-    Some(n) => println!("Ada: {}", n),
-    None    => println!("Tidak ada"),
-}
-
-// Atau dengan unwrap_or:
-let n = map.get("tiada").unwrap_or(&0); // default 0 kalau tiada
-
-// ── Perbandingan Operasi Array ────────────────────────────────
-
-// PHP array_push → Vec::push
-let mut v = vec![1, 2, 3];
-v.push(4);
-
-// PHP array_pop → Vec::pop (return Option!)
-let terakhir = v.pop(); // Option<i32>
-
-// PHP count → Vec::len
-let bil = v.len(); // usize
-
-// PHP array_map → Iterator::map
-let doubled: Vec<i32> = v.iter().map(|&n| n * 2).collect();
-
-// PHP array_filter → Iterator::filter
-let positif: Vec<&i32> = v.iter().filter(|&&n| n > 0).collect();
-
-// PHP array_reduce → Iterator::fold
-let jumlah: i32 = v.iter().sum(); // atau .fold(0, |acc, &n| acc + n)
-
-// PHP in_array → Vec::contains
-let ada = v.contains(&2); // bool
-
-// PHP array_keys → HashMap::keys
-let kunci: Vec<&&str> = map.keys().collect();
-
-// PHP array_merge → tidak langsung, guna extend atau chain
-let mut a = vec![1, 2];
-let b = vec![3, 4];
-a.extend(b); // gabung
-```
-
----
-
-# BAB 4: null → Option\<T\> 🚫
-
-## PHP null — Senyap dan Berbahaya
+Class PHP mencampurkan tiga benda. Rust memisahkannya: **data** (`struct`), **kelakuan** (`impl`), dan **janji** (`trait`).
 
 ```php
-// PHP null = ada di mana-mana
-function cariPekerja(int $id): ?Pekerja {
-    if ($id === 1) return new Pekerja("Ali");
-    return null; // boleh!
+<?php
+interface BolehCetak { public function cetak(): string; }
+
+class Pekerja implements BolehCetak {
+    public function __construct(protected string $nama, protected int $gajiSen) {}
+    public function cetak(): string {
+        return sprintf("%s: RM%.2f", $this->nama, $this->gajiSen / 100);
+    }
 }
 
-$p = cariPekerja(999);
-echo $p->getNama(); // FATAL ERROR: Call to member on null
-// → Server crash, atau white screen
-// → User nampak error di production!
-
-// Defensive (tapi mudah lupa):
-$p = cariPekerja(999);
-if ($p !== null) {
-    echo $p->getNama(); // selamat
+class PekerjaKanan extends Pekerja {
+    public function __construct(string $nama, int $gajiSen, private int $tahun) {
+        parent::__construct($nama, $gajiSen);
+    }
+    public function cetak(): string { return parent::cetak() . " ({$this->tahun} tahun)"; }
 }
 
-// PHP 8 nullsafe operator:
-echo $p?->getNama(); // OK, return null kalau $p null
-// Tapi "null" dalam context lain masih bahaya!
+foreach ([new Pekerja("Ali", 350000), new PekerjaKanan("Siti", 520000, 12)] as $p) {
+    echo $p->cetak(), "\n";
+}
 ```
 
-## Rust Option — Compiler Paksa Handle
+```text
+Ali: RM3500.00
+Siti: RM5200.00 (12 tahun)
+```
 
 ```rust
-struct Bahagian { nama: String }
-impl Bahagian {
-    fn nama(&self) -> &str { &self.nama }
+trait BolehCetak {
+    fn cetak(&self) -> String;
 }
 
 struct Pekerja {
     nama: String,
-    bahagian: Option<Bahagian>, // pekerja mungkin belum ada bahagian
+    gaji_sen: i64,
 }
-impl Pekerja {
-    fn bahagian(self) -> Option<Bahagian> { self.bahagian }
-}
-
-fn cari_pekerja(id: u32) -> Option<Pekerja> {
-    if id == 1 {
-        Some(Pekerja {
-            nama: "Ali".into(),
-            bahagian: Some(Bahagian { nama: "ICT".into() }),
-        })
-    } else {
-        None
-    }
-}
-
-fn main() {
-    let p = cari_pekerja(999);
-
-    // println!("{}", p.nama); // COMPILE ERROR! p adalah Option, bukan Pekerja
-
-    // MESTI handle:
-    match p {
-        Some(pekerja) => println!("{}", pekerja.nama),
-        None          => println!("Tidak dijumpai"),
-    }
-
-    // Atau shorthand:
-    if let Some(pekerja) = cari_pekerja(1) {
-        println!("{}", pekerja.nama);
-    }
-
-    // Atau dengan default:
-    let nama = cari_pekerja(1)
-        .map(|p| p.nama)
-        .unwrap_or_else(|| "Pekerja tidak diketahui".into());
-    println!("{}", nama);
-
-    // PHP nullsafe ?-> dalam Rust = and_then
-    // PHP: $p?->getBahagian()?->getNama()
-    // Rust:
-    let nama_bahagian = cari_pekerja(1)
-        .and_then(|p| p.bahagian())   // Option<Bahagian>
-        .map(|b| b.nama().to_string()); // Option<String>
-    println!("{:?}", nama_bahagian); // Some("ICT")
-}
-```
-
----
-
-## Terjemahan Null Pattern
-
-```
-PHP                              Rust
-─────────────────────────────────────────────────────────────
-$x = null                        let x: Option<T> = None
-$x = new Pekerja()               let x: Option<Pekerja> = Some(Pekerja::baru())
-if ($x !== null)                 if let Some(p) = x
-$x?->method()                   x.as_ref().and_then(|x| x.method())
-$x ?? "default"                  x.unwrap_or("default")
-isset($x)                        x.is_some()
-is_null($x)                      x.is_none()
-```
-
----
-
-# BAB 5: Exception → Result\<T, E\> 🚨
-
-## PHP Exception — "Lontarkan Masalah ke Atas"
-
-```php
-// PHP: exception boleh berlaku di mana-mana, tiada dalam signature
-function bacaFail(string $laluan): string {
-    $kandungan = file_get_contents($laluan);
-    if ($kandungan === false) {
-        throw new RuntimeException("Gagal baca fail: $laluan");
-    }
-    return $kandungan;
-}
-
-// Caller tidak TAHU bahawa bacaFail boleh throw!
-// Kena baca docs, atau tahu dari pengalaman
-try {
-    $data = bacaFail("data.txt");
-    $nombor = (int) $data;
-    if ($nombor < 0) throw new InvalidArgumentException("Mesti positif");
-    echo $nombor;
-} catch (RuntimeException $e) {
-    echo "IO Error: " . $e->getMessage();
-} catch (InvalidArgumentException $e) {
-    echo "Nilai salah: " . $e->getMessage();
-} catch (Exception $e) {
-    echo "Ralat: " . $e->getMessage();
-}
-// Masalah: bagaimana tahu exception apa yang boleh berlaku?
-// Jawapan dalam PHP: baca docs, atau tahu dari pengalaman pahit
-```
-
-## Rust Result — "Ralat Adalah Nilai Pertama Kelas"
-
-```rust
-use std::io;
-use std::num::ParseIntError;
-use thiserror::Error;
-
-// Error adalah sebahagian daripada type signature!
-#[derive(Debug, Error)]
-enum AppError {
-    #[error("Gagal baca fail '{0}': {1}")]
-    BacaFail(String, #[source] io::Error),
-    #[error("Nilai mesti positif, dapat: {0}")]
-    NilaiNegatif(i32),
-    #[error("Format nombor tidak sah: {0}")]
-    ParseError(#[from] ParseIntError),
-}
-
-fn baca_fail(laluan: &str) -> Result<String, AppError> {
-    std::fs::read_to_string(laluan)
-        .map_err(|e| AppError::BacaFail(laluan.into(), e))
-}
-
-fn proses(laluan: &str) -> Result<i32, AppError> {
-    let data = baca_fail(laluan)?;  // ? = "kalau Err, return Err"
-    let n: i32 = data.trim().parse()?; // ParseIntError → AppError::ParseError
-    if n < 0 { return Err(AppError::NilaiNegatif(n)); }
-    Ok(n)
-}
-
-fn main() {
-    // Caller TAHU dari type: proses() boleh return AppError!
-    match proses("data.txt") {
-        Ok(n)                         => println!("Nombor: {}", n),
-        Err(AppError::BacaFail(p, _)) => println!("Fail '{}' tidak ada", p),
-        Err(AppError::NilaiNegatif(n)) => println!("Nilai {} negatif", n),
-        Err(AppError::ParseError(e))   => println!("Format salah: {}", e),
-    }
-}
-
-// ── Terjemahan Try/Catch ──────────────────────────────────────
-// PHP try { } catch { }   →  match result { Ok → Err }
-// PHP throw Exception     →  return Err(...)
-// PHP Exception::getMessage() → e.to_string() atau format!("{}", e)
-// PHP finally { }         →  Drop trait (auto cleanup)
-```
-
----
-
-# BAB 6: Class → Struct + Impl + Trait 🏗️
-
-## PHP Class — Satu Konsep untuk Semua
-
-```php
-// PHP class = data + method + inheritance + interface
-class Pekerja implements Boleh Cetak {
-    private string $nama;
-    protected float $gaji;
-    public static int $kiraan = 0;
-
-    public function __construct(string $nama, float $gaji) {
-        $this->nama = $nama;
-        $this->gaji = $gaji;
-        self::$kiraan++;
-    }
-
-    public function getNama(): string { return $this->nama; }
-    public function setGaji(float $gaji): void { $this->gaji = $gaji; }
-
-    public static function getKiraan(): int { return self::$kiraan; }
-
-    public function cetak(): void { echo "{$this->nama}: RM{$this->gaji}"; }
-}
-
-class PekerjaKanan extends Pekerja {
-    private int $tahun_khidmat;
-
-    public function __construct(string $nama, float $gaji, int $tahun) {
-        parent::__construct($nama, $gaji);
-        $this->tahun_khidmat = $tahun;
-    }
-}
-```
-
-## Rust — Pisahkan Konsep
-
-```rust
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-// ── Struct: data sahaja ───────────────────────────────────────
-#[derive(Debug, Clone)]
-struct Pekerja {
-    nama: String,   // "private" secara default dalam modul lain
-    gaji: f64,
-}
-
-// ── Impl: method ─────────────────────────────────────────────
-static KIRAAN: AtomicUsize = AtomicUsize::new(0);
 
 impl Pekerja {
-    // Associated function (macam static method PHP)
-    fn baru(nama: &str, gaji: f64) -> Self {
-        KIRAAN.fetch_add(1, Ordering::Relaxed);
-        Pekerja { nama: nama.into(), gaji }
-    }
-
-    fn kiraan() -> usize {
-        KIRAAN.load(Ordering::Relaxed)
-    }
-
-    // Instance method
-    fn nama(&self) -> &str { &self.nama }
-
-    // Mutable method (macam setter)
-    fn tetapkan_gaji(&mut self, gaji: f64) { self.gaji = gaji; }
-}
-
-// ── Trait: interface + default behavior ──────────────────────
-trait BolehCetak {
-    fn cetak(&self);
-
-    fn cetak_dengan_label(&self, label: &str) {
-        print!("[{}] ", label);
-        self.cetak();
-        println!();
+    fn baru(nama: &str, gaji_sen: i64) -> Pekerja {
+        Pekerja { nama: nama.to_string(), gaji_sen }
     }
 }
 
 impl BolehCetak for Pekerja {
-    fn cetak(&self) {
-        print!("{}: RM{:.2}", self.nama, self.gaji);
+    fn cetak(&self) -> String {
+        format!("{}: RM{}.{:02}", self.nama, self.gaji_sen / 100, self.gaji_sen % 100)
     }
 }
-
-// ── "Inheritance" dalam Rust: Composition ────────────────────
-// TIDAK ADA inheritance! Guna composition:
 
 struct PekerjaKanan {
-    asas:          Pekerja,  // CONTAIN, bukan EXTEND
-    tahun_khidmat: u32,
+    asas: Pekerja, // MENGANDUNGI, bukan mewarisi
+    tahun: u32,
 }
 
-impl PekerjaKanan {
-    fn baru(nama: &str, gaji: f64, tahun: u32) -> Self {
-        PekerjaKanan {
-            asas:          Pekerja::baru(nama, gaji),
-            tahun_khidmat: tahun,
-        }
-    }
-
-    fn nama(&self) -> &str { self.asas.nama() }
-}
-
-// BolehCetak untuk PekerjaKanan — implement sendiri
 impl BolehCetak for PekerjaKanan {
-    fn cetak(&self) {
-        print!("{} ({}thn): RM{:.2}", self.asas.nama, self.tahun_khidmat, self.asas.gaji);
+    fn cetak(&self) -> String {
+        format!("{} ({} tahun)", self.asas.cetak(), self.tahun)
     }
 }
-
-// ── Terjemahan PHP → Rust ────────────────────────────────────
-// PHP __construct         → fn baru() / fn new() associated function
-// PHP $this->field        → self.field
-// PHP self::$static       → static variable (AtomicXxx / LazyLock)
-// PHP public/private      → pub modifier (tiada protected)
-// PHP extends             → Composition (contain struct)
-// PHP implements          → impl Trait for Struct
-// PHP interface           → trait
-// PHP abstract class      → trait dengan default methods
-// PHP __toString          → impl fmt::Display
-// PHP __clone             → impl Clone + #[derive(Clone)]
-// PHP __destruct          → impl Drop
-```
-
----
-
-# BAB 7: Reference PHP → Borrow Rust 🔗
-
-## Perbandingan Langsung
-
-```php
-// PHP: & pass by reference
-function gandakan(&$nilai) {
-    $nilai *= 2;
-}
-
-$n = 5;
-gandakan($n);
-echo $n; // 10
-
-// PHP: Object sentiasa pass by reference (secara default)
-function resetNama($pekerja) {
-    $pekerja->nama = "Anonymous"; // ubah object asal!
-}
-
-// PHP: clone untuk buat salinan
-function resetNamaKlon($pekerja) {
-    $klon = clone $pekerja;
-    $klon->nama = "Anonymous"; // hanya ubah klon
-}
-```
-
-```rust
-// Rust: explicit borrow dan mutable borrow
-
-fn gandakan(nilai: &mut i32) {
-    *nilai *= 2; // dereference dengan *
-}
-
-fn demo_gandakan() {
-    let mut n = 5;
-    gandakan(&mut n); // explicit &mut
-    println!("{}", n); // 10
-}
-
-// Struct: borrow vs owned
-struct Pekerja { nama: String }
-
-fn reset_nama(p: &mut Pekerja) { // mutable borrow
-    p.nama = "Anonymous".into();
-}
-
-fn reset_nama_klon(p: &Pekerja) -> Pekerja { // immutable borrow + return baru
-    Pekerja { nama: "Anonymous".into() }
-    // tidak ubah p! return Pekerja baru
-}
-
-// ── Peraturan Borrow yang PHP Developer Selalu Lupa ──────────
 
 fn main() {
-    demo_gandakan();
-
-    let mut p = Pekerja { nama: "Ali".into() };
-
-    let nama_ref = &p.nama;           // immutable borrow
-    // reset_nama(&mut p);            // ERROR! ada immutable borrow aktif
-    println!("{}", nama_ref);         // guna nama_ref
-    // Sekarang nama_ref "habis" scope
-
-    reset_nama(&mut p);               // OK sekarang!
-    println!("{}", p.nama);
+    let ali = Pekerja::baru("Ali", 350_000);
+    let siti = PekerjaKanan { asas: Pekerja::baru("Siti", 520_000), tahun: 12 };
+    println!("{}", ali.cetak());
+    println!("{}", siti.cetak());
 }
 ```
+
+```text
+Ali: RM3500.00
+Siti: RM5200.00 (12 tahun)
+```
+
+- **Tiada `extends`.** Jika PekerjaKanan *ada* data Pekerja, simpan satu di dalamnya. Jika dua jenis *boleh* berbuat perkara yang sama, beri mereka satu trait.
+- **Tiada constructor khas.** `Pekerja::baru` hanyalah fungsi biasa; nama yang lazim ialah `new`.
+- **`private` ialah milik module, bukan class.** Kod dalam fail yang sama boleh menyentuh medan itu; kod dalam module lain tidak. Tiada `protected`. Lihat
+  [Modules](modules_project_structure.md).
+- **`clone` PHP cetek**, `Clone` Rust biasanya mendalam: `clone $a` dalam PHP masih berkongsi object di dalam `$a`.
+
+Reka bentuk dengan trait: [Trait System](trait_system.md).
 
 ---
 
-# BAB 8: Fungsi PHP → Fungsi Rust ⚙️
+# BAB 8: Fungsi dan Closure ⚙️
 
-## Perbezaan Cara Berfikir
+## Parameter Lalai dan Parameter Bernama
 
 ```php
-// PHP: fungsi sangat longgar
-function proses($data, $pilihan = null, ...$tambahan) {
-    // $data boleh array, string, object, atau null
-    // Tiada guarantee!
-    if (is_array($data)) { /* ... */ }
-    elseif (is_string($data)) { /* ... */ }
-    // dan seterusnya...
-}
+<?php
+function harga(int $sen, int $diskaun = 0): int { return $sen - $diskaun; }
 
-// PHP: named arguments (PHP 8+)
-proses(data: $myData, pilihan: ["key" => "val"]);
-
-// PHP: type hints (PHP 7+, tapi boleh bypass dengan null)
-function kira(int $a, int $b): int {
-    return $a + $b;
-}
-kira(null, 5); // PHP: TypeError (strict mode) atau 0 (non-strict)
+echo harga(1000), " ", harga(diskaun: 100, sen: 1000), "\n";
 ```
+
+```text
+1000 900
+```
+
+Rust tiada kedua-duanya. Untuk satu parameter pilihan, guna `Option`. Untuk beberapa, guna `struct` dengan `Default`, yang juga memberi anda nama:
 
 ```rust
-// Rust: fungsi sangat ketat tapi expressif
-
-// Setiap parameter MESTI ada type
-fn kira(a: i32, b: i32) -> i32 {
-    a + b
+#[derive(Default)]
+struct Tawaran {
+    diskaun: i64,
+    penghantaran: i64,
 }
 
-// Tiada default parameter!
-// Penyelesaian 1: Optional parameter dengan Option
-fn kira_dengan_option(a: i32, b: Option<i32>) -> i32 {
-    a + b.unwrap_or(0)
+fn harga(sen: i64, t: Tawaran) -> i64 {
+    sen - t.diskaun + t.penghantaran
 }
 
-// Penyelesaian 2: Builder pattern
-struct KiraBuilder { a: i32, b: i32, kadar: f64 }
-impl KiraBuilder {
-    fn baru(a: i32) -> Self { KiraBuilder { a, b: 0, kadar: 1.0 } }
-    fn dengan_b(mut self, b: i32) -> Self { self.b = b; self }
-    fn dengan_kadar(mut self, k: f64) -> Self { self.kadar = k; self }
-    fn hitung(&self) -> f64 { (self.a + self.b) as f64 * self.kadar }
+fn main() {
+    println!("{}", harga(1000, Tawaran::default()));
+    println!("{}", harga(1000, Tawaran { diskaun: 100, ..Default::default() }));
 }
-
-// Penggunaan:
-let hasil = KiraBuilder::baru(10)
-    .dengan_b(5)
-    .dengan_kadar(1.5)
-    .hitung();
-
-// Penyelesaian 3: Struct sebagai parameter
-struct KiraParams { a: i32, b: i32, kadar: f64 }
-impl Default for KiraParams {
-    fn default() -> Self { KiraParams { a: 0, b: 0, kadar: 1.0 } }
-}
-fn kira_params(p: KiraParams) -> f64 {
-    (p.a + p.b) as f64 * p.kadar
-}
-// Guna: kira_params(KiraParams { a: 10, ..Default::default() })
-
-// ── Tiada overloading dalam Rust ─────────────────────────────
-// PHP:
-// function kira(int $a) { ... }
-// function kira(int $a, int $b) { ... } // Error! Sama nama
-
-// Rust: tiada overloading, guna trait atau nama berbeza
-trait Kira {
-    fn kira(&self) -> i32;
-}
-struct Satu(i32);
-struct Dua(i32, i32);
-
-impl Kira for Satu { fn kira(&self) -> i32 { self.0 } }
-impl Kira for Dua  { fn kira(&self) -> i32 { self.0 + self.1 } }
 ```
 
----
+```text
+1000
+900
+```
 
-# BAB 9: Closures dan Callbacks 🎯
-
-## PHP Closure vs Rust Closure
+## Apa yang Closure Ingat
 
 ```php
-// PHP closure
-$darab = function($n) use ($faktor) {
-    return $n * $faktor;
-};
-
-// PHP: $use bagi akses kepada variable luar
+<?php
 $faktor = 3;
-$gandakan = function($n) use ($faktor) { return $n * $faktor; };
-echo $gandakan(5); // 15
-
-// PHP: &$faktor untuk ubah variable luar
-$kiraan = 0;
-$tambah = function() use (&$kiraan) { $kiraan++; };
-$tambah(); $tambah();
-echo $kiraan; // 2
-
-// PHP: callable — function, closure, [object, method], atau string nama function
-function guna_callback(array $data, callable $fn): array {
-    return array_map($fn, $data);
-}
+$darab = function (int $n) use ($faktor) { return $n * $faktor; };
+$faktor = 10;
+echo $darab(5), "\n";
 ```
+
+```text
+15
+```
+
+`use ($faktor)` menyimpan **salinan** pada saat closure dicipta. Closure Rust secara lalai **meminjam** pemboleh ubah itu, dan tidak memerlukan `use`:
 
 ```rust
-// Rust closure — tiga jenis
-let faktor = 3;
+fn main() {
+    let faktor = 3;
+    let darab = |n: i32| n * faktor;
+    println!("{}", darab(5));
 
-// Fn — borrow immutable (boleh panggil banyak kali)
-let gandakan = |n: i32| n * faktor;
-println!("{}", gandakan(5)); // 15
-println!("{}", gandakan(7)); // 21 — faktor masih accessible
-
-// FnMut — borrow mutable (boleh panggil banyak kali, boleh ubah capture)
-let mut kiraan = 0;
-let mut tambah = || { kiraan += 1; kiraan };
-println!("{}", tambah()); // 1
-println!("{}", tambah()); // 2
-drop(tambah); // lepaskan borrow
-println!("{}", kiraan); // 2
-
-// FnOnce — consume capture (boleh panggil SEKALI sahaja)
-let data = vec![1, 2, 3];
-let ambil = move || data; // consume data
-let diambil = ambil();    // OK
-// ambil();               // ERROR! sudah consumed
-
-// ── Callback dalam fungsi ─────────────────────────────────────
-
-// Guna Fn untuk callback yang boleh dipanggil berkali-kali
-fn guna_callback<F: Fn(i32) -> i32>(data: &[i32], f: F) -> Vec<i32> {
-    data.iter().map(|&n| f(n)).collect()
-}
-
-let faktor = 2;
-let hasil = guna_callback(&[1, 2, 3], |n| n * faktor);
-println!("{:?}", hasil); // [2, 4, 6]
-
-// Callback yang disimpan dalam struct → Box<dyn Fn>
-struct PemprosesData {
-    transformer: Box<dyn Fn(i32) -> i32>,
-}
-
-impl PemprosesData {
-    fn baru(f: impl Fn(i32) -> i32 + 'static) -> Self {
-        PemprosesData { transformer: Box::new(f) }
-    }
-
-    fn proses(&self, data: &[i32]) -> Vec<i32> {
-        data.iter().map(|&n| (self.transformer)(n)).collect()
-    }
+    let mut kiraan = 0;
+    let mut tambah = || kiraan += 1; // seperti use (&$kiraan)
+    tambah();
+    tambah();
+    println!("{kiraan}");
 }
 ```
+
+```text
+15
+2
+```
+
+Kerana ia meminjam, menukar `faktor` semasa `darab` masih digunakan ditolak ([Ralat 6](#ralat-6-menukar-pemboleh-ubah-yang-dipegang-closure)). Lagi: [Closures &
+Iterators](closures_iterators.md).
 
 ---
 
-# BAB 10: Mental Model Akhir 🧠
+# BAB 9: Satu Request Lawan Satu Proses ⏳
 
-## Cara Berfikir PHP vs Cara Berfikir Rust
+Perubahan ini tidak kelihatan dalam sintaks, tetapi ia yang paling banyak mengejutkan pembangun web.
 
+```php
+<?php
+class Kaunter { public static int $n = 0; }
+
+Kaunter::$n++;
+echo Kaunter::$n, "\n";
 ```
-PHP MENTAL MODEL:
-  "Saya ada data, saya perlu buat sesuatu dengannya"
-  → Pass ke mana sahaja
-  → Akan ada bila perlu
-  → Error? catch kemudian atau ignore
 
-RUST MENTAL MODEL:
-  "Data ini milik siapa? Berapa lama ia perlu ada?
-   Boleh ada dua bahagian kod akses serentak?"
-  → Fikir OWNERSHIP
-  → Fikir LIFETIME
-  → Fikir THREAD SAFETY
+Tiga request kepada pelayan PHP biasa:
 
-Perubahan cara fikir yang diperlukan:
-  ┌─────────────────────────────────────────────────────┐
-  │ PHP: "Buat dahulu, selesaikan masalah kemudian"     │
-  │ Rust: "Fikir dahulu, tidak ada masalah kemudian"    │
-  └─────────────────────────────────────────────────────┘
+```text
+1
+1
+1
 ```
+
+Setiap request bermula dengan ingatan yang **kosong**. Itu melindungi anda daripada banyak perkara: kebocoran ingatan hilang apabila request tamat, dan `static` tidak pernah
+bercampur antara pengguna.
+
+Pelayan Rust ialah **satu program yang terus hidup**:
+
+```rust,no_run
+use std::io::{Read, Write};
+use std::net::TcpListener;
+
+fn main() -> std::io::Result<()> {
+    let pelayan = TcpListener::bind("127.0.0.1:18734")?;
+    let mut n = 0;
+    for sambungan in pelayan.incoming() {
+        let mut sambungan = sambungan?;
+        let mut penimbal = [0; 1024];
+        let _ = sambungan.read(&mut penimbal)?;
+        n += 1;
+        let isi = format!("{n}\n");
+        write!(sambungan, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{isi}", isi.len())?;
+    }
+    Ok(())
+}
+```
+
+```text
+1
+2
+3
+```
+
+(Contoh mainan. Pelayan sebenar menggunakan [Axum](axum_guide.md).)
+
+| Soalan | PHP biasa (FPM, mod_php) | Pelayan Rust |
+|---|---|---|
+| Ingatan antara request | hilang | **kekal** |
+| Sambungan pangkalan data | biasanya dibuka setiap request | satu *pool*, dibuka sekali |
+| Senarai global yang terus membesar | tidak mengapa | kebocoran ingatan |
+| Dua pengguna serentak | proses berasingan | proses yang **sama**: data dikongsi perlu dilindungi |
+| Config berubah | biasanya request seterusnya membacanya | mulakan semula, atau tulis kod untuk membacanya semula |
+| Deploy | salin fail | bina, kemudian mulakan semula servis |
+
+Baris keempat ialah sebab compiler begitu tegas tentang `&mut`. Dalam PHP soalan itu jarang timbul. (PHP juga boleh berjalan lama, contohnya queue worker, Swoole atau RoadRunner; di situ
+masalahnya sama, dan tiada compiler yang mengingatkan anda.)
 
 ---
 
-## Terjemahan Konsep PHP → Rust
+# BAB 10: Nampak Sama, Tetapi Tidak 🎭
+
+Terjemahan ini compile, dan maksudnya berubah. Setiap baris diuji pada kedua-dua belah.
+
+| PHP | Hasil | Rust yang nampak sama | Hasil | Lakukan ini |
+|---|---|---|---|---|
+| `(int) "12abc"` | `12` | `"12abc".parse::<i64>()` | `Err` | kendalikan `Err` |
+| `(int) " 42\n"` | `42` | `" 42\n".parse::<i64>()` | `Err` | `.trim().parse()` |
+| `empty("0")` | `true` | `"0".is_empty()` | `false` | tanya soalan yang sebenar |
+| `isset($a["k"])`, nilainya `null` | `false` | `m.contains_key("k")`, nilainya `None` | `true` | `matches!(m.get("k"), Some(Some(_)))` |
+| `"10" == "1e1"` | `true` | `"10" == "1e1"` | `false` | (Rust seperti `===`) |
+| `$a["tiada"]` | amaran, `null` | `m["tiada"]` | **panic** | `m.get("tiada")` |
+| `substr("ab", 0, 5)` | `"ab"` | `&s[0..5]` | **panic** | `s.chars().take(5)` |
+| `array_slice([1, 2], 0, 3)` | `[1, 2]` | `&v[0..3]` | **panic** | `v.iter().take(3)` |
+| `array_shift($kosong)` | `null` | `v.remove(0)` | **panic** | `VecDeque::pop_front()` |
+| `strtoupper("é")` | `"é"` | `"é".to_uppercase()` | `"É"` | (Rust faham Unicode) |
+| `$a = ["10", "9"]; sort($a)` | `9, 10` | `["10", "9"]` dengan `.sort()` | `10, 9` | tukar kepada nombor dahulu |
+| `echo "a"` | tiada baris baru | `println!("a")` | baris baru | `print!` |
+
+**Dan yang satu ini, dalam JSON anda:**
+
+```php
+<?php
+$positif = array_filter([5, -1, 7], fn($n) => $n > 0);
+echo json_encode($positif), "\n";
+```
+
+```text
+{"0":5,"2":7}
+```
+
+`array_filter` mengekalkan kunci lama, jadi JSON menjadi object. `filter` pada iterator Rust memberi senarai yang padat, `[5, 7]`. Jika klien API lama anda
+bergantung pada bentuk object itu, port anda akan memecahkannya walaupun "lebih betul".
+
+**Peraturan mudah:** apabila PHP memulangkan nilai yang munasabah untuk input yang tidak munasabah, Rust selalunya memberi `Option`, `Result` atau panic. Cari yang mana satu
+**sebelum** menterjemah.
+
+---
+
+# 🔬 Di Bawah Tabir
+
+1. **Nilai PHP membawa jenisnya bersama.** Setiap pemboleh ubah PHP ialah kotak kecil dengan label jenis yang diperiksa semasa berjalan. `i64` dalam Rust hanyalah 8 bait; jenisnya sudah
+   disemak dan tidak wujud lagi dalam program.
+2. **"Salinan" array PHP sebenarnya malas.** PHP menyalin hanya apabila salah satu diubah (*copy-on-write*), dengan mengira berapa nama yang memegangnya. Rust tidak mengira; pemiliknya
+   satu, dan diketahui semasa compile.
+3. **Pembersihan.** PHP membebaskan nilai apabila kiraan rujukannya sifar, dan membuang semuanya di hujung request. Rust membebaskannya apabila pemiliknya keluar dari skop:
+   lihat [Drop](drop_lifecycle.md).
+4. **`array` PHP ialah satu struktur**, jadual hash yang tersusun. `Vec<T>` ialah blok ingatan yang bersambung. Itu sebabnya Rust mahu tahu yang mana satu anda perlukan.
+5. **`Option<T>` bukan `null` yang dibalut.** Ia enum biasa dengan dua varian. Compiler tidak mempunyai peraturan khas "semak null"; ia hanya menolak jenis yang salah.
+
+---
+
+# 🧪 Dari Salah ke Betul: 6 Ralat
+
+Enam baris yang ditulis oleh tangan PHP secara automatik.
+
+## Ralat 1: `if` tanpa soalan
+
+PHP: `if (count($v))`, atau `if ($v)`.
+
+```rust,compile_fail,E0308
+fn main() {
+    let v = vec![1, 2, 3];
+    if v.len() {
+        println!("ada");
+    }
+}
+```
+
+```text
+error[E0308]: mismatched types
+ --> src/main.rs:3:8
+  |
+3 |     if v.len() {
+  |        ^^^^^^^ expected `bool`, found `usize`
+```
+
+**Kenapa:** tiada "truthy". Hanya `bool` boleh berada dalam `if`. **Betulkan:** tulis soalannya: `if !v.is_empty()`.
+
+## Ralat 2: `"5" + 3`
+
+```rust,compile_fail,E0369
+fn main() {
+    let n = "5" + 3;
+    println!("{n}");
+}
+```
+
+```text
+error[E0369]: cannot add `{integer}` to `&str`
+ --> src/main.rs:2:17
+  |
+2 |     let n = "5" + 3;
+  |             --- ^ - {integer}
+  |             |
+  |             &str
+```
+
+**Kenapa:** PHP memberi 8. Rust tidak meneka sama ada anda mahu `8` atau `"53"`. **Betulkan:** `"5".parse::<i64>()` dan kendalikan `Result`, atau `format!("{}{}", "5", 3)`.
+
+## Ralat 3: parameter yang ditinggalkan
+
+```rust,compile_fail,E0061
+fn harga(sen: i64, diskaun: i64) -> i64 {
+    sen - diskaun
+}
+
+fn main() {
+    println!("{}", harga(1000));
+}
+```
+
+```text
+error[E0061]: this function takes 2 arguments but 1 argument was supplied
+ --> src/main.rs:6:20
+  |
+6 |     println!("{}", harga(1000));
+  |                    ^^^^^------ argument #2 of type `i64` is missing
+```
+
+**Kenapa:** tiada nilai lalai. **Betulkan:** `Option`, atau `struct` dengan `Default` ([Bab 8](#parameter-lalai-dan-parameter-bernama)).
+
+## Ralat 4: dua fungsi, satu nama
+
+Ini juga ralat dalam PHP, tetapi ramai mencubanya selepas mendengar bahawa Rust "macam C++".
+
+```rust,compile_fail,E0428
+fn kira(a: i32) -> i32 { a }
+fn kira(a: i32, b: i32) -> i32 { a + b }
+
+fn main() {
+    println!("{}", kira(1));
+}
+```
+
+```text
+error[E0428]: the name `kira` is defined multiple times
+ --> src/main.rs:2:1
+  |
+1 | fn kira(a: i32) -> i32 { a }
+  | ---------------------- previous definition of the value `kira` here
+2 | fn kira(a: i32, b: i32) -> i32 { a + b }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `kira` redefined here
+```
+
+**Betulkan:** dua nama yang menerangkan bezanya. Jika kelakuannya memang sama bagi jenis berlainan, itu kerja trait.
+
+## Ralat 5: menambah kepada senarai semasa membacanya
+
+PHP membenarkannya, kerana `foreach` membaca salinan asal: `[1, 2, 3]` menjadi `1 2 3 10 20 30`.
+
+```rust,compile_fail,E0502
+fn main() {
+    let mut a = vec![1, 2, 3];
+    for x in &a {
+        a.push(x * 10);
+    }
+    println!("{a:?}");
+}
+```
+
+```text
+error[E0502]: cannot borrow `a` as mutable because it is also borrowed as immutable
+```
+
+**Kenapa:** `push` mungkin memindahkan senarai itu ke tempat lain dalam ingatan, sedangkan gelung masih membacanya. **Betulkan:** kumpul dahulu, tambah kemudian:
 
 ```rust
-// Panduan mini: "Saya nak buat X dalam PHP. Macam mana dalam Rust?"
-
-// ── Data Structures ──────────────────────────────────────────
-// PHP: $arr = []           → Vec::new() atau vec![]
-// PHP: $arr = ["a" => 1]  → HashMap::new() + insert
-// PHP: new stdClass()     → struct atau HashMap<String, serde_json::Value>
-// PHP: json_decode($json) → serde_json::from_str(&json)
-// PHP: json_encode($data) → serde_json::to_string(&data)
-
-// ── String Operations ─────────────────────────────────────────
-// PHP: strlen($s)              → s.len()
-// PHP: strtolower($s)          → s.to_lowercase()
-// PHP: strtoupper($s)          → s.to_uppercase()
-// PHP: trim($s)                → s.trim()
-// PHP: str_contains($s, "x")   → s.contains("x")
-// PHP: str_starts_with($s, "x")→ s.starts_with("x")
-// PHP: substr($s, 0, 5)        → &s[0..5]
-// PHP: str_replace("a", "b",$s)→ s.replace("a", "b")
-// PHP: explode(",", $s)        → s.split(",").collect::<Vec<_>>()
-// PHP: implode(",", $arr)      → arr.join(",")
-// PHP: sprintf("%d", $n)       → format!("{}", n)
-// PHP: "Hello $name"           → format!("Hello {}", name)
-
-// ── Array/Vec Operations ─────────────────────────────────────
-// PHP: array_push($arr, $val)  → arr.push(val)
-// PHP: array_pop($arr)         → arr.pop() → Option
-// PHP: array_shift($arr)       → arr.remove(0)
-// PHP: array_unshift($arr,$v)  → arr.insert(0, v)
-// PHP: count($arr)             → arr.len()
-// PHP: in_array($val, $arr)    → arr.contains(&val)
-// PHP: array_map(fn, $arr)     → arr.iter().map(fn).collect()
-// PHP: array_filter($arr, fn)  → arr.iter().filter(fn).collect()
-// PHP: array_reduce($arr,fn,$i)→ arr.iter().fold(i, fn)
-// PHP: array_slice($arr,0,3)   → arr[0..3].to_vec()
-// PHP: sort($arr)              → arr.sort()
-// PHP: usort($arr, fn)         → arr.sort_by(fn)
-// PHP: array_unique($arr)      → menggunakan HashSet
-
-// ── Control Flow ─────────────────────────────────────────────
-// PHP: if/else/elseif          → if/else/else if
-// PHP: switch/case             → match (exhaustive!)
-// PHP: for ($i=0; $i<n; $i++) → for i in 0..n
-// PHP: foreach ($arr as $v)   → for v in &arr
-// PHP: foreach ($arr as $k=>$v)→ for (k, v) in &map
-// PHP: while ($cond)           → while cond
-// PHP: break/continue          → break/continue
-
-// ── Error Handling ────────────────────────────────────────────
-// PHP: try { } catch { }       → match result { Ok => Err }
-// PHP: throw new Exception()   → return Err(...)
-// PHP: $e->getMessage()        → e.to_string()
-// PHP: @silence_error($fn())   → result.ok() atau result.unwrap_or_default()
-
-// ── OOP ──────────────────────────────────────────────────────
-// PHP: class Foo { }           → struct Foo { } + impl Foo { }
-// PHP: interface Bar { }       → trait Bar { }
-// PHP: implements Bar          → impl Bar for Foo
-// PHP: extends Parent          → (tiada! guna composition)
-// PHP: $this->                 → self.
-// PHP: self::                  → Self:: atau fungsi modul
-// PHP: new Foo()               → Foo::new() atau Foo { field: val }
-// PHP: $obj->method()          → obj.method()
-// PHP: Foo::staticMethod()     → Foo::fungsi_bebas()
-// PHP: __construct             → fn new() atau fn buat()
-// PHP: __destruct              → impl Drop
-// PHP: __toString              → impl fmt::Display
-// PHP: clone $obj              → obj.clone() (perlu #[derive(Clone)])
-// PHP: public/private          → pub atau tiada pub (private dalam modul)
-// PHP: protected               → (tiada! guna pub(crate) atau redesign)
+fn main() {
+    let mut a = vec![1, 2, 3];
+    let baru: Vec<i32> = a.iter().map(|x| x * 10).collect();
+    a.extend(baru);
+    println!("{a:?}");
+}
 ```
+
+```text
+[1, 2, 3, 10, 20, 30]
+```
+
+## Ralat 6: menukar pemboleh ubah yang dipegang closure
+
+```rust,compile_fail,E0506
+fn main() {
+    let mut faktor = 3;
+    let darab = |n: i32| n * faktor;
+    faktor = 10;
+    println!("{}", darab(5));
+}
+```
+
+```text
+error[E0506]: cannot assign to `faktor` because it is borrowed
+ --> src/main.rs:4:5
+  |
+3 |     let darab = |n: i32| n * faktor;
+  |                 --------     ------ borrow occurs due to use in closure
+  |                 |
+  |                 `faktor` is borrowed here
+4 |     faktor = 10;
+  |     ^^^^^^^^^^^ `faktor` is assigned to here but it was already borrowed
+5 |     println!("{}", darab(5));
+  |                    ----- borrow later used here
+```
+
+**Kenapa:** patutkah jawapannya 15 atau 50? PHP memilih 15 (`use`) atau 50 (`use (&…)`) mengikut ejaan. Rust menolak soalan yang kabur. **Betulkan:** jadikan `faktor`
+parameter closure, atau tulis `move |n: i32| …` untuk menyimpan salinan seperti `use`.
 
 ---
 
-## Perangkap Paling Biasa PHP Developer dalam Rust
+# ❓ Apa Jadi Kalau…?
+
+| Kalau… | Jawapan |
+|---|---|
+| …saya tulis `.unwrap()` di mana-mana dahulu? | Ia compile, dan setiap satu ialah tempat program boleh panic. Boleh untuk percubaan; cari semula dengan `grep unwrap` sebelum production. |
+| …saya tulis `.clone()` di mana-mana dahulu? | Selalunya betul tetapi membazir. Awas: mengubah salinan **tidak** mengubah yang asal. Untuk belajar, itu tukaran yang munasabah. Lihat [Clone vs Alternatif](clone_vs_alternatives.md). |
+| …satu request panic dalam pelayan Rust? | Bergantung pada framework dan profile. Jangan bergantung padanya; pulangkan `Result`. |
+| …saya mahu "array campuran" juga? | `enum`, atau `serde_json::Value` jika bentuknya memang tidak diketahui. |
+| …adakah Rust mustahil bocor atau panic? | Tidak. Rust yang selamat menghalang *data race* dan akses ingatan yang tidak sah. Bug logik, panic, dan ingatan yang terus membesar masih boleh berlaku. |
+| …projek PHP saya berjalan dengan baik? | Biarkan ia. Rust berbaloi di mana kelajuan, ingatan atau ketepatan jangka panjang menjadi masalah. |
+
+---
+
+# 🏗️ Makmal: Borang Pesanan
+
+Anda memindahkan pengendali borang ini. Data borang sentiasa **teks**, dan medan boleh tiada. Peraturan kedai: `hantar_sen` yang tidak diberi bermaksud RM5.00; `"0"` bermaksud penghantaran
+percuma. Medan lain wajib.
+
+```php
+<?php
+function jumlahSen(array $borang): int
+{
+    $harga = (int) $borang['harga_sen'];
+    $kuantiti = (int) ($borang['kuantiti'] ?? 0);
+    $hantar = empty($borang['hantar_sen']) ? 500 : (int) $borang['hantar_sen'];
+    return $harga * $kuantiti + $hantar;
+}
+
+$semua = [
+    "biasa" => ['harga_sen' => '250', 'kuantiti' => '4'],
+    "hantar percuma" => ['harga_sen' => '250', 'kuantiti' => '4', 'hantar_sen' => '0'],
+    "ada ruang" => ['harga_sen' => '2 500', 'kuantiti' => '1'],
+    "tiada kuantiti" => ['harga_sen' => '250'],
+];
+foreach ($semua as $nama => $borang) {
+    printf("%s: RM%.2f\n", $nama, jumlahSen($borang) / 100);
+}
+```
+
+```text
+biasa: RM15.00
+hantar percuma: RM15.00
+ada ruang: RM5.02
+tiada kuantiti: RM5.00
+```
+
+Tiada amaran. Hanya baris pertama betul.
+
+## Kod Permulaan
+
+`cargo new borang`, kemudian ganti `src/main.rs`. Ini terjemahan **terus**, baris demi baris. Ia compile tanpa amaran:
 
 ```rust
-// ── PERANGKAP 1: Lupa & untuk borrow ────────────────────────
-let v = vec![1, 2, 3];
-// for n in v { } // MOVE! v tidak valid selepas
-for n in &v { }   // BORROW — v masih valid
-for n in v.iter() { } // sama seperti &v
+use std::collections::HashMap;
 
-// ── PERANGKAP 2: Index masuk Vec tanpa check ─────────────────
-let v = vec![1, 2, 3];
-// let n = v[10]; // PANIC! IndexOutOfBounds
-let n = v.get(10); // Option<&i32> — selamat!
-
-// ── PERANGKAP 3: Tukar value dalam for loop ──────────────────
-let mut v = vec![1, 2, 3];
-for n in &mut v { // perlu &mut
-    *n *= 2;      // perlu * untuk dereference
+/// Jumlah dalam sen, atau sebab borang itu ditolak.
+fn jumlah_sen(borang: &HashMap<&str, &str>) -> Result<i64, String> {
+    let harga: i64 = borang["harga_sen"].parse().unwrap_or(0);
+    let kuantiti: i64 = borang.get("kuantiti").unwrap_or(&"0").parse().unwrap_or(0);
+    let mut hantar: i64 = borang.get("hantar_sen").unwrap_or(&"0").parse().unwrap_or(0);
+    if hantar == 0 {
+        hantar = 500;
+    }
+    Ok(harga * kuantiti + hantar)
 }
-println!("{:?}", v); // [2, 4, 6]
 
-// ── PERANGKAP 4: String vs &str mengelirukan ─────────────────
-// String = owned (macam PHP $str = "hello")
-// &str   = borrowed (macam PHP &$str, tapi immutable dan lebih luas guna)
-
-fn terima_str(s: &str) { println!("{}", s); } // lebih flexible
-
-let owned = String::from("hello");
-terima_str(&owned);  // String → &str (auto deref)
-terima_str("world"); // literal &str juga OK
-
-// ── PERANGKAP 5: Struct tidak ada method tanpa impl ──────────
-struct Pekerja { nama: String }
-// Pekerja::baru() — ERROR! Belum ada impl
-
-// Mesti tambah:
-impl Pekerja {
-    fn baru(nama: &str) -> Self {
-        Pekerja { nama: nama.into() }
+fn main() {
+    let semua = [
+        ("biasa", HashMap::from([("harga_sen", "250"), ("kuantiti", "4")])),
+        ("hantar percuma", HashMap::from([("harga_sen", "250"), ("kuantiti", "4"), ("hantar_sen", "0")])),
+        ("ada ruang", HashMap::from([("harga_sen", "2 500"), ("kuantiti", "1")])),
+        ("tiada kuantiti", HashMap::from([("harga_sen", "250")])),
+    ];
+    for (nama, borang) in &semua {
+        match jumlah_sen(borang) {
+            Ok(sen) => println!("{nama}: RM{}.{:02}", sen / 100, sen % 100),
+            Err(sebab) => println!("{nama}: DITOLAK, {sebab}"),
+        }
     }
 }
 
-// ── PERANGKAP 6: Clone tidak percuma ─────────────────────────
-// PHP: clone $obj — programmer tahu itu mahal
-// Rust: .clone() — nampak mudah tapi MAHAL untuk Vec besar
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-// Jangan:
-let v: Vec<Vec<String>> = vec![];
-let _ = v.clone(); // clone Vec<Vec<String>> = clone semua String!
+    #[test]
+    fn biasa() {
+        let b = HashMap::from([("harga_sen", "250"), ("kuantiti", "4")]);
+        assert_eq!(jumlah_sen(&b), Ok(1500));
+    }
 
-// Lebih baik: guna reference, atau Arc untuk share
+    #[test]
+    fn hantar_percuma() {
+        let b = HashMap::from([("harga_sen", "250"), ("kuantiti", "4"), ("hantar_sen", "0")]);
+        assert_eq!(jumlah_sen(&b), Ok(1000));
+    }
+
+    #[test]
+    fn harga_ada_ruang() {
+        let b = HashMap::from([("harga_sen", "2 500"), ("kuantiti", "1")]);
+        assert_eq!(jumlah_sen(&b), Err("harga_sen: \"2 500\" bukan nombor bulat".to_string()));
+    }
+
+    #[test]
+    fn kuantiti_tiada() {
+        let b = HashMap::from([("harga_sen", "250")]);
+        assert_eq!(jumlah_sen(&b), Err("kuantiti: tiada".to_string()));
+    }
+
+    #[test]
+    fn harga_tiada_tidak_panic() {
+        let b = HashMap::from([("kuantiti", "4")]);
+        assert_eq!(jumlah_sen(&b), Err("harga_sen: tiada".to_string()));
+    }
+}
 ```
+
+`cargo test` sekarang: 1 lulus, 4 gagal.
+
+## Tugasan
+
+Bagi setiap baris dalam `jumlah_sen`, tanya: **"apa yang patut berlaku jika ini tiada? jika ini rosak?"** Dua soalan yang berlainan. Kemudian:
+
+1. Tulis `nombor(medan, teks)`: teks menjadi `Ok(nombor)`, atau `Err` dengan nama medan. Buang ruang di **awal dan hujung** teks (`trim`), bukan di tengah.
+2. Tulis `wajib(borang, medan)`: tiada → `Err`; ada → `nombor`.
+3. Betulkan `hantar_sen`: **tiada** dan **`"0"`** mesti memberi jawapan berlainan.
+
+**Output yang dijangka:**
+
+```text
+biasa: RM15.00
+hantar percuma: RM10.00
+ada ruang: DITOLAK, harga_sen: "2 500" bukan nombor bulat
+tiada kuantiti: DITOLAK, kuantiti: tiada
+```
+
+<details>
+<summary>💡 Petunjuk 1 — nombor</summary>
+
+`fn nombor(medan: &str, teks: &str) -> Result<i64, String>`. `teks.trim().parse()` memberi `Result`. Guna `match`: `Ok(n) => Ok(n)`, dan `Err(_) => Err(format!(…))`. `{teks:?}` mencetak teks dengan tanda petik.
+</details>
+
+<details>
+<summary>💡 Petunjuk 2 — wajib</summary>
+
+`fn wajib(borang: &HashMap<&str, &str>, medan: &str) -> Result<i64, String>`. `borang.get(medan)` memberi `Option`. Dua cabang `match`: `Some(teks)` dan `None`.
+</details>
+
+<details>
+<summary>💡 Petunjuk 3 — hantar</summary>
+
+Jangan tukar kepada nombor sebelum bertanya sama ada ia ada. `match borang.get("hantar_sen")`: `None` → 500; `Some(teks)` → `nombor(…)?`.
+</details>
+
+<details>
+<summary>✅ Penyelesaian</summary>
+
+Ganti fungsi `jumlah_sen` dengan tiga fungsi ini:
+
+```rust,ignore
+fn nombor(medan: &str, teks: &str) -> Result<i64, String> {
+    match teks.trim().parse() {
+        Ok(n) => Ok(n),
+        Err(_) => Err(format!("{medan}: {teks:?} bukan nombor bulat")),
+    }
+}
+
+fn wajib(borang: &HashMap<&str, &str>, medan: &str) -> Result<i64, String> {
+    match borang.get(medan) {
+        Some(teks) => nombor(medan, teks),
+        None => Err(format!("{medan}: tiada")),
+    }
+}
+
+/// Jumlah dalam sen, atau sebab borang itu ditolak.
+fn jumlah_sen(borang: &HashMap<&str, &str>) -> Result<i64, String> {
+    let harga = wajib(borang, "harga_sen")?;
+    let kuantiti = wajib(borang, "kuantiti")?;
+    let hantar = match borang.get("hantar_sen") {
+        Some(teks) => nombor("hantar_sen", teks)?,
+        None => 500,
+    };
+    Ok(harga * kuantiti + hantar)
+}
+```
+
+`cargo test` → `5 passed`.
+
+**Kenapa begini:**
+
+- "Tiada" (`None`) dan "rosak" (`Err`) ialah dua perkara. `unwrap_or(0)` dan `empty()` meleburkan kedua-duanya, bersama nilai sifar yang sah.
+- `jumlah_sen` kini dibaca seperti peraturan kedai. Semua kerja kotor berada dalam dua fungsi kecil.
+- Pemanggil **tidak boleh** mendapat nombor tanpa berurusan dengan penolakan.
+
+⚠️ **Port ini masih mengubah satu kelakuan.** Ruang teks yang dibiarkan kosong dalam borang HTML dihantar sebagai `""`, bukan sebagai medan yang tiada. PHP lama:
+`empty("")` ialah `true`, jadi RM5.00. Versi ini menolaknya. Itu keputusan kedai, bukan keputusan bahasa: lihat Cabaran 1.
+</details>
+
+## 🏆 Cabaran
+
+1. `hantar_sen` ialah `""` (ruang dibiarkan kosong). RM5.00, atau ditolak? Putuskan, dan tulis ujiannya.
+2. `kuantiti` ialah `"-2"`. Apa yang berlaku? Tolak ia, dengan ujian.
+3. Betulkan versi **PHP** supaya memberi output yang sama. Gunakan `array_key_exists` dan `filter_var`. Berapa banyak daripada pembetulan itu boleh terlupa tanpa sesiapa perasan?
+4. Laporkan **semua** medan yang salah sekali gus, bukan yang pertama sahaja. Apa yang perlu berubah dalam jenis pulangan?
+5. Ambil satu fungsi PHP anda sendiri. Tanpa menterjemahnya, senaraikan setiap baris yang boleh memulangkan `null`, `false` atau membuang exception. Itulah tandatangan Rust-nya.
 
 ---
 
-## Phrasebook: PHP ke Rust
+# ✅ Semak Kefahaman
 
+**1. Pilihan berganda.** `fn simpan(p: Pekerja)`. Selepas `simpan(ali);`, apa status `ali`?
+
+- A) Masih boleh digunakan, seperti PHP  B) `null`  C) Sudah diberi; menggunakannya ialah ralat compile  D) Disalin secara automatik
+
+<details><summary>Jawapan</summary>
+
+**C.** Tiada `&`, jadi ia diberi. Tiada nilai "kosong" yang tertinggal.
+</details>
+
+**2. Ramal output.**
+
+```rust
+fn main() {
+    let x = 5;
+    let y = {
+        let x = x * 2;
+        x + 1
+    };
+    println!("{x} {y}");
+}
 ```
-Bila rasa nak tulis ini (PHP habit):
 
-PHP: $x = null;
-RUST: let x: Option<T> = None;
-      atau redesign supaya x tidak perlu null
+<details><summary>Jawapan</summary>
 
-PHP: throw new Exception($msg);
-RUST: return Err(AppError::from($msg));
-      atau bail!($msg) dengan anyhow
+`5 11`. `x` di dalam blok ialah pemboleh ubah **baru**. Yang di luar tidak pernah berubah.
+</details>
 
-PHP: catch (Exception $e) { log($e); }
-RUST: match result { Ok(v) => v, Err(e) => { log!("{}", e); default } }
+**3. Cari bug.** Port ini compile. Apa yang salah?
 
-PHP: function f($a, $b = null) { }
-RUST: fn f(a: T, b: Option<U>) { }
-      atau guna builder pattern
-
-PHP: extends ParentClass
-RUST: struct Child { parent: ParentData, ... }
-      + impl SameTrait for Child
-
-PHP: (int)$val
-RUST: val as i32 atau i32::from(val) atau val.try_into()?
-
-PHP: array_map(function($x) { return $x * 2; }, $arr)
-RUST: arr.iter().map(|x| x * 2).collect::<Vec<_>>()
-
-PHP: !empty($str)
-RUST: !str.is_empty()
-      atau str.len() > 0
-
-PHP: isset($arr['key'])
-RUST: map.contains_key("key")
-      atau map.get("key").is_some()
-
-PHP: $arr[] = $val;
-RUST: vec.push(val);
-
-PHP: echo $x;
-RUST: println!("{}", x);
-      (atau print!("{}", x) tanpa newline)
+```rust,ignore
+// PHP: $umur = $_POST['umur'] ?? 18;
+let umur: u32 = borang.get("umur").and_then(|t| t.parse().ok()).unwrap_or(18);
 ```
+
+<details><summary>Jawapan</summary>
+
+`"dua puluh"` dan `"-5"` kedua-duanya menjadi 18, seolah-olah medan itu tidak diisi. `.ok()` membuang sebabnya. PHP hanya memberi 18 apabila medan itu **tiada**.
+</details>
+
+**4. Betulkan.** Rakan anda memodelkan pesanan sebagai `HashMap<String, String>` "supaya fleksibel".
+
+<details><summary>Jawapan</summary>
+
+Itu array PHP dengan ejaan Rust: salah eja kunci, medan yang tiada dan nombor yang rosak semuanya menjadi masalah semasa berjalan. Tukar kepada `struct Pesanan { harga_sen: i64, … }`
+sekali, di sempadan (tempat borang dibaca). Selebihnya program menerima `Pesanan` yang sudah sah.
+</details>
+
+**5. Terangkan.** Kenapa senarai global untuk "cache" tidak mengapa dalam skrip PHP, tetapi berbahaya dalam pelayan Rust?
+
+<details><summary>Jawapan</summary>
+
+PHP biasa membuang ingatan pada akhir setiap request. Proses Rust terus hidup, jadi senarai itu membesar sehingga ingatan habis, dan data satu pengguna boleh dilihat oleh yang lain.
+</details>
+
+**6. Senario.** Anda memindahkan API. Klien lama rosak kerana medan `items` kini `[5,7]` dan bukan `{"0":5,"2":7}`. Siapa yang salah, dan apa yang anda buat?
+
+<details><summary>Jawapan</summary>
+
+Kod lama ada bug (`array_filter` tanpa `array_values`), tetapi klien sudah bergantung padanya. Kontrak API ialah apa yang **dihantar**, bukan apa yang diniatkan. Sama ada kekalkan bentuk lama dengan
+sengaja, atau keluarkan versi API baru. Dan banding output lama dengan output baru **sebelum** bertukar.
+</details>
 
 ---
 
-## Mindset Shift — Ringkasan
+# 📌 Intipati
 
-```
-DARI                              KE
-──────────────────────────────────────────────────────────────
-"Ini salah syntax PHP"           "Ini cara Rust yang betul"
+- Jangan terjemah baris. Terjemah **niat**, dan jawab "bagaimana jika tiada? bagaimana jika rosak?".
+- `unwrap_or(0)` boleh menjadi `(int)` dengan ejaan yang lebih panjang.
+- Tandatangan fungsi menyatakan siapa memiliki, apa yang boleh gagal, dan apa yang boleh tiada.
+- `HashMap<String, String>` untuk rekod ialah tabiat PHP. Guna `struct`.
+- Tiada `extends`: simpan data di dalam, kongsi kelakuan dengan trait.
+- Pelayan Rust hidup lama. `static`, cache dan sambungan kekal antara request.
+- Rust menghapuskan satu kelas bug. Ujian masih kerja anda.
 
-"Kenapa kena tulis banyak?"      "Kerana compiler tolong verify"
+# 🔗 Sambung Pengetahuan
 
-"Compiler terlalu strict"        "Compiler adalah rakan — bukan musuh"
-
-"Nak tukar type je pun susah"    "Type system melindungi dari bug"
-
-"Boleh guna null je"             "Option<T> lebih selamat"
-
-"Array PHP lebih mudah"          "Vec+HashMap lebih tepat untuk tugasan"
-
-"Kenapa perlu &?"                "Supaya jelas siapa yang memiliki data"
-
-"Exception lebih mudah"          "Result lebih jelas tentang ralat"
-
-"Inheritance lebih natural"      "Composition lebih flexible"
-
-"Nak prototype cepat"            "Guna .unwrap() dulu, betulkan kemudian"
-                                 (ini sah! Tandakan TODO)
-```
+| Bab | Kaitan |
+|---|---|
+| [Debugging & Baca Error](debugging_guide.md) | Bab seterusnya: anda akan membaca banyak mesej |
+| [Cheat Sheet (PHP → Rust)](cheat-sheet.md) | Kamus: fungsi, gelung, operator, OOP |
+| [Asas Bahasa](asas_bahasa.md) | `let`, `mut`, jenis |
+| [Ownership](ownership.md) | Bab 2, dengan terperinci |
+| [Null vs Rust](null_vs_rust.md) | `??`, `?->`, anti-pattern |
+| [Error Handling](error_handling.md) | Jenis ralat sendiri, `?` |
+| [Trait System](trait_system.md) | Pengganti interface dan inheritance |
+| [Axum](axum_guide.md) | Pelayan web sebenar |
 
 ---
 
-*Belajar Rust sebagai PHP developer bukan tentang syntax.*
-*Ia tentang cara berfikir yang berbeza tentang data, ownership, dan ralat.*
-*Pelabur terbaik: masa untuk faham KENAPA, bukan hanya BAGAIMANA.* 🦀
+# 📋 Rujukan Pantas — Tukar Tabiat
+
+| Tangan anda menaip | Tanya | Kemudian tulis |
+|---|---|---|
+| `(int) $x` | jika bukan nombor? | `x.trim().parse()`, dan kendalikan `Err` |
+| `$x = null` | bilakah ia tiada? | `Option<T>` |
+| `throw` | bolehkah pemanggil pulih? | `Err(…)`; `panic!` hanya untuk "mustahil" |
+| `["nama" => …, "umur" => …]` | adakah kuncinya tetap? | `struct` |
+| `extends` | berkongsi data, atau kelakuan? | medan, atau trait |
+| `function f($a, $b = 1)` | berapa pilihan? | `Option`, atau `struct` + `Default` |
+| `if ($x)` | apa soalan sebenarnya? | `!x.is_empty()`, `x != 0`, `x.is_some()` |
+| `foreach ($a as &$v)` | mengubah, atau membina baru? | `for v in &mut a`, atau `map` + `collect` |
+| `$b = $a` (object) | siapa pemiliknya? | `&a`, atau `a.clone()` |
+| `static $cache` | berapa lama ia hidup? | berhati-hati: selama proses itu |
+
+---
+
+*PHP bertanya "apa yang patut saya teka?". Rust bertanya "apa yang anda maksudkan?".* 🦀

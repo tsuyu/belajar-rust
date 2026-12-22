@@ -33,8 +33,8 @@ print "Hello again";
 ### Rust
 ```rust
 fn main() {
-    println!("Hello, World!");  // echo / print
-    print!("No newline");       // tanpa newline
+    print!("Hello, World!");    // echo / print: tiada baris baru
+    println!("With newline");   // echo "...\n"
 
     // Single-line comment
     /* Multi-line
@@ -44,8 +44,8 @@ fn main() {
 
 | PHP | Rust |
 |---|---|
-| `echo "..."` | `println!("...")` |
-| `print "..."` | `print!("...")` |
+| `echo "..."`, `print "..."` | `print!("...")` |
+| `echo "...\n"` | `println!("...")` |
 | `<?php ... ?>` | `fn main() { ... }` |
 | `;` wajib | `;` wajib (kecuali last expression) |
 
@@ -154,6 +154,8 @@ echo substr($name, 1, 3);    // substring
 echo strpos($name, "or");    // find position
 echo trim("  hello  ");      // trim
 echo str_repeat("ab", 3);    // "ababab"
+var_dump(str_contains($name, "or"));     // true
+var_dump(str_starts_with($name, "Wo"));  // true
 echo str_word_count($name);  // word count
 echo strrev($name);          // reverse
 echo sprintf("%05d", 42);    // format
@@ -174,6 +176,8 @@ println!("{}", &name[1..4]);             // substr(1,3)
 println!("{:?}", name.find("or"));       // strpos → Option<usize>
 println!("{}", "  hello  ".trim());      // trim
 println!("{}", "ab".repeat(3));          // str_repeat → "ababab"
+println!("{}", name.contains("or"));     // str_contains → true
+println!("{}", name.starts_with("Wo"));  // str_starts_with → true
 println!("{}", name.split_whitespace().count()); // str_word_count
 let rev: String = name.chars().rev().collect(); // strrev
 println!("{:05}", 42);                   // sprintf "%05d"
@@ -616,6 +620,7 @@ sorted.sort_by_key(|(_, v)| *v);          // asort
 | `array_reverse($arr)` | `arr.iter().rev().collect()` |
 | `sort($arr)` | `arr.sort()` |
 | `rsort($arr)` | `arr.sort_by(\|a,b\| b.cmp(a))` |
+| `usort($arr, $fn)` | `arr.sort_by(\|a,b\| a.cmp(b))` |
 | `array_unique($arr)` | `arr.sort(); arr.dedup()` |
 | `array_slice($arr, $off, $n)` | `&arr[off..off+n]` |
 | `array_merge($a, $b)` | `a.extend(b)` |

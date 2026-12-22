@@ -112,6 +112,7 @@ aplikasi web production:
 | Login, Profil, Logout (sesi) | [Session Management › Makmal: Login, Profil, Logout  Diuji Tanpa Rangkaian](session_management.md#-makmal-login-profil-logout--diuji-tanpa-rangkaian) | tower-sessions, `cycle_id`, `flush`, `oneshot` |
 | Sistem Audit | [Audit Trail & Logging › BAHAGIAN 10: Mini Project  Sistem Audit KADA](audit_trail_logging.md#bahagian-10-mini-project--sistem-audit-kada-) | tracing, audit middleware |
 | Pelayan yang Berhenti dengan Sopan | [Deployment, CI/CD & Troubleshooting › Makmal: Pelayan yang Berhenti dengan Sopan](deployment.md#-makmal-pelayan-yang-berhenti-dengan-sopan) | liveness/readiness, graceful shutdown |
+| Borang Pesanan (port PHP) | [Cara Berfikir Rust (dari PHP) › Makmal: Borang Pesanan](thinking_in_rust_from_php.md#-makmal-borang-pesanan) | `Option` lawan `Result`, tiada lawan rosak, ujian |
 | Tukar Syif (alat harian) | [Tooling: Editor, fmt, clippy › Makmal: Tukar Syif](tooling.md#-makmal-tukar-syif) | `fmt`, `clippy --fix`, naik edition |
 | Kedai Kopi (workspace) | [Cargo & Projek › Makmal: Kedai Kopi](cargo.md#-makmal-kedai-kopi) | workspace, path dependency, feature, `overflow-checks` |
 
