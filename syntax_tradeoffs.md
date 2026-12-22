@@ -488,6 +488,9 @@ fn demo_signature() {
 ## Trade-off: Zero-cost vs Monomorphization
 
 ```rust
+use std::fmt::{Debug, Display};
+use std::ops::Add;
+
 // ── Generics dalam Rust (compile-time, zero-cost) ─────────────
 
 // SATU definisi:
@@ -499,10 +502,10 @@ fn terbesar<T: PartialOrd>(senarai: &[T]) -> &T {
     terbesar
 }
 
-// Compiler GENERATE kod berasingan untuk setiap type:
-fn terbesar_i32(senarai: &[i32]) -> &i32 { /* ... */ }
-fn terbesar_f64(senarai: &[f64]) -> &f64 { /* ... */ }
-fn terbesar_char(senarai: &[char]) -> &char { /* ... */ }
+// Compiler GENERATE kod berasingan untuk setiap type yang DIGUNAKAN, seolah-olah anda menulis:
+// fn terbesar_i32(senarai: &[i32]) -> &i32 { ... }
+// fn terbesar_f64(senarai: &[f64]) -> &f64 { ... }
+// fn terbesar_char(senarai: &[char]) -> &char { ... }
 
 // Kos:
 //   ✗ Binary size lebih besar (monomorphization)
@@ -624,7 +627,12 @@ where
 }
 
 // ── Versus dynamic dispatch ───────────────────────────────────
-fn proses_dinamik(x: &(dyn fmt::Display + fmt::Debug + Send + Sync)) -> String {
+// `dyn` menerima SATU trait biasa sahaja, ditambah auto trait seperti Send dan Sync.
+// `dyn Display + Debug` ditolak (E0225), jadi gabungkan keduanya dalam trait sendiri:
+trait Papar: fmt::Display + fmt::Debug {}
+impl<T: fmt::Display + fmt::Debug> Papar for T {}
+
+fn proses_dinamik(x: &(dyn Papar + Send + Sync)) -> String {
     format!("{:?} = {}", x, x)
 }
 
@@ -866,6 +874,9 @@ struct KonfigB<'a> {
 // Python (ringkas):
 // result = [(x, y) for x in xs for y in ys if x > y]
 
+let xs = [1, 2, 3];
+let ys = [1, 2];
+
 // Rust (lebih panjang):
 let result: Vec<(i32, i32)> = xs.iter()
     .flat_map(|&x| {
@@ -876,12 +887,13 @@ let result: Vec<(i32, i32)> = xs.iter()
     .collect();
 
 // Atau dengan nested for (lebih jelas):
-let mut result = Vec::new();
+let mut result2 = Vec::new();
 for &x in &xs {
     for &y in &ys {
-        if x > y { result.push((x, y)); }
+        if x > y { result2.push((x, y)); }
     }
 }
+assert_eq!(result, result2); // [(2, 1), (3, 1), (3, 2)]
 
 // PANDUAN: Jangan kejar "pendek" — kejar "jelas"
 // Rust yang jelas > Rust yang pendek

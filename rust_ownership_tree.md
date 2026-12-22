@@ -45,7 +45,7 @@ Ownership
 ```
 
 **Nota:**
-- `(1)` — Runtime borrow checking (boleh panic! / deadlock!)
+- `(1)` — Runtime borrow checking (boleh panic! / deadlock!). `Cell` terkecuali: ia tiada borrow untuk disemak
 - `(2)` — Lock-free atomic operations
 
 ---
@@ -130,7 +130,7 @@ let s2 = s;          // MOVE, bukan copy!
 
 ### Cell\<T\> — Local Dynamic Val
 
-**Bila guna:** Perlu ubah nilai dalam `&self` (immutable reference), untuk **Copy types** sahaja, single-thread.
+**Bila guna:** Perlu ubah nilai dalam `&self` (immutable reference), biasanya untuk **Copy types**, single-thread.
 
 **Ciri-ciri:**
 - Zero runtime overhead — hanya wrap nilai
@@ -162,14 +162,17 @@ println!("{}", k.baca()); // 2 — ubah tanpa mut!
 
 **Methods berguna:**
 ```rust
+use std::cell::Cell;
+
 let c = Cell::new(42i32);
-c.set(100);                // tulis nilai baru
-let v = c.get();           // baca nilai (Copy)
-let lama = c.replace(99);  // tukar, return nilai lama
-let ambil = c.take();      // ambil nilai, ganti dengan Default (0)
+c.set(100);                       // tulis nilai baru
+assert_eq!(c.get(), 100);         // baca nilai (perlu Copy)
+assert_eq!(c.replace(99), 100);   // tukar, return nilai lama
+assert_eq!(c.take(), 99);         // ambil nilai, ganti dengan Default (0)
+assert_eq!(c.get(), 0);
 ```
 
-**Gotcha:** `Cell<T>` tidak boleh return reference ke dalaman — hanya Copy keluar. Untuk jenis lebih besar atau perlu reference, guna `RefCell<T>`.
+**Gotcha:** `Cell<T>` tidak memberi reference ke dalaman melalui `&Cell`. `get` perlu `Copy`; jenis lain hanya boleh ditukar atau diambil keluar (`replace`, `take`). Untuk membaca atau mengubah nilai di tempatnya, guna `RefCell<T>`.
 
 **Use case sebenar:** Counter akses dalam struct, cached flag, lazy compute result kecil.
 
@@ -211,27 +214,29 @@ println!("{:?}", rf.borrow()); // [1, 2, 3, 4, 5]
 ```
 
 **Gotcha — PANIC yang biasa:**
-```rust
+```rust,should_panic
+use std::cell::RefCell;
+
 let rf = RefCell::new(0);
 
-// ❌ Ada immutable borrow aktif
-let _r1 = rf.borrow();
-let _r2 = rf.borrow_mut(); // PANIC!
-
-// ❌ Dua mutable borrow serentak
-let _w1 = rf.borrow_mut();
-let _w2 = rf.borrow_mut(); // PANIC!
+// ❌ Ada borrow lain yang masih aktif
+let _r1 = rf.borrow();     // sama juga jika ini borrow_mut()
+let _w1 = rf.borrow_mut(); // PANIC: RefCell already borrowed
 ```
 
 **Gotcha — `_` vs nama variable:**
 ```rust
+use std::cell::RefCell;
+
 let rf = RefCell::new(0);
 
 // ❌ SILAP — `_` drop SEGERA, bukan bila scope tamat!
-let _ = rf.borrow_mut(); // borrow dilepas terus lepas baris ini
+let _ = rf.borrow_mut();
+assert!(rf.try_borrow().is_ok());  // borrow tadi sudah dilepas
 
 // ✔ BETUL — _guard aktif sehingga scope tamat
 let _guard = rf.borrow_mut();
+assert!(rf.try_borrow().is_err()); // masih dipegang
 ```
 
 **Use case sebenar:** Graph dengan parent pointer, memoization cache, event listener list, lazy initialization.
@@ -351,14 +356,22 @@ thread::spawn(move || {
 });
 ```
 
-**Elak deadlock — scope lock seminimum mungkin:**
+**Scope lock seminimum mungkin:**
 ```rust
-let m = Arc::new(Mutex::new(0i32));
+use std::{sync::Mutex, thread, time::Duration};
+
+fn buat_kerja_lambat() {
+    thread::sleep(Duration::from_millis(10));
+}
+
+let m = Mutex::new(0i32);
 
 // ❌ BURUK — lock dipegang semasa kerja lambat
-let guard = m.lock().unwrap();
-buat_kerja_lambat();  // semua thread lain tunggu!
-println!("{}", *guard);
+{
+    let mut guard = m.lock().unwrap();
+    *guard += 1;
+    buat_kerja_lambat();  // semua thread lain tunggu!
+}
 
 // ✔ BAIK — lock sesingkat mungkin
 {
@@ -366,35 +379,75 @@ println!("{}", *guard);
     *guard += 1;
 }  // lock dilepas di sini
 buat_kerja_lambat();  // kerja lambat di luar lock
+
+println!("{}", m.lock().unwrap()); // 2
 ```
+
+**Elak deadlock — jangan lock dua kali dalam thread yang sama.** Jika `guard` masih hidup, `m.lock()` sekali lagi tidak akan pulang: program tersangkut atau panic, bergantung pada sistem. Blok `{ }` di atas juga mengelakkannya.
 
 **Elak deadlock — turutan lock mesti konsisten:**
 ```rust
-// ❌ Thread 1: A→B, Thread 2: B→A → DEADLOCK!
+use std::{sync::Mutex, thread};
+
+let mutex_a = Mutex::new(100);
+let mutex_b = Mutex::new(0);
+
+// ❌ Thread 1: A→B, Thread 2: B→A → boleh DEADLOCK!
 
 // ✔ Semua thread lock dalam turutan sama: A dulu, B kemudian
-let _a = mutex_a.lock().unwrap();
-let _b = mutex_b.lock().unwrap();
+thread::scope(|s| {
+    for _ in 0..2 {
+        s.spawn(|| {
+            let mut a = mutex_a.lock().unwrap();
+            let mut b = mutex_b.lock().unwrap();
+            *a -= 10;
+            *b += 10;
+        });
+    }
+});
+
+println!("{} {}", mutex_a.lock().unwrap(), mutex_b.lock().unwrap()); // 80 20
 ```
 
 **Poison mutex:**
 ```rust
+use std::sync::{Arc, Mutex};
+use std::thread;
+
 let m = Arc::new(Mutex::new(42i32));
+
+// Thread ini panic semasa memegang lock → mutex menjadi poisoned
+let m2 = Arc::clone(&m);
+let hasil = thread::spawn(move || {
+    let _guard = m2.lock().unwrap();
+    panic!("rosak di tengah jalan");
+})
+.join();
+assert!(hasil.is_err());
+
 match m.lock() {
     Ok(val)  => println!("OK: {}", *val),
     Err(err) => {
         let val = err.into_inner(); // recover data
-        println!("Poisoned tapi recovered: {}", *val);
+        println!("Poisoned tapi recovered: {}", *val); // 42
     }
 }
 ```
 
 **Gotcha — `_guard` vs `_`:**
-```rust
+```rust,compile_fail
+use std::sync::Mutex;
+
 let m = Mutex::new(0);
-let _ = m.lock().unwrap();      // ❌ lock dilepas SEGERA!
-let _guard = m.lock().unwrap(); // ✔ lock aktif sampai akhir scope
+let _ = m.lock().unwrap(); // ❌ lock akan dilepas SEGERA, jadi rustc menolaknya
 ```
+
+```text
+error: non-binding let on a synchronization lock
+  = note: `#[deny(let_underscore_lock)]` (part of `#[deny(let_underscore)]`) on by default
+```
+
+(Output dipendekkan.) Tulis `let _guard = m.lock().unwrap();`: lock aktif sampai akhir scope. Perlindungan ini hanya untuk lock dalam `std`; `RefCell` di atas tidak ditegur.
 
 **Use case sebenar:** App state web server, shared HashMap/cache, connection pool, job queue.
 
@@ -513,11 +566,14 @@ if let Some(ibu_weak) = anak.borrow().ibu.as_ref() {
 ```
 
 **Gotcha:**
-```rust
+```rust,compile_fail,E0277
+use std::{rc::Rc, thread};
+
 let data = Rc::new(42);
-// thread::spawn(move || println!("{}", data)); // COMPILE ERROR!
-// Guna Arc<T> untuk multi-thread
+thread::spawn(move || println!("{}", data)); // ❌ `Rc<i32>` cannot be sent between threads safely
 ```
+
+Guna `Arc<T>` untuk multi-thread.
 
 ---
 
@@ -770,10 +826,10 @@ Saya ada data. Macam mana nak urusnya?
 ## Nota Penting
 
 ```
-(1) Runtime borrow checking:
+(1) Interior mutability:
     Cell, RefCell, Mutex, RwLock
-    → Semua ini cek semasa runtime
-    → Cell/RefCell boleh PANIC
+    → RefCell, Mutex dan RwLock cek semasa runtime
+    → RefCell boleh PANIC (Cell tidak: ia tidak pernah meminjamkan isinya)
     → Mutex/RwLock boleh DEADLOCK
 
 (2) Lock-free (atomic):
@@ -789,20 +845,37 @@ Saya ada data. Macam mana nak urusnya?
 ## Anti-patterns Biasa
 
 ```rust
+use std::{cell::RefCell, sync::{Arc, Mutex}, thread, time::Duration};
+
+fn buat_kerja_lambat() {
+    thread::sleep(Duration::from_millis(10));
+}
+
+let m = Mutex::new(0);
+let rf = RefCell::new(0);
+
 // ❌ 1. Mutex scope terlalu luas
-let guard = m.lock().unwrap();
-buat_kerja_lambat();    // semua thread lain tunggu!
+let mut guard = m.lock().unwrap();
+*guard += 1;
+// buat_kerja_lambat(); // di sini: semua thread lain tunggu!
+drop(guard);
 // ✔ Lepaskan lock selepas guna, kerja lambat di luar
+buat_kerja_lambat();
 
 // ❌ 2. RefCell borrow_mut dua kali tanpa drop
-let _b1 = rf.borrow_mut();
-let _b2 = rf.borrow_mut(); // PANIC!
+let b1 = rf.borrow_mut();
+// let b2 = rf.borrow_mut(); // di sini: PANIC!
+drop(b1);
 // ✔ Pastikan borrow pertama drop sebelum borrow semula
+let b2 = rf.borrow_mut();
+drop(b2);
 
 // ❌ 3. Rc dalam multi-thread
-let rc = Rc::new(42);
-// thread::spawn(move || ...); // COMPILE ERROR
+// let kongsi = Rc::new(42); // E0277 pada thread::spawn
 // ✔ Guna Arc<T> untuk multi-thread
+let kongsi = Arc::new(42);
+let salinan = Arc::clone(&kongsi);
+thread::spawn(move || println!("{salinan}")).join().unwrap();
 
 // ❌ 4. Deadlock — lock dua mutex secara terbalik
 // Thread 1: lock A, tunggu B
@@ -810,7 +883,7 @@ let rc = Rc::new(42);
 // ✔ Sentiasa lock dalam turutan yang konsisten (A dulu, B kemudian)
 
 // ❌ 5. _ drop guard segera
-let _ = m.lock().unwrap();     // lock dilepas TERUS!
+// let _ = m.lock().unwrap(); // lock dilepas TERUS (untuk Mutex, rustc menolaknya)
 // ✔ Guna nama variable untuk kekalkan guard
 let _guard = m.lock().unwrap();
 

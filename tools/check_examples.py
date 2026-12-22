@@ -17,6 +17,7 @@ Always:
 
 --tests [a.md ...]  Build every block that has a #[test] and run its tests.
   * All must pass, and at least one must run. A #[test] inside `fn main` never runs.
+  * A block that matches SKIP_RUN is built but not run.
 
 A block that is meant to end differently (a lab starter with failing tests, a program that
 shows process::exit or a deadlock) is listed in tools/example_expect.py. Read the chapter
@@ -252,13 +253,13 @@ def run_tests(root, files, timeout):
     every = extract_tests()
     blocks = chosen(every, files)
     skipped = not_run(blocks)
-    blocks = {k: b for k, b in blocks.items() if k not in skipped}
     make_crate(root, "harness_tests", every, "tests")
     want, problems = expectations(example_expect.TESTS, blocks, files)
     errs, programs = build(root, "harness_tests", list(blocks), len(every), "--test", "--tests", "test") if blocks else ({}, {})
-    results = execute_all(root, {k: programs[k] for k in blocks if k in programs}, timeout)
+    results = execute_all(root, {k: programs[k] for k in blocks if k in programs and k not in skipped}, timeout)
     passed = failed = 0
     for k, (where, _, _) in blocks.items():
+        if k in skipped and k in programs: continue
         if k not in results:
             problems.append(f"tests do not build: {where}" + "".join(f"\n     {e}" for e in errs.get(k, [])[:4]))
             continue

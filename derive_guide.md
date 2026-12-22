@@ -1468,7 +1468,7 @@ use clap::Parser;
 #[command(name = "katalog-cli")]
 #[command(about = "Alat CLI katalog produk")]
 struct CliArgs {
-    #[arg(short = 'H', long)] // `-h` sudah dimiliki `--help`; tanpa 'H', program panic
+    #[arg(short = 'H', long)] // bukan `-h`: itu milik `--help`, dan clap panic (binaan debug)
     host: String,
 
     #[arg(short, long, default_value_t = 8080)]
