@@ -124,6 +124,7 @@
 - [Rust Quick Reference](rust_quick_reference.md)
 - [Rust Ownership Decision Tree](rust_ownership_tree.md)
 - [Special Symbols](special_symbols.md)
+- [Kod Pemula vs Kod Senior](kod_pemula_vs_senior.md)
 - [Idiomatic Rust](idiomatic_rust.md)
 - [Chaining & Idiomatic](chaining_idiomatic.md)
 - [Design Patterns](design_patterns.md)

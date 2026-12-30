@@ -1292,6 +1292,7 @@ Sembilan alokasi untuk seribu item biasanya tidak penting. Ia mula penting di da
 | [Closures & Iterators](closures_iterators.md) | Asas `map`, `filter`, `collect` dan sifat malas |
 | [Option & Result](option_result.md) | Combinator `map`, `and_then`, `ok_or` |
 | [Idiomatic Rust](idiomatic_rust.md) | Gaya kod keseluruhan |
+| [Kod Pemula vs Kod Senior](kod_pemula_vs_senior.md) | Gelung dan rantai yang memberi hasil sama, dan pemendekan yang mengubah maksud |
 | [Clone dalam Hot Path](clone_bottleneck_refactor.md) | Rantai tanpa salinan, dan mengukur alokasi |
 
 ---

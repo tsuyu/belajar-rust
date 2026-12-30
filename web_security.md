@@ -23,7 +23,8 @@
 > [Deployment](deployment.md).
 >
 > Fakta polisi dalam bab ini disahkan daripada sumber asal (dibaca 2026-12-22): NIST SP 800-63B
-> Revision 4, dan OWASP Cheat Sheets (Password Storage, CSRF Prevention, HTTP Headers).
+> Revision 4, dan OWASP Cheat Sheets (Password Storage, CSRF Prevention, HTTP Headers). Bahagian
+> kunci akaun disemak semula pada 2026-12-30 dengan NIST dan OWASP Authentication Cheat Sheet.
 
 > 📌 **Versi:** Contoh web dalam bab ini guna **axum 0.8** (route `"/{id}"`). Masih guna axum 0.7? Lihat jadual perbezaan dalam [Axum Guide](axum_guide.md#hello-world-minimum).
 
@@ -1205,12 +1206,96 @@ kunci (IP) ada baldinya sendiri.
 ## Brute Force: Kunci Akaun dengan Tempoh
 
 Had kadar ikut IP tidak cukup untuk log masuk: penyerang boleh mencuba dari banyak IP. Kira juga
-percubaan gagal setiap akaun, dengan dua syarat:
+percubaan bagi setiap akaun, dengan tiga syarat.
 
-1. **Ada tempoh.** Kunci yang tidak pernah tamat ialah serangan *denial of service* percuma: sesiapa
-   boleh mengunci akaun pengarah dengan 5 percubaan.
-2. **Kunci gabungan (nama pengguna, IP)**, supaya penyerang dari satu IP tidak mengunci pengguna
-   sebenar yang log masuk dari IP lain.
+**1. Ada tempoh.** Kunci yang tidak pernah tamat ialah serangan *denial of service* percuma: sesiapa
+boleh mengunci akaun pengarah dengan 5 percubaan.
+
+**2. Dua kaunter, bukan satu.** Setiap kaunter menutup lubang kaunter yang lain:
+
+| Kaunter | Kalau ia bersendirian |
+|---|---|
+| `(nama, IP)`, had 5 | Penyerang dengan 100 IP mendapat 100 × 5 = **500** tekaan pada satu akaun |
+| `nama`, had 10 | Satu IP sahaja boleh mengunci akaun mangsa |
+| **Kedua-duanya** | 10 tekaan bagi setiap tempoh, dan satu IP berhenti pada 5 |
+
+OWASP menyarankan kaunter diikat pada **akaun**, bukan pada IP sumber, kerana sebab baris pertama itu.
+Penyerang yang mencuba **banyak nama** dari satu IP pula ditahan oleh had kadar ikut IP di atas.
+
+**3. Tempah dahulu, baru semak kata laluan.** Satu semakan Argon2 mengambil kira-kira 28 ms. Kalau anda
+menyemak kaunter dahulu dan menambahnya **selepas** kata laluan didapati salah, semua permintaan
+yang tiba serentak membaca kaunter yang sama:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Barrier, Mutex};
+use std::thread;
+
+const HAD: u32 = 5;
+
+/// 20 permintaan serentak. Pulangkan berapa banyak yang sampai ke semakan kata laluan.
+fn serang(tempah_dahulu: bool) -> u32 {
+    let kaunter = Mutex::new(0_u32);
+    let diuji = AtomicU32::new(0);
+    // Pengganti Argon2: semua permintaan masih "menyemak" semasa yang lain tiba
+    let semak_hash = Barrier::new(20);
+
+    thread::scope(|s| {
+        for _ in 0..20 {
+            s.spawn(|| {
+                let dibenarkan = {
+                    let mut n = kaunter.lock().unwrap();
+                    let ok = *n < HAD;
+                    if ok && tempah_dahulu {
+                        *n += 1; // semak dan tambah di bawah SATU kunci
+                    }
+                    ok
+                };
+                if dibenarkan {
+                    diuji.fetch_add(1, Ordering::Relaxed);
+                }
+                semak_hash.wait();
+                if dibenarkan && !tempah_dahulu {
+                    *kaunter.lock().unwrap() += 1; // terlambat
+                }
+            });
+        }
+    });
+    diuji.load(Ordering::Relaxed)
+}
+
+fn main() {
+    println!("semak → hash → tambah : {} daripada 20 tekaan diuji", serang(false));
+    println!("tempah → hash         : {} daripada 20 tekaan diuji", serang(true));
+}
+```
+
+```text
+semak → hash → tambah : 20 daripada 20 tekaan diuji
+tempah → hash         : 5 daripada 20 tekaan diuji
+```
+
+`Mutex` ada dalam kedua-dua versi, jadi ini bukan *data race*. Pepijatnya ialah jurang **antara** dua
+kunci. Susunan yang betul dalam handler:
+
+```text
+cuba(nama, ip)          → Dikunci? pulangkan 429, jangan sentuh kata laluan
+sahkan(kata, hash)      → salah?   pulangkan 401 (cubaan sudah dikira)
+rekod_berjaya(nama, ip) → kosongkan kedua-dua kaunter
+```
+
+**Harga yang tinggal.** Kaunter akaun bermakna orang luar yang mempunyai dua IP atau lebih masih boleh
+mengunci akaun mangsa **untuk sementara**. Sediakan jalan keluar: OWASP mencadangkan "lupa kata laluan"
+kekal berfungsi semasa akaun dikunci.
+
+Kunci sementara juga **tidak** memenuhi NIST dengan sendirinya: 10 cubaan setiap 15 minit masih 960
+sehari, sedangkan NIST menghadkan kegagalan **berturut-turut** kepada 100 sebelum kata laluan itu
+dilumpuhkan. Sistem yang mesti patuh NIST perlukan kaunter ketiga yang disimpan dalam DB.
+
+**Lebih daripada satu instance?** `HashMap` hanya nampak permintaan yang sampai ke prosesnya sendiri.
+Simpan kaunter dalam Redis: [Redis Integration › Rate Limiting](redis_integration.md#pattern-3-rate-limiting).
+`INCR` mengira cubaan yang ditolak juga, jadi kira `(nama, IP)` dahulu, dan tambah kaunter `nama` hanya
+kalau yang pertama lepas. Kalau tidak, satu IP boleh menghabiskan kuota akaun seorang diri.
 
 Pelaksanaan lengkap dan diuji ada dalam [Makmal](#-makmal-log-masuk-yang-selamat) (`PengawalLogMasuk`).
 
@@ -1456,7 +1541,9 @@ ialah proxy anda ([Deployment › Reverse Proxy](deployment.md#bab-4-reverse-pro
 |---|---|---|
 | …paksa "huruf besar + digit + simbol" | Pengguna memilih `Pejabat@2026`; NIST melarang peraturan ini | Panjang ≥ 15 + senarai sekatan |
 | …kira panjang dengan `len()` | Bait, bukan aksara: `"é"` dikira 2 | `chars().count()` (NIST: setiap *code point* = 1) |
-| …kunci akaun tanpa tempoh | Sesiapa boleh mengunci akaun mangsa selama-lamanya | Tempoh + kunci (nama, IP) |
+| …kunci akaun tanpa tempoh | Sesiapa boleh mengunci akaun mangsa selama-lamanya | Kunci yang tamat sendiri |
+| …kira percubaan ikut (nama, IP) sahaja | 100 IP mendapat 500 tekaan pada satu akaun | Tambah kaunter ikut akaun |
+| …tambah kaunter selepas kata laluan salah | 20 permintaan serentak, 20 tekaan diuji | Tempah dahulu, baru semak hash |
 | …hash dengan SHA-256 | Berbilion tekaan sesaat dengan GPU | Argon2id |
 | …letak data sulit dalam JWT | Sesiapa yang memegang token boleh membacanya | ID sahaja; data lain dari DB |
 | …terima `alg` daripada header token | Serangan pengeliruan algoritma | `Validation::new(Algorithm::HS256)` |
@@ -1471,7 +1558,7 @@ ialah proxy anda ([Deployment › Reverse Proxy](deployment.md#bab-4-reverse-pro
 # 🏗️ Makmal: Log Masuk yang Selamat
 
 > 🎯 **Objektif:** laksanakan bahagian log masuk yang paling kerap tersilap: polisi kata laluan NIST,
-> pengawal percubaan gagal dengan tempoh, nama fail dengan senarai dibenarkan, dan potongan teks yang
+> pengawal percubaan dengan dua kaunter dan tempoh, nama fail dengan senarai dibenarkan, dan potongan teks yang
 > selamat UTF-8. Hash/sahkan Argon2 diberi sebagai rujukan API.
 
 ```toml
@@ -1520,15 +1607,18 @@ fn sahkan(kata: &str, hash_phc: &str) -> bool {
     }
 }
 
-// ─── 3. Pengawal log masuk: had percubaan gagal dengan tempoh ────
+// ─── 3. Pengawal log masuk: dua kaunter dengan tempoh ────────────
 
-const HAD_GAGAL: u32 = 5;
+const HAD_IP: u32 = 5; // setiap (nama, ip)
+const HAD_AKAUN: u32 = 10; // setiap nama, dari semua IP
 const TEMPOH_SAAT: u64 = 15 * 60;
+
+type Tetingkap = (u32, u64); // (bilangan cubaan, masa cubaan PERTAMA)
 
 #[derive(Default)]
 struct PengawalLogMasuk {
-    // kunci: (nama_pengguna, ip) supaya penyerang tidak boleh mengunci akaun orang lain dari mana-mana IP
-    gagal: HashMap<(String, String), (u32, u64)>, // (bilangan, masa gagal terakhir)
+    ikut_ip: HashMap<(String, String), Tetingkap>,
+    ikut_akaun: HashMap<String, Tetingkap>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -1537,22 +1627,25 @@ enum Keputusan {
     Dikunci { saat_lagi: u64 },
 }
 
+/// " Aminah " dan "aminah" ialah akaun yang sama, jadi mesti berkongsi kaunter.
+fn normal(nama: &str) -> String {
+    nama.trim().to_lowercase()
+}
+
 impl PengawalLogMasuk {
-    fn semak(&mut self, nama: &str, ip: &str, sekarang: u64) -> Keputusan {
-        // Tugasan 2: tamat tempoh → buang rekod; >= HAD_GAGAL dalam tempoh → Dikunci
-        let _ = (nama, ip, sekarang, &self.gagal, HAD_GAGAL, TEMPOH_SAAT);
-        let _ = (Keputusan::Dibenarkan, Keputusan::Dikunci { saat_lagi: 0 });
+    /// Panggil SEBELUM menyemak kata laluan: `Dibenarkan` bermakna cubaan ini sudah dikira.
+    fn cuba(&mut self, nama: &str, ip: &str, sekarang: u64) -> Keputusan {
+        // Tugasan 2: tetingkap tamat → mula semula; semak KEDUA-DUA kaunter; baru tambah kedua-duanya
+        let _ = (normal(nama), ip, sekarang, &self.ikut_ip, &self.ikut_akaun);
+        let _ = (HAD_IP, HAD_AKAUN, TEMPOH_SAAT, Keputusan::Dibenarkan, Keputusan::Dikunci { saat_lagi: 0 });
         todo!()
     }
 
-    fn rekod_gagal(&mut self, nama: &str, ip: &str, sekarang: u64) {
-        // Tugasan 3: tambah bilangan, simpan masa gagal terakhir
-        let _ = (nama, ip, sekarang);
-        todo!()
-    }
-
+    /// Panggil selepas kata laluan betul.
     fn rekod_berjaya(&mut self, nama: &str, ip: &str) {
-        self.gagal.remove(&(nama.to_string(), ip.to_string()));
+        // Tugasan 3: buang rekod daripada KEDUA-DUA kaunter
+        let _ = (nama, ip);
+        todo!()
     }
 }
 
@@ -1586,15 +1679,19 @@ fn main() {
     println!("  kata betul   : {}", sahkan("kuda biru makan rumput petang", &h));
     println!("  kata salah   : {}", sahkan("kuda biru makan rumput pagi", &h));
 
-    println!("== Pengawal log masuk (5 gagal → kunci 15 minit)");
+    println!("== Pengawal log masuk (5 setiap IP, 10 setiap akaun, 15 minit)");
     let mut p = PengawalLogMasuk::default();
     for t in [0, 10, 20, 30, 40] {
-        p.rekod_gagal("aminah", "198.51.100.7", t);
+        p.cuba("aminah", "198.51.100.7", t);
     }
-    println!("  t=50s   IP penyerang : {:?}", p.semak("aminah", "198.51.100.7", 50));
-    println!("  t=50s   IP pengguna  : {:?}", p.semak("aminah", "203.0.113.9", 50));
-    println!("  t=940s  IP penyerang : {:?}", p.semak("aminah", "198.51.100.7", 940));
-    p.rekod_berjaya("aminah", "198.51.100.7");
+    println!("  t=50s   IP penyerang        : {:?}", p.cuba("aminah", "198.51.100.7", 50));
+    println!("  t=50s   IP pengguna         : {:?}", p.cuba("aminah", "203.0.113.9", 50));
+    p.rekod_berjaya("aminah", "203.0.113.9");
+
+    let lepas = (1..=100).filter(|n| p.cuba("aminah", &format!("192.0.2.{n}"), 60) == Keputusan::Dibenarkan).count();
+    println!("  t=60s   100 IP, satu akaun  : {lepas} cubaan dibenarkan");
+    println!("  t=70s   IP pengguna         : {:?}", p.cuba("aminah", "203.0.113.9", 70));
+    println!("  t=960s  IP pengguna         : {:?}", p.cuba("aminah", "203.0.113.9", 960));
 
     println!("== Nama fail");
     for n in ["laporan-2026.pdf", "../../etc/passwd", "....//rahsia", ".env", "gambar saya.png"] {
@@ -1611,9 +1708,11 @@ fn main() {
 1. `semak_kata_laluan`: panjang dalam **aksara** antara `PANJANG_MIN` dan `PANJANG_MAKS`; tolak kalau
    ada dalam `SENARAI_SEKAT` (tanpa mengira huruf besar/kecil) atau mengandungi nama pengguna. **Jangan**
    tambah peraturan komposisi.
-2. `PengawalLogMasuk::semak`: kalau rekod sudah melebihi `TEMPOH_SAAT` sejak gagal terakhir, buang
-   rekod itu; kalau `HAD_GAGAL` dicapai dalam tempoh, pulangkan `Dikunci` dengan baki saat.
-3. `rekod_gagal`: tambah bilangan dan simpan masa gagal terakhir.
+2. `PengawalLogMasuk::cuba`: ambil rekod `(nama, ip)` dan rekod `nama` (guna `normal`). Tetingkap yang
+   berumur `TEMPOH_SAAT` atau lebih bermula semula. Kalau **mana-mana** kaunter sudah sampai hadnya,
+   pulangkan `Dikunci` dengan baki saat yang lebih lama, **tanpa** menambah apa-apa. Kalau tidak,
+   tambah kedua-duanya dan pulangkan `Dibenarkan`.
+3. `rekod_berjaya`: buang rekod daripada kedua-dua kaunter.
 4. `nama_fail_selamat`: senarai dibenarkan (huruf/digit ASCII, `.`, `_`, `-`), tiada titik di awal,
    tiada `..`, maksimum 100 aksara.
 5. `potong_selamat`: `char_indices().nth(maks_aksara)`.
@@ -1631,10 +1730,12 @@ fn main() {
   hash berbeza setiap kali (garam rawak)? true
   kata betul   : true
   kata salah   : false
-== Pengawal log masuk (5 gagal → kunci 15 minit)
-  t=50s   IP penyerang : Dikunci { saat_lagi: 890 }
-  t=50s   IP pengguna  : Dibenarkan
-  t=940s  IP penyerang : Dibenarkan
+== Pengawal log masuk (5 setiap IP, 10 setiap akaun, 15 minit)
+  t=50s   IP penyerang        : Dikunci { saat_lagi: 850 }
+  t=50s   IP pengguna         : Dibenarkan
+  t=60s   100 IP, satu akaun  : 10 cubaan dibenarkan
+  t=70s   IP pengguna         : Dikunci { saat_lagi: 890 }
+  t=960s  IP pengguna         : Dibenarkan
 == Nama fail
   laporan-2026.pdf   → Some("laporan-2026.pdf")
   ../../etc/passwd   → None
@@ -1646,10 +1747,14 @@ fn main() {
 ```
 
 <details>
-<summary>💡 Petunjuk 1 — kenapa `saat_lagi: 890`?</summary>
+<summary>💡 Petunjuk 1 — kenapa `saat_lagi: 850`, bukan 890?</summary>
 
-Gagal terakhir pada t = 40 s. Pada t = 50 s, 10 saat telah berlalu daripada tempoh 900 saat, jadi
-baki 890 saat. Pada t = 940 s, 900 saat telah berlalu: rekod dibuang dan log masuk dibenarkan semula.
+Tetingkap bermula pada cubaan **pertama** (t = 0 s), bukan yang terakhir. Pada t = 50 s, bakinya
+900 − 50 = 850 saat. Kalau setiap cubaan memulakan semula jam, penyerang yang terus mengetuk boleh
+memastikan akaun mangsa tidak pernah dibuka. Sebab yang sama: cubaan yang ditolak tidak mengubah apa-apa.
+
+Pada t = 70 s, kaunter **akaun** yang menolak. Tetingkapnya bermula pada t = 60 s, kerana
+`rekod_berjaya` pada t = 50 s telah mengosongkan yang lama.
 </details>
 
 <details>
@@ -1684,26 +1789,35 @@ fn semak_kata_laluan(kata: &str, nama_pengguna: &str) -> Result<(), &'static str
 }
 
 impl PengawalLogMasuk {
-    fn semak(&mut self, nama: &str, ip: &str, sekarang: u64) -> Keputusan {
-        let kunci = (nama.to_string(), ip.to_string());
-        if let Some(&(bil, terakhir)) = self.gagal.get(&kunci) {
-            let berlalu = sekarang.saturating_sub(terakhir);
-            if berlalu >= TEMPOH_SAAT {
-                self.gagal.remove(&kunci); // tempoh tamat: mula semula
-            } else if bil >= HAD_GAGAL {
-                return Keputusan::Dikunci { saat_lagi: TEMPOH_SAAT - berlalu };
+    /// Panggil SEBELUM menyemak kata laluan: `Dibenarkan` bermakna cubaan ini sudah dikira.
+    fn cuba(&mut self, nama: &str, ip: &str, sekarang: u64) -> Keputusan {
+        let nama = normal(nama);
+        let satu_ip = self.ikut_ip.entry((nama.clone(), ip.to_string())).or_default();
+        let akaun = self.ikut_akaun.entry(nama).or_default();
+
+        let mut tunggu = 0;
+        for (rekod, had) in [(&mut *satu_ip, HAD_IP), (&mut *akaun, HAD_AKAUN)] {
+            let berlalu = sekarang.saturating_sub(rekod.1);
+            if rekod.0 == 0 || berlalu >= TEMPOH_SAAT {
+                *rekod = (0, sekarang); // cubaan pertama, atau tempoh tamat
+            } else if rekod.0 >= had {
+                tunggu = tunggu.max(TEMPOH_SAAT - berlalu);
             }
         }
+        if tunggu > 0 {
+            return Keputusan::Dikunci { saat_lagi: tunggu }; // tiada kaunter ditambah
+        }
+        satu_ip.0 += 1;
+        akaun.0 += 1;
         Keputusan::Dibenarkan
     }
 
-    fn rekod_gagal(&mut self, nama: &str, ip: &str, sekarang: u64) {
-        let e = self.gagal.entry((nama.to_string(), ip.to_string())).or_insert((0, sekarang));
-        e.0 += 1;
-        e.1 = sekarang;
+    /// Panggil selepas kata laluan betul.
+    fn rekod_berjaya(&mut self, nama: &str, ip: &str) {
+        let nama = normal(nama);
+        self.ikut_akaun.remove(&nama);
+        self.ikut_ip.remove(&(nama, ip.to_string()));
     }
-
-    // `rekod_berjaya` tidak berubah
 }
 
 fn nama_fail_selamat(input: &str) -> Option<String> {
@@ -1729,20 +1843,83 @@ Ujian (letak di hujung fail; jalankan dengan `cargo test`):
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Barrier, Mutex};
 
     #[test]
     fn tiada_peraturan_komposisi() {
         assert!(semak_kata_laluan("semua huruf kecil sahaja ok", "ali").is_ok());
     }
 
+    /// Cuba `n` kali pada masa `t`; pulangkan berapa yang dibenarkan.
+    fn ketuk(p: &mut PengawalLogMasuk, ip: &str, n: u32, t: u64) -> usize {
+        (0..n).filter(|_| p.cuba("a", ip, t) == Keputusan::Dibenarkan).count()
+    }
+
     #[test]
-    fn kunci_tamat_tempoh() {
+    fn kunci_tamat_walaupun_terus_diketuk() {
         let mut p = PengawalLogMasuk::default();
-        for t in 0..5 {
-            p.rekod_gagal("a", "ip", t);
+        for t in 0..TEMPOH_SAAT {
+            p.cuba("a", "ip", t);
         }
-        assert!(matches!(p.semak("a", "ip", 10), Keputusan::Dikunci { .. }));
-        assert_eq!(p.semak("a", "ip", 4 + TEMPOH_SAAT), Keputusan::Dibenarkan);
+        assert_eq!(p.cuba("a", "ip", TEMPOH_SAAT - 1), Keputusan::Dikunci { saat_lagi: 1 });
+        assert_eq!(ketuk(&mut p, "ip", 20, TEMPOH_SAAT), 5); // tetingkap baharu, kuota penuh
+    }
+
+    #[test]
+    fn satu_ip_tidak_mengunci_akaun() {
+        let mut p = PengawalLogMasuk::default();
+        assert_eq!(ketuk(&mut p, "penyerang", 100, 0), 5);
+        assert_eq!(p.cuba("a", "pengguna", 1), Keputusan::Dibenarkan);
+    }
+
+    #[test]
+    fn banyak_ip_berkongsi_had_akaun() {
+        let mut p = PengawalLogMasuk::default();
+        let lepas: usize = (0..100).map(|n| ketuk(&mut p, &format!("ip{n}"), 20, 0)).sum();
+        assert_eq!(lepas, 10);
+    }
+
+    #[test]
+    fn dua_puluh_permintaan_serentak() {
+        let p = Mutex::new(PengawalLogMasuk::default());
+        let semak_hash = Barrier::new(20);
+        let lepas = std::thread::scope(|s| {
+            let kerja: Vec<_> = (0..20)
+                .map(|_| {
+                    s.spawn(|| {
+                        let k = p.lock().unwrap().cuba("a", "ip", 0); // kunci dilepaskan di sini
+                        semak_hash.wait();
+                        k == Keputusan::Dibenarkan
+                    })
+                })
+                .collect();
+            kerja.into_iter().map(|k| k.join().unwrap()).filter(|&ok| ok).count()
+        });
+        assert_eq!(lepas, 5);
+    }
+
+    #[test]
+    fn berjaya_mengosongkan_kedua_dua_kaunter() {
+        let mut p = PengawalLogMasuk::default();
+        assert_eq!(ketuk(&mut p, "x", 5, 0) + ketuk(&mut p, "y", 5, 0), 10);
+        p.rekod_berjaya(" A ", "x"); // nama dinormalkan
+        assert_eq!(ketuk(&mut p, "x", 20, 1), 5);
+        assert_eq!(ketuk(&mut p, "z", 20, 1), 5);
+    }
+
+    #[test]
+    fn nama_yang_sama_berkongsi_kaunter() {
+        let mut p = PengawalLogMasuk::default();
+        assert_eq!(ketuk(&mut p, "ip", 5, 0), 5);
+        assert!(matches!(p.cuba(" A ", "ip", 1), Keputusan::Dikunci { .. }));
+    }
+
+    #[test]
+    fn dua_kaunter_penuh_ambil_yang_lebih_lama() {
+        let mut p = PengawalLogMasuk::default();
+        assert_eq!(ketuk(&mut p, "x", 5, 0) + ketuk(&mut p, "y", 5, 100), 10);
+        // akaun dibuka pada t=900, tetapi (a, y) hanya pada t=1000
+        assert_eq!(p.cuba("a", "y", 200), Keputusan::Dikunci { saat_lagi: 800 });
     }
 
     #[test]
@@ -1753,13 +1930,25 @@ mod tests {
 }
 ```
 
-`cargo test` → `3 passed`.
+`cargo test` → `9 passed`.
 
 **Kenapa begini:**
 
 - Polisi mengikut NIST: panjang dan senarai sekatan, tanpa komposisi.
-- Kunci pengawal ialah `(nama, ip)`: pengguna sebenar dari IP lain tidak terkunci (output langkah
-  "IP pengguna").
+- Dua kaunter: `(nama, ip)` menghentikan satu IP pada 5, jadi pengguna sebenar dari IP lain masih boleh
+  masuk; `nama` menghentikan 100 IP pada 10. Harganya kelihatan pada baris t=70s: serangan dari banyak
+  IP mengunci pengguna sebenar juga, tetapi untuk sementara.
+- `cuba` menyemak **dan** mengira dalam satu panggilan `&mut self`, jadi tiada jurang untuk permintaan
+  serentak. Tiada fungsi `semak` yang berasingan untuk disalah guna.
+- Dalam server, letak pengawal dalam `Mutex` dan simpan keputusannya dahulu:
+  `let k = p.lock().unwrap().cuba(…);`. `match p.lock().unwrap().cuba(…) { … }` memegang kunci sepanjang
+  `match`, jadi semua log masuk beratur di belakang satu semakan Argon2.
+- Nama yang tidak wujud pun mencipta rekod, jadi buang rekod yang tamat tempoh secara berkala
+  (`retain`), dan hadkan panjang nama sebelum memanggil `cuba`.
+- Dua nama yang dianggap sama oleh DB mesti berkongsi kaunter. *Collation* lalai MySQL 8
+  (`utf8mb4_0900_ai_ci`) mengabaikan aksen, jadi `áminah` menemui baris `aminah` tetapi mendapat kaunter
+  baharu di sini. Cara termudah: tolak nama yang mengandungi aksara di luar set yang anda benarkan
+  (cth. ASCII) sebelum memanggil `cuba`.
 - Masa dihantar sebagai parameter (`sekarang`), bukan dibaca daripada jam di dalam fungsi, supaya
   ujian boleh menguji "15 minit kemudian" tanpa menunggu.
 - Senarai dibenarkan lebih mudah dibuktikan betul daripada senarai larangan.
@@ -1795,27 +1984,24 @@ fn totp(rahsia_base32: &str) -> Totp {
 
 /// Panggil HANYA selepas kata laluan betul. `terakhir` = langkah masa terakhir yang diterima (dari DB).
 fn semak_kod(
-    p: &mut PengawalLogMasuk, totp: &Totp, terakhir: &mut u64, nama: &str, kod: &str, sekarang: u64,
+    p_kod: &mut PengawalLogMasuk, totp: &Totp, terakhir: &mut u64, nama: &str, kod: &str, sekarang: u64,
 ) -> Result<(), &'static str> {
-    let kunci = format!("{nama}#totp"); // kaunter sendiri, tanpa IP
-    if p.semak(&kunci, "", sekarang) != Keputusan::Dibenarkan {
+    // `p_kod` ialah pengawal KEDUA, khas untuk kod. Tempah sebelum menyemak.
+    if p_kod.cuba(nama, "", sekarang) != Keputusan::Dibenarkan {
         return Err("terlalu banyak percubaan");
     }
     match totp.check(kod, sekarang) {
         Some(langkah) if langkah > *terakhir => {
             *terakhir = langkah;
-            p.rekod_berjaya(&kunci, "");
+            p_kod.rekod_berjaya(nama, "");
             Ok(())
         }
-        _ => {
-            p.rekod_gagal(&kunci, "", sekarang);
-            Err("kod salah atau sudah digunakan")
-        }
+        _ => Err("kod salah atau sudah digunakan"), // cubaan sudah dikira
     }
 }
 ```
 
-- **Kaunter sendiri.** Penyerang yang tahu kata laluan boleh mengulang langkah pertama dengan jayanya, dan `rekod_berjaya` membersihkan kaunternya. Dengan kaunter yang dikongsi, ia mendapat percubaan kod tanpa had.
+- **Pengawal sendiri.** Penyerang yang tahu kata laluan boleh mengulang langkah pertama dengan jayanya, dan `rekod_berjaya` membersihkan kaunternya. Dengan kaunter yang dikongsi, ia mendapat percubaan kod tanpa had. Jangan pula kongsi satu pengawal dengan kunci seperti `"aminah#totp"`: sesiapa boleh menaip nama itu pada borang log masuk dan mengunci langkah kod mangsa.
 - **Tanpa IP.** Hanya orang yang tahu kata laluan sampai ke langkah ini, jadi orang luar tidak boleh mengunci akaun mangsa. Penyerang yang bertukar IP pula tidak mendapat lima percubaan baharu.
 - **Satu kod, sekali guna.** `check` memulangkan nombor langkah masa, dan crate itu tidak mengingatinya untuk anda. Tanpa `langkah > *terakhir`, kod yang dilihat di bahu mangsa masih sah selama kira-kira seminit.
 - Di antara dua langkah itu, simpan `menunggu_kod` dalam sesi, **bukan** identiti pengguna. Panggil `cycle_id()` dan simpan identiti hanya selepas `Ok(())`.
@@ -2036,8 +2222,13 @@ impl PenghalangBruteForce {
 
 1. **`tempoh_kunci` tidak pernah digunakan**, jadi akaun dikunci selama-lamanya selepas `had_cuba`
    kegagalan. (Compiler sendiri memberi amaran bahawa medan itu tidak pernah dibaca.)
-2. **Kunci ialah nama pengguna sahaja**, jadi penyerang dari mana-mana IP boleh mengunci akaun
-   sesiapa. Lihat `PengawalLogMasuk` dalam makmal: tempoh + kunci `(nama, ip)`.
+2. **`dikunci` dan `rekod_gagal` ialah dua panggilan berasingan**, dengan semakan hash di antaranya.
+   20 permintaan serentak semuanya membaca "belum dikunci" sebelum mana-mana satu direkodkan.
+   `DashMap` tidak membantu: setiap panggilan selamat, jurang di antaranya tidak. Lihat
+   `PengawalLogMasuk::cuba` dalam makmal.
+
+Mengira ikut nama itu sendiri **bukan** pepijat: ia satu-satunya kaunter yang menahan penyerang dengan
+banyak IP. Tetapi bersendirian, satu IP boleh mengunci sesiapa, jadi pasangkan dengan kaunter `(nama, IP)`.
 </details>
 
 **5. Terangkan.** Kenapa `Sec-Fetch-Site: cross-site` boleh dipercayai untuk menolak CSRF, sedangkan
@@ -2070,7 +2261,8 @@ berkongsi satu baldi (Ralat 5). Baca IP klien daripada header proxy yang diperca
 - JWT: ditandatangani, **tidak** disulitkan; tetapkan algoritma; jsonwebtoken 12 perlukan feature backend.
 - RBAC + semakan pemilik rekod (IDOR) pada setiap endpoint.
 - CSRF: Fetch Metadata dengan sandaran Origin, kemudian token bertandatangan; `SameSite` sebagai tambahan.
-- Had kadar: kenal pasti IP klien sebenar di belakang proxy; kunci akaun **dengan tempoh**, ikut `(nama, IP)`.
+- Had kadar: kenal pasti IP klien sebenar di belakang proxy; kunci akaun **dengan tempoh**, dengan
+  dua kaunter (`(nama, IP)` dan nama), dan tempah cubaan **sebelum** menyemak kata laluan.
 - Header: CSP, HSTS, `nosniff`, `frame-ancestors`; `X-XSS-Protection: 0`.
 - Teks daripada pengguna: potong ikut aksara; nama fail dengan senarai dibenarkan.
 
@@ -2148,7 +2340,8 @@ berkongsi satu baldi (Ralat 5). Baca IP klien daripada header proxy yang diperca
 ```
 ✔ Had kadar untuk semua endpoints
 ✔ Had kadar lebih ketat untuk login/register/reset
-✔ Kunci akaun selepas N percubaan gagal — DENGAN tempoh, ikut (nama, IP)
+✔ Kunci akaun selepas N percubaan gagal — DENGAN tempoh, dua kaunter: (nama, IP) dan nama
+✔ Kira percubaan SEBELUM menyemak kata laluan, bukan selepas ia gagal
 ✔ Di belakang proxy: IP klien daripada header proxy yang dipercayai sahaja
 ✔ Alert bila had kadar dilampaui
 ✔ Consider IP allowlist untuk admin endpoints

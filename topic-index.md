@@ -266,6 +266,7 @@ menerangkan semula dari awal.
 | Distributed tracing (OpenTelemetry) | [Audit Trail & Logging › BAB 9: Distributed Tracing](audit_trail_logging.md#bab-9-distributed-tracing-) | — |
 | Struktur aplikasi production | [Struktur Aplikasi](struktur_aplikasi.md) | [Modules & Struktur Projek](modules_project_structure.md) |
 | Design pattern dalam Rust | [Design Patterns](design_patterns.md) | [Idiomatic Rust](idiomatic_rust.md) |
+| Kod pemula lawan kod senior (bentuk mudah dan ringkas) | [Kod Pemula vs Kod Senior](kod_pemula_vs_senior.md) | [Chaining & Idiomatic](chaining_idiomatic.md), [Idiomatic Rust](idiomatic_rust.md) |
 | Deployment & CI/CD | [Deployment, CI/CD & Troubleshooting](deployment.md) | [Cargo & Projek › CI/CD dengan Cargo](cargo.md#cicd-dengan-cargo) |
 | Health check (liveness vs readiness) | [Deployment, CI/CD & Troubleshooting › Liveness vs Readiness](deployment.md#liveness-vs-readiness) | — |
 | Servis systemd / Windows | [Deployment, CI/CD & Troubleshooting › BAB 3: Jalankan sebagai Servis](deployment.md#bab-3-jalankan-sebagai-servis-) | [Audit Trail & Logging › systemd / Docker Log](audit_trail_logging.md#systemd--docker-log) |

@@ -938,13 +938,15 @@ for (i, item) in v.iter().enumerate() {
     println!("[{}] {}", i, item);
 }
 
-// ❌ Manual accumulation
+// Boleh, cuma lebih panjang. Ini soal gaya, bukan kesalahan
 let mut total = 0;
 for &n in &v { total += n; }
 
 // ✔ Sum/fold
 let total: i32 = v.iter().sum();
 ```
+
+Bila bentuk panjang boleh diterima, dan bila ia menyembunyikan pepijat: [Kod Pemula vs Kod Senior](kod_pemula_vs_senior.md).
 
 ---
 
