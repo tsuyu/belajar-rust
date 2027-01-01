@@ -1409,6 +1409,9 @@ fn main() {
 }
 ```
 
+Blok `{ }` itu menjelaskan niat, tetapi tidak wajib di sini: tanpa blok pun pinjaman `a` tamat selepas
+`*a -= 30;`, iaitu guna terakhirnya.
+
 **Prinsip:** satu penulis pada satu masa. Selalunya anda tak perlukan dua reference
 langsung: tulis `baki -= 30; baki -= 50;` terus.
 
@@ -1478,6 +1481,91 @@ error[E0597]: `x` does not live long enough
 **Prinsip:** data mesti hidup sekurang-kurangnya selama reference ke atasnya. Alihkan
 data ke skop yang lebih luas, atau pindahkan ownership (contohnya pulangkan `String`
 dan bukan `&String`).
+
+## Lima Soalan Sebelum Menulis `.clone()`
+
+Lima ralat di atas berkongsi satu cara fikir. Bila borrow checker menolak kod anda, tanya mengikut
+urutan ini:
+
+| # | Soalan | Di mana jawapannya | Tindakan biasa |
+|---|---|---|---|
+| 1 | Siapa **owner** data ini? | Baris `let` atau parameter yang memegang nilai itu | Fungsi hanya membaca? Ambil `&T` (Error 1) |
+| 2 | Siapa yang sedang **meminjam**? | Baris ralat `borrow occurs here` | Kenal pasti dua pihak yang bercanggah |
+| 3 | Pinjaman itu **masih digunakan**? | Baris ralat `later used here` | Kalau tiada guna selepas itu, pinjaman sudah tamat |
+| 4 | Boleh **tamatkan lebih awal**? | Guna terakhir pinjaman itu | Baca dahulu, atau ambil nilai `Copy` seperti `len()` |
+| 5 | Boleh **susun semula**, atau pindahkan ownership? | Urutan baris dan skop | Ubah dahulu, pinjam kemudian (Error 2) |
+
+Kalau selepas soalan 5 anda masih perlukan **dua nilai yang bebas**, `.clone()` ialah jawapan yang betul.
+
+Cuba pada kod ini:
+
+```rust,compile_fail,E0502
+fn main() {
+    let mut status = String::from("Draf");
+    let asal = &status;
+    status.push_str(" (disemak)");
+    println!("{asal} → {status}");
+}
+```
+
+```text
+error[E0502]: cannot borrow `status` as mutable because it is also borrowed as immutable
+ --> src/main.rs:4:5
+  |
+3 |     let asal = &status;
+  |                ------- immutable borrow occurs here
+4 |     status.push_str(" (disemak)");
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ mutable borrow occurs here
+5 |     println!("{asal} → {status}");
+  |                ---- immutable borrow later used here
+```
+
+Ada tiga pembetulan yang compile, tetapi maksudnya **tidak sama**:
+
+```rust
+fn main() {
+    // A: baca dahulu, kemudian ubah
+    let mut status = String::from("Draf");
+    let asal = &status;
+    println!("A: {asal}"); // guna terakhir: pinjaman tamat
+    status.push_str(" (disemak)");
+
+    // B: ubah dahulu, kemudian pinjam
+    let mut status = String::from("Draf");
+    status.push_str(" (disemak)");
+    let asal = &status;
+    println!("B: {asal}");
+
+    // C: simpan salinan nilai lama
+    let mut status = String::from("Draf");
+    let asal = status.clone();
+    status.push_str(" (disemak)");
+    println!("C: {asal} → {status}");
+}
+```
+
+```text
+A: Draf
+B: Draf (disemak)
+C: Draf → Draf (disemak)
+```
+
+- **A** betul kalau anda hanya perlukan nilai **lama**, dan boleh menggunakannya sebelum perubahan.
+- **B** betul kalau anda hanya perlukan nilai **baharu**. Perhatikan: nama `asal` kini menipu. Kod itu
+  compile, tetapi mencetak nilai yang salah kalau anda mahukan yang lama.
+- **C** betul kalau kedua-dua nilai diperlukan **serentak selepas** perubahan. Di sini clone bukan jalan
+  pintas: program memang memerlukan dua teks.
+
+Jadi compiler membuktikan kod itu **selamat**, bukan bahawa ia mencetak apa yang anda maksudkan. Selepas
+membetulkan ralat pinjaman, semak outputnya juga.
+
+> ⚠️ **Soalan 3 ada satu pengecualian.** `&T` biasa tamat pada guna terakhirnya. Tetapi nilai yang
+> memegang pinjaman **dan** ada kod `Drop`, seperti `RefMut` dan `MutexGuard`, memegangnya sehingga
+> nilai itu di-drop, biasanya di hujung skop. Di situlah blok `{ }` atau `drop(x)` benar-benar
+> diperlukan: [Interior Mutability › Pinjaman yang Hidup Terlalu Lama](interior_mutability.md#bab-3-pinjaman-yang-hidup-terlalu-lama-).
+
+Clone dalam gelung, atau pada data besar? Teruskan dengan
+[carta keputusan Clone vs Alternatif](clone_vs_alternatives.md#bab-9-decision-flowchart-).
 
 ---
 
@@ -2349,6 +2437,29 @@ Tukar kepada `fn log_mesej(m: &str)` dan panggil `log_mesej(&mesej)`. Fungsi log
 membaca, jadi 10 000 alokasi + salinan itu tidak perlu langsung.
 </details>
 
+**8. Cari bug.** Kod asal ditolak dengan E0502, jadi seseorang memindahkan baris `let lama`. Kini ia
+compile. Apa yang dicetak, dan apa yang silap?
+
+```rust
+fn main() {
+    let mut harga = vec![10, 20];
+    harga[0] = 15;
+    let lama = &harga[0];
+    println!("harga lama: {lama}");
+}
+```
+
+<details><summary>Jawapan (output sebenar)</summary>
+
+```text
+harga lama: 15
+```
+
+Ralat pinjaman hilang, tetapi `lama` kini meminjam nilai yang **baharu**. Clone tidak perlu, kerana
+`i32` ialah `Copy`. Ambil nilainya sebelum perubahan: `let lama = harga[0];`, kemudian `harga[0] = 15;`.
+Lihat [Lima Soalan](#lima-soalan-sebelum-menulis-clone).
+</details>
+
 ---
 
 # 📌 Intipati
@@ -2364,8 +2475,8 @@ membaca, jadi 10 000 alokasi + salinan itu tidak perlu langsung.
   serentak. Pinjaman tamat pada **guna terakhir** (NLL).
 - Reference tidak boleh hidup lebih lama daripada data yang dipinjam.
 - Semua ini disemak **semasa compile**. Reference dalam binari hanyalah pointer biasa.
-- Bila compiler merungut, tanya: "Siapa sepatutnya owner data ini?" sebelum menambah
-  `.clone()`.
+- Bila compiler merungut, jawab [lima soalan](#lima-soalan-sebelum-menulis-clone) sebelum menambah
+  `.clone()`, dan semak output selepas membetulkannya. **Pinjam secara lalai; clone dengan sengaja.**
 
 # 🔗 Sambung Pengetahuan
 
@@ -2456,6 +2567,11 @@ TIDAK:    reference outlive data       (E0597, E0515)
 
 "Nak ada salinan sendiri yang bebas?"
   → Clone (mungkin mahal) atau guna jenis Copy
+
+Borrow checker merungut? Tanya mengikut urutan:
+  1. Siapa owner?                 4. Boleh tamatkan pinjaman lebih awal?
+  2. Siapa sedang meminjam?       5. Boleh susun semula / pindahkan ownership?
+  3. Pinjaman masih digunakan?    → Masih perlu dua nilai bebas? Baru .clone()
 ```
 
 ---

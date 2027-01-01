@@ -68,6 +68,7 @@ T1 = [
  ("Move, Copy & Clone", ref("ownership", "Move — Pindah"), [ref("move_vs_copy"), ref("clone_vs_alternatives")]),
  ("Partial move", ref("move_vs_copy", "Partial Move"), []),
  ("Borrowing: `&` dan `&mut`", ref("ownership", "Borrow — Pinjam"), [ref("references_lifetimes", "Dari Borrow ke Lifetime")]),
+ ("Borrow checker menolak kod: apa perlu ditanya", ref("ownership", "Lima Soalan Sebelum"), [ref("clone_vs_alternatives", "Decision Flowchart")]),
  ("Dangling reference", ref("ownership", "Dangling Reference"), []),
  ("Slice (`&str`, `&[T]`)", ref("references_lifetimes", "Slice References"), [ref("array", "Slice — Jambatan"), ref("vector", "Slice — Pandang")]),
  ("String vs `&str`, UTF-8", ref("strings"), [ref("type_conversions", "BAB 5: Teks")]),

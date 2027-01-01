@@ -30,6 +30,7 @@ menerangkan semula dari awal.
 | Move, Copy & Clone | [Ownership › BAB 3: Move  Pindah Ownership](ownership.md#bab-3-move--pindah-ownership-) | [Move vs Copy (Pendalaman)](move_vs_copy.md), [Clone vs Alternatif](clone_vs_alternatives.md) |
 | Partial move | [Move vs Copy (Pendalaman) › BAB 9: Partial Move & Workarounds](move_vs_copy.md#bab-9-partial-move--workarounds-) | — |
 | Borrowing: `&` dan `&mut` | [Ownership › BAB 7: Borrow  Pinjam dengan &](ownership.md#bab-7-borrow--pinjam-dengan--) | [References & Lifetimes › BAB 2: Dari Borrow ke Lifetime](references_lifetimes.md#bab-2-dari-borrow-ke-lifetime-) |
+| Borrow checker menolak kod: apa perlu ditanya | [Ownership › Lima Soalan Sebelum Menulis .clone()](ownership.md#lima-soalan-sebelum-menulis-clone) | [Clone vs Alternatif › BAB 9: Decision Flowchart](clone_vs_alternatives.md#bab-9-decision-flowchart-) |
 | Dangling reference | [Ownership › BAB 9: Dangling Reference](ownership.md#bab-9-dangling-reference-) | — |
 | Slice (`&str`, `&[T]`) | [References & Lifetimes › BAB 3: Slice References](references_lifetimes.md#bab-3-slice-references-) | [Array › BAB 4: Slice  Jambatan Array & Vec](array.md#bab-4-slice--jambatan-array--vec-), [Vector › BAB 5: Slice  Pandang Dalam Vec](vector.md#bab-5-slice--pandang-dalam-vec-) |
 | String vs `&str`, UTF-8 | [String vs &str](strings.md) | [Type Conversions › BAB 5: Teks  Nilai](type_conversions.md#bab-5-teks--nilai-) |
